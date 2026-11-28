@@ -182,11 +182,16 @@ impl App {
         // 标题栏是 workspace 列的第一个 child，不横跨全宽。
         // 最顶部左侧那一段是 sidebar 自己的 header（等高、sidebar 背景），
         // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
+        let main_background = colors.background;
         let main_content = container(text("ACP 会话区（待接入）"))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
-            .align_y(Alignment::Center);
+            .align_y(Alignment::Center)
+            .style(move |_| iced::widget::container::Style {
+                background: Some(main_background.into()),
+                ..Default::default()
+            });
 
         // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。
         // 切换按钮在标题栏两端：位置天然固定（标题栏的宽度变化是主区那一列的事，
@@ -247,8 +252,10 @@ impl App {
         // 手柄始终显示（侧边栏打开时）。iced 没有绝对定位，手柄是真实布局空间；
         // 按下只发消息，之后由全局指针事件驱动 —— 拖快也不会丢。
         // 手柄透明（不分 sidebar 的 1px 竖线变粗），只提供命中区 + resize 光标。
-        // 6px 命中区，中间 1px 竖线（左右各 2.5px 透明命中区），对分割线居中。
-        let handle = |side: SidebarSide| {
+        // 6px 命中区，中间 1px 竖线，两侧分别画相邻区域的背景：
+        // 分割线两侧本来颜色就不同（sidebar = surface_background，主区 = background），
+        // 手柄必须延续各自那侧的颜色，否则会露出窗口底色、看着像被覆盖。
+        let handle = |which: SidebarSide| {
             let half = (workspace::SIDEBAR_RESIZE_HANDLE_SIZE - 1.0) / 2.0;
             let line = iced::widget::rule::vertical(1.0).style(move |_| iced::widget::rule::Style {
                 color: colors.border,
@@ -256,20 +263,29 @@ impl App {
                 fill_mode: iced::widget::rule::FillMode::Full,
                 snap: true,
             });
-            let content = iced::widget::row![
-                iced::widget::Space::new().width(half),
-                line,
-                iced::widget::Space::new().width(half),
-            ];
-            // 直接把 row 放进 mouse_area，不套 container —— 杜绝任何背景绘制。
+            let sidebar_bg = colors.surface_background;
+            let (left_bg, right_bg) = match which {
+                SidebarSide::Left => (sidebar_bg, main_background),
+                SidebarSide::Right => (main_background, sidebar_bg),
+            };
+            let pane = move |bg: iced::Color| {
+                iced::widget::container(iced::widget::Space::new())
+                    .width(half)
+                    .height(Length::Fill)
+                    .style(move |_| iced::widget::container::Style {
+                        background: Some(bg.into()),
+                        ..Default::default()
+                    })
+            };
+            let content = iced::widget::row![pane(left_bg), line, pane(right_bg)];
             iced::widget::mouse_area(
                 content
                     .width(workspace::SIDEBAR_RESIZE_HANDLE_SIZE)
                     .height(Length::Fill),
             )
             .interaction(iced::mouse::Interaction::ResizingHorizontally)
-            .on_press(Message::SidebarResizeStart(side))
-            .on_double_click(Message::SidebarResetWidth(side))
+            .on_press(Message::SidebarResizeStart(which))
+            .on_double_click(Message::SidebarResetWidth(which))
         };
         if self.workspace.is_open(SidebarSide::Left) {
             body = body.push(handle(SidebarSide::Left));
