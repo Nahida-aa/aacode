@@ -180,3 +180,76 @@ pub struct ElicitationClient {
     pub(crate) prompt_tx: UnboundedSender<ElicitationPrompt>,
     pub(crate) decision_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<ElicitationDecision>>>,
 }
+
+impl ElicitationPrompt {
+    pub fn from_v1(request: &agent_client_protocol::v1::schema::CreateElicitationRequest) -> Self {
+        use agent_client_protocol::v1::schema as acp_v1;
+        let mode = match &request.mode {
+            acp_v1::ElicitationMode::Form(form) => {
+                let required = form.requested_schema.required.clone().unwrap_or_default();
+                let fields = form.requested_schema.properties.iter().map(|(name, prop)| {
+                    use acp_v1::ElicitationPropertySchema as P;
+                    let (title, description, kind) = match prop {
+                        P::String(s) => (
+                            s.title.clone(),
+                            s.description.clone(),
+                            if let Some(values) = &s.enum_values {
+                                FieldKind::Enum { values: values.clone() }
+                            } else {
+                                FieldKind::Text { default: s.default.clone() }
+                            },
+                        ),
+                        P::Number(_) => (None, None, FieldKind::Number),
+                        P::Integer(_) => (None, None, FieldKind::Integer),
+                        P::Boolean(_) => (None, None, FieldKind::Boolean),
+                        _ => (None, None, FieldKind::Unsupported),
+                    };
+                    Field {
+                        name: name.clone(),
+                        title,
+                        description,
+                        kind,
+                        required: required.contains(name),
+                    }
+                }).collect();
+                ElicitationMode::Form { message: request.message.clone(), fields }
+            }
+            acp_v1::ElicitationMode::Url(url) => ElicitationMode::Url {
+                message: request.message.clone(),
+                url: url.url.clone(),
+            },
+            _ => ElicitationMode::Form { message: request.message.clone(), fields: Vec::new() },
+        };
+        Self { mode }
+    }
+}
+
+impl ElicitationDecision {
+    pub fn into_v1_response(self) -> agent_client_protocol::v1::schema::CreateElicitationResponse {
+        use agent_client_protocol::v1::schema as acp_v1;
+        let action = match self {
+            Self::Accept(content) => {
+                let map: std::collections::BTreeMap<_, _> = content.into_iter()
+                    .map(|(name, value)| (name, from_v2_value(value)))
+                    .collect();
+                acp_v1::ElicitationAction::Accept(acp_v1::ElicitationAcceptAction::new().content(map))
+            }
+            Self::Decline => acp_v1::ElicitationAction::Decline,
+            Self::Cancel => acp_v1::ElicitationAction::Cancel,
+        };
+        acp_v1::CreateElicitationResponse::new(action)
+    }
+}
+
+fn from_v2_value(value: v2::ElicitationContentValue) -> agent_client_protocol::v1::schema::ElicitationContentValue {
+    use agent_client_protocol::v1::schema as acp_v1;
+    match value {
+        v2::ElicitationContentValue::String(s) => acp_v1::ElicitationContentValue::String(s),
+        v2::ElicitationContentValue::Integer(i) => acp_v1::ElicitationContentValue::Integer(i),
+        v2::ElicitationContentValue::Number(n) => acp_v1::ElicitationContentValue::Number(n),
+        v2::ElicitationContentValue::Boolean(b) => acp_v1::ElicitationContentValue::Boolean(b),
+        v2::ElicitationContentValue::StringArray(a) => acp_v1::ElicitationContentValue::StringArray(a),
+        v2::ElicitationContentValue::Other(v) => acp_v1::ElicitationContentValue::String(v.to_string()),
+        _ => acp_v1::ElicitationContentValue::String(String::new()),
+    }
+}

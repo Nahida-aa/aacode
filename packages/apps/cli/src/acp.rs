@@ -100,7 +100,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
 
     let result = acp_client::run_session_auto(
         spec,
-        &cwd,
+        effective_cwd,
         std::sync::Arc::new(tokio::sync::Mutex::new(input_rx)),
         move |entry| {
             if let ThreadEntry::Assistant { message_id, text } = &entry {
@@ -123,7 +123,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         session_name.map(|name| {
             let name = name.to_owned();
             let command = format!("{} {}", spec.command, spec.args.join(" "));
-            let cwd_string = crate::session_file::cwd_string(&cwd);
+            let cwd_string = crate::session_file::cwd_string(effective_cwd);
             Arc::new(move |session_id: String| {
                 let record = crate::session_file::SessionRecord {
                     agent_command: command.clone(),

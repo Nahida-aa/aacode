@@ -101,6 +101,24 @@ where
             },
             agent_client_protocol::on_receive_request!(),
         )
+        .on_receive_request(
+            async move |request: v1::CreateElicitationRequest,
+                        responder: agent_client_protocol::v1::Responder<v1::CreateElicitationResponse>,
+                        _conn: ConnectionTo<agent_client_protocol::Agent>| {
+                if let Some(client) = &elicitation_client {
+                    let prompt = crate::elicitation::ElicitationPrompt::from_v1(&request);
+                    if client.prompt_tx.send(prompt).is_ok() {
+                        let decision = client.decision_rx.lock().await.recv().await;
+                        if let Some(decision) = decision {
+                            return responder.respond(decision.into_v1_response());
+                        }
+                    }
+                }
+                use v1::{CreateElicitationResponse, ElicitationAction};
+                responder.respond(CreateElicitationResponse::new(ElicitationAction::Decline))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
         .connect_with(agent.transport, async move |connection| {
             connection.send_request(v1::InitializeRequest::new(
                 agent_client_protocol::schema::ProtocolVersion::V1,
