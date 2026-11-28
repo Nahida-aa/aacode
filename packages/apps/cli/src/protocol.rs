@@ -29,6 +29,8 @@ pub enum ClientMessage {
     },
     /// 取消当前回合。
     Cancel { session_id: String },
+    /// 关闭会话（结算所有 pending 交互）。
+    SessionClose { session_id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +42,8 @@ pub enum HostMessage {
     SessionListed { sessions: Vec<String> },
     /// 新会话已创建。
     SessionCreated { session_id: String },
+    /// 会话结束（正常/错误/取消），所有 pending 交互已结算。
+    SessionEnded { session_id: String, reason: Option<String> },
     /// 新条目（流式渲染）。
     Entry { session_id: String, entry: ThreadEntry },
     /// 权限请求。

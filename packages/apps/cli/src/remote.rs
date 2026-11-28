@@ -101,6 +101,12 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
                     }
+                    HostMessage::SessionEnded { session_id, reason } => {
+                        eprintln!("会话 {session_id} 已结束: {}", reason.unwrap_or_else(|| "正常".into()));
+                        if current_session.as_deref() == Some(session_id.as_str()) {
+                            current_session = None;
+                        }
+                    }
                     HostMessage::Error { message } => eprintln!("error: {message}"),
                 }
             }
@@ -118,6 +124,14 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             writer.send(Message::Text(
                                 ClientMessage::SessionNew.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if line == "/close" {
+                            if let Some(id) = current_session.clone() {
+                                writer.send(Message::Text(
+                                    ClientMessage::SessionClose { session_id: id }.to_json().into()
+                                )).await.map_err(|error| error.to_string())?;
+                            }
                             continue;
                         }
                         if line == "/sessions" {

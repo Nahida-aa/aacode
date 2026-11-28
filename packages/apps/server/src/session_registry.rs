@@ -44,7 +44,7 @@ impl SessionRegistry {
         self.sessions.lock().await.keys().cloned().collect()
     }
 
-    pub async fn create(&self) -> String {
+    pub async fn create(self: &Arc<Self>) -> String {
         let mut next = self.next_id.lock().await;
         *next += 1;
         let id = format!("s{}", *next);
@@ -81,6 +81,9 @@ impl SessionRegistry {
 
         let id_for_handler = id.clone();
         let id_for_error = id.clone();
+        let id_for_end = id.clone();
+        let registry = Arc::clone(self);
+        let end_tx = self.broadcast_tx.clone();
         let entry_tx = self.broadcast_tx.clone();
         let spec = self.spec.clone();
         let cwd = self.cwd.clone();
@@ -102,9 +105,16 @@ impl SessionRegistry {
                 None,
             )
             .await;
-            if let Err(error) = result {
+            if let Err(error) = &result {
                 eprintln!("会话 {id_for_error} 错误: {error}");
             }
+            // terminal settlement：移除 handle（drop decision_tx → pending handler
+            // 以 cancelled 结算），并通知所有客户端会话已结束。
+            registry.remove(&id_for_end).await;
+            let _ = end_tx.send(HostMessage::SessionEnded {
+                session_id: id_for_end,
+                reason: result.err().map(|error| error.to_string()),
+            });
         });
 
         let handle = SessionHandle {
@@ -119,5 +129,11 @@ impl SessionRegistry {
 
     pub async fn handle(&self, id: &str) -> Option<SessionHandle> {
         self.sessions.lock().await.get(id).cloned()
+    }
+
+    /// 会话结束时移除 handle：drop decision_tx 会让所有 pending 的
+    /// permission/elicitation handler 收到 None 并以 cancelled/decline 结算。
+    pub async fn remove(&self, id: &str) -> Option<SessionHandle> {
+        self.sessions.lock().await.remove(id)
     }
 }

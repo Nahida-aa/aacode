@@ -62,7 +62,7 @@ async fn run() -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let state = Arc::new(ServerState {
         code,
-        registry: SessionRegistry::new(spec, cwd, broadcast_tx.clone()),
+        registry: Arc::new(SessionRegistry::new(spec, cwd, broadcast_tx.clone())),
         broadcast_tx,
     });
 
@@ -83,7 +83,7 @@ async fn run() -> Result<(), String> {
 
 struct ServerState {
     code: String,
-    registry: SessionRegistry,
+    registry: Arc<SessionRegistry>,
     broadcast_tx: broadcast::Sender<HostMessage>,
 }
 
@@ -142,6 +142,11 @@ async fn handle_client(
                             };
                             let _ = handle.input_tx.send(input);
                         }
+                    }
+                    ClientMessage::SessionClose { session_id } => {
+                        // drop handle（关闭 input_tx/decision_tx）→ session loop 退出 →
+                        // terminal settlement 在 session task 里完成。
+                        state.registry.remove(&session_id).await;
                     }
                     ClientMessage::Cancel { session_id } => {
                         if let Some(handle) = state.registry.handle(&session_id).await {
