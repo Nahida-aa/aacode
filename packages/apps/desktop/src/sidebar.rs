@@ -113,9 +113,11 @@ pub fn view<'a, Message: Clone + 'a>(
     let mut header = row![]
         .align_y(Alignment::Center)
         .height(aa_ui_iced::platform_title_bar_height(16.0))
-        // Zed `pr_1p5`（6px）：最右按钮与分割线之间留间隙。
+        // Zed `pr_1p5`（6px）是「按钮→分割线」的总间隙。
+        // 我们的分割线在手柄中间，手柄右侧还有 2.5px 命中区占布局，
+        // 所以这里只补 6 - 2.5 = 3.5px，总间隙才等于 Zed 的 6px。
         .padding(iced::Padding {
-            right: 6.0,
+            right: 3.5,
             ..Default::default()
         });
     if let Some(map) = map_window_control {
