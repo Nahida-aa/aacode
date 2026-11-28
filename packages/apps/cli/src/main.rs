@@ -8,6 +8,7 @@
 //! ```
 
 mod acp;
+mod session_file;
 
 use std::path::PathBuf;
 
@@ -24,6 +25,7 @@ aacode-cli — ACP 客户端
   --env <K=V>           传给子进程的环境变量，可重复
   --env-clear           不继承当前环境变量，只保留 --env
   --no-process-group    关闭独立进程组（不推荐：wrapper 可能残留 agent）
+  --session <NAME>      恢复/保存本地会话记录（agent 的 session id）
   --                    之后的内容全部当作 prompt
 ";
 
@@ -31,7 +33,7 @@ aacode-cli — ACP 客户端
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match parse(&args) {
-        Ok(Some((spec, _prompt))) => acp::run_session(&spec).await,
+        Ok(Some((spec, session_name, _prompt))) => acp::run_session(&spec, session_name.as_deref()).await,
         Ok(None) => {
             print!("{USAGE}");
             return;
@@ -48,7 +50,7 @@ async fn main() {
 }
 
 /// 返回 `None` = 没有参数，打印 usage。prompt 可为空（REPL 模式）。
-fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, String)>, String> {
+fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, Option<String>, String)>, String> {
     if args.is_empty() {
         return Ok(None);
     }
@@ -56,6 +58,7 @@ fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, String)>, String> {
         return Err(format!("未知命令 `{}`（只支持 acp）", args[0]));
     }
 
+    let mut session_name: Option<String> = None;
     let mut spec: Option<AcpAgentSpec> = None;
     let mut prompt_parts: Vec<String> = Vec::new();
     let mut index = 1;
@@ -77,6 +80,11 @@ fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, String)>, String> {
                 let value = next_value(args, &mut index, "--cwd")?.to_owned();
                 index += 1; // 跳过刚消费的值
                 ensure_spec(&mut spec)?.cwd = Some(PathBuf::from(value));
+            }
+            "--session" => {
+                let value = next_value(args, &mut index, "--session")?.to_owned();
+                index += 1;
+                session_name = Some(value);
             }
             "--env-clear" => {
                 ensure_spec(&mut spec)?.extend_env = false;
@@ -117,7 +125,7 @@ fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, String)>, String> {
 
     let spec = spec.ok_or("acp 需要 <agent 命令>")?;
     let prompt = prompt_parts.join(" ");
-    Ok(Some((spec, prompt)))
+    Ok(Some((spec, session_name, prompt)))
 }
 
 fn next_value<'a>(args: &'a [String], index: &mut usize, name: &str) -> Result<&'a str, String> {

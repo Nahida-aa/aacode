@@ -34,6 +34,8 @@ pub async fn run_session_v1<F>(
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
+    resume_id: Option<String>,
+    on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
 where
     F: FnMut(ThreadEntry) + Send + 'static,
@@ -102,9 +104,19 @@ where
             connection.send_request(v1::InitializeRequest::new(
                 agent_client_protocol::schema::ProtocolVersion::V1,
             )).block_task().await?;
-            let opened = connection.send_request(v1::NewSessionRequest::new(cwd.to_path_buf()))
-                .block_task().await?;
-            let session_id = opened.session_id;
+            let session_id = if let Some(id) = resume_id {
+                let sid = v1::SessionId::new(id);
+                connection.send_request(v1::LoadSessionRequest::new(sid.clone(), cwd.to_path_buf()))
+                    .block_task().await?;
+                sid
+            } else {
+                let opened = connection.send_request(v1::NewSessionRequest::new(cwd.to_path_buf()))
+                    .block_task().await?;
+                opened.session_id
+            };
+            if let Some(callback) = &on_session {
+                callback(session_id.to_string());
+            }
 
             loop {
                 let Some(input) = input_rx.lock().await.recv().await else { break };
@@ -147,6 +159,8 @@ pub async fn run_session_v2<F>(
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
+    resume_id: Option<String>,
+    on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
 where
     F: FnMut(ThreadEntry) + Send + 'static,
@@ -241,8 +255,14 @@ where
             if init.capabilities.session.is_none() {
                 return Err(Error::invalid_params().data("agent did not advertise v2 session capability"));
             }
-            let opened = connection.build_session(cwd).start_session().block_task().await?;
-            let session = Arc::new(opened.session);
+            let session = if let Some(id) = resume_id {
+                Arc::new(connection.resume_session(v2::SessionId::new(id), cwd).start_session().block_task().await?.session)
+            } else {
+                Arc::new(connection.build_session(cwd).start_session().block_task().await?.session)
+            };
+            if let Some(callback) = &on_session {
+                callback(session.session_id().to_string());
+            }
 
             loop {
                 match input_rx.lock().await.recv().await {
@@ -280,6 +300,8 @@ pub async fn run_session_auto<F>(
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
+    resume_id: Option<String>,
+    on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
 where
     F: FnMut(ThreadEntry) + Send + 'static,
@@ -300,6 +322,8 @@ where
         },
         Arc::clone(&cancel_rx),
         permission_client.clone(),
+        resume_id.clone(),
+        on_session.clone(),
     )
     .await
     {
@@ -317,6 +341,8 @@ where
                 },
                 cancel_rx,
                 permission_client,
+                resume_id,
+                on_session,
             )
             .await
         }

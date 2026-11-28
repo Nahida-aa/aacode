@@ -6,10 +6,24 @@ use acp_client::{
     AcpAgentSpec, PermissionDecision, PermissionPrompt, SessionInput, ThreadEntry, ThreadState,
     ToolStatus, permission_channels,
 };
+use std::path::PathBuf;
 use tokio::sync::mpsc::unbounded_channel;
 
-pub async fn run_session(spec: &AcpAgentSpec) -> Result<(), String> {
+pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+
+    // 恢复：用本地记录里的 session id 和 cwd；否则新建并在 agent 报告 id 后保存。
+    let resume = match session_name {
+        Some(name) => crate::session_file::load(name)?,
+        None => None,
+    };
+    let resume_id = resume.as_ref().map(|record| record.session_id.clone());
+    let record_cwd = resume.as_ref().map(|record| PathBuf::from(&record.cwd));
+    let effective_cwd = record_cwd.as_deref().unwrap_or(&cwd);
+    if let Some(record) = &resume {
+        eprintln!("恢复会话 {}: {} ({})", session_name.unwrap_or("?"), record.session_id, record.cwd);
+    }
+
     eprintln!("连接 ACP agent: {} {:?}", spec.command, spec.args);
     eprintln!("输入消息开始对话；/exit 退出；Ctrl-C 取消当前回合。");
 
@@ -92,6 +106,24 @@ pub async fn run_session(spec: &AcpAgentSpec) -> Result<(), String> {
         },
         Arc::new(tokio::sync::Mutex::new(cancel_rx)),
         Some(Arc::new(permission_client)),
+        resume_id,
+        session_name.map(|name| {
+            let name = name.to_owned();
+            let command = format!("{} {}", spec.command, spec.args.join(" "));
+            let cwd_string = crate::session_file::cwd_string(&cwd);
+            Arc::new(move |session_id: String| {
+                let record = crate::session_file::SessionRecord {
+                    agent_command: command.clone(),
+                    session_id,
+                    cwd: cwd_string.clone(),
+                };
+                if let Err(error) = crate::session_file::save(&name, &record) {
+                    eprintln!("保存 session 记录失败: {error}");
+                } else {
+                    eprintln!("会话已保存为 {name}");
+                }
+            }) as Arc<dyn Fn(String) + Send + Sync>
+        }),
     )
     .await;
 
