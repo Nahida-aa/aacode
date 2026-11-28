@@ -261,14 +261,11 @@ impl App {
                 line,
                 iced::widget::Space::new().width(half),
             ];
+            // 直接把 row 放进 mouse_area，不套 container —— 杜绝任何背景绘制。
             iced::widget::mouse_area(
-                iced::widget::container(content)
+                content
                     .width(workspace::SIDEBAR_RESIZE_HANDLE_SIZE)
-                    .height(Length::Fill)
-                    .style(|_| iced::widget::container::Style {
-                        background: None, // 显式透明：只让中间的 1px rule 可见
-                        ..Default::default()
-                    }),
+                    .height(Length::Fill),
             )
             .interaction(iced::mouse::Interaction::ResizingHorizontally)
             .on_press(Message::SidebarResizeStart(side))
