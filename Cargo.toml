@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["packages/apps/cli", "packages/apps/desktop", "packages/settings"]
+members = ["packages/acp_client", "packages/apps/cli", "packages/apps/desktop", "packages/settings", "packages/workspace"]
 
 # aa-ai 目前只在本地：先走 path 依赖。等库发布（或固定到某个 commit 的 git 依赖）
 # 再换；应用只依赖库的公开类型，不反向影响库的形状。
@@ -19,6 +19,7 @@ aa_http_client = { path = "../../lib_ls/aa-stack/packages/util/aa_http_client" }
 aa_reqwest_client = { path = "../../lib_ls/aa-stack/packages/util/aa_reqwest_client" }
 
 aacode_settings = { path = "packages/settings" }
+acp_client = { path = "packages/acp_client" }
 
 dirs = "6"
 dotenvy = "0.15"

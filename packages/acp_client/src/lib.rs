@@ -1,0 +1,9 @@
+//! ACP 客户端核心：连外部 agent，把 `session/update` 投影成 thread entries。
+//!
+//! 不依赖 iced、不依赖 LLM provider。aacode-cli 与桌面端共用这一层。
+
+pub mod entries;
+pub mod session;
+
+pub use entries::{ThreadEntry, ThreadProjection};
+pub use session::{spawn_prompt, SessionError};

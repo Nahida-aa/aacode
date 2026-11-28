@@ -1,0 +1,229 @@
+//! UI 可读的 thread 条目：协议级、append-only、与任何 agent 内部消息无关。
+
+use agent_client_protocol::v2::schema as acp;
+
+/// 一条 thread 条目。对应 Zed `AcpThread.entries` / rig TUI 的 ShownEntry。
+///
+/// 按到达顺序追加，压缩只加 [`ThreadEntry::ContextCompaction`] 标记，
+/// 不删除旧条目——所以 UI 能滑到当前上下文以外的历史。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThreadEntry {
+    /// 用户输入。
+    UserText(String),
+    /// agent 文本输出（一个 message id 的多块增量会合并到这里）。
+    Assistant {
+        message_id: String,
+        text: String,
+    },
+    /// 工具调用及其状态。
+    ToolCall {
+        id: String,
+        title: String,
+        status: ToolStatus,
+    },
+    /// 上下文压缩边界标记。
+    ContextCompaction,
+    /// 运行状态变化（Idle / Running / requires_action …）。
+    State(ThreadState),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThreadState {
+    Running,
+    RequiresAction,
+    Idle { stop_reason: Option<String> },
+    Other(String),
+}
+
+/// 把 ACP `session/update` 折叠成条目。
+///
+/// 消息 id → 条目下标，文本增量按 id 追加；`agent_message` 快照
+/// （content = Undefined / Null / Value）分别保留 / 清空 / 替换。
+#[derive(Debug, Default)]
+pub struct ThreadProjection {
+    entries: Vec<ThreadEntry>,
+    messages: std::collections::HashMap<String, usize>,
+}
+
+impl ThreadProjection {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn entries(&self) -> &[ThreadEntry] {
+        &self.entries
+    }
+
+    pub fn apply(&mut self, update: acp::SessionUpdate) {
+        match update {
+            acp::SessionUpdate::UserMessageChunk(chunk) => {
+                let text = content_text(&chunk.content);
+                push_text(&mut self.entries, text);
+            }
+            acp::SessionUpdate::AgentMessageChunk(chunk) => {
+                let text = content_text(&chunk.content);
+                let at = self.message_slot(&chunk.message_id.to_string());
+                match &mut self.entries[at] {
+                    ThreadEntry::Assistant { text: dest, .. } => dest.push_str(&text),
+                    _ => unreachable!("message_slot 指向 Assistant"),
+                }
+            }
+            acp::SessionUpdate::AgentMessage(message) => {
+                let at = self.message_slot(&message.message_id.to_string());
+                match message.content {
+                    agent_client_protocol::schema::MaybeUndefined::Undefined => {}
+                    agent_client_protocol::schema::MaybeUndefined::Null => {
+                        if let ThreadEntry::Assistant { text, .. } = &mut self.entries[at] {
+                            text.clear();
+                        }
+                    }
+                    agent_client_protocol::schema::MaybeUndefined::Value(blocks) => {
+                        if let ThreadEntry::Assistant { text, .. } = &mut self.entries[at] {
+                            *text = blocks.iter().map(content_text).collect();
+                        }
+                    }
+                }
+            }
+            acp::SessionUpdate::ToolCallUpdate(call) => {
+                let id = call.tool_call_id.to_string();
+                let title = match call.title {
+                    agent_client_protocol::schema::MaybeUndefined::Value(value) => value,
+                    _ => String::new(),
+                };
+                let status = match call.status {
+                    agent_client_protocol::schema::MaybeUndefined::Value(value) => tool_status(value),
+                    _ => ToolStatus::Pending,
+                };
+                if let Some(entry) = self.entries.iter_mut().find_map(|entry| match entry {
+                    ThreadEntry::ToolCall { id: existing, .. } if *existing == id => Some(entry),
+                    _ => None,
+                }) {
+                    if let ThreadEntry::ToolCall { title: dest, status: dest_status, .. } = entry {
+                        if !title.is_empty() {
+                            *dest = title;
+                        }
+                        *dest_status = status;
+                    }
+                } else {
+                    self.entries.push(ThreadEntry::ToolCall { id, title, status });
+                }
+            }
+            acp::SessionUpdate::CompactionUpdate(_) => {
+                self.entries.push(ThreadEntry::ContextCompaction);
+            }
+            acp::SessionUpdate::StateUpdate(state) => {
+                self.entries.push(ThreadEntry::State(thread_state(state)));
+            }
+            _ => {}
+        }
+    }
+
+    fn message_slot(&mut self, id: &str) -> usize {
+        if let Some(at) = self.messages.get(id) {
+            return *at;
+        }
+        let at = self.entries.len();
+        self.entries.push(ThreadEntry::Assistant {
+            message_id: id.to_owned(),
+            text: String::new(),
+        });
+        self.messages.insert(id.to_owned(), at);
+        at
+    }
+}
+
+fn push_text(entries: &mut Vec<ThreadEntry>, text: String) {
+    if let Some(ThreadEntry::UserText(dest)) = entries.last_mut() {
+        dest.push_str(&text);
+    } else {
+        entries.push(ThreadEntry::UserText(text));
+    }
+}
+
+fn content_text(block: &acp::ContentBlock) -> String {
+    match block {
+        acp::ContentBlock::Text(text) => text.text.clone(),
+        acp::ContentBlock::Image(_) => "[image]".into(),
+        acp::ContentBlock::Audio(_) => "[audio]".into(),
+        acp::ContentBlock::Resource(_) => "[resource]".into(),
+        acp::ContentBlock::ResourceLink(link) => {
+            format!("[resource: {} <{}>]", link.title.as_deref().unwrap_or(&link.name), link.uri)
+        }
+        _ => "[unsupported content]".into(),
+    }
+}
+
+fn tool_status(status: acp::ToolCallStatus) -> ToolStatus {
+    match status {
+        acp::ToolCallStatus::Pending => ToolStatus::Pending,
+        acp::ToolCallStatus::InProgress => ToolStatus::InProgress,
+        acp::ToolCallStatus::Completed => ToolStatus::Completed,
+        acp::ToolCallStatus::Failed => ToolStatus::Failed,
+        acp::ToolCallStatus::Cancelled => ToolStatus::Cancelled,
+        acp::ToolCallStatus::Paused => ToolStatus::InProgress,
+        acp::ToolCallStatus::Other(_) => ToolStatus::InProgress,
+        _ => ToolStatus::InProgress,
+    }
+}
+
+fn thread_state(state: acp::StateUpdate) -> ThreadState {
+    match state {
+        acp::StateUpdate::Running(_) => ThreadState::Running,
+        acp::StateUpdate::RequiresAction(_) => ThreadState::RequiresAction,
+        acp::StateUpdate::Idle(idle) => ThreadState::Idle {
+            stop_reason: idle.stop_reason.map(|reason| format!("{reason:?}")),
+        },
+        other => ThreadState::Other(format!("{other:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_append_and_snapshot_replaces() {
+        let mut projection = ThreadProjection::new();
+        let id = acp::MessageId::new("m1");
+        projection.apply(acp::SessionUpdate::AgentMessageChunk(
+            acp::ContentChunk::new("hello ".into(), id.clone()),
+        ));
+        projection.apply(acp::SessionUpdate::AgentMessageChunk(
+            acp::ContentChunk::new("world".into(), id.clone()),
+        ));
+        assert_eq!(
+            projection.entries(),
+            &[ThreadEntry::Assistant { message_id: "m1".into(), text: "hello world".into() }]
+        );
+
+        projection.apply(acp::SessionUpdate::AgentMessage(
+            acp::AgentMessage::new(id).content(vec!["replacement".into()]),
+        ));
+        assert_eq!(
+            projection.entries(),
+            &[ThreadEntry::Assistant { message_id: "m1".into(), text: "replacement".into() }]
+        );
+    }
+
+    #[test]
+    fn compaction_is_a_marker_not_a_deletion() {
+        let mut projection = ThreadProjection::new();
+        projection.apply(acp::SessionUpdate::UserMessageChunk(
+            acp::ContentChunk::new("hi".into(), acp::MessageId::new("u1")),
+        ));
+        projection.apply(acp::SessionUpdate::CompactionUpdate(
+            acp::CompactionUpdate::new(acp::CompactionId::new("c1")),
+        ));
+        assert_eq!(projection.entries().len(), 2);
+        assert_eq!(projection.entries()[1], ThreadEntry::ContextCompaction);
+    }
+}
