@@ -117,6 +117,7 @@ impl App {
                         SidebarMessage::Search => {
                             return self.update(Message::Search);
                         }
+                        SidebarMessage::AddProject => {}
                         SidebarMessage::ActivateThread(id) => {
                             if let Some(left) = self.workspace.left_mut() {
                                 left.activate(id);

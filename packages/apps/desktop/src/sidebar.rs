@@ -84,6 +84,8 @@ pub enum SidebarMessage {
     Toggle,
     /// 侧边栏顶部的搜索按钮。
     Search,
+    /// Add Project（FolderAdd 图标）。
+    AddProject,
     /// 点「新线程」。
     CreateNewThread,
     /// 打开某条线程。
@@ -133,6 +135,18 @@ pub fn view<'a, Message: Clone + 'a>(
             IconButton::new(aa_icons::IconName::MagnifyingGlass, Some(search(SidebarMessage::Search)))
                 .icon_size(IconSize::Small)
                 .into_element(theme),
+        );
+    // Add Project 放 header 最右端，用 Fill 推开，不挨左侧按钮（Zed bottom bar 同款图标）。
+    let add_project = Rc::clone(&on_message);
+    header = header
+        .push(iced::widget::Space::new().width(Length::Fill))
+        .push(
+            IconButton::new(
+                aa_icons::IconName::FolderAdd,
+                Some(add_project(SidebarMessage::AddProject)),
+            )
+            .icon_size(IconSize::Small)
+            .into_element(theme),
         );
     // Zed `sidebar.rs:7653`：header 底部 1px border_b_1（有项目时），
     // 分隔 header 与下面线程列表。
