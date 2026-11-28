@@ -57,6 +57,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
 
     let mut authenticated = false;
     let mut stdin_open = true;
+    let mut current_session: Option<String> = None;
+    let mut pending_prompts: Vec<String> = Vec::new();
     loop {
         tokio::select! {
             incoming = reader.next() => {
@@ -65,10 +67,35 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 match message {
                     HostMessage::AuthResult { ok, reason } => {
                         if ok {
-                            eprintln!("连接成功。输入消息开始对话；/exit 退出。");
+                            eprintln!("连接成功。正在创建会话… (/sessions 列表，/new 新建，/exit 退出)");
                             authenticated = true;
+                            writer.send(Message::Text(
+                                ClientMessage::SessionNew.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
                         } else {
                             return Err(format!("认证失败: {}", reason.unwrap_or_default()));
+                        }
+                    }
+                    HostMessage::SessionListed { sessions } => {
+                        if sessions.is_empty() {
+                            eprintln!("没有会话，创建新会话…");
+                            writer.send(Message::Text(
+                                ClientMessage::SessionNew.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                        } else {
+                            eprintln!("会话: {}", sessions.join(", "));
+                            current_session = sessions.into_iter().next();
+                            eprintln!("当前: {:?}", current_session);
+                        }
+                    }
+                    HostMessage::SessionCreated { session_id } => {
+                        eprintln!("已创建会话 {session_id}");
+                        current_session = Some(session_id.clone());
+                        for prompt in pending_prompts.drain(..) {
+                            writer.send(Message::Text(
+                                ClientMessage::Prompt { session_id: session_id.clone(), text: prompt }
+                                    .to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
                         }
                     }
                     HostMessage::Entry { entry, .. } => println!("{}", render_entry(entry)),
@@ -90,9 +117,25 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteInput::Line(line) => {
                         if !authenticated { continue; }
                         if line == "/exit" { break; }
+                        if line == "/new" {
+                            writer.send(Message::Text(
+                                ClientMessage::SessionNew.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if line == "/sessions" {
+                            writer.send(Message::Text(
+                                ClientMessage::SessionList.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
                         if line.is_empty() { continue; }
+                        let Some(session_id) = current_session.clone() else {
+                            pending_prompts.push(line);
+                            continue;
+                        };
                         writer.send(Message::Text(
-                            ClientMessage::Prompt { session_id: String::new(), text: line }.to_json().into(),
+                            ClientMessage::Prompt { session_id, text: line }.to_json().into(),
                         )).await.map_err(|error| error.to_string())?;
                     }
                 }

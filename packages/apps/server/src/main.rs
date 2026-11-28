@@ -1,22 +1,20 @@
 //! aacode-server：远程最小版的独立 server 进程。
 //!
-//! 内部跑 acp_client 连外部 agent；对外 WebSocket + 配对码。
-//! 最小版：单会话、LAN/Tailscale 直连、不做公网/后台服务。
+//! 内部跑多个 acp_client 会话；对外 WebSocket + 配对码。
+//! 最小版：LAN/Tailscale 直连、不做公网/后台服务。
 
 mod protocol;
+mod session_registry;
 
 use std::sync::Arc;
-use tokio::sync::Mutex;
 
-use acp_client::{
-    AcpAgentSpec, ElicitationDecision, PermissionDecision,
-    SessionInput, ThreadEntry, elicitation_channels, permission_channels,
-};
+use acp_client::{AcpAgentSpec, SessionInput};
 use futures::{SinkExt, StreamExt};
 use protocol::{ClientMessage, HostMessage};
 use rand::Rng;
+use session_registry::SessionRegistry;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
 
 const DEFAULT_PORT: u16 = 3773;
@@ -24,7 +22,7 @@ const DEFAULT_PORT: u16 = 3773;
 #[tokio::main]
 async fn main() {
     if let Err(error) = run().await {
-        eprintln!("host 错误: {error}");
+        eprintln!("server 错误: {error}");
         std::process::exit(1);
     }
 }
@@ -51,81 +49,21 @@ async fn run() -> Result<(), String> {
     spec.args.extend(agent_args.into_iter().skip(1));
 
     let code = generate_code();
-    let bind = "0.0.0.0"; // 最小版只监听 LAN；配对码是唯一门禁
-    let listener = TcpListener::bind(format!("{bind}:{port}"))
+    let listener = TcpListener::bind(format!("0.0.0.0:{port}"))
         .await
-        .map_err(|error| format!("监听 {bind}:{port} 失败: {error}"))?;
+        .map_err(|error| format!("监听 0.0.0.0:{port} 失败: {error}"))?;
 
     eprintln!("aacode-server 已启动");
     eprintln!("配对码: {code}");
-    eprintln!("监听: {bind}:{port}");
+    eprintln!("监听: 0.0.0.0:{port}");
     eprintln!("agent: {} {:?}", spec.command, spec.args);
 
-    // acp_client 会话的输入 / 广播 / 交互通道
-    let (input_tx, input_rx) = mpsc::unbounded_channel::<SessionInput>();
     let (broadcast_tx, _) = broadcast::channel::<HostMessage>(256);
-    let (cancel_tx, cancel_rx) = mpsc::unbounded_channel::<()>();
-    let (permissions, permission_client) = permission_channels();
-    let (elicitations, elicitation_client) = elicitation_channels();
-
-    // 权限 / elicitation 请求 → 广播给客户端。
-    // 客户端的回答经 HostState 里的 decision_tx 回送 handler。
-    let perm_tx = broadcast_tx.clone();
-    let mut permission_rx = permissions.prompt_rx;
-    tokio::spawn(async move {
-        while let Some(prompt) = permission_rx.recv().await {
-            let _ = perm_tx.send(HostMessage::PermissionRequest {
-                session_id: String::new(), // 最小版单会话
-                prompt,
-            });
-        }
-    });
-    let eli_tx = broadcast_tx.clone();
-    let mut elicitation_rx = elicitations.prompt_rx;
-    tokio::spawn(async move {
-        while let Some(prompt) = elicitation_rx.recv().await {
-            let _ = eli_tx.send(HostMessage::ElicitationRequest {
-                session_id: String::new(),
-                prompt,
-            });
-        }
-    });
-
-    // 运行 ACP 会话（后台 task）
-    let entry_tx = broadcast_tx.clone();
-    let session_spec = spec;
-    let session_cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    tokio::spawn(async move {
-        let result = acp_client::run_session_auto(
-            &session_spec,
-            &session_cwd,
-            Arc::new(Mutex::new(input_rx)),
-            move |entry: ThreadEntry| {
-                let _ = entry_tx.send(HostMessage::Entry {
-                    session_id: String::new(),
-                    entry,
-                });
-            },
-            Arc::new(Mutex::new(cancel_rx)),
-            Some(Arc::new(permission_client)),
-            Some(Arc::new(elicitation_client)),
-            None,
-            None,
-        )
-        .await;
-        if let Err(error) = result {
-            eprintln!("ACP 会话错误: {error}");
-        }
-    });
-
-    // WebSocket 客户端循环
-    let state = Arc::new(HostState {
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let state = Arc::new(ServerState {
         code,
-        input_tx,
-        cancel_tx,
+        registry: SessionRegistry::new(spec, cwd, broadcast_tx.clone()),
         broadcast_tx,
-        permission_decision_tx: permissions.decision_tx,
-        elicitation_decision_tx: elicitations.decision_tx,
     });
 
     loop {
@@ -143,21 +81,19 @@ async fn run() -> Result<(), String> {
     }
 }
 
-struct HostState {
+struct ServerState {
     code: String,
-    input_tx: mpsc::UnboundedSender<SessionInput>,
-    cancel_tx: mpsc::UnboundedSender<()>,
+    registry: SessionRegistry,
     broadcast_tx: broadcast::Sender<HostMessage>,
-    permission_decision_tx: mpsc::UnboundedSender<PermissionDecision>,
-    elicitation_decision_tx: mpsc::UnboundedSender<ElicitationDecision>,
 }
 
 async fn handle_client(
     stream: TcpStream,
-    state: Arc<HostState>,
+    state: Arc<ServerState>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let ws = tokio_tungstenite::accept_async(stream).await?;
     let (mut writer, mut reader) = ws.split();
+    let mut authenticated = false;
     let mut rx = state.broadcast_tx.subscribe();
 
     loop {
@@ -168,23 +104,54 @@ async fn handle_client(
                 match message {
                     ClientMessage::Auth { code } => {
                         let ok = code == state.code;
-                        let response = HostMessage::AuthResult {
-                            ok,
-                            reason: if ok { None } else { Some("配对码错误".into()) },
-                        };
-                        writer.send(Message::Text(response.to_json().into())).await?;
+                        writer.send(Message::Text(
+                            HostMessage::AuthResult {
+                                ok,
+                                reason: if ok { None } else { Some("配对码错误".into()) },
+                            }.to_json().into()
+                        )).await?;
+                        authenticated = ok;
                     }
-                    ClientMessage::Prompt { text, .. } => {
-                        let _ = state.input_tx.send(SessionInput::Prompt(text));
+                    message if !authenticated => {
+                        let _ = writer.send(Message::Text(
+                            HostMessage::Error { message: "未认证".into() }.to_json().into()
+                        )).await;
                     }
-                    ClientMessage::Cancel { .. } => {
-                        let _ = state.cancel_tx.send(());
+                    ClientMessage::SessionList => {
+                        let sessions = state.registry.list().await;
+                        writer.send(Message::Text(
+                            HostMessage::SessionListed { sessions }.to_json().into()
+                        )).await?;
                     }
-                    ClientMessage::PermissionDecision { decision, .. } => {
-                        let _ = state.permission_decision_tx.send(decision);
+                    ClientMessage::SessionNew => {
+                        let id = state.registry.create().await;
+                        // 广播让所有客户端知道有新会话
+                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
+                            session_id: id.clone(),
+                        });
+                        writer.send(Message::Text(
+                            HostMessage::SessionCreated { session_id: id }.to_json().into()
+                        )).await?;
                     }
-                    ClientMessage::ElicitationDecision { decision, .. } => {
-                        let _ = state.elicitation_decision_tx.send(decision);
+                    ClientMessage::Prompt { session_id, text } => {
+                        if let Some(handle) = state.registry.handle(&session_id).await {
+                            let _ = handle.input_tx.send(SessionInput::Prompt(text));
+                        }
+                    }
+                    ClientMessage::Cancel { session_id } => {
+                        if let Some(handle) = state.registry.handle(&session_id).await {
+                            let _ = handle.cancel_tx.send(());
+                        }
+                    }
+                    ClientMessage::PermissionDecision { session_id, decision } => {
+                        if let Some(handle) = state.registry.handle(&session_id).await {
+                            let _ = handle.permission_tx.send(decision);
+                        }
+                    }
+                    ClientMessage::ElicitationDecision { session_id, decision } => {
+                        if let Some(handle) = state.registry.handle(&session_id).await {
+                            let _ = handle.elicitation_tx.send(decision);
+                        }
                     }
                 }
             }

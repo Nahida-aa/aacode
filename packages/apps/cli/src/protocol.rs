@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 pub enum ClientMessage {
     /// 认证：配对码。
     Auth { code: String },
+    /// 列出会话。
+    SessionList,
+    /// 新建会话。
+    SessionNew,
     /// 发一条 prompt。
     Prompt { session_id: String, text: String },
     /// 权限选择。
@@ -32,6 +36,10 @@ pub enum ClientMessage {
 pub enum HostMessage {
     /// 配对结果。
     AuthResult { ok: bool, reason: Option<String> },
+    /// 会话列表。
+    SessionListed { sessions: Vec<String> },
+    /// 新会话已创建。
+    SessionCreated { session_id: String },
     /// 新条目（流式渲染）。
     Entry { session_id: String, entry: ThreadEntry },
     /// 权限请求。
