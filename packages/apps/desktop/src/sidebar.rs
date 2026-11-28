@@ -143,14 +143,15 @@ pub fn view<'a, Message: Clone + 'a>(
         snap: true,
     });
 
+    // 横线紧贴 header 底部（Zed 的 border_b_1 零间距），间距放在横线下方。
+    let mut list = column![header, header_rule].spacing(0);
+
     // 「新线程」按钮（Zed 的 render_new_thread_button）。
     let on_new = Rc::clone(&on_message);
     let new_thread = button(text("＋ New Thread").size(13.))
         .on_press(on_new(SidebarMessage::CreateNewThread))
         .width(Length::Fill);
-    let new_thread = container(new_thread).padding([0, 8]);
-
-    let mut list = column![header, header_rule, new_thread].spacing(8);
+    list = list.push(container(new_thread).padding(iced::Padding { top: 8.0, right: 8.0, bottom: 0.0, left: 8.0 }));
     for thread in &state.threads {
         let selected = state.active.as_deref() == Some(thread.id.as_str());
         let id = thread.id.clone();
