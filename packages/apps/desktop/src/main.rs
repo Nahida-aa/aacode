@@ -75,6 +75,9 @@ impl App {
                                 left.activate(id);
                             }
                         }
+                        SidebarMessage::WindowControl(control) => {
+                            return self.update(Message::WindowControl(control));
+                        }
                         SidebarMessage::CreateNewThread | SidebarMessage::Close => {}
                     }
                 }
@@ -94,82 +97,55 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        // 标题栏两端的侧边栏按钮：图标方向正好相反。
-        let left_toggle = aa_ui_iced::IconButton::new(
-            if self.workspace.is_open(SidebarSide::Left) {
-                aa_icons::IconName::ThreadsSidebarLeftOpen
-            } else {
-                aa_icons::IconName::ThreadsSidebarLeftClosed
-            },
-            Some(Message::ToggleSidebar(SidebarSide::Left)),
-        )
-        .icon_size(aa_ui_iced::IconSize::Small)
-        .into_element(&self.theme);
+        // Zed 整体方案：标题栏横跨全窗；侧边栏打开时它接管那一侧的窗口按钮，
+        // 标题栏隐藏同侧按钮 —— 两边按钮像素位置不变（apply_title_bar_insets 等价）。
+        let left_open = self.workspace.is_open(SidebarSide::Left);
+        let right_open = self.workspace.is_open(SidebarSide::Right);
 
-        let right_toggle = aa_ui_iced::IconButton::new(
-            if self.workspace.is_open(SidebarSide::Right) {
-                aa_icons::IconName::ThreadsSidebarRightOpen
-            } else {
-                aa_icons::IconName::ThreadsSidebarRightClosed
-            },
-            Some(Message::ToggleSidebar(SidebarSide::Right)),
-        )
-        .icon_size(aa_ui_iced::IconSize::Small)
-        .into_element(&self.theme);
-
-        // 切换按钮不塞进标题栏（主区变窄会带着按钮移动），而是下面用 Stack
-        // 固定到窗口左右边缘。TitleBar 只留窗口控制三键和拖拽区。
         let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
             .window_controls(true)
+            .hide_left_controls(left_open)
+            .hide_right_controls(right_open)
             .button_layout(self.button_layout)
             .on_drag(Message::DragWindow)
             .on_window_control(Message::WindowControl)
             .into_element();
 
-        // Zed 的结构：标题栏只在主区那一列；侧边栏自己占满窗口全高，
-        // 顶部画一段与标题栏等高的 header，背景与侧边栏一致。
         let main_content = container(text("ACP 会话区（待接入）"))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
             .align_y(Alignment::Center);
 
-        let main = iced::widget::column![title_bar, main_content]
-            .width(Length::Fill)
-            .height(Length::Fill);
-
-        let window = self.workspace.layout(
+        let sidebars = self.workspace.sidebar_views(
             &self.theme,
-            main.into(),
             |message| Message::SidebarMessage(SidebarSide::Left, message),
-            |_message| Message::DragWindow, // 右侧占位无消息，给个永不会发出的占位
+            |_message| Message::DragWindow,
+            self.workspace.sidebar_width(SidebarSide::Left),
+            self.workspace.sidebar_width(SidebarSide::Right),
+            {
+                let map: &dyn Fn(aa_ui_iced::WindowControl) -> SidebarMessage =
+                    &|control| SidebarMessage::WindowControl(control);
+                Some(map)
+            },
+            None,
         );
 
-        // Stack overlay：按钮固定在窗口两端，与侧边栏开合无关。
-        let bar_height = aa_ui_iced::platform_title_bar_height(16.0);
-        let toggles = iced::widget::row![
-            container(left_toggle)
-                .width(iced::Length::Fixed(BUTTON_SLOT))
-                .align_x(iced::alignment::Horizontal::Left),
-            iced::widget::Space::new().width(Length::Fill),
-            container(right_toggle)
-                .width(iced::Length::Fixed(BUTTON_SLOT))
-                .align_x(iced::alignment::Horizontal::Right),
-        ]
-        .height(bar_height)
-        .padding([0, 4]);
+        let mut body = iced::widget::row![].height(Length::Fill);
+        if let Some(left) = sidebars.left {
+            body = body.push(left);
+        }
+        body = body.push(main_content);
+        if let Some(right) = sidebars.right {
+            body = body.push(right);
+        }
 
-        iced::widget::Stack::new()
-            .push(window)
-            .push(toggles)
+        iced::widget::column![title_bar, body]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
     }
 }
-
-/// 切换按钮占用的固定宽度（与标题栏高度同量级）。
-const BUTTON_SLOT: f32 = 28.0;
 
 /// 自绘标题栏（CSD）必须关掉窗口管理器的装饰，否则会出现两层标题栏。
 /// aa-term `main.rs:1745` 同款。

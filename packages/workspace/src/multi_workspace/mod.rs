@@ -7,7 +7,7 @@ use aa_theme_iced::Theme as AppTheme;
 use iced::widget::row;
 use std::rc::Rc;
 
-use iced::Element;
+use iced::{Element, Length};
 
 /// 侧边栏停在哪一侧。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -29,7 +29,13 @@ pub trait Sidebar {
     /// 组件抛给宿主的消息类型；宿主用 `layout` 的 `map` 并进自己的 Message。
     type Message;
 
-    fn view<'a>(&'a self, theme: &'a AppTheme) -> Element<'a, Self::Message>;
+    /// header 高度 = 标题栏高度（Zed `platform_title_bar_height`）。
+    fn header_height(&self) -> f32;
+    fn view<'a>(
+        &'a self,
+        theme: &'a AppTheme,
+        map_window_control: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> Self::Message>,
+    ) -> Element<'a, Self::Message>;
     fn width(&self) -> f32;
     fn set_width(&mut self, width: Option<f32>);
 }
@@ -110,17 +116,53 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         if self.is_open(SidebarSide::Left) {
             let sidebar = self.left.as_ref().expect("is_open 已确认存在");
             let map = Rc::clone(&map_left);
-            let content = sidebar.view(theme).map(move |m| map(m));
+            let content = sidebar.view(theme, None).map(move |m| map(m));
             row = row.push(iced::widget::container(content).width(sidebar.width()));
         }
         row = row.push(main);
         if self.is_open(SidebarSide::Right) {
             let sidebar = self.right.as_ref().expect("is_open 已确认存在");
             let map = Rc::clone(&map_right);
-            let content = sidebar.view(theme).map(move |m| map(m));
+            let content = sidebar.view(theme, None).map(move |m| map(m));
             row = row.push(iced::widget::container(content).width(sidebar.width()));
         }
         row.into()
+    }
+}
+
+/// 两侧侧边栏的渲染结果，供宿主把标题栏放在上面、主区放在中间。
+pub struct SidebarViews<'a, Message> {
+    pub left: Option<iced::Element<'a, Message>>,
+    pub right: Option<iced::Element<'a, Message>>,
+}
+
+impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
+    /// 只渲染两侧侧边栏（不拼主区），让宿主决定标题栏与它们的层级。
+    pub fn sidebar_views<'a, Message: Clone + 'a>(
+        &'a self,
+        theme: &'a AppTheme,
+        map_left: impl Fn(L::Message) -> Message + 'a,
+        map_right: impl Fn(R::Message) -> Message + 'a,
+        width_left: f32,
+        width_right: f32,
+        map_left_controls: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> L::Message>,
+        map_right_controls: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> R::Message>,
+    ) -> SidebarViews<'a, Message> {
+        let left = if self.is_open(SidebarSide::Left) {
+            let sidebar = self.left.as_ref().expect("is_open 已确认存在");
+            let content = sidebar.view(theme, map_left_controls).map(map_left);
+            Some(iced::widget::container(content).width(width_left).height(Length::Fill).into())
+        } else {
+            None
+        };
+        let right = if self.is_open(SidebarSide::Right) {
+            let sidebar = self.right.as_ref().expect("is_open 已确认存在");
+            let content = sidebar.view(theme, map_right_controls).map(map_right);
+            Some(iced::widget::container(content).width(width_right).height(Length::Fill).into())
+        } else {
+            None
+        };
+        SidebarViews { left, right }
     }
 }
 
@@ -144,7 +186,15 @@ pub enum NoSidebarMessage {}
 impl Sidebar for PlaceholderSidebar {
     type Message = NoSidebarMessage;
 
-    fn view<'a>(&'a self, _theme: &'a AppTheme) -> Element<'a, Self::Message> {
+    fn header_height(&self) -> f32 {
+        0.0
+    }
+
+    fn view<'a>(
+        &'a self,
+        _theme: &'a AppTheme,
+        _map_window_control: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> Self::Message>,
+    ) -> Element<'a, Self::Message> {
         let label = if self.side.is_right() {
             "右侧栏（待接入）"
         } else {

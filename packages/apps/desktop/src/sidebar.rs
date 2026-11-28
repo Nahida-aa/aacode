@@ -6,7 +6,10 @@
 use std::rc::Rc;
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{AgentThreadStatus, IconButton, IconSize, ThreadItem};
+use aa_ui_iced::{
+    AgentThreadStatus, IconButton, IconSize, ThreadItem, WindowButtonLayout, WindowControl,
+    controls_group,
+};
 use iced::widget::{button, column, container, row, rule, text};
 use iced::{Alignment, Element, Length};
 use workspace::Sidebar;
@@ -39,6 +42,8 @@ pub struct ThreadSidebar {
     default_width: f32,
     threads: Vec<ThreadInfo>,
     active: Option<String>,
+    /// 与标题栏同一份系统布局；让位时 sidebar 画同侧按钮。
+    button_layout: WindowButtonLayout,
 }
 
 impl Default for ThreadSidebar {
@@ -54,6 +59,7 @@ impl ThreadSidebar {
             default_width: 260.0,
             threads: Vec::new(),
             active: None,
+            button_layout: WindowButtonLayout::read_from_system(),
         }
     }
 
@@ -78,8 +84,9 @@ pub enum SidebarMessage {
     CreateNewThread,
     /// 打开某条线程。
     ActivateThread(String),
-    /// 顶部关闭按钮（图标与标题栏的切换按钮成对）。
     Close,
+    /// 窗口按钮（标题栏让位、由 sidebar header 画）。
+    WindowControl(WindowControl),
 }
 
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。
@@ -87,6 +94,8 @@ pub fn view<'a, Message: Clone + 'a>(
     state: &'a ThreadSidebar,
     theme: &'a AppTheme,
     on_message: impl Fn(SidebarMessage) -> Message + 'a,
+    map_window_control: Option<&'a dyn Fn(WindowControl) -> Message>,
+    button_layout: &WindowButtonLayout,
 ) -> Element<'a, Message> {
     let on_message: Rc<dyn Fn(SidebarMessage) -> Message + 'a> = Rc::new(on_message);
     let colors = theme.colors();
@@ -105,6 +114,13 @@ pub fn view<'a, Message: Clone + 'a>(
             bottom: 0.0,
             left: 32.0,
         });
+    // Zed: 标题栏让出的那侧窗口按钮由 sidebar header 画，
+    // 用同一个 controls_group 保证与标题栏按钮同款、同像素。
+    if let Some(map) = map_window_control {
+        if let Some(controls) = controls_group(theme, &button_layout.left, map) {
+            header = header.push(controls);
+        }
+    }
     let on_close = Rc::clone(&on_message);
     header = header.push(
         IconButton::new(
@@ -164,8 +180,16 @@ pub fn view<'a, Message: Clone + 'a>(
 impl Sidebar for ThreadSidebar {
     type Message = SidebarMessage;
 
-    fn view<'a>(&'a self, theme: &'a AppTheme) -> Element<'a, Self::Message> {
-        view(self, theme, |message| message)
+    fn header_height(&self) -> f32 {
+        aa_ui_iced::platform_title_bar_height(16.0)
+    }
+
+    fn view<'a>(
+        &'a self,
+        theme: &'a AppTheme,
+        map_window_control: Option<&'a dyn Fn(WindowControl) -> Self::Message>,
+    ) -> Element<'a, Self::Message> {
+        view(self, theme, |message| message, map_window_control, &self.button_layout)
     }
 
     fn width(&self) -> f32 {
