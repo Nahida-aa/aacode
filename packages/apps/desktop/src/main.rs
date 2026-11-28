@@ -4,7 +4,7 @@
 //! 不连 ACP、不读设置。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::WindowControl;
+use aa_ui_iced::{WindowButtonLayout, WindowControl};
 use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
@@ -13,6 +13,8 @@ use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
 struct App {
     theme: AppTheme,
     workspace: MultiWorkspace<PlaceholderSidebar>,
+    /// 窗口按钮布局：boot 时从系统设置读一次（gsettings/kwinrc），不在 view 里反复读。
+    button_layout: WindowButtonLayout,
 }
 
 /// 所有状态变更都经这里。
@@ -26,6 +28,7 @@ enum Message {
 fn main() -> iced::Result {
     iced::application(App::boot, App::update, App::view)
         .title("aacode")
+        .window(window_settings())
         .subscription(App::subscription)
         .run()
 }
@@ -39,6 +42,7 @@ impl App {
                     PlaceholderSidebar::new(SidebarSide::Left, 240.0),
                     PlaceholderSidebar::new(SidebarSide::Right, 240.0),
                 ),
+                button_layout: WindowButtonLayout::read_from_system(),
             },
             Task::none(),
         )
@@ -91,7 +95,7 @@ impl App {
             .left(left_toggle)
             .right(right_toggle)
             .window_controls(true)
-            .button_layout(aa_ui_iced::WindowButtonLayout::linux_default())
+            .button_layout(self.button_layout)
             .on_drag(Message::DragWindow)
             .on_window_control(Message::WindowControl)
             .into_element();
@@ -108,6 +112,15 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
+    }
+}
+
+/// 自绘标题栏（CSD）必须关掉窗口管理器的装饰，否则会出现两层标题栏。
+/// aa-term `main.rs:1745` 同款。
+fn window_settings() -> window::Settings {
+    window::Settings {
+        decorations: false,
+        ..window::Settings::default()
     }
 }
 
@@ -132,6 +145,11 @@ mod tests {
         let (app, _) = App::boot();
         assert!(app.workspace.is_open(SidebarSide::Left));
         assert!(!app.workspace.is_open(SidebarSide::Right));
+    }
+
+    #[test]
+    fn csd_decorations_are_disabled() {
+        assert!(!window_settings().decorations, "自绘标题栏必须关掉窗口装饰");
     }
 
     #[test]
