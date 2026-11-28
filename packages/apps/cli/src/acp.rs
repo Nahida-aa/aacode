@@ -3,15 +3,8 @@
 //! 这是 aacode 作为「纯 ACP 客户端」的第一个纵切。协议核心在 `acp_client`，
 //! 这里只做终端前端：参数、流程提示、渲染。
 
-use std::path::PathBuf;
-
 use acp_client::{AcpAgentSpec, ThreadEntry, ThreadState, ToolStatus};
 
-pub async fn run(command: &str, prompt: &str) -> Result<(), String> {
-    run_with_spec(&AcpAgentSpec::from_command(command), prompt).await
-}
-
-/// 可配置的入口：给未来的 `--cwd` / `--env` 参数用。
 pub async fn run_with_spec(spec: &AcpAgentSpec, prompt: &str) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     eprintln!("连接 ACP agent: {} {:?}", spec.command, spec.args);
