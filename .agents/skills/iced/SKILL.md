@@ -141,6 +141,9 @@ pub fn view<'a, Message: Clone + 'a>(
 - **`on_message` 可能要 `Clone`**：每个按钮都要一份闭包，而 `Fn` 不一定 `Clone`；aa-term 用 `Rc<dyn Fn(SidebarMessage) -> Message>` 共享一份（`sidebar/src/lib.rs:323`）。
 - **契约用 trait 时带关联 Message 类型**：`workspace::Sidebar { type Message; fn view(&self, theme) -> Element<Self::Message>; fn width/set_width/side() }`（`multi_workspace/mod.rs:86`）。宿主用 `MultiWorkspace<S: Sidebar>` 泛型，**不是** `Box<dyn Sidebar>`——iced 没有 Entity 那层间接，且宿主需要在 trait 之外驱动组件自己的操作（如新建线程）。
 - 无绝对定位，所以组件不能自己贴边/浮层；位置由父布局决定。
+- **两侧类型可以不同**：aacode 的 `MultiWorkspace<L, R>` 用两个泛型，左侧真实线程列表、
+  右侧占位。`layout(theme, main, map_left, map_right)` 分别映射两种 `Sidebar::Message`；
+  两个 `Fn` 都不能 `Clone`，各用一份 `Rc` 共享（与 aa-term 单侧同款）。
 
 不要做的事：给每个组件都建一个 `Entity` 式的全局 id（iced 没有）；把菜单/权限决策塞进组件；让组件直接读 app 全局状态。
 
@@ -245,3 +248,4 @@ struct App { .. }
 | 2026-11-29 | 区分「应用状态」与「组件内部状态」；修正注释措辞 | `iced_core/src/widget/tree.rs:12/212`（Tree/State） |
 | 2026-11-29 | 补组件化章节（struct+Message+view、状态归属、组件只报意图、Rc 共享闭包、泛型 trait） | aa-term `sidebar/src/lib.rs:105-130,300-340`、`workspace/multi_workspace/mod.rs:86` |
 | 2026-11-29 | 补 CSD 必须关装饰、窗口按钮布局 read_from_system 两个坑 | aa-term `main.rs:1745`；aa-ui-iced `title_bar.rs` 模块头 |
+| 2026-11-29 | 补「两侧泛型不同 + 分别 map + Rc 共享」实证 | aacode `workspace/multi_workspace/mod.rs`、`desktop/src/sidebar.rs` |
