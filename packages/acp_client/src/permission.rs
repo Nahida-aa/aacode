@@ -84,7 +84,6 @@ pub struct PermissionClient {
 
 impl PermissionPrompt {
     pub fn from_v1(request: &agent_client_protocol::v1::schema::RequestPermissionRequest) -> Self {
-        use agent_client_protocol::v1::schema as acp;
         Self {
             title: request.tool_call.fields.title.clone().unwrap_or_else(|| "Permission".into()),
             description: None,

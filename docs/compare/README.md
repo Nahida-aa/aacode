@@ -36,6 +36,9 @@ ADE 事实也记在这里。不要因为「Zed 是个 app」就把它的 wire/IR
 |---|---|
 | [`agent-tools.md`](agent-tools.md) | coding agent 的工具集横向对比（Pi / opencode / dsh / Zed）+ 性能榜单该看什么 |
 | [`plan/agent-cli.md`](../plan/agent-cli.md) | 自研 agent CLI 的实施计划（v0 → v2，ACP 后置） |
+| [`plan/acp-client-positioning.md`](../plan/acp-client-positioning.md) | aacode 定位：纯 ACP 客户端，自研 agent 独立为 aa-agent-cli |
+| [`plan/acp-cli-usage.md`](../plan/acp-cli-usage.md) | aacode-cli 使用说明：启动、参数、会话恢复、当前限制 |
+| [`acp-interop-notes.md`](acp-interop-notes.md) | ACP 互操作踩坑：v1/v2 差异、版本降级、重入死锁、stdin 竞争 |
 
 ## 待补（还没写的对比）
 

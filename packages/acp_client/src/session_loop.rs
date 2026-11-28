@@ -16,7 +16,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use crate::entries::ThreadEntry;
 use crate::permission::{PermissionClient, PermissionDecision, PermissionPrompt};
 use crate::session::SessionError;
-use crate::session_v1::{apply_v1, text_content};
+use crate::session_v1::apply_v1;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 
 /// 用户输入流的一个回合。`stop` 表示用户要退出。

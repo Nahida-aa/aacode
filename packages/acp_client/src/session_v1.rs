@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::schema as v1;
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{Client, Error};
+use agent_client_protocol::Client;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::entries::{ThreadEntry, ThreadProjection};
@@ -16,14 +16,6 @@ use crate::permission::{
 };
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use crate::session::{PromptOutcome, SessionError};
-
-pub(crate) fn send_update(
-    connection: &ConnectionTo<agent_client_protocol::Agent>,
-    session_id: &v1::SessionId,
-    update: v1::SessionUpdate,
-) -> Result<(), Error> {
-    connection.send_notification(v1::SessionNotification::new(session_id.clone(), update))
-}
 
 pub(crate) fn text_content(block: &v1::ContentBlock) -> String {
     match block {
