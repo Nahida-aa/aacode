@@ -107,6 +107,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             current_session = None;
                         }
                     }
+                    HostMessage::SubagentUpdate {
+                        parent_session_id, child_session_id, title, state
+                    } => {
+                        eprintln!("[subagent {parent_session_id} -> {child_session_id}] {}: {}",
+                            title.unwrap_or_else(|| "?".into()),
+                            state.unwrap_or_else(|| "?".into()));
+                    }
                     HostMessage::Error { message } => eprintln!("error: {message}"),
                 }
             }
@@ -142,7 +149,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if line.is_empty() { continue; }
                         let Some(session_id) = current_session.clone() else {
-                            pending_prompts.push(line);
+                            eprintln!("没有会话：输入 /new 创建后再发消息。消息未发送：{line}");
                             continue;
                         };
                         writer.send(Message::Text(

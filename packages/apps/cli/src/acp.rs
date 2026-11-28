@@ -119,6 +119,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         Arc::new(tokio::sync::Mutex::new(cancel_rx)),
         Some(Arc::new(permission_client)),
         Some(Arc::new(elicitation_client)),
+        None,
         resume_id,
         session_name.map(|name| {
             let name = name.to_owned();

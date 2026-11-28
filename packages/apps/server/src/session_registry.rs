@@ -85,6 +85,29 @@ impl SessionRegistry {
         let registry = Arc::clone(self);
         let end_tx = self.broadcast_tx.clone();
         let entry_tx = self.broadcast_tx.clone();
+        let subagent_tx = self.broadcast_tx.clone();
+        let id_for_subagent = id.clone();
+        let on_other: Arc<dyn Fn(acp_client::V2SessionNotification) + Send + Sync> =
+            Arc::new(move |notification| {
+                use acp_client::v2_content_value as _v2cv;
+                let title = match &notification.update {
+                    acp_client::V2Update::SubagentUpdate(update) => match &update.title {
+                        acp_client::MaybeUndefined::Value(value) => Some(value.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let state = match &notification.update {
+                    acp_client::V2Update::StateUpdate(state) => Some(format!("{state:?}")),
+                    _ => None,
+                };
+                let _ = subagent_tx.send(HostMessage::SubagentUpdate {
+                    parent_session_id: id_for_subagent.clone(),
+                    child_session_id: notification.session_id.to_string(),
+                    title,
+                    state,
+                });
+            });
         let spec = self.spec.clone();
         let cwd = self.cwd.clone();
         tokio::spawn(async move {
@@ -101,6 +124,7 @@ impl SessionRegistry {
                 Arc::new(Mutex::new(cancel_rx)),
                 Some(Arc::new(permission_client)),
                 Some(Arc::new(elicitation_client)),
+                Some(on_other),
                 None,
                 None,
             )

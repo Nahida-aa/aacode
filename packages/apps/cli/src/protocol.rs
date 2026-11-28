@@ -58,6 +58,13 @@ pub enum HostMessage {
     },
     /// 回合结束。
     TurnEnd { session_id: String, stop_reason: Option<String> },
+    /// 子 agent 的会话更新（按 child session id 路由，不混进父会话条目）。
+    SubagentUpdate {
+        parent_session_id: String,
+        child_session_id: String,
+        title: Option<String>,
+        state: Option<String>,
+    },
     /// 错误。
     Error { message: String },
 }

@@ -54,6 +54,7 @@ pub async fn run_session_v1<F>(
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
+    on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -232,6 +233,7 @@ pub async fn run_session_v2<F>(
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
+    on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -242,11 +244,14 @@ where
     let projection = Arc::new(Mutex::new(crate::entries::ThreadProjection::new()));
     let on_entry = Arc::new(Mutex::new(on_entry));
     let (idle_tx, mut idle_rx) = unbounded_channel::<Option<String>>();
+    let (other_tx, mut other_rx) = unbounded_channel::<v2::UpdateSessionNotification>();
+    let own_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     let projection_for_handler = Arc::clone(&projection);
     let on_entry_for_handler = Arc::clone(&on_entry);
     let idle_for_handler = idle_tx.clone();
     let active = Arc::new(Mutex::new(false));
+    let own_id_for_handler = Arc::clone(&own_session_id);
 
     Client
         .v2()
@@ -254,6 +259,13 @@ where
         .on_receive_notification(
             async move |notification: v2::UpdateSessionNotification,
                         _conn: V2ConnectionTo<agent_client_protocol::Agent>| {
+                // 按 child session 路由：非本 session 的 update 不当作父会话内容。
+                let is_own = own_id_for_handler.lock().expect("own id 锁被污染")
+                    .as_deref() == Some(notification.session_id.to_string().as_str());
+                if !is_own {
+                    let _ = other_tx.send(notification);
+                    return Ok(());
+                }
                 let update = notification.update;
                 let is_idle = matches!(update, v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(_)));
                 let is_state = matches!(update, v2::SessionUpdate::StateUpdate(_));
@@ -423,6 +435,7 @@ pub async fn run_session_auto<F>(
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
+    on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -446,6 +459,7 @@ where
         Arc::clone(&cancel_rx),
         permission_client.clone(),
         elicitation_client.clone(),
+        on_other_session.clone(),
         resume_id.clone(),
         on_session.clone(),
     )
@@ -466,6 +480,7 @@ where
                 cancel_rx,
                 permission_client,
                 elicitation_client,
+                None,
                 resume_id,
                 on_session,
             )
