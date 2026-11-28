@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn parses_all_options_before_agent() {
-        let (spec, prompt) = parse(&argv(&[
+        let (spec, _session, prompt) = parse(&argv(&[
             "acp",
             "--cwd",
             "/tmp",
@@ -177,15 +177,27 @@ mod tests {
     }
 
     #[test]
+    fn session_option_is_parsed() {
+        let (spec, session, prompt) = parse(&argv(&[
+            "acp", "--session", "demo", "rig", "hello",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(spec.command, "rig");
+        assert_eq!(session.as_deref(), Some("demo"));
+        assert_eq!(prompt, "hello");
+    }
+
+    #[test]
     fn options_are_parsed_anywhere_unless_after_double_dash() {
-        let (spec, prompt) = parse(&argv(&["acp", "rig", "--cwd", "/tmp", "hello"]))
+        let (spec, _session, prompt) = parse(&argv(&["acp", "rig", "--cwd", "/tmp", "hello"]))
             .unwrap()
             .unwrap();
         assert_eq!(spec.command, "rig");
         assert_eq!(spec.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
         assert_eq!(prompt, "hello");
 
-        let (spec, prompt) = parse(&argv(&["acp", "rig", "--", "--cwd", "/tmp"]))
+        let (spec, _session, prompt) = parse(&argv(&["acp", "rig", "--", "--cwd", "/tmp"]))
             .unwrap()
             .unwrap();
         assert_eq!(spec.cwd, None);
