@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{AgentThreadStatus, IconButton, IconSize, ThreadItem};
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, row, rule, text};
 use iced::{Alignment, Element, Length};
 use workspace::Sidebar;
 
@@ -92,9 +92,13 @@ pub fn view<'a, Message: Clone + 'a>(
     let colors = theme.colors();
 
     // 顶部：标题 + 关闭按钮（Zed 侧边栏顶部的 sidebar-close-toggle）。
+    // Zed `render_sidebar_header`：侧边栏自己画一段与标题栏等高的 header，
+    // 用侧边栏背景色 —— 标题栏只覆盖主区，不跨到侧边栏上方。
     let mut header = row![text("Threads").size(13.).color(colors.text_muted)]
         .align_y(Alignment::Center)
-        .spacing(4);
+        .spacing(4)
+        .height(aa_ui_iced::platform_title_bar_height(16.0))
+        .padding([0, 8]);
     let on_close = Rc::clone(&on_message);
     header = header.push(
         IconButton::new(
@@ -110,8 +114,9 @@ pub fn view<'a, Message: Clone + 'a>(
     let new_thread = button(text("＋ New Thread").size(13.))
         .on_press(on_new(SidebarMessage::CreateNewThread))
         .width(Length::Fill);
+    let new_thread = container(new_thread).padding([0, 8]);
 
-    let mut list = column![header, new_thread].spacing(8).padding(8);
+    let mut list = column![header, new_thread].spacing(8);
     for thread in &state.threads {
         let selected = state.active.as_deref() == Some(thread.id.as_str());
         let id = thread.id.clone();
@@ -124,16 +129,29 @@ pub fn view<'a, Message: Clone + 'a>(
         if let Some(timestamp) = &thread.timestamp {
             item = item.timestamp(timestamp.clone());
         }
-        list = list.push(item.into_element());
+        list = list.push(container(item.into_element()).padding([0, 4]));
     }
 
-    container(list)
+    // sidebar 占满窗口全高（含上面的 header），背景贯穿；靠主区一侧 1px 竖线。
+    // Zed 用 `border_r_1`，iced Border 四面同宽，所以用 rule 当兄弟节点。
+    let body = container(list)
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(colors.panel_background.into()),
+            background: Some(colors.surface_background.into()),
             ..container::Style::default()
-        })
+        });
+
+    let separator = rule::vertical(1.0).style(move |_| rule::Style {
+        color: colors.border,
+        radius: 0.0.into(),
+        fill_mode: rule::FillMode::Full,
+        snap: true,
+    });
+
+    row![body, separator]
+        .width(Length::Fill)
+        .height(Length::Fill)
         .into()
 }
 

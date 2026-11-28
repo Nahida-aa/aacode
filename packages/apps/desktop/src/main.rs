@@ -5,7 +5,7 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{WindowButtonLayout, WindowControl};
-use iced::widget::{Space, container, rule, text};
+use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
 
@@ -126,48 +126,24 @@ impl App {
             .on_window_control(Message::WindowControl)
             .into_element();
 
-        let main = container(text("ACP 会话区（待接入）"))
+        // Zed 的结构：标题栏只在主区那一列；侧边栏自己占满窗口全高，
+        // 顶部画一段与标题栏等高的 header，背景与侧边栏一致。
+        let main_content = container(text("ACP 会话区（待接入）"))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
             .align_y(Alignment::Center);
 
-        let body = self.workspace.layout(
+        let main = iced::widget::column![title_bar, main_content]
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        self.workspace.layout(
             &self.theme,
             main.into(),
             |message| Message::SidebarMessage(SidebarSide::Left, message),
             |_message| Message::DragWindow, // 右侧占位无消息，给个永不会发出的占位
-        );
-
-        // Zed/aa-zed 在 CSD 下让侧边栏从窗口最顶开始，竖线贯穿整窗高度。
-        // iced 没有绝对定位：用 Stack 叠一条 1px 竖线到侧边栏右边缘。
-        let left_width = self.workspace.sidebar_width(SidebarSide::Left);
-        let colors = self.theme.colors();
-        let separator = container(
-            iced::widget::row![
-                Space::new().width(left_width),
-                rule::vertical(1.0).style(move |_| rule::Style {
-                    color: colors.border,
-                    radius: 0.0.into(),
-                    fill_mode: rule::FillMode::Full,
-                    snap: true,
-                }),
-                Space::new().width(Length::Fill),
-            ],
         )
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-        iced::widget::Stack::new()
-            .push(
-                iced::widget::column![title_bar, body]
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .push(separator)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
     }
 }
 
