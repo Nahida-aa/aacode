@@ -1,0 +1,71 @@
+//! client↔host 的 UI 同步协议。
+//! 载荷直接复用 acp_client 领域类型（最小版有意的技术债，见 remote-minimal-design.md）。
+
+use acp_client::{
+    ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt, ThreadEntry,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMessage {
+    /// 认证：配对码。
+    Auth { code: String },
+    /// 发一条 prompt。
+    Prompt { session_id: String, text: String },
+    /// 权限选择。
+    PermissionDecision {
+        session_id: String,
+        decision: PermissionDecision,
+    },
+    /// elicitation 回答。
+    ElicitationDecision {
+        session_id: String,
+        decision: ElicitationDecision,
+    },
+    /// 取消当前回合。
+    Cancel { session_id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HostMessage {
+    /// 配对结果。
+    AuthResult { ok: bool, reason: Option<String> },
+    /// 新条目（流式渲染）。
+    Entry { session_id: String, entry: ThreadEntry },
+    /// 权限请求。
+    PermissionRequest {
+        session_id: String,
+        prompt: PermissionPrompt,
+    },
+    /// elicitation 请求。
+    ElicitationRequest {
+        session_id: String,
+        prompt: ElicitationPrompt,
+    },
+    /// 回合结束。
+    TurnEnd { session_id: String, stop_reason: Option<String> },
+    /// 错误。
+    Error { message: String },
+}
+
+impl HostMessage {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).expect("协议消息可序列化")
+    }
+
+    pub fn from_json(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}
+
+impl ClientMessage {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).expect("协议消息可序列化")
+    }
+
+    pub fn from_json(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}

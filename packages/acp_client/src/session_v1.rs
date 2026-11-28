@@ -17,18 +17,6 @@ use crate::permission::{
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use crate::session::{PromptOutcome, SessionError};
 
-pub(crate) fn text_content(block: &v1::ContentBlock) -> String {
-    match block {
-        v1::ContentBlock::Text(text) => text.text.clone(),
-        v1::ContentBlock::Image(_) => "[image]".into(),
-        v1::ContentBlock::Audio(_) => "[audio]".into(),
-        v1::ContentBlock::Resource(_) => "[resource]".into(),
-        v1::ContentBlock::ResourceLink(link) => link.uri.clone(),
-        _ => "[unsupported content]".into(),
-    }
-}
-
-/// 把 v1 的 SessionUpdate 投影到统一的 ThreadEntry。
 pub(crate) fn apply_v1(projection: &mut ThreadProjection, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
     match crate::compat::from_v1(update) {
         Some(v2_update) => projection.apply_with_changes(v2_update),

@@ -1,0 +1,17 @@
+[package]
+name = "aacode-host"
+version = "0.1.0"
+edition = "2024"
+
+# 远程最小版的 host：独立进程，内部跑 acp_client 连外部 agent，
+# 对外 WebSocket + 配对码。不依赖 iced。
+
+[dependencies]
+acp_client.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+tokio-tungstenite = "0.29"
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rand = "0.9"
+tracing.workspace = true

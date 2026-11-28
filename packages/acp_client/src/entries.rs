@@ -6,7 +6,7 @@ use agent_client_protocol::v2::schema as acp;
 ///
 /// 按到达顺序追加，压缩只加 [`ThreadEntry::ContextCompaction`] 标记，
 /// 不删除旧条目——所以 UI 能滑到当前上下文以外的历史。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ThreadEntry {
     /// 用户输入。
     UserText(String),
@@ -27,7 +27,7 @@ pub enum ThreadEntry {
     State(ThreadState),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ToolStatus {
     Pending,
     InProgress,
@@ -36,7 +36,7 @@ pub enum ToolStatus {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ThreadState {
     Running,
     RequiresAction,

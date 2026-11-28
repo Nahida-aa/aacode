@@ -8,7 +8,7 @@ use agent_client_protocol::v2::schema as v2;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// 一个表单字段（从 JSON Schema 属性翻译来）。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Field {
     pub name: String,
     pub title: Option<String>,
@@ -17,7 +17,7 @@ pub struct Field {
     pub required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum FieldKind {
     Text { default: Option<String> },
     Enum { values: Vec<String> },
@@ -28,13 +28,13 @@ pub enum FieldKind {
     Unsupported,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ElicitationMode {
     Form { message: String, fields: Vec<Field> },
     Url { message: String, url: String },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ElicitationPrompt {
     pub mode: ElicitationMode,
 }
@@ -134,7 +134,7 @@ fn multi_select_values(items: &v2::MultiSelectItems) -> Vec<String> {
 }
 
 /// 用户的选择。`Accept` 里的 content 按字段名索引。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ElicitationDecision {
     Accept(Vec<(String, v2::ElicitationContentValue)>),
     Decline,

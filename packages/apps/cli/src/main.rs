@@ -8,6 +8,8 @@
 //! ```
 
 mod acp;
+mod protocol;
+mod remote;
 mod session_file;
 
 use std::path::PathBuf;
@@ -26,6 +28,7 @@ aacode-cli — ACP 客户端
   --env-clear           不继承当前环境变量，只保留 --env
   --no-process-group    关闭独立进程组（不推荐：wrapper 可能残留 agent）
   --session <NAME>      恢复/保存本地会话记录（agent 的 session id）
+  remote --host <ADDR> --code <CODE>   连 aacode-host
   --                    之后的内容全部当作 prompt
 ";
 
@@ -33,7 +36,16 @@ aacode-cli — ACP 客户端
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match parse(&args) {
-        Ok(Some((spec, session_name, _prompt))) => acp::run_session(&spec, session_name.as_deref()).await,
+        Ok(Some((spec, session_name, prompt))) => {
+            if let Some(rest) = prompt.strip_prefix("remote:") {
+                let mut parts = rest.splitn(2, '|');
+                let host = parts.next().unwrap_or("");
+                let code = parts.next().unwrap_or("");
+                remote::run(host, code).await
+            } else {
+                acp::run_session(&spec, session_name.as_deref()).await
+            }
+        }
         Ok(None) => {
             print!("{USAGE}");
             return;
@@ -54,8 +66,30 @@ fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, Option<String>, String
     if args.is_empty() {
         return Ok(None);
     }
+    if args[0] == "remote" {
+        let mut host: Option<String> = None;
+        let mut code: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--host" => {
+                    i += 1;
+                    host = args.get(i).cloned();
+                }
+                "--code" => {
+                    i += 1;
+                    code = args.get(i).cloned();
+                }
+                other => return Err(format!("remote 未知参数 `{other}`")),
+            }
+            i += 1;
+        }
+        let host = host.ok_or("remote 需要 --host <ADDR>")?;
+        let code = code.ok_or("remote 需要 --code <CODE>")?;
+        return Ok(Some((AcpAgentSpec::new(""), None, format!("remote:{host}|{code}"))));
+    }
     if args[0] != "acp" {
-        return Err(format!("未知命令 `{}`（只支持 acp）", args[0]));
+        return Err(format!("未知命令 `{}`（只支持 acp / remote）", args[0]));
     }
 
     let mut session_name: Option<String> = None;
