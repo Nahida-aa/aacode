@@ -1,0 +1,150 @@
+---
+name: iced
+description: iced 0.14 的实际 API 与本项目惯例。写或改 aacode 桌面端的 iced 代码前必读：Application 是函数式构建器（不是 trait）、boot/update/view/subscription 签名、Task/Subscription、Element::map、flow layout 限制、侧边栏拖拽与字体注册。参考本地 aa-term 实例。
+---
+
+# iced 0.14（本项目桌面端）
+
+> **维护状态**：iced `0.14.0`，核对日期 **2026-11-29**，来源：本地 iced 源码
+> `~/.cargo/registry/src/*/iced-0.14.0/src/application.rs` + `aa-term` 实例。
+>
+> **这个技能会过时。每次用它之前都要核对，发现错或版本变了立刻改本文件，并在「更新记录」追加一行（日期 + 改了什么 + 依据）。**
+
+## 维护规则（必读）
+
+1. **写 iced 代码前**：先核对本文件的「精确签名」与本地 iced 源码一致；不一致以源码为准，并更新本文件。
+2. **每次踩坑/纠正**：只要发现本文件写错或过时，立刻改，不要只在心里记住。
+3. **版本变化**：iced 升级时，整份重核一遍；`application.rs` 是最权威的来源。
+4. **来源优先顺序**：本地 iced crate 源码 > aa-term 能编译的代码 > 本文件 > 记忆。
+5. **不确定的写「未验证」**，不要猜。猜错比留空更贵。
+
+## 最重要的纠正（记录过的错误）
+
+- ❌ 曾认为 `iced::Application` 是 trait，aa-term 里是 `impl iced::Application for App`。
+- ✅ iced 0.14 **没有这个 trait**。入口是函数式构建器：
+  `iced::application(App::boot, App::update, App::view)`，再 `.subscription(...)` 等。
+  aa-term 实际写法在 `packages/aa_term/src/main.rs:276`。
+
+## 核心模型（Elm 架构）
+
+```text
+state (App struct)
+   │  view(&self) -> Element<Message>       纯函数，从 state 声明式构造 UI
+   ▼
+Message ──update(&mut self, msg)→ Task<Message>   唯一的状态变更入口
+   ▲                                  │
+   │                                  └─ 异步执行完，结果变成新 Message 回送
+   │
+Subscription ── 持续事件源（键鼠/窗口/定时器/channel）→ Message
+```
+
+**所有状态变更都必须经过 Message**。不要在 `view` 里改状态，不要在 widget 回调里直接写 state。
+
+## 精确签名（已核对 iced 0.14 源码）
+
+```rust
+fn main() -> iced::Result {
+    iced::application(App::boot, App::update, App::view)
+        .title("...")
+        .window(window_settings)
+        .subscription(App::subscription)
+        .default_font(ui_font())
+        .run()
+}
+
+impl App {
+    fn boot() -> (Self, Task<Message>)                       // application.rs:535 BootFn
+    fn update(&mut self, message: Message) -> Task<Message>  // :598 UpdateFn
+    fn view(&self) -> iced::Element<'_, Message>             // :623 ViewFn
+    fn subscription(&self) -> Subscription<Message>          // 由 .subscription() 注册
+}
+```
+
+- `Message` 必须 `Send + 'static`（`application.rs:79`）。
+- `boot` 返回 `(State, Task<Message>)`，可以 `Task::none()`。
+- `update` 返回 `Task<Message>`；不需要副作用时 `Task::none()`。
+- `view` 返回 `Element<'a, Message>`（默认 Theme/Renderer 可省略泛型参数）。
+
+## 把异步事件变成 Message
+
+两种工具，别搞混：
+
+| | 用途 | 生命周期 |
+|---|---|---|
+| `Task<Message>` | 一次性副作用：`update` 里 spawn，完成后回送一个 Message | 有限 |
+| `Subscription<Message>` | 持续事件源：键盘、窗口、定时器、channel 收消息 | 长期，直到断开 |
+
+aa-term 的 `subscription`（`main.rs:1221`）：
+
+```rust
+Subscription::batch([
+    pty_events(),
+    iced::event::listen_with(on_window_event),
+    iced::event::listen_with(on_key_event),
+    iced::event::listen_with(on_mouse_event),
+    iced::time::every(CURSOR_BLINK).map(|_| Message::BlinkTick),
+])
+```
+
+**外部异步流（如 ACP entry channel）的标准接法**：写一个自定义 subscription，从 `mpsc::UnboundedReceiver` 收消息并 `.map(Message::AcpEntry)`；不要在 `view` 或 widget 回调里直接 `try_recv`。
+
+## 子 UI 的消息映射
+
+iced 没有穿透式事件冒泡。子组件的 `Message` 用 `Element::map` 转成父消息：
+
+```rust
+// aa-term workspace/multi_workspace/mod.rs:235
+pub fn layout<'a, Message: Clone + 'a>(
+    &'a self,
+    theme: &'a AppTheme,
+    main: Element<'a, Message>,
+    main_background: iced::Color,
+    on_resize_start: Message,
+    on_reset_width: Message,
+    map: impl Fn(S::Message) -> Message + 'a,
+) -> Element<'a, Message>
+```
+
+侧边栏自己 `view` 出 `Sidebar::Message`，`MultiWorkspace::layout` 用 `map` 并进宿主的 `Message`。
+
+## 布局限制（与 gpui 的关键差别）
+
+- **只有 flow 布局**：`row` / `column` / `container` 嵌套，**没有绝对定位 / overlay**。
+- 后果：Zed 那种浮在内容边缘的侧边栏手柄，iced 摆不进布局。aa-term 的做法是把 6px 手柄做成**真实布局空间**，并用主区底色填缝（`multi_workspace/mod.rs:235` 的 `main_background` 注释）。
+- **拖拽要用全局指针事件**：手柄控件只在指针位于命中区时才收到事件，拖快会丢。aa-term 按下时只发一条消息，之后由全局指针事件驱动（`main.rs` 的 `sidebar_resize`）。
+- 没有 `rem`：尺寸按字号算（如 `title_bar_height()`）。
+
+## 项目实例（aa-term，路径 `/home/aa/repos/ide_ls/aa-term`）
+
+| 关注点 | 位置 |
+|---|---|
+| 入口 / boot / 窗口 / 字体 | `packages/aa_term/src/main.rs:273` |
+| `App` 状态 | `main.rs:108` |
+| `Message` 枚举 | `main.rs:206` |
+| `update` | `main.rs:458` |
+| `subscription` | `main.rs:1221` |
+| `view` | `main.rs:1232` |
+| 侧边栏布局 + 手柄 | `packages/workspace/src/multi_workspace/mod.rs:235` |
+| `Sidebar` trait（泛型，不是 `Box<dyn>`） | 同文件 `:86` |
+
+aa-term 已改为依赖 aa-stack 的 `aa_ui_iced` / `aa_theme_iced` / `aa_ui_core` / `aa_theme_core`（本地 path），**不再依赖 gpui_learn**。
+
+## 字体（踩过的坑）
+
+- `Font` 只是 family/weight/style 的**描述**，字体文件要另行注册。
+- 等宽字体**必须注册整套字族**，只给 Regular 会让 cosmic-text 合成假粗体，列对不齐（aa-term `main.rs:285` 注释）。
+- 主题色走 `aa_theme_iced::Theme`（zed 语义令牌），不要直接用 iced 内置配色。
+
+## 常见错误清单
+
+- ❌ 用 `impl iced::Application for App` → 0.14 没有这个 trait。
+- ❌ 在 `view` 里改状态 / 收 channel → 违反 Elm 架构。
+- ❌ 把 `--env` 之类的 CLI 选项逻辑塞进 `view` → `view` 只构造 UI。
+- ❌ `Message` 没 `Send + 'static` → 编译不过。
+- ❌ 依赖 `gpui_learn` 的 iced 组件 → 已改用 aa-stack。
+
+## 更新记录
+
+| 日期 | 改动 | 依据 |
+|---|---|---|
+| 2026-11-29 | 初版；纠正「`Application` 是 trait」的错误 | iced 0.14 `application.rs:535/598/623` + aa-term `main.rs:276` |
