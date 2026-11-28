@@ -97,6 +97,11 @@ pub struct Settings {
     /// agent 循环的上下文压缩（对齐 Zed 的 `agent.auto_compact`）。
     #[serde(default)]
     pub compaction: CompactionSettings,
+    /// 窗口控制按钮布局（Zed `title_bar.button_layout`）：
+    /// `"platform_default"` 跟随系统、`"standard"` 用内置布局，
+    /// 其它为 GNOME `button-layout` 字符串（如 `"close:minimize,maximize"`）。
+    #[serde(default)]
+    pub title_bar: TitleBarSettings,
     /// 用户文件里出现、但还没有适配器的 section。只用于提示，
     /// 不影响解析（内置默认文件里也有这类占位）。
     #[serde(skip)]
@@ -117,9 +122,30 @@ impl std::fmt::Debug for Settings {
             .field("proxy", &self.proxy)
             .field("language_model_providers", &self.language_model_providers)
             .field("compaction", &self.compaction)
+            .field("title_bar", &self.title_bar)
             .field("unsupported", &self.unsupported)
             .field("transport", &self.transport.get().map(|_| "<shared>"))
             .finish()
+    }
+}
+
+/// 标题栏设置（对齐 Zed `title_bar.button_layout`）。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TitleBarSettings {
+    /// 默认跟随系统；见 [`Settings::title_bar`] 的说明。
+    #[serde(default = "default_button_layout")]
+    pub button_layout: String,
+}
+
+fn default_button_layout() -> String {
+    "platform_default".to_owned()
+}
+
+impl Default for TitleBarSettings {
+    fn default() -> Self {
+        Self {
+            button_layout: default_button_layout(),
+        }
     }
 }
 

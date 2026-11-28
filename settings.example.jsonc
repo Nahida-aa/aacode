@@ -20,6 +20,14 @@
 //   `NO_PROXY` 的直连列表始终生效。请求走系统信任库，代理自己的 CA 装在系统里即可。
 
 {
+  // 标题栏窗口按钮布局（Zed 同名设置）：
+  // - "platform_default"（默认）：跟随系统（KDE kwinrc / GNOME gsettings）
+  // - "standard"：内置布局，三键全在右
+  // - 自定义 GNOME 语法，如 "close:minimize,maximize"（冒号左=标题栏左，右=标题栏右）
+  "title_bar": {
+    "button_layout": "platform_default"
+  },
+
   // 本机 mitmproxy（mitmweb）监听 8080。改成 http:// 也行 —— `https://` 表示
   // 先用 TLS 连代理本身（mitmproxy 支持，但它的 CA 必须在系统信任库里）。
   "proxy": "https://127.0.0.1:8080",
@@ -111,7 +119,7 @@
     "openrouter": {
       "base_url": "https://openrouter.ai/api/v1",
       "auth": { "kind": "bearer", "env": ["OPENROUTER_API_KEY"] },
-      "app_url": "https://github.com/aa/aacode",
+      "app_url": "https://github.com/Nahida-aa/aacode",
       "app_title": "aacode",
       // 免费模型不用全写；`models openrouter --free` 看目录，声明的条目只是
       // 「带上准确的模型事实」。未声明的模型（例如 `openrouter/free`）也能用默认事实。

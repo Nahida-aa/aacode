@@ -57,7 +57,11 @@ impl App {
                     },
                     PlaceholderSidebar::new(SidebarSide::Right, 240.0),
                 ),
-                button_layout: WindowButtonLayout::read_from_system(),
+                button_layout: button_layout_from_setting(
+                    &aacode_settings::Settings::load(&aacode_settings::default_path())
+                        .map(|settings| settings.title_bar.button_layout.clone())
+                        .unwrap_or_else(|_| "platform_default".to_owned()),
+                ),
             },
             Task::none(),
         )
@@ -185,6 +189,18 @@ fn maybe_element<'a>(element: Option<iced::Element<'a, Message>>) -> iced::Eleme
     element.unwrap_or_else(|| iced::widget::text("").into())
 }
 
+/// 把设置里的 button_layout 字符串解析成布局（Zed 同款三种取值）。
+fn button_layout_from_setting(value: &str) -> aa_ui_iced::WindowButtonLayout {
+    match value {
+        "platform_default" => aa_ui_iced::WindowButtonLayout::read_from_system(),
+        "standard" => aa_ui_iced::WindowButtonLayout::linux_default(),
+        custom => aa_ui_iced::WindowButtonLayout::parse(custom).unwrap_or_else(|_| {
+            eprintln!("无效的 title_bar.button_layout `{custom}`，回退到系统布局");
+            aa_ui_iced::WindowButtonLayout::read_from_system()
+        }),
+    }
+}
+
 /// 自绘标题栏（CSD）必须关掉窗口管理器的装饰，否则会出现两层标题栏。
 /// aa-term `main.rs:1745` 同款。
 fn window_settings() -> window::Settings {
@@ -215,6 +231,20 @@ mod tests {
         let (app, _) = App::boot();
         assert!(app.workspace.is_open(SidebarSide::Left));
         assert!(!app.workspace.is_open(SidebarSide::Right));
+    }
+
+    #[test]
+    fn button_layout_setting_matches_zed_three_forms() {
+        // platform_default 跟随系统；standard 全在右；自定义 GNOME 语法解析。
+        let _ = button_layout_from_setting("platform_default");
+        assert_eq!(
+            button_layout_from_setting("standard").right[0],
+            Some(aa_ui_iced::WindowControl::Minimize)
+        );
+        assert_eq!(
+            button_layout_from_setting("close:minimize,maximize").left[0],
+            Some(aa_ui_iced::WindowControl::Close)
+        );
     }
 
     #[test]
