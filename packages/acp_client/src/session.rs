@@ -11,6 +11,7 @@ use agent_client_protocol::{Client, Error};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::entries::{ThreadEntry, ThreadProjection};
+use crate::permission::{PermissionClient, PermissionDecision, PermissionPrompt};
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +48,7 @@ pub async fn run_prompt<F>(
     prompt: &str,
     on_entry: F,
     cancel_rx: UnboundedReceiver<()>,
+    permission_client: Option<PermissionClient>,
 ) -> Result<PromptOutcome, SessionError>
 where
     F: FnMut(ThreadEntry) + Send + 'static,
@@ -106,6 +108,31 @@ where
             async move |request: schema::RequestPermissionRequest,
                         responder: Responder<schema::RequestPermissionResponse>,
                         _connection: ConnectionTo<agent_client_protocol::Agent>| {
+                if let Some(client) = &permission_client {
+                    let prompt = PermissionPrompt::from_request(&request);
+                    if client.prompt_tx.send(prompt).is_ok() {
+                        let decision = client.decision_rx.lock().await.recv().await;
+                        if let Some(decision) = decision {
+                            let response = match decision {
+                                PermissionDecision { option_id: Some(id) } => {
+                                    schema::RequestPermissionResponse::new(
+                                        schema::RequestPermissionOutcome::Selected(
+                                            schema::SelectedPermissionOutcome::new(
+                                                acp_permission_id(&id),
+                                            ),
+                                        ),
+                                    )
+                                }
+                                PermissionDecision { option_id: None } => {
+                                    schema::RequestPermissionResponse::new(
+                                        schema::CancelledPermissionOutcome::new().into(),
+                                    )
+                                }
+                            };
+                            return responder.respond(response);
+                        }
+                    }
+                }
                 responder.respond(reject_permission(&request))
             },
             agent_client_protocol::on_receive_request!(),
@@ -158,6 +185,10 @@ where
         .map_err(SessionError::from)
 }
 
+fn acp_permission_id(id: &str) -> schema::PermissionOptionId {
+    schema::PermissionOptionId::new(id)
+}
+
 fn reject_permission(
     request: &schema::RequestPermissionRequest,
 ) -> schema::RequestPermissionResponse {
@@ -181,6 +212,6 @@ pub async fn spawn_prompt_command(
 ) -> Result<Vec<ThreadEntry>, SessionError> {
     let spec = AcpAgentSpec::from_command(command);
     let (_cancel_tx, cancel_rx) = unbounded_channel();
-    let outcome = run_prompt(&spec, cwd, prompt, |_| {}, cancel_rx).await?;
+    let outcome = run_prompt(&spec, cwd, prompt, |_| {}, cancel_rx, None).await?;
     Ok(outcome.entries)
 }
