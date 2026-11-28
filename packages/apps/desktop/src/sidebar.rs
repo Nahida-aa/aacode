@@ -134,6 +134,15 @@ pub fn view<'a, Message: Clone + 'a>(
                 .icon_size(IconSize::Small)
                 .into_element(theme),
         );
+    // Zed `sidebar.rs:7653`：header 底部 1px border_b_1（有项目时），
+    // 分隔 header 与下面线程列表。
+    let header_rule = rule::horizontal(1.0).style(move |_| rule::Style {
+        color: colors.border,
+        radius: 0.0.into(),
+        fill_mode: rule::FillMode::Full,
+        snap: true,
+    });
+
     // 「新线程」按钮（Zed 的 render_new_thread_button）。
     let on_new = Rc::clone(&on_message);
     let new_thread = button(text("＋ New Thread").size(13.))
@@ -141,7 +150,7 @@ pub fn view<'a, Message: Clone + 'a>(
         .width(Length::Fill);
     let new_thread = container(new_thread).padding([0, 8]);
 
-    let mut list = column![header, new_thread].spacing(8);
+    let mut list = column![header, header_rule, new_thread].spacing(8);
     for thread in &state.threads {
         let selected = state.active.as_deref() == Some(thread.id.as_str());
         let id = thread.id.clone();

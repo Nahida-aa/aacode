@@ -33,12 +33,32 @@ enum Message {
 }
 
 fn main() -> iced::Result {
+    // 解析 --user-data-dir（Zed 同名参数）：所有状态放进隔离目录。
+    // 设置文件路径优先级：AACODE_SETTINGS > <user-data-dir>/settings.jsonc > 默认路径。
+    let settings_path = parse_user_data_dir(std::env::args().skip(1).collect())
+        .map(|dir| dir.join("settings.jsonc"));
+    SETTINGS_PATH.set(settings_path).ok();
+
     iced::application(App::boot, App::update, App::view)
         .title("aacode")
         .window(window_settings())
         .subscription(App::subscription)
         .run()
 }
+
+/// 从 CLI 参数里取 --user-data-dir <DIR>。
+fn parse_user_data_dir(args: Vec<String>) -> Option<std::path::PathBuf> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--user-data-dir" {
+            return iter.next().map(std::path::PathBuf::from);
+        }
+    }
+    None
+}
+
+/// CLI 指定的设置路径（一次性写入，boot 时读）。
+static SETTINGS_PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
 
 impl App {
     fn boot() -> (Self, Task<Message>) {
@@ -58,7 +78,9 @@ impl App {
                     PlaceholderSidebar::new(SidebarSide::Right, 240.0),
                 ),
                 button_layout: button_layout_from_setting(
-                    &aacode_settings::Settings::load(&aacode_settings::default_path())
+                    &aacode_settings::Settings::load(
+                        &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
+                    )
                         .map(|settings| settings.title_bar.button_layout.clone())
                         .unwrap_or_else(|_| "platform_default".to_owned()),
                 ),
@@ -231,6 +253,15 @@ mod tests {
         let (app, _) = App::boot();
         assert!(app.workspace.is_open(SidebarSide::Left));
         assert!(!app.workspace.is_open(SidebarSide::Right));
+    }
+
+    #[test]
+    fn parses_user_data_dir_argument() {
+        assert_eq!(
+            parse_user_data_dir(vec!["--user-data-dir".into(), "/tmp/zed-test".into()]),
+            Some(std::path::PathBuf::from("/tmp/zed-test"))
+        );
+        assert_eq!(parse_user_data_dir(vec!["--other".into()]), None);
     }
 
     #[test]
