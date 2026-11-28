@@ -36,7 +36,8 @@ description: 把 Zed 的 gpui 写法翻译成 iced 0.14 的对照表。设计 aa
 | 窗口按钮布局 | xdg-desktop-portal 实时读系统设置 | `WindowButtonLayout::read_from_system()` 启动时读一次，无实时订阅 |
 | 侧边栏竖线 | CSD 下 sidebar `top(0)` + `border_r_1`，竖线**贯穿窗口最顶部到底部** | sidebar 与「标题栏+主区」列并排、sidebar 占 `height(Fill)`，竖线用 sidebar 内的 1px `rule`（不需要 Stack overlay） |
 | 标题栏覆盖范围 | **只覆盖主区**：sidebar 自己画一段 `platform_title_bar_height` 的 header，用 sidebar 背景 | `column![title_bar, main]` 放进 `MultiWorkspace::layout` 的 main 槽；sidebar 自己的 header 等高同背景 |
-| 侧边栏切换按钮 | Zed 用**两个按钮**：打开时 sidebar header 里的关闭按钮（`sidebar-close-toggle`），关闭时状态栏里的打开按钮（`toggle-workspace-sidebar`）——位置不同 | aacode 按产品要求改成**同一个按钮固定**：Stack overlay 到窗口左右边缘，不塞进主区标题栏（否则主区变窄按钮会移动）；sidebar header 左侧留位避免重叠 |
+| 侧边栏切换按钮 | Zed 用**两个按钮**：打开时 sidebar 底边最外侧（`sidebar-close-toggle`），关闭时 status bar 最外侧（`toggle-workspace-sidebar`）——都贴同一边，看起来位置不变 | aacode 最终采用 Zed 的**整体**方案（见下），不是 Stack overlay 单按钮 |
+| **整体按钮位置不变** | 标题栏横跨全窗；sidebar 打开时标题栏隐藏那一侧窗口按钮（`show_left/right_controls = !(sidebar.open && side==...)`），sidebar header 用 `controls_group` 画同一组，`apply_title_bar_insets` 用 `-inset/+pt/+pl` 保证像素位置不变 | `TitleBar::hide_left/right_controls` + sidebar header 用 `controls_group(theme, &layout.left, map)`；两边同 layout 同 padding → 像素对齐。**不要**用 Stack overlay 只固定单个按钮——那不是整体 |
 | 焦点 | `FocusHandle` | widget 自己管理（无等价全局机制） |
 | 根（全局服务） | `AppState`（`Arc` + `set_global`，`main.rs:656`） | 无 Global；合进 `App` struct |
 | 根（窗口 UI） | `MultiWorkspace`（Entity，`workspace.rs:2428`） | `App` + `MultiWorkspace::layout` 摆位；无 Entity |
@@ -105,3 +106,4 @@ UI 永远只看 `ThreadEntry`（全量、append-only、压缩是标记），不�
 | 2026-11-29 | 补侧边栏竖线对照（Zed CSD 贯穿 vs iced Stack 叠 rule） | Zed/aa-zed `sidebar.rs` 的 `Decorations::Client` + `border_r_1`；aacode `desktop/src/main.rs` |
 | 2026-11-29 | **纠正**：标题栏只覆盖主区，sidebar 自画等高 header；删 Stack overlay 改 sidebar 内 rule | Zed `multi_workspace.rs:2178` + `sidebar.rs:7601/8250`；aa-zed `sidebar.rs:7947/7375` |
 | 2026-11-29 | 补切换按钮对照：Zed 两个按钮 vs aacode 固定按钮（Stack overlay） | Zed `sidebar.rs:7715` + `status_bar.rs:253`；aacode `desktop/src/main.rs` |
+| 2026-11-29 | **纠正**：Stack overlay 只固定单个按钮，不是 Zed 的整体方案。改为标题栏横跨全窗 + sidebar 打开时标题栏让位 + sidebar header 用同一 controls_group 画按钮，像素不变 | Zed `platform_title_bar.rs:36/351` + `sidebar.rs:7646`；aacode `c6e13a5` |
