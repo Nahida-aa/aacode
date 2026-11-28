@@ -30,6 +30,9 @@ description: 把 Zed 的 gpui 写法翻译成 iced 0.14 的对照表。设计 aa
 | 定位 | 绝对定位 / overlay / `anchor` | **只有 flow 布局**，无绝对定位 |
 | 子组件通信 | `cx.emit` / `cx.subscribe` / Entity 共享 | `Element::map` 把子 Message 并进父 Message |
 | 焦点 | `FocusHandle` | widget 自己管理（无等价全局机制） |
+| 根（全局服务） | `AppState`（`Arc` + `set_global`，`main.rs:656`） | 无 Global；合进 `App` struct |
+| 根（窗口 UI） | `MultiWorkspace`（Entity，`workspace.rs:2428`） | `App` + `MultiWorkspace::layout` 摆位；无 Entity |
+| 状态命名 | `RunState` 等状态机加后缀，`Thread` 等实体不加 | **项目决定：都不加**，用文档注释说明「这是 iced 状态」 |
 | 主题 | `cx.theme()` 环境取色 | 主题由 App 持有，`view` 显式传进去 |
 
 ## 现实问题：aa-term 怎么解决的
@@ -88,3 +91,4 @@ UI 永远只看 `ThreadEntry`（全量、append-only、压缩是标记），不�
 | 日期 | 改动 | 依据 |
 |---|---|---|
 | 2026-11-29 | 初版；记录无绝对定位 / 手柄拖拽 / 字体等 5 个现实问题 | aa-term `main.rs` + `multi_workspace/mod.rs`；Zed 本地克隆 |
+| 2026-11-29 | 补「两个根」对照；命名规则改为都不加 `State` 后缀 | Zed `main.rs:656` / `workspace.rs:2428`；项目决定 |

@@ -135,9 +135,29 @@ aa-term 已改为依赖 aa-stack 的 `aa_ui_iced` / `aa_theme_iced` / `aa_ui_cor
 - 等宽字体**必须注册整套字族**，只给 Regular 会让 cosmic-text 合成假粗体，列对不齐（aa-term `main.rs:285` 注释）。
 - 主题色走 `aa_theme_iced::Theme`（zed 语义令牌），不要直接用 iced 内置配色。
 
+## 命名：状态类型不加 `State` 后缀（项目决定）
+
+iced 里状态就是 `App` struct 的字段，类型名用**名词**即可。不要给状态加 `State` 后缀，
+不要制造 `ComposerState` / `Composer` 这种成对命名。要说明「这是 iced 状态」时用**文档注释**：
+
+```rust
+/// iced 状态：ACP 会话的运行时数据。经 `Message::AcpEntry` → `update` 迁移，
+/// 不在 `view` 里改。
+struct AcpSession { .. }
+
+/// iced 根状态：持有所有窗口级状态与组件。`view(&self)` 从它构造 UI。
+struct App { .. }
+```
+
+区分「根组件」和「根状态」时不要套 Zed 的说法：
+- Zed 有两个根——全局服务根 `AppState`（`Arc` + `set_global`，`main.rs:656`）、
+  窗口 UI 根 `MultiWorkspace`（`Entity`，`workspace/src/workspace.rs:2428`）；状态分散在多个 Entity。
+- iced 没有 Global/Entity，两者合成一个 `App` struct。所以「Zed 根状态 = MultiWorkspace」是错的。
+
 ## 常见错误清单
 
 - ❌ 用 `impl iced::Application for App` → 0.14 没有这个 trait。
+- ❌ 给状态类型加 `State` 后缀 → 项目决定不加，用文档注释说明「这是 iced 状态」。
 - ❌ 在 `view` 里改状态 / 收 channel → 违反 Elm 架构。
 - ❌ 把 `--env` 之类的 CLI 选项逻辑塞进 `view` → `view` 只构造 UI。
 - ❌ `Message` 没 `Send + 'static` → 编译不过。
@@ -148,3 +168,4 @@ aa-term 已改为依赖 aa-stack 的 `aa_ui_iced` / `aa_theme_iced` / `aa_ui_cor
 | 日期 | 改动 | 依据 |
 |---|---|---|
 | 2026-11-29 | 初版；纠正「`Application` 是 trait」的错误 | iced 0.14 `application.rs:535/598/623` + aa-term `main.rs:276` |
+| 2026-11-29 | 新增命名规则：状态不加 `State` 后缀、用文档注释说明；澄清 Zed 的两个根 | Zed `main.rs:656`（AppState）+ `workspace.rs:2428`（MultiWorkspace）；项目决定 |
