@@ -191,17 +191,8 @@ pub fn view<'a, Message: Clone + 'a>(
             ..container::Style::default()
         });
 
-    let separator = rule::vertical(1.0).style(move |_| rule::Style {
-        color: colors.border,
-        radius: 0.0.into(),
-        fill_mode: rule::FillMode::Full,
-        snap: true,
-    });
-
-    row![body, separator]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    // 竖线由拖拽手柄在中间绘制（见 main.rs），这里只返回面板主体。
+    body.into()
 }
 
 impl Sidebar for ThreadSidebar {

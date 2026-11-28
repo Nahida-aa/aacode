@@ -247,9 +247,22 @@ impl App {
         // 手柄始终显示（侧边栏打开时）。iced 没有绝对定位，手柄是真实布局空间；
         // 按下只发消息，之后由全局指针事件驱动 —— 拖快也不会丢。
         // 手柄透明（不分 sidebar 的 1px 竖线变粗），只提供命中区 + resize 光标。
+        // 6px 命中区，中间 1px 竖线（左右各 2.5px 透明命中区），对分割线居中。
         let handle = |side: SidebarSide| {
+            let half = (workspace::SIDEBAR_RESIZE_HANDLE_SIZE - 1.0) / 2.0;
+            let line = iced::widget::rule::vertical(1.0).style(move |_| iced::widget::rule::Style {
+                color: colors.border,
+                radius: 0.0.into(),
+                fill_mode: iced::widget::rule::FillMode::Full,
+                snap: true,
+            });
+            let content = iced::widget::row![
+                iced::widget::Space::new().width(half),
+                line,
+                iced::widget::Space::new().width(half),
+            ];
             iced::widget::mouse_area(
-                iced::widget::container(iced::widget::Space::new())
+                iced::widget::container(content)
                     .width(workspace::SIDEBAR_RESIZE_HANDLE_SIZE)
                     .height(Length::Fill),
             )
