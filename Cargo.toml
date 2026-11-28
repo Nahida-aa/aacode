@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["packages/acp_client", "packages/apps/aa-agent-cli", "packages/apps/cli", "packages/apps/desktop", "packages/settings", "packages/workspace"]
+# `cargo run` 在 workspace 根默认跑桌面端；要跑别的用 `cargo run -p aacode-cli`。
+default-members = ["packages/apps/desktop"]
 
 # aa-ai 目前只在本地：先走 path 依赖。等库发布（或固定到某个 commit 的 git 依赖）
 # 再换；应用只依赖库的公开类型，不反向影响库的形状。
