@@ -34,6 +34,7 @@ description: 把 Zed 的 gpui 写法翻译成 iced 0.14 的对照表。设计 aa
 | 组件复用 | Entity 共享 + `Box<dyn SidebarHandle>` | 泛型 `MultiWorkspace<S: Sidebar>`（无 Entity 间接，宿主需驱动组件操作） |
 | 窗口装饰 | Zed 平台层自己处理（CSD/SSD、实时读 portal） | iced 用 `window::Settings { decorations: false }` + `aa_ui_iced::TitleBar` 自绘；不关就是双重标题栏 |
 | 窗口按钮布局 | xdg-desktop-portal 实时读系统设置 | `WindowButtonLayout::read_from_system()` 启动时读一次，无实时订阅 |
+| 侧边栏竖线 | CSD 下 sidebar `top(0)` + `border_r_1`，竖线**贯穿窗口最顶部到底部** | iced 无绝对定位：用 `Stack` 叠一条 1px `rule` 到 sidebar 右边缘，跨过标题栏 |
 | 焦点 | `FocusHandle` | widget 自己管理（无等价全局机制） |
 | 根（全局服务） | `AppState`（`Arc` + `set_global`，`main.rs:656`） | 无 Global；合进 `App` struct |
 | 根（窗口 UI） | `MultiWorkspace`（Entity，`workspace.rs:2428`） | `App` + `MultiWorkspace::layout` 摆位；无 Entity |
@@ -99,3 +100,4 @@ UI 永远只看 `ThreadEntry`（全量、append-only、压缩是标记），不�
 | 2026-11-29 | 补「两个根」对照；命名规则改为都不加 `State` 后缀 | Zed `main.rs:656` / `workspace.rs:2428`；项目决定 |
 | 2026-11-29 | 补组件形态 / 组件状态 / 组件复用三行对照 | aa-term `sidebar/src/lib.rs`、`workspace/multi_workspace/mod.rs:86` |
 | 2026-11-29 | 补窗口装饰 / 按钮布局两行对照 | aa-term `main.rs:1745`；aa-ui-iced `title_bar.rs` 模块头 |
+| 2026-11-29 | 补侧边栏竖线对照（Zed CSD 贯穿 vs iced Stack 叠 rule） | Zed/aa-zed `sidebar.rs` 的 `Decorations::Client` + `border_r_1`；aacode `desktop/src/main.rs` |
