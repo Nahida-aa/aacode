@@ -1,0 +1,75 @@
+# 设计决策记录（ADR）
+
+> 建立日期：2026-11-29
+> 目的：记录「为什么这么干」——完整的 *想法 → 验证 → 结论* 流程，而不只是最终结论。
+> 格式参照 `/home/aa/repos/lib_ls/aa-ai/docs/decisions/`。
+
+## 什么时候写
+
+满足任一条就写一个 ADR：
+
+- 会影响**公共类型/接口形状**（ACP client 的 session 抽象、持久化格式、UI 入口）；
+- 有**多个合理选项**，需要说明取舍；
+- 决策依赖**实测/源码核对**（ACP 协议文档、Zed / T3 Code / OpenCode 源码），不写下来以后会忘；
+- 可能被**推翻或演进**，需要知道当时的触发条件。
+
+小改动、纯实现细节不写。
+
+## 目录约定
+
+```
+docs/decisions/
+  README.md                  # 本文件：约定 + 索引
+  NNNN-kebab-title.md        # 决策，一次一文件，编号递增
+```
+
+## ADR 模板
+
+```md
+# NNNN. 标题
+
+> 状态：proposed | accepted | superseded by NNNN | rejected
+> 日期：YYYY-MM-DD
+> 关联：其他 ADR / 代码路径 / 调研文档
+
+## 背景与问题
+
+要解决什么，约束是什么。
+
+## 当时的想法（选项）
+
+至少列 2 个选项，写清各自的假设，不要只写赢家。
+
+## 验证
+
+- 协议文档 / 源码核对：文件:行号 + 结论
+- 反例 / 未验证的部分也要写
+
+## 决策
+
+一句话结论 + 必要的规则 / 不变量。
+
+## 后果
+
+- 正面：
+- 代价：
+- 触发重新评估的条件：
+```
+
+## 状态规则
+
+- **accepted** 的 ADR 不直接改结论；要改就新写一个 ADR，把旧的标成 `superseded by NNNN`。
+- 补充信息（新证据、实现进展）可以追加到文末「附录」，不改原决策。
+
+## 索引
+
+| 编号 | 决策 | 状态 | 日期 |
+|---|---|---|---|
+| [0001](0001-pure-acp-client.md) | aacode 只做 ACP 客户端：不内嵌 agent、不特判任何 agent、协议边界只用 ACP schema | accepted | 2026-11-29 |
+| [0002](0002-agent-is-session-source-of-truth.md) | 会话状态以 agent 为唯一真相源：本地只存指针，运行时加载，不缓存消息 | accepted | 2026-11-29 |
+| [0003](0003-session-recovery-discoverability.md) | 会话恢复双入口：管理入口 + 异常恢复入口，用用户心智词汇 | accepted | 2026-11-29 |
+
+## 相关文档
+
+- `../plan/acp-client-positioning.md` —— 早期定位与阶段计划（本目录决策的背景来源）。
+- `../advanced/` —— 高级需求与竞品实测（T3 Code / Zed / OpenCode 源码核对）。

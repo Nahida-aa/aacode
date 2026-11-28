@@ -40,7 +40,8 @@ aacode/
 └── docs/
     ├── plan/                 # 定位与阶段计划
     ├── compare/              # 事实对照（不写取舍）
-    └── advanced/             # 差异化需求（别的客户端通常不具备）
+    ├── advanced/             # 差异化需求与竞品实测
+    └── decisions/            # 设计决策记录（ADR，为什么这么干）
 ```
 
 `aa-agent-cli` **不在这个仓库里**。
@@ -91,4 +92,5 @@ aacode/
 | [`agent-cli.md`](agent-cli.md) | 自研 agent（未来的 aa-agent-cli）的 CLI 功能清单 |
 | `../compare/acp-client.md` | ACP 官网收录的客户端清单 |
 | `../compare/session-and-context.md` | 会话记录 / 当前上下文 / 读者视图的六家对照 |
-| `../advanced/` | 差异化需求（如会话误删后的重新发现与切换） |
+| `../advanced/` | 差异化需求与竞品实测（如会话误删后的重新发现与切换） |
+| `../decisions/` | 已采纳的架构决策与取舍（ADR） |
