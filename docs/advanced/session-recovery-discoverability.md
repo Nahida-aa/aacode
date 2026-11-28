@@ -34,6 +34,32 @@ UI 入口都藏得很深：
 4. **两家都采用了同一模式，说明这是行业共性盲点**，不是某家的偶然疏忽——
    更说明这是一个值得我们差异化解决的设计问题。
 
+### 1.1 更严重的实例：T3 Code 的 OpenCode 专用 provider 根本没有这个入口
+
+实测发现（2026-11-29，用户反馈"在 T3 Code 里看不到 Native sessions 区块"后查证）：
+
+- T3 Code 把 OpenCode 列为**专用 provider**（`docs/user/providers-acp.md:8`：
+  "Agents that T3 Code supports as their own providers, such as Codex, Claude, Cursor,
+  Grok, **OpenCode**, Pi ... don't appear in the Registry list"）。
+- 专用 provider 的 `driver === "opencode"`（`packages/provider-opencode/src/client.ts:7`），
+  而非 `acpRegistry`。而 "Native sessions" 区块只在 `driver === "acpRegistry"` 时渲染
+  （`ProviderInstanceCard.tsx:1477`）——**所以 OpenCode 用户根本看不到这个区块**。
+- 更关键：专用 provider 走的是 OpenCode 自己的 SDK / HTTP API
+  （`@opencode-ai/sdk`、`@opencode/client`，见 `provider-opencode/package.json:52-55`），
+  **不是 ACP 协议**。在 `packages/provider-opencode/src` 里搜索
+  `session/list` / `listSessions` / `session/load` / `resumeSession` **无任何结果**。
+  也就是说这个集成根本不暴露 ACP 的会话发现/恢复能力。
+- 结果：用户用 OpenCode 专用 provider 时，如果本地 thread 丢了，**没有任何 UI 路径**
+  能从 OpenCode 侧把会话找回来——尽管 OpenCode 本身作为 ACP agent 完整支持
+  `session/list` + `session/load`（见 session-recovery.md §6.0）。
+
+这把问题从"入口藏得深"升级为"**入口对主流 provider 根本不存在**"：
+用户甚至没有"导入"这个选项，连理解概念模型的机会都没有。
+
+（注意：`client.ts:9` 的 `acpRegistryAgentIds: ["opencode", "opencode-v2"]` 表示同一 agent
+也可以通过 Registry 方式接入，此时才有 Native sessions 区块。但用户默认的专用 provider
+路径没有。）
+
 ## 2. 为什么头部实现会这样（不是简单批评）
 
 要公平地看，两家这么放有它们的逻辑：
@@ -98,7 +124,22 @@ UI 入口都藏得很深：
 ## 5. 结论
 
 这是一个**真实的设计问题**：能力存在、协议支持、头部实现也做了，
-但它们把入口放在用户出事时不会去的地方，且用"导入/管理"的心智模型包装了"恢复"。
+但它们把入口放在用户出事时不会去的地方，且用"导入/管理"的心智模型包装了"恢复"；
+更严重的是，主流 provider 的专用集成（T3 Code 的 OpenCode）连 ACP 会话能力都不暴露，
+入口根本不存在。
 
 我们的差异化不在于"实现 `session/list`"——那已经是基线；
 而在于**为"会话丢失"这个异常场景设计一条用户找得到、看得懂的恢复路径**。
+
+### 对 aacode 定位的印证
+
+按 [`../plan/acp-client-positioning.md`](../plan/acp-client-positioning.md)，aacode 是纯 ACP
+客户端、**不特判任何 agent**。这意味着：
+
+- 用户用 aacode 连 `opencode acp`（ACP 方式）时，OpenCode 声明的完整会话能力
+  （list/load/resume/close/delete）对 aacode 全部可用；
+- 不会出现 T3 Code 专用 provider 那种"因为走了私有 SDK 集成，所以 ACP 能力消失"的问题；
+- 我们只要把本文件 §3.2 的恢复入口做对，就能覆盖 OpenCode / Codex / Claude 等所有 agent，
+  不需要为每个 provider 单独补一套会话管理。
+
+这正是"纯 ACP 客户端 + 协议边界只用 ACP schema"原则带来的直接好处。
