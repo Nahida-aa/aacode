@@ -3,6 +3,24 @@
 version = 4
 
 [[package]]
+name = "aa-agent-cli"
+version = "0.1.0"
+dependencies = [
+ "aa_agent",
+ "aa_language_model",
+ "aa_language_models",
+ "aacode_settings",
+ "dirs",
+ "dotenvy",
+ "futures",
+ "glob",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "aa_agent"
 version = "0.1.0"
 dependencies = [
@@ -98,18 +116,7 @@ dependencies = [
 name = "aacode-cli"
 version = "0.1.0"
 dependencies = [
- "aa_agent",
- "aa_language_model",
- "aa_language_models",
- "aacode_settings",
  "acp_client",
- "dirs",
- "dotenvy",
- "futures",
- "glob",
- "schemars 0.8.22",
- "serde",
- "serde_json",
  "tokio",
 ]
 
