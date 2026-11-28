@@ -264,7 +264,11 @@ impl App {
             iced::widget::mouse_area(
                 iced::widget::container(content)
                     .width(workspace::SIDEBAR_RESIZE_HANDLE_SIZE)
-                    .height(Length::Fill),
+                    .height(Length::Fill)
+                    .style(|_| iced::widget::container::Style {
+                        background: None, // 显式透明：只让中间的 1px rule 可见
+                        ..Default::default()
+                    }),
             )
             .interaction(iced::mouse::Interaction::ResizingHorizontally)
             .on_press(Message::SidebarResizeStart(side))
