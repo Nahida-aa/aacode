@@ -47,8 +47,8 @@ pub async fn run_prompt<F>(
     cwd: &Path,
     prompt: &str,
     on_entry: F,
-    cancel_rx: UnboundedReceiver<()>,
-    permission_client: Option<PermissionClient>,
+    cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
+    permission_client: Option<Arc<PermissionClient>>,
 ) -> Result<PromptOutcome, SessionError>
 where
     F: FnMut(ThreadEntry) + Send + 'static,
@@ -160,8 +160,7 @@ where
             // 取消监听：收到信号就发协议级 session/cancel。
             let session_for_cancel = Arc::clone(&session);
             let cancel_task = tokio::spawn(async move {
-                let mut rx = cancel_rx;
-                while rx.recv().await.is_some() {
+                while cancel_rx.lock().await.recv().await.is_some() {
                     if let Err(error) = session_for_cancel.cancel_active_work() {
                         eprintln!("session/cancel 发送失败: {error}");
                     }
@@ -173,7 +172,10 @@ where
                 Error::internal_error().data("agent disconnected before idle")
             })?;
             cancel_task.abort();
-            session.close().block_task().await?;
+            // close 是清理，失败不该让整个回合报错。
+            if let Err(error) = session.close().block_task().await {
+                eprintln!("session/close 失败（忽略）: {error}");
+            }
 
             let entries = collected.lock().expect("entry 锁被污染").clone();
             Ok(PromptOutcome {
@@ -204,6 +206,66 @@ fn reject_permission(
     schema::RequestPermissionResponse::new(schema::CancelledPermissionOutcome::new().into())
 }
 
+/// 自动协商：先试 v2；agent 只支持 v1 时（稳定版协议），重启进程走 v1。
+///
+/// SDK 不能在同一个连接上从 v2 切到 v1，所以降级必然重启 agent。
+pub async fn run_prompt_auto<F>(
+    spec: &AcpAgentSpec,
+    cwd: &Path,
+    prompt: &str,
+    on_entry: F,
+    cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
+    permission_client: Option<Arc<crate::permission::PermissionClient>>,
+) -> Result<PromptOutcome, SessionError>
+where
+    F: FnMut(ThreadEntry) + Send + 'static,
+{
+    let callback = Arc::new(Mutex::new(on_entry));
+    let v2_callback = Arc::clone(&callback);
+    let v2_permission = permission_client.clone();
+
+    match run_prompt(
+        spec,
+        cwd,
+        prompt,
+        move |entry| {
+            if let Ok(mut callback) = v2_callback.lock() {
+                callback(entry);
+            }
+        },
+        Arc::clone(&cancel_rx),
+        v2_permission,
+    )
+    .await
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(error) if is_v1_only(&error) => {
+            eprintln!("agent 只支持 ACP v1，重启并用 v1 连接");
+            crate::session_v1::run_prompt_v1(
+                spec,
+                cwd,
+                prompt,
+                move |entry| {
+                    if let Ok(mut callback) = callback.lock() {
+                        callback(entry);
+                    }
+                },
+                Arc::clone(&cancel_rx),
+                permission_client,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn is_v1_only(error: &SessionError) -> bool {
+    let message = error.to_string().to_lowercase();
+    message.contains("protocol version")
+        || message.contains("lower version")
+        || message.contains("v1")
+}
+
 /// 便捷入口：从命令行字符串启动 agent，收集全部 entry 后返回。
 pub async fn spawn_prompt_command(
     command: &str,
@@ -212,6 +274,6 @@ pub async fn spawn_prompt_command(
 ) -> Result<Vec<ThreadEntry>, SessionError> {
     let spec = AcpAgentSpec::from_command(command);
     let (_cancel_tx, cancel_rx) = unbounded_channel();
-    let outcome = run_prompt(&spec, cwd, prompt, |_| {}, cancel_rx, None).await?;
+    let outcome = run_prompt(&spec, cwd, prompt, |_| {}, Arc::new(tokio::sync::Mutex::new(cancel_rx)), None).await?;
     Ok(outcome.entries)
 }

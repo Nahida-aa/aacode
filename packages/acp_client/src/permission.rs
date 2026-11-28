@@ -1,6 +1,7 @@
 //! 权限请求的客户端表示：从 ACP schema 翻译来的纯数据，UI 只看这一层。
 
 use agent_client_protocol::v2::schema as acp;
+use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// 展示给用户的一条权限选项。
@@ -69,16 +70,31 @@ pub fn permission_channels() -> (PermissionChannels, PermissionClient) {
         },
         PermissionClient {
             prompt_tx,
-            decision_rx: tokio::sync::Mutex::new(decision_rx),
+            decision_rx: Arc::new(tokio::sync::Mutex::new(decision_rx)),
         },
     )
 }
 
 /// 协议 handler 侧持有的句柄。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PermissionClient {
     pub(crate) prompt_tx: UnboundedSender<PermissionPrompt>,
-    pub(crate) decision_rx: tokio::sync::Mutex<UnboundedReceiver<PermissionDecision>>,
+    pub(crate) decision_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<PermissionDecision>>>,
+}
+
+impl PermissionPrompt {
+    pub fn from_v1(request: &agent_client_protocol::v1::schema::RequestPermissionRequest) -> Self {
+        use agent_client_protocol::v1::schema as acp;
+        Self {
+            title: request.tool_call.fields.title.clone().unwrap_or_else(|| "Permission".into()),
+            description: None,
+            options: request.options.iter().map(|option| PermissionOptionInfo {
+                id: option.option_id.to_string(),
+                name: option.name.clone(),
+                kind: format!("{:?}", option.kind),
+            }).collect(),
+        }
+    }
 }
 
 #[cfg(test)]

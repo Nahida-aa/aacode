@@ -24,12 +24,28 @@ pub async fn run_with_spec(spec: &AcpAgentSpec, prompt: &str) -> Result<(), Stri
         }
     });
 
-    acp_client::run_prompt(spec, &cwd, prompt, |entry| {
+    let printed = std::sync::Arc::new(std::sync::Mutex::new(
+        std::collections::HashMap::<String, usize>::new(),
+    ));
+    let callback_printed = std::sync::Arc::clone(&printed);
+    acp_client::run_prompt_auto(spec, &cwd, prompt, move |entry| {
+        if let ThreadEntry::Assistant { message_id, text } = &entry {
+            let mut printed = callback_printed.lock().expect("printed 锁被污染");
+            let at = printed.entry(message_id.clone()).or_insert(0);
+            if *at < text.len() {
+                print!("{}", &text[*at..]);
+                use std::io::Write as _;
+                let _ = std::io::stdout().flush();
+                *at = text.len();
+            }
+            return;
+        }
         println!("{}", render(entry));
-    }, cancel_rx, Some(permission_client))
+    }, std::sync::Arc::new(tokio::sync::Mutex::new(cancel_rx)), Some(std::sync::Arc::new(permission_client)))
     .await
     .map_err(|error| error.to_string())?;
     permission_task.abort();
+    println!(); // 增量文本可能没有结尾换行
 
     Ok(())
 }

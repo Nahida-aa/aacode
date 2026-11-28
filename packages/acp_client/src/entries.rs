@@ -63,6 +63,55 @@ impl ThreadProjection {
         &self.entries
     }
 
+    /// 追加一段用户文本（v1 / v2 共用）。
+    pub fn push_user_text(&mut self, text: String) -> Vec<ThreadEntry> {
+        let at = if let Some(ThreadEntry::UserText(dest)) = self.entries.last_mut() {
+            dest.push_str(&text);
+            self.entries.len() - 1
+        } else {
+            self.entries.push(ThreadEntry::UserText(text));
+            self.entries.len() - 1
+        };
+        vec![self.entries[at].clone()]
+    }
+
+    /// 追加一段 agent 文本（按 message id 累积；v1 / v2 共用）。
+    pub fn push_agent_text(&mut self, message_id: String, text: String) -> Vec<ThreadEntry> {
+        let at = self.message_slot(&message_id);
+        if let ThreadEntry::Assistant { text: dest, .. } = &mut self.entries[at] {
+            dest.push_str(&text);
+        }
+        vec![self.entries[at].clone()]
+    }
+
+    ///  upsert 一条工具调用（v1 / v2 共用）。
+    pub fn push_tool(
+        &mut self,
+        id: String,
+        title: String,
+        status: ToolStatus,
+    ) -> Vec<ThreadEntry> {
+        if let Some(at) = self.entries.iter().position(|entry| match entry {
+            ThreadEntry::ToolCall { id: existing, .. } => *existing == id,
+            _ => false,
+        }) {
+            if let ThreadEntry::ToolCall {
+                title: dest,
+                status: dest_status,
+                ..
+            } = &mut self.entries[at]
+            {
+                if !title.is_empty() {
+                    *dest = title;
+                }
+                *dest_status = status;
+            }
+            return vec![self.entries[at].clone()];
+        }
+        self.entries.push(ThreadEntry::ToolCall { id, title, status });
+        vec![self.entries.last().expect("刚 push").clone()]
+    }
+
     /// 应用一条 update，返回本次受影响（新增或改变）的 entry。
     /// 实时渲染用：调用方只重画这些 entry，而不是整个列表。
     pub fn apply_with_changes(&mut self, update: acp::SessionUpdate) -> Vec<ThreadEntry> {
