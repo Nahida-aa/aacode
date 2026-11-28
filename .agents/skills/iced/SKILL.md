@@ -193,6 +193,10 @@ aa-term `main.rs:1745` 同款，并有测试断言 `!window_settings().decoratio
 - `Font` 只是 family/weight/style 的**描述**，字体文件要另行注册。
 - 等宽字体**必须注册整套字族**，只给 Regular 会让 cosmic-text 合成假粗体，列对不齐（aa-term `main.rs:285` 注释）。
 - 主题色走 `aa_theme_iced::Theme`（zed 语义令牌），不要直接用 iced 内置配色。
+- **图标必须内嵌才能用**：`aa_icons::svg_bytes()` 只内嵌了 iced 侧用到的少数图标
+  （窗口控制、Menu、ChevronDown、GitBranch、侧栏切换、MagnifyingGlass）。用新图标前
+  先确认它在 `svg_bytes()` 里；否则运行时 panic「图标未随 aa_icons 内嵌」
+  （`icon.rs:112`）。加图标 = 在 `svg_bytes()` 补一条 `include_bytes!`。
 
 ## 状态分两类（别混）
 
@@ -260,3 +264,4 @@ aacode 的侧边栏顶部**还没设计**——不要编造 "Threads" 标题、�
 | 2026-11-29 | 补 CSD 必须关装饰、窗口按钮布局 read_from_system 两个坑 | aa-term `main.rs:1745`；aa-ui-iced `title_bar.rs` 模块头 |
 | 2026-11-29 | 补「两侧泛型不同 + 分别 map + Rc 共享」实证 | aacode `workspace/multi_workspace/mod.rs`、`desktop/src/sidebar.rs` |
 | 2026-11-29 | 侧边栏顶部留空、搜索按钮条件显示；切换按钮必须可点 | aacode `f60e198` |
+| 2026-11-29 | 图标必须内嵌才能用，否则运行时 panic；MagnifyingGlass 已补 | aa-stack `c813ee6`；aa-ui-iced `icon.rs:112` |
