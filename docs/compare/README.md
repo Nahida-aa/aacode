@@ -39,6 +39,7 @@ ADE 事实也记在这里。不要因为「Zed 是个 app」就把它的 wire/IR
 | [`plan/acp-client-positioning.md`](../plan/acp-client-positioning.md) | aacode 定位：纯 ACP 客户端，自研 agent 独立为 aa-agent-cli |
 | [`plan/acp-cli-usage.md`](../plan/acp-cli-usage.md) | aacode-cli 使用说明：启动、参数、会话恢复、当前限制 |
 | [`acp-interop-notes.md`](acp-interop-notes.md) | ACP 互操作踩坑：v1/v2 差异、版本降级、重入死锁、stdin 竞争 |
+| [`herdr-app.md`](herdr-app.md) | herdr-app 调研：终端看板而非 ACP host，可借鉴窗口/运行时分离与 agent 状态模型 |
 
 ## 待补（还没写的对比）
 
