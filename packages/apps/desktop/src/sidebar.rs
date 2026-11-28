@@ -98,7 +98,13 @@ pub fn view<'a, Message: Clone + 'a>(
         .align_y(Alignment::Center)
         .spacing(4)
         .height(aa_ui_iced::platform_title_bar_height(16.0))
-        .padding([0, 8]);
+        // 左侧给固定在窗口边缘的切换按钮留位，避免叠在 "Threads" 上。
+        .padding(iced::Padding {
+            top: 0.0,
+            right: 8.0,
+            bottom: 0.0,
+            left: 32.0,
+        });
     let on_close = Rc::clone(&on_message);
     header = header.push(
         IconButton::new(

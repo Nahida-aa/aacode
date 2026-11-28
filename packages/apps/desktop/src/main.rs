@@ -117,9 +117,9 @@ impl App {
         .icon_size(aa_ui_iced::IconSize::Small)
         .into_element(&self.theme);
 
+        // 切换按钮不塞进标题栏（主区变窄会带着按钮移动），而是下面用 Stack
+        // 固定到窗口左右边缘。TitleBar 只留窗口控制三键和拖拽区。
         let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
-            .left(left_toggle)
-            .right(right_toggle)
             .window_controls(true)
             .button_layout(self.button_layout)
             .on_drag(Message::DragWindow)
@@ -138,14 +138,38 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill);
 
-        self.workspace.layout(
+        let window = self.workspace.layout(
             &self.theme,
             main.into(),
             |message| Message::SidebarMessage(SidebarSide::Left, message),
             |_message| Message::DragWindow, // 右侧占位无消息，给个永不会发出的占位
-        )
+        );
+
+        // Stack overlay：按钮固定在窗口两端，与侧边栏开合无关。
+        let bar_height = aa_ui_iced::platform_title_bar_height(16.0);
+        let toggles = iced::widget::row![
+            container(left_toggle)
+                .width(iced::Length::Fixed(BUTTON_SLOT))
+                .align_x(iced::alignment::Horizontal::Left),
+            iced::widget::Space::new().width(Length::Fill),
+            container(right_toggle)
+                .width(iced::Length::Fixed(BUTTON_SLOT))
+                .align_x(iced::alignment::Horizontal::Right),
+        ]
+        .height(bar_height)
+        .padding([0, 4]);
+
+        iced::widget::Stack::new()
+            .push(window)
+            .push(toggles)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 }
+
+/// 切换按钮占用的固定宽度（与标题栏高度同量级）。
+const BUTTON_SLOT: f32 = 28.0;
 
 /// 自绘标题栏（CSD）必须关掉窗口管理器的装饰，否则会出现两层标题栏。
 /// aa-term `main.rs:1745` 同款。
