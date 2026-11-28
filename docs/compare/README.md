@@ -40,6 +40,7 @@ ADE 事实也记在这里。不要因为「Zed 是个 app」就把它的 wire/IR
 | [`plan/acp-cli-usage.md`](../plan/acp-cli-usage.md) | aacode-cli 使用说明：启动、参数、会话恢复、当前限制 |
 | [`acp-interop-notes.md`](acp-interop-notes.md) | ACP 互操作踩坑：v1/v2 差异、版本降级、重入死锁、stdin 竞争 |
 | [`herdr-app.md`](herdr-app.md) | herdr-app 调研：终端看板而非 ACP host，可借鉴窗口/运行时分离与 agent 状态模型 |
+| [`t3code-server-capabilities.md`](t3code-server-capabilities.md) | t3code server 能力清单与 ACP 适配原则：server 拥有能力，GUI 只是视图 |
 | [`plan/remote-access-staging.md`](../plan/remote-access-staging.md) | 远程功能分层：先「另一客户端连桌面端」，后「一客户端连多设备」 |
 | [`plan/remote-minimal-design.md`](../plan/remote-minimal-design.md) | 远程最小版设计：host 在桌面端、WebSocket + 配对码、复用 acp_client 领域类型 |
 

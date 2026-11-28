@@ -67,10 +67,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 match message {
                     HostMessage::AuthResult { ok, reason } => {
                         if ok {
-                            eprintln!("连接成功。正在创建会话… (/sessions 列表，/new 新建，/exit 退出)");
+                            eprintln!("连接成功。正在列出会话… (/sessions 列表，/new 新建，/exit 退出)");
                             authenticated = true;
                             writer.send(Message::Text(
-                                ClientMessage::SessionNew.to_json().into()
+                                ClientMessage::SessionList.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                         } else {
                             return Err(format!("认证失败: {}", reason.unwrap_or_default()));
@@ -78,10 +78,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     }
                     HostMessage::SessionListed { sessions } => {
                         if sessions.is_empty() {
-                            eprintln!("没有会话，创建新会话…");
-                            writer.send(Message::Text(
-                                ClientMessage::SessionNew.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            eprintln!("没有会话。输入 /new 创建，或由其它客户端创建。");
                         } else {
                             eprintln!("会话: {}", sessions.join(", "));
                             current_session = sessions.into_iter().next();
