@@ -246,16 +246,14 @@ impl App {
         }
         // 手柄始终显示（侧边栏打开时）。iced 没有绝对定位，手柄是真实布局空间；
         // 按下只发消息，之后由全局指针事件驱动 —— 拖快也不会丢。
+        // 手柄透明（不分 sidebar 的 1px 竖线变粗），只提供命中区 + resize 光标。
         let handle = |side: SidebarSide| {
             iced::widget::mouse_area(
-                iced::widget::container(iced::widget::text(""))
+                iced::widget::container(iced::widget::Space::new())
                     .width(workspace::SIDEBAR_RESIZE_HANDLE_SIZE)
-                    .height(Length::Fill)
-                    .style(|_| iced::widget::container::Style {
-                        background: Some(iced::Background::Color(colors.border)),
-                        ..Default::default()
-                    }),
+                    .height(Length::Fill),
             )
+            .interaction(iced::mouse::Interaction::ResizingHorizontally)
             .on_press(Message::SidebarResizeStart(side))
             .on_double_click(Message::SidebarResetWidth(side))
         };
