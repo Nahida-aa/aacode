@@ -9,10 +9,13 @@ use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
 
+mod sidebar;
+use sidebar::{SidebarMessage, ThreadInfo, ThreadSidebar};
+
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
 struct App {
     theme: AppTheme,
-    workspace: MultiWorkspace<PlaceholderSidebar>,
+    workspace: MultiWorkspace<ThreadSidebar, PlaceholderSidebar>,
     /// 窗口按钮布局：boot 时从系统设置读一次（gsettings/kwinrc），不在 view 里反复读。
     button_layout: WindowButtonLayout,
 }
@@ -21,6 +24,8 @@ struct App {
 #[derive(Debug, Clone)]
 enum Message {
     ToggleSidebar(SidebarSide),
+    /// 侧边栏自己抛出的消息（新线程 / 打开线程 / 关闭）。
+    SidebarMessage(SidebarSide, SidebarMessage),
     WindowControl(WindowControl),
     DragWindow,
 }
@@ -39,7 +44,15 @@ impl App {
             Self {
                 theme: AppTheme::dark(),
                 workspace: MultiWorkspace::new(
-                    PlaceholderSidebar::new(SidebarSide::Left, 240.0),
+                    {
+                        let mut left = ThreadSidebar::new();
+                        left.set_threads(vec![
+                            ThreadInfo::new("demo-1", "连接一个 ACP agent"),
+                            ThreadInfo::new("demo-2", "旧会话（示例）"),
+                        ]);
+                        left.activate("demo-1".into());
+                        left
+                    },
                     PlaceholderSidebar::new(SidebarSide::Right, 240.0),
                 ),
                 button_layout: WindowButtonLayout::read_from_system(),
@@ -52,6 +65,19 @@ impl App {
         match message {
             Message::ToggleSidebar(side) => {
                 self.workspace.toggle(side);
+                Task::none()
+            }
+            Message::SidebarMessage(side, sidebar_message) => {
+                if side == SidebarSide::Left {
+                    match sidebar_message {
+                        SidebarMessage::ActivateThread(id) => {
+                            if let Some(left) = self.workspace.left_mut() {
+                                left.activate(id);
+                            }
+                        }
+                        SidebarMessage::CreateNewThread | SidebarMessage::Close => {}
+                    }
+                }
                 Task::none()
             }
             Message::WindowControl(control) => window_task(move |id| match control {
@@ -106,7 +132,12 @@ impl App {
             .align_x(Alignment::Center)
             .align_y(Alignment::Center);
 
-        let body = self.workspace.layout(&self.theme, main.into());
+        let body = self.workspace.layout(
+            &self.theme,
+            main.into(),
+            |message| Message::SidebarMessage(SidebarSide::Left, message),
+            |_message| Message::DragWindow, // 右侧占位无消息，给个永不会发出的占位
+        );
 
         iced::widget::column![title_bar, body]
             .width(Length::Fill)

@@ -5,6 +5,8 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use iced::widget::row;
+use std::rc::Rc;
+
 use iced::Element;
 
 /// 侧边栏停在哪一侧。
@@ -24,7 +26,10 @@ impl SidebarSide {
 /// 侧边栏契约：`view` 直接产出宿主消息，省掉第一版不需要的关联 Message。
 /// 等 thread 列表接入、侧边栏要自己发消息时，再加关联类型并用 `Element::map`。
 pub trait Sidebar {
-    fn view<'a, Message: Clone + 'a>(&'a self, theme: &'a AppTheme) -> Element<'a, Message>;
+    /// 组件抛给宿主的消息类型；宿主用 `layout` 的 `map` 并进自己的 Message。
+    type Message;
+
+    fn view<'a>(&'a self, theme: &'a AppTheme) -> Element<'a, Self::Message>;
     fn width(&self) -> f32;
     fn set_width(&mut self, width: Option<f32>);
 }
@@ -38,15 +43,15 @@ pub struct SidebarRenderState {
 
 /// 窗口壳。应用状态：持有侧边栏与开关，不持有 thread 内容。
 #[derive(Debug, Default)]
-pub struct MultiWorkspace<S> {
-    left: Option<S>,
-    right: Option<S>,
+pub struct MultiWorkspace<L, R> {
+    left: Option<L>,
+    right: Option<R>,
     left_open: bool,
     right_open: bool,
 }
 
-impl<S: Sidebar> MultiWorkspace<S> {
-    pub fn new(left: S, right: S) -> Self {
+impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
+    pub fn new(left: L, right: R) -> Self {
         Self {
             left: Some(left),
             right: Some(right),
@@ -69,28 +74,33 @@ impl<S: Sidebar> MultiWorkspace<S> {
         }
     }
 
-    pub fn sidebar_mut(&mut self, side: SidebarSide) -> Option<&mut S> {
-        match side {
-            SidebarSide::Left => self.left.as_mut(),
-            SidebarSide::Right => self.right.as_mut(),
-        }
+    pub fn left_mut(&mut self) -> Option<&mut L> {
+        self.left.as_mut()
     }
 
-    /// 排出 `[左侧栏?, 主区, 右侧栏?]`。
+    /// 排出 `[左侧栏?, 主区, 右侧栏?]`。两侧消息类型可以不同，分别映射。
     pub fn layout<'a, Message: Clone + 'a>(
         &'a self,
         theme: &'a AppTheme,
         main: Element<'a, Message>,
+        map_left: impl Fn(L::Message) -> Message + 'a,
+        map_right: impl Fn(R::Message) -> Message + 'a,
     ) -> Element<'a, Message> {
+        let map_left: Rc<dyn Fn(L::Message) -> Message + 'a> = Rc::new(map_left);
+        let map_right: Rc<dyn Fn(R::Message) -> Message + 'a> = Rc::new(map_right);
         let mut row = row![];
         if self.is_open(SidebarSide::Left) {
             let sidebar = self.left.as_ref().expect("is_open 已确认存在");
-            row = row.push(iced::widget::container(sidebar.view(theme)).width(sidebar.width()));
+            let map = Rc::clone(&map_left);
+            let content = sidebar.view(theme).map(move |m| map(m));
+            row = row.push(iced::widget::container(content).width(sidebar.width()));
         }
         row = row.push(main);
         if self.is_open(SidebarSide::Right) {
             let sidebar = self.right.as_ref().expect("is_open 已确认存在");
-            row = row.push(iced::widget::container(sidebar.view(theme)).width(sidebar.width()));
+            let map = Rc::clone(&map_right);
+            let content = sidebar.view(theme).map(move |m| map(m));
+            row = row.push(iced::widget::container(content).width(sidebar.width()));
         }
         row.into()
     }
@@ -109,8 +119,14 @@ impl PlaceholderSidebar {
     }
 }
 
+/// 占位侧边栏不产生消息。
+#[derive(Debug, Clone)]
+pub enum NoSidebarMessage {}
+
 impl Sidebar for PlaceholderSidebar {
-    fn view<'a, Message: Clone + 'a>(&'a self, _theme: &'a AppTheme) -> Element<'a, Message> {
+    type Message = NoSidebarMessage;
+
+    fn view<'a>(&'a self, _theme: &'a AppTheme) -> Element<'a, Self::Message> {
         let label = if self.side.is_right() {
             "右侧栏（待接入）"
         } else {

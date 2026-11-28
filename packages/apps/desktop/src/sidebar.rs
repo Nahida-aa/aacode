@@ -1,0 +1,185 @@
+//! 左侧边栏：线程列表，对应 Zed `crates/sidebar/src/sidebar.rs`。
+//!
+//! 形状按项目组件惯例：struct（应用状态）+ Message enum + `view` 自由函数。
+//! 第一版数据是本地假数据，不接 ACP（接口还在变）。
+
+use std::rc::Rc;
+
+use aa_theme_iced::Theme as AppTheme;
+use aa_ui_iced::{AgentThreadStatus, IconButton, IconSize, ThreadItem};
+use iced::widget::{button, column, container, row, text};
+use iced::{Alignment, Element, Length};
+use workspace::Sidebar;
+
+/// 一行线程的数据（对应 Zed `ThreadMetadata` 的显示部分）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadInfo {
+    pub id: String,
+    pub title: String,
+    pub status: AgentThreadStatus,
+    /// 已格式化的时间显示（Zed 也是传格式化好的字符串）。
+    pub timestamp: Option<String>,
+}
+
+impl ThreadInfo {
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            status: AgentThreadStatus::Completed,
+            timestamp: None,
+        }
+    }
+}
+
+/// 侧边栏应用状态：列表、当前打开项。宽度之类归组件自己（见 `impl Sidebar`）。
+#[derive(Debug)]
+pub struct ThreadSidebar {
+    width: f32,
+    default_width: f32,
+    threads: Vec<ThreadInfo>,
+    active: Option<String>,
+}
+
+impl Default for ThreadSidebar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ThreadSidebar {
+    pub fn new() -> Self {
+        Self {
+            width: 260.0,
+            default_width: 260.0,
+            threads: Vec::new(),
+            active: None,
+        }
+    }
+
+    /// 替换列表（按显示时间倒序，调用方负责排序——与 aa-term 的 `rebuild_contents` 同款）。
+    pub fn set_threads(&mut self, threads: Vec<ThreadInfo>) {
+        self.threads = threads;
+    }
+
+    pub fn activate(&mut self, id: String) {
+        self.active = Some(id);
+    }
+
+    pub fn active(&self) -> Option<&str> {
+        self.active.as_deref()
+    }
+}
+
+/// 组件抛给宿主的消息。
+#[derive(Debug, Clone)]
+pub enum SidebarMessage {
+    /// 点「新线程」。
+    CreateNewThread,
+    /// 打开某条线程。
+    ActivateThread(String),
+    /// 顶部关闭按钮（图标与标题栏的切换按钮成对）。
+    Close,
+}
+
+/// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。
+pub fn view<'a, Message: Clone + 'a>(
+    state: &'a ThreadSidebar,
+    theme: &'a AppTheme,
+    on_message: impl Fn(SidebarMessage) -> Message + 'a,
+) -> Element<'a, Message> {
+    let on_message: Rc<dyn Fn(SidebarMessage) -> Message + 'a> = Rc::new(on_message);
+    let colors = theme.colors();
+
+    // 顶部：标题 + 关闭按钮（Zed 侧边栏顶部的 sidebar-close-toggle）。
+    let mut header = row![text("Threads").size(13.).color(colors.text_muted)]
+        .align_y(Alignment::Center)
+        .spacing(4);
+    let on_close = Rc::clone(&on_message);
+    header = header.push(
+        IconButton::new(
+            aa_icons::IconName::ThreadsSidebarLeftOpen,
+            Some(on_close(SidebarMessage::Close)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+    );
+
+    // 「新线程」按钮（Zed 的 render_new_thread_button）。
+    let on_new = Rc::clone(&on_message);
+    let new_thread = button(text("＋ New Thread").size(13.))
+        .on_press(on_new(SidebarMessage::CreateNewThread))
+        .width(Length::Fill);
+
+    let mut list = column![header, new_thread].spacing(8).padding(8);
+    for thread in &state.threads {
+        let selected = state.active.as_deref() == Some(thread.id.as_str());
+        let id = thread.id.clone();
+        let on_click = Rc::clone(&on_message);
+        let mut item = ThreadItem::new(theme, "✦")
+            .title(thread.title.clone())
+            .status(thread.status)
+            .selected(selected)
+            .on_click(move || on_click(SidebarMessage::ActivateThread(id.clone())));
+        if let Some(timestamp) = &thread.timestamp {
+            item = item.timestamp(timestamp.clone());
+        }
+        list = list.push(item.into_element());
+    }
+
+    container(list)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(colors.panel_background.into()),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+impl Sidebar for ThreadSidebar {
+    type Message = SidebarMessage;
+
+    fn view<'a>(&'a self, theme: &'a AppTheme) -> Element<'a, Self::Message> {
+        view(self, theme, |message| message)
+    }
+
+    fn width(&self) -> f32 {
+        self.width
+    }
+
+    fn set_width(&mut self, width: Option<f32>) {
+        self.width = width
+            .unwrap_or(self.default_width)
+            .clamp(THREADS_LIST_MIN_WIDTH, THREADS_LIST_MAX_WIDTH);
+    }
+}
+
+/// 与 Zed `agent_settings::THREADS_LIST_MIN/MAX_WIDTH` 同名同值。
+pub const THREADS_LIST_MIN_WIDTH: f32 = 200.0;
+pub const THREADS_LIST_MAX_WIDTH: f32 = 800.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activate_tracks_current_thread() {
+        let mut sidebar = ThreadSidebar::new();
+        sidebar.set_threads(vec![
+            ThreadInfo::new("a", "First"),
+            ThreadInfo::new("b", "Second"),
+        ]);
+        sidebar.activate("b".into());
+        assert_eq!(sidebar.active(), Some("b"));
+    }
+
+    #[test]
+    fn width_is_clamped() {
+        let mut sidebar = ThreadSidebar::new();
+        sidebar.set_width(Some(1.0));
+        assert_eq!(sidebar.width(), THREADS_LIST_MIN_WIDTH);
+        sidebar.set_width(Some(9999.0));
+        assert_eq!(sidebar.width(), THREADS_LIST_MAX_WIDTH);
+    }
+}

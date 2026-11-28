@@ -5,4 +5,6 @@
 
 pub mod multi_workspace;
 
-pub use multi_workspace::{MultiWorkspace, PlaceholderSidebar, Sidebar, SidebarRenderState, SidebarSide};
+pub use multi_workspace::{
+    MultiWorkspace, NoSidebarMessage, PlaceholderSidebar, Sidebar, SidebarRenderState, SidebarSide,
+};
