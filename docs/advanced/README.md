@@ -29,3 +29,4 @@
 |---|---|
 | [session-recovery.md](session-recovery.md) | 会话误删 / 本地状态丢失后从 agent 重新发现并切换：协议能力、T3 Code / Zed / OpenCode 源码实测、**两家 UI 的具体操作路径与官方用户文档对照** |
 | [session-recovery-discoverability.md](session-recovery-discoverability.md) | 恢复入口的可发现性：能力存在但入口藏在管理菜单里，用户出事时找不到——为异常恢复场景设计专门路径 |
+| [session-storage-model.md](session-storage-model.md) | 本地存什么：元信息 vs 完整消息——澄清 Zed/T3 的存储模型，确认我们只存元信息即可 |

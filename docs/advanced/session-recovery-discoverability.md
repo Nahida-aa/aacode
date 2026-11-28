@@ -53,7 +53,9 @@ UI 入口都藏得很深：
   的实例返回 `session_list_unsupported`；`:153-161` 要求 `nativeSessions.canLoad || canResume`
   否则 `session_resume_unsupported`。OpenCode 实例（快照里根本没有 `nativeSessions` 字段）
   调这些 RPC 必然失败。
-- 结果：用户用 OpenCode 专用 provider 时，**没有任何 UI 路径**能从 OpenCode 侧把会话找回来。
+- 结果：用户用 OpenCode 专用 provider 时，**没有任何 UI 路径**能从 OpenCode 侧把会话找回来
+  （这里的"本地 thread 丢了"指客户端本地的会话引用/元信息丢了，消息正文本就不在本地；
+  详见 [session-storage-model.md](session-storage-model.md)）。
   唯一的"续接"方式是：**还在原来的 T3 线程里、且还是同一个 provider 实例**——
   T3 线程里保存了 `nativeThreadRef`，发消息时用 `session.get(nativeThreadId)` 续接
   （`packages/provider-opencode/src/server/adapter.ts:3692,3689-3707`；v2 `:4974`）。
