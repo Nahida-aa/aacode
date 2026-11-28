@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+aa_theme_iced.workspace = true
+aa_ui_iced.workspace = true
+aa_icons.workspace = true
+iced.workspace = true
+workspace.workspace = true

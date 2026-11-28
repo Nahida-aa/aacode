@@ -1,0 +1,129 @@
+//! 窗口壳：侧边栏 + 主区的 flow 布局。对应 Zed `crates/workspace/src/multi_workspace.rs`。
+//!
+//! iced 没有绝对定位，侧边栏是主区的兄弟节点：`[左侧栏?, 主区, 右侧栏?]`。
+//! 默认左侧栏打开。
+
+use aa_theme_iced::Theme as AppTheme;
+use iced::widget::row;
+use iced::Element;
+
+/// 侧边栏停在哪一侧。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SidebarSide {
+    #[default]
+    Left,
+    Right,
+}
+
+impl SidebarSide {
+    pub fn is_right(self) -> bool {
+        matches!(self, SidebarSide::Right)
+    }
+}
+
+/// 侧边栏契约：`view` 直接产出宿主消息，省掉第一版不需要的关联 Message。
+/// 等 thread 列表接入、侧边栏要自己发消息时，再加关联类型并用 `Element::map`。
+pub trait Sidebar {
+    fn view<'a, Message: Clone + 'a>(&'a self, theme: &'a AppTheme) -> Element<'a, Message>;
+    fn width(&self) -> f32;
+    fn set_width(&mut self, width: Option<f32>);
+}
+
+/// 应用状态：哪一侧开着。由 `boot` 建、`update` 改、`view` 读。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SidebarRenderState {
+    pub open: bool,
+    pub side: SidebarSide,
+}
+
+/// 窗口壳。应用状态：持有侧边栏与开关，不持有 thread 内容。
+#[derive(Debug, Default)]
+pub struct MultiWorkspace<S> {
+    left: Option<S>,
+    right: Option<S>,
+    left_open: bool,
+    right_open: bool,
+}
+
+impl<S: Sidebar> MultiWorkspace<S> {
+    pub fn new(left: S, right: S) -> Self {
+        Self {
+            left: Some(left),
+            right: Some(right),
+            left_open: true, // 默认打开左侧栏
+            right_open: false,
+        }
+    }
+
+    pub fn toggle(&mut self, side: SidebarSide) {
+        match side {
+            SidebarSide::Left => self.left_open = !self.left_open,
+            SidebarSide::Right => self.right_open = !self.right_open,
+        }
+    }
+
+    pub fn is_open(&self, side: SidebarSide) -> bool {
+        match side {
+            SidebarSide::Left => self.left_open && self.left.is_some(),
+            SidebarSide::Right => self.right_open && self.right.is_some(),
+        }
+    }
+
+    pub fn sidebar_mut(&mut self, side: SidebarSide) -> Option<&mut S> {
+        match side {
+            SidebarSide::Left => self.left.as_mut(),
+            SidebarSide::Right => self.right.as_mut(),
+        }
+    }
+
+    /// 排出 `[左侧栏?, 主区, 右侧栏?]`。
+    pub fn layout<'a, Message: Clone + 'a>(
+        &'a self,
+        theme: &'a AppTheme,
+        main: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let mut row = row![];
+        if self.is_open(SidebarSide::Left) {
+            let sidebar = self.left.as_ref().expect("is_open 已确认存在");
+            row = row.push(iced::widget::container(sidebar.view(theme)).width(sidebar.width()));
+        }
+        row = row.push(main);
+        if self.is_open(SidebarSide::Right) {
+            let sidebar = self.right.as_ref().expect("is_open 已确认存在");
+            row = row.push(iced::widget::container(sidebar.view(theme)).width(sidebar.width()));
+        }
+        row.into()
+    }
+}
+
+/// 占位侧边栏：第一版还没有 thread 列表，先能看到一块面板。
+#[derive(Debug)]
+pub struct PlaceholderSidebar {
+    width: f32,
+    side: SidebarSide,
+}
+
+impl PlaceholderSidebar {
+    pub fn new(side: SidebarSide, width: f32) -> Self {
+        Self { width, side }
+    }
+}
+
+impl Sidebar for PlaceholderSidebar {
+    fn view<'a, Message: Clone + 'a>(&'a self, _theme: &'a AppTheme) -> Element<'a, Message> {
+        let label = if self.side.is_right() {
+            "右侧栏（待接入）"
+        } else {
+            "左侧栏（待接入）"
+        };
+        iced::widget::text(label).into()
+    }
+
+    fn width(&self) -> f32 {
+        self.width
+    }
+
+    fn set_width(&mut self, width: Option<f32>) {
+        self.width = width.unwrap_or(300.0);
+    }
+}

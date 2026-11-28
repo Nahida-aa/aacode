@@ -19,6 +19,13 @@ aa_http_client = { path = "../../lib_ls/aa-stack/packages/util/aa_http_client" }
 aa_reqwest_client = { path = "../../lib_ls/aa-stack/packages/util/aa_reqwest_client" }
 
 aacode_settings = { path = "packages/settings" }
+workspace = { path = "packages/workspace" }
+
+# aa-stack 的 iced UI / 主题 / 图标（与 gpui 侧同源）。
+aa_icons = { path = "../../lib_ls/aa-stack/packages/ui/icons" }
+aa_ui_iced = { path = "../../lib_ls/aa-stack/packages/ui/aa_ui_iced" }
+aa_theme_iced = { path = "../../lib_ls/aa-stack/packages/theme/aa_theme_iced" }
+iced = { version = "0.14.0", features = ["tokio"] }
 acp_client = { path = "packages/acp_client" }
 
 dirs = "6"
