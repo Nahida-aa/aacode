@@ -50,6 +50,54 @@ t3code 两种都做，并且确实把同类能力放在一个体系里：
 - 环境列表、切换、统一认证
 - 复用阶段 A 的连接机制，不重做
 
+
+## 6. 三种连接方式与服务器成本（2026-11-29 补充）
+
+t3code 的连接诊断（`packages/client-runtime/src/connection/diagnosis.ts:362`）给出两条路径：
+
+```text
+direct: device → server(host)              # LAN / Tailscale
+relay:  device → relay → tunnel → server   # T3 Connect
+```
+
+### relay 不是「只做配对信令 + P2P」
+
+t3code 的 T3 Connect 里 relay **一直在数据路径上**，host 侧通过 Cloudflare Tunnel
+（`providerKind: "cloudflare_tunnel"`）把本机 server 暴露出去。配对成功后 relay/tunnel
+不能下线——它不是 WebSocket 信令服务器 + 打洞，而是持续中转。
+
+「relay 只做 websocket 配对，P2P 成功后不需要服务器」是**第三种方案**（WebRTC 式
+STUN/打洞 + TURN 兜底），不是 t3code 的做法。打洞失败仍要 TURN 中继，所以它不能
+完全去掉服务器，只是降低中转比例。属于更后面的阶段。
+
+### LAN 与 Tailscale 的关系
+
+两者都是 direct 模式（不经过 t3code 的 relay），区别在网络范围：
+
+| | LAN | Tailscale |
+|---|---|---|
+| 范围 | 同一物理网络 / Wi-Fi | 虚拟私有网络，可跨地域、跨 NAT |
+| 地址 | 局域网 IP（192.168.x.x） | Tailscale 分配的 100.x.y.z |
+| 离家后 | 不可用 | 仍可用（两端在线即可） |
+| t3code | `t3 up --lan` 监听 LAN/Tailscale 地址 | `t3 pair --tailscale` 配 HTTPS 映射 |
+
+LAN ⊂ Tailscale 的能力范围：Tailscale 就是「走到哪儿都像在同一局域网」。
+
+### Cloudflare Tunnel 的成本
+
+Cloudflare Tunnel 本身：每个账号 **前 1,000 条 tunnel 免费**，超出 $4.50/条/月
+（`docs/tunnel/features/tunnels-for-platforms`）。个人场景远达不到，等于免费。
+注意这是 tunnel 数量，不是流量费；公开 hostname 走 Cloudflare 反代，免费计划对
+大文件/视频有服务条款限制，但我们的 JSON/少量文本流量不受影响。
+
+### 对 aacode 的结论（修正）
+
+- **阶段 A 的最小版**：LAN/Tailscale direct + 配对码，**不需要任何额外服务器**。
+  覆盖「人在同一网络 / 装了 Tailscale」的场景。
+- **公网可达**：Cloudflare Tunnel 可以做到「额外服务器成本≈0」（免费额度 + 你只需在
+  host 上跑 `cloudflared`），但依赖 Cloudflare 账号，不是完全自建。
+- 自建 relay+tunnel 或 WebRTC 打洞是更后面的阶段。
+
 ## 4. 与 GUI 的关系
 
 GUI 当前在 fork 会话中研究 iced，还没开始接 ACP。本文件只固定**远程功能的优先级判断**，
