@@ -7,5 +7,6 @@ pub mod multi_workspace;
 
 pub use multi_workspace::{
     MultiWorkspace, NoSidebarMessage, PlaceholderSidebar, Sidebar, SidebarRenderState, SidebarSide,
+    SIDEBAR_RESIZE_HANDLE_SIZE,
     SidebarViews,
 };

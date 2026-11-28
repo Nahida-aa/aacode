@@ -18,6 +18,11 @@ struct App {
     workspace: MultiWorkspace<ThreadSidebar, PlaceholderSidebar>,
     /// 窗口按钮布局：boot 时从系统设置读一次（gsettings/kwinrc），不在 view 里反复读。
     button_layout: WindowButtonLayout,
+    /// 正在拖侧边栏宽度手柄（全局指针事件驱动）。
+    resizing_sidebar: Option<SidebarSide>,
+    /// 最后指针位置（ButtonPressed 不带坐标）。
+    last_cursor: Option<iced::Point>,
+    viewport: iced::Size,
 }
 
 /// 所有状态变更都经这里。
@@ -30,6 +35,11 @@ enum Message {
     /// 点搜索按钮（占位，还没设计搜索行为）。
     Search,
     DragWindow,
+    SidebarResizeStart(SidebarSide),
+    SidebarResetWidth(SidebarSide),
+    CursorMoved(iced::Point),
+    MouseUp,
+    Resized(iced::Size),
 }
 
 fn main() -> iced::Result {
@@ -77,6 +87,9 @@ impl App {
                     },
                     PlaceholderSidebar::new(SidebarSide::Right, 240.0),
                 ),
+                resizing_sidebar: None,
+                last_cursor: None,
+                viewport: iced::Size::new(1280.0, 800.0),
                 button_layout: button_layout_from_setting(
                     &aacode_settings::Settings::load(
                         &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
@@ -124,14 +137,46 @@ impl App {
             }),
             Message::Search => Task::none(),
             Message::DragWindow => window_task(window::drag),
+            Message::SidebarResizeStart(side) => {
+                self.resizing_sidebar = Some(side);
+                Task::none()
+            }
+            Message::SidebarResetWidth(side) => {
+                self.workspace.set_sidebar_width(side, None);
+                self.resizing_sidebar = None;
+                Task::none()
+            }
+            Message::CursorMoved(position) => {
+                self.last_cursor = Some(position);
+                if let Some(side) = self.resizing_sidebar {
+                    let width = match side {
+                        SidebarSide::Left => position.x,
+                        SidebarSide::Right => self.viewport.width - position.x,
+                    };
+                    self.workspace.set_sidebar_width(side, Some(width));
+                }
+                Task::none()
+            }
+            Message::MouseUp => {
+                self.resizing_sidebar = None;
+                Task::none()
+            }
+            Message::Resized(size) => {
+                self.viewport = size;
+                Task::none()
+            }
         }
     }
 
     fn subscription(&self) -> iced::Subscription<Message> {
-        iced::Subscription::none()
+        iced::Subscription::batch([
+            iced::event::listen_with(on_event),
+        ])
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let colors = self.theme.colors();
+
         // Zed 的真实结构：MultiWorkspace 的 h_flex() = [sidebar(全高), workspace 列]。
         // 标题栏是 workspace 列的第一个 child，不横跨全宽。
         // 最顶部左侧那一段是 sidebar 自己的 header（等高、sidebar 背景），
@@ -198,9 +243,27 @@ impl App {
         if let Some(left) = sidebars.left {
             body = body.push(left);
         }
+        // 手柄始终显示（侧边栏打开时）。iced 没有绝对定位，手柄是真实布局空间；
+        // 按下只发消息，之后由全局指针事件驱动 —— 拖快也不会丢。
+        let handle = |side: SidebarSide| {
+            iced::widget::mouse_area(
+                iced::widget::container(iced::widget::text(""))
+                    .width(workspace::SIDEBAR_RESIZE_HANDLE_SIZE)
+                    .height(Length::Fill)
+                    .style(|_| iced::widget::container::Style {
+                        background: Some(iced::Background::Color(colors.border)),
+                        ..Default::default()
+                    }),
+            )
+            .on_press(Message::SidebarResizeStart(side))
+            .on_double_click(Message::SidebarResetWidth(side))
+        };
+        if self.workspace.is_open(SidebarSide::Left) {
+            body = body.push(handle(SidebarSide::Left));
+        }
         body = body.push(main);
-        if let Some(right) = sidebars.right {
-            body = body.push(right);
+        if self.workspace.is_open(SidebarSide::Right) {
+            body = body.push(handle(SidebarSide::Right));
         }
         body.width(Length::Fill).into()
     }
@@ -209,6 +272,19 @@ impl App {
 /// Option<Element> 转成 TitleBar 插槽需要的 Element（None 用空占位）。
 fn maybe_element<'a>(element: Option<iced::Element<'a, Message>>) -> iced::Element<'a, Message> {
     element.unwrap_or_else(|| iced::widget::text("").into())
+}
+
+/// 全局事件：记录指针位置与窗口尺寸；鼠标按下/松开驱动拖拽状态。
+fn on_event(event: iced::Event, _status: iced::event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            Some(Message::CursorMoved(position))
+        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => None,
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_)) => Some(Message::MouseUp),
+        iced::Event::Window(iced::window::Event::Resized(size)) => Some(Message::Resized(size)),
+        _ => None,
+    }
 }
 
 /// 把设置里的 button_layout 字符串解析成布局（Zed 同款三种取值）。
@@ -253,6 +329,24 @@ mod tests {
         let (app, _) = App::boot();
         assert!(app.workspace.is_open(SidebarSide::Left));
         assert!(!app.workspace.is_open(SidebarSide::Right));
+    }
+
+    #[test]
+    fn sidebar_resize_clamps_to_min_max() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::SidebarResizeStart(SidebarSide::Left));
+        let _ = app.update(Message::CursorMoved(iced::Point::new(1.0, 0.0)));
+        assert_eq!(
+            app.workspace.sidebar_width(SidebarSide::Left),
+            sidebar::THREADS_LIST_MIN_WIDTH
+        );
+        let _ = app.update(Message::CursorMoved(iced::Point::new(9999.0, 0.0)));
+        assert_eq!(
+            app.workspace.sidebar_width(SidebarSide::Left),
+            sidebar::THREADS_LIST_MAX_WIDTH
+        );
+        let _ = app.update(Message::MouseUp);
+        assert!(app.resizing_sidebar.is_none());
     }
 
     #[test]

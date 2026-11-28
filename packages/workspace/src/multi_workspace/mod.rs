@@ -9,6 +9,9 @@ use std::rc::Rc;
 
 use iced::{Element, Length};
 
+/// 侧边栏与主区之间拖拽手柄的宽度（Zed `SIDEBAR_RESIZE_HANDLE_SIZE` 同值）。
+pub const SIDEBAR_RESIZE_HANDLE_SIZE: f32 = 6.0;
+
 /// 侧边栏停在哪一侧。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SidebarSide {
@@ -85,6 +88,22 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
     }
 
     /// 侧边栏宽度（未开或不存在时 0）。供宿主画贯穿标题栏的竖线用。
+    /// 设置侧边栏宽度（组件自己 clamp 到 min/max）。
+    pub fn set_sidebar_width(&mut self, side: SidebarSide, width: Option<f32>) {
+        match side {
+            SidebarSide::Left => {
+                if let Some(sidebar) = self.left.as_mut() {
+                    sidebar.set_width(width);
+                }
+            }
+            SidebarSide::Right => {
+                if let Some(sidebar) = self.right.as_mut() {
+                    sidebar.set_width(width);
+                }
+            }
+        }
+    }
+
     pub fn sidebar_width(&self, side: SidebarSide) -> f32 {
         match side {
             SidebarSide::Left => self
