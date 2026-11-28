@@ -97,26 +97,32 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        // Zed 整体方案：标题栏横跨全窗；侧边栏打开时它接管那一侧的窗口按钮，
-        // 标题栏隐藏同侧按钮 —— 两边按钮像素位置不变（apply_title_bar_insets 等价）。
-        let left_open = self.workspace.is_open(SidebarSide::Left);
-        let right_open = self.workspace.is_open(SidebarSide::Right);
-
-        let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
-            .window_controls(true)
-            .hide_left_controls(left_open)
-            .hide_right_controls(right_open)
-            .button_layout(self.button_layout)
-            .on_drag(Message::DragWindow)
-            .on_window_control(Message::WindowControl)
-            .into_element();
-
+        // Zed 的真实结构：MultiWorkspace 的 h_flex() = [sidebar(全高), workspace 列]。
+        // 标题栏是 workspace 列的第一个 child，不横跨全宽。
+        // 最顶部左侧那一段是 sidebar 自己的 header（等高、sidebar 背景），
+        // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
         let main_content = container(text("ACP 会话区（待接入）"))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
             .align_y(Alignment::Center);
 
+        // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。
+        let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
+            .window_controls(true)
+            .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
+            .hide_right_controls(self.workspace.is_open(SidebarSide::Right))
+            .button_layout(self.button_layout)
+            .on_drag(Message::DragWindow)
+            .on_window_control(Message::WindowControl)
+            .into_element();
+
+        let main = iced::widget::column![title_bar, main_content]
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        // 侧边栏全高；当窗口按钮布局把它放在 sidebar 侧时，sidebar header 画同组按钮，
+        // 标题栏隐藏那一侧 —— 两边同款同 padding，像素位置不变。
         let sidebars = self.workspace.sidebar_views(
             &self.theme,
             |message| Message::SidebarMessage(SidebarSide::Left, message),
@@ -135,15 +141,11 @@ impl App {
         if let Some(left) = sidebars.left {
             body = body.push(left);
         }
-        body = body.push(main_content);
+        body = body.push(main);
         if let Some(right) = sidebars.right {
             body = body.push(right);
         }
-
-        iced::widget::column![title_bar, body]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        body.width(Length::Fill).into()
     }
 }
 
