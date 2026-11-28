@@ -135,17 +135,31 @@ aa-term 已改为依赖 aa-stack 的 `aa_ui_iced` / `aa_theme_iced` / `aa_ui_cor
 - 等宽字体**必须注册整套字族**，只给 Regular 会让 cosmic-text 合成假粗体，列对不齐（aa-term `main.rs:285` 注释）。
 - 主题色走 `aa_theme_iced::Theme`（zed 语义令牌），不要直接用 iced 内置配色。
 
+## 状态分两类（别混）
+
+| | 应用状态（Application State） | 组件内部状态（Widget State） |
+|---|---|---|
+| 在哪 | `App` struct（`boot` 建、`update` 改、`view` 读） | 每个 widget 的 `iced_core::widget::Tree`（`state: State::{None, Some(Box<dyn Any>)}`，`tree.rs:12/212`） |
+| 谁管 | 我们 | iced 框架，reconciliation 时按 tag 复用 |
+| 例子 | 会话 entries、composer 文本、侧边栏开关 | 滚动偏移、文本输入光标、hover |
+| 参与业务决策 | 是 | 否（视图机械状态） |
+
+**iced 不要求所有状态都在 App 内**——组件状态由框架管，`view()` 每次返回全新 `Element`，旧 widget 的 Tree 被复用。
+但**业务/领域状态必须在 App 内**：只有它能被 `update` 改、被 `view` 读、参与消息决策。
+
+我们说的「iced 状态」= **应用状态**，不是组件状态。写注释时明确写「应用状态」，不要只写「iced 状态」。
+
 ## 命名：状态类型不加 `State` 后缀（项目决定）
 
-iced 里状态就是 `App` struct 的字段，类型名用**名词**即可。不要给状态加 `State` 后缀，
-不要制造 `ComposerState` / `Composer` 这种成对命名。要说明「这是 iced 状态」时用**文档注释**：
+iced 里应用状态就是 `App` struct 的字段，类型名用**名词**即可。不要给状态加 `State` 后缀，
+不要制造 `ComposerState` / `Composer` 这种成对命名。要说明时用**文档注释**并写明「应用状态」：
 
 ```rust
-/// iced 状态：ACP 会话的运行时数据。经 `Message::AcpEntry` → `update` 迁移，
+/// 应用状态：ACP 会话的运行时数据。经 `Message::AcpEntry` → `update` 迁移，
 /// 不在 `view` 里改。
 struct AcpSession { .. }
 
-/// iced 根状态：持有所有窗口级状态与组件。`view(&self)` 从它构造 UI。
+/// 应用根状态：持有所有窗口级状态与组件。`view(&self)` 从它构造 UI。
 struct App { .. }
 ```
 
@@ -157,7 +171,8 @@ struct App { .. }
 ## 常见错误清单
 
 - ❌ 用 `impl iced::Application for App` → 0.14 没有这个 trait。
-- ❌ 给状态类型加 `State` 后缀 → 项目决定不加，用文档注释说明「这是 iced 状态」。
+- ❌ 给状态类型加 `State` 后缀 → 项目决定不加，用文档注释说明「这是应用状态」。
+- ❌ 把「iced 状态」理解成组件状态 → 应用状态在 `App` struct；组件状态在 widget `Tree`，由框架管。
 - ❌ 在 `view` 里改状态 / 收 channel → 违反 Elm 架构。
 - ❌ 把 `--env` 之类的 CLI 选项逻辑塞进 `view` → `view` 只构造 UI。
 - ❌ `Message` 没 `Send + 'static` → 编译不过。
@@ -169,3 +184,4 @@ struct App { .. }
 |---|---|---|
 | 2026-11-29 | 初版；纠正「`Application` 是 trait」的错误 | iced 0.14 `application.rs:535/598/623` + aa-term `main.rs:276` |
 | 2026-11-29 | 新增命名规则：状态不加 `State` 后缀、用文档注释说明；澄清 Zed 的两个根 | Zed `main.rs:656`（AppState）+ `workspace.rs:2428`（MultiWorkspace）；项目决定 |
+| 2026-11-29 | 区分「应用状态」与「组件内部状态」；修正注释措辞 | `iced_core/src/widget/tree.rs:12/212`（Tree/State） |
