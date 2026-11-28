@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use acp_client::{
-    AcpAgentSpec, PermissionDecision, PermissionPrompt, SessionInput, ThreadEntry, ToolStatus,
-    permission_channels,
+    AcpAgentSpec, PermissionDecision, PermissionPrompt, SessionInput, ThreadEntry, ThreadState,
+    ToolStatus, permission_channels,
 };
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -14,10 +14,49 @@ pub async fn run_session(spec: &AcpAgentSpec) -> Result<(), String> {
     eprintln!("输入消息开始对话；/exit 退出；Ctrl-C 取消当前回合。");
 
     let (input_tx, input_rx) = unbounded_channel();
-    let input_task = tokio::spawn(read_user_input(input_tx));
+    let (line_tx, mut line_rx) = unbounded_channel::<String>();
+    let line_task = tokio::spawn(read_stdin_lines(line_tx));
 
     let (permissions, permission_client) = permission_channels();
-    let permission_task = tokio::spawn(async move { answer_permissions(permissions).await });
+    let mut permission_channels = permissions;
+    let route_task = tokio::spawn(async move {
+        let mut pending_permission: Option<PermissionPrompt> = None;
+        loop {
+            tokio::select! {
+                prompt = permission_channels.prompt_rx.recv() => {
+                    match prompt {
+                        Some(prompt) => {
+                            show_permission(&prompt);
+                            pending_permission = Some(prompt);
+                        }
+                        None => break,
+                    }
+                }
+                line = line_rx.recv() => {
+                    let Some(line) = line else { break };
+                    if let Some(prompt) = pending_permission.take() {
+                        let decision = match line.parse::<usize>() {
+                            Ok(index) if index >= 1 && index <= prompt.options.len() =>
+                                PermissionDecision::selected(prompt.options[index - 1].id.clone()),
+                            _ => PermissionDecision::cancelled(),
+                        };
+                        let _ = permission_channels.decision_tx.send(decision);
+                        continue;
+                    }
+                    let input = if line == "/exit" || line == "/quit" {
+                        SessionInput::Stop
+                    } else if !line.is_empty() {
+                        SessionInput::Prompt(line)
+                    } else {
+                        continue;
+                    };
+                    let stop = input == SessionInput::Stop;
+                    if input_tx.send(input).is_err() { break; }
+                    if stop { break; }
+                }
+            }
+        }
+    });
 
     let (cancel_tx, cancel_rx) = unbounded_channel();
     let ctrlc_tx = cancel_tx.clone();
@@ -33,11 +72,10 @@ pub async fn run_session(spec: &AcpAgentSpec) -> Result<(), String> {
     ));
     let callback_printed = Arc::clone(&printed);
 
-    // 先用 v1 会话循环（opencode 等稳定 agent）；v2 agent 后续接入。
-    let result = acp_client::run_session_v1(
+    let result = acp_client::run_session_auto(
         spec,
         &cwd,
-        input_rx,
+        std::sync::Arc::new(tokio::sync::Mutex::new(input_rx)),
         move |entry| {
             if let ThreadEntry::Assistant { message_id, text } = &entry {
                 let mut printed = callback_printed.lock().expect("printed 锁被污染");
@@ -57,13 +95,13 @@ pub async fn run_session(spec: &AcpAgentSpec) -> Result<(), String> {
     )
     .await;
 
-    input_task.abort();
-    permission_task.abort();
+    line_task.abort();
+    route_task.abort();
     result.map_err(|error| error.to_string())
 }
 
-/// 从 stdin 读行，发给会话循环。
-async fn read_user_input(tx: tokio::sync::mpsc::UnboundedSender<SessionInput>) {
+/// 唯一读取 stdin 的 task：把所有行送进 coordinator。
+async fn read_stdin_lines(tx: tokio::sync::mpsc::UnboundedSender<String>) {
     loop {
         let line = tokio::task::spawn_blocking(|| {
             use std::io::BufRead as _;
@@ -77,41 +115,20 @@ async fn read_user_input(tx: tokio::sync::mpsc::UnboundedSender<SessionInput>) {
         .await
         .ok()
         .flatten();
-
         match line {
-            None => {
-                let _ = tx.send(SessionInput::Stop);
-                break;
-            }
             Some(line) if line == "/exit" || line == "/quit" => {
-                let _ = tx.send(SessionInput::Stop);
+                let _ = tx.send(line);
                 break;
             }
-            Some(line) if line.is_empty() => continue,
             Some(line) => {
-                if tx.send(SessionInput::Prompt(line)).is_err() {
+                if tx.send(line).is_err() {
                     break;
                 }
             }
-        }
-    }
-}
-
-/// 权限交互：打印选项，读一行用户输入，回送选择。
-async fn answer_permissions(mut channels: acp_client::PermissionChannels) {
-    while let Some(prompt) = channels.prompt_rx.recv().await {
-        show_permission(&prompt);
-        let answer = tokio::task::spawn_blocking(read_choice)
-            .await
-            .unwrap_or_default();
-        let decision = match answer.parse::<usize>() {
-            Ok(index) if index >= 1 && index <= prompt.options.len() => {
-                PermissionDecision::selected(prompt.options[index - 1].id.clone())
+            None => {
+                let _ = tx.send("/exit".to_owned());
+                break;
             }
-            _ => PermissionDecision::cancelled(),
-        };
-        if channels.decision_tx.send(decision).is_err() {
-            break;
         }
     }
 }
@@ -124,16 +141,10 @@ fn show_permission(prompt: &PermissionPrompt) {
     eprint!("选择 [1-{}]，其它输入=取消: ", prompt.options.len());
 }
 
-fn read_choice() -> String {
-    use std::io::BufRead as _;
-    let mut line = String::new();
-    let _ = std::io::stdin().lock().read_line(&mut line);
-    line.trim().to_owned()
-}
-
 fn render(entry: ThreadEntry) -> String {
     match entry {
         ThreadEntry::UserText(text) => format!("you> {text}"),
+        ThreadEntry::Assistant { text, .. } => format!("agent> {text}"),
         ThreadEntry::ToolCall { id, title, status } => {
             let status = match status {
                 ToolStatus::Pending => "pending",
@@ -146,7 +157,12 @@ fn render(entry: ThreadEntry) -> String {
             format!("tool[{status}] {label}")
         }
         ThreadEntry::ContextCompaction => "--- context compaction ---".to_owned(),
-        other => format!("{other:?}"),
+        ThreadEntry::State(ThreadState::Running) => "[running]".to_owned(),
+        ThreadEntry::State(ThreadState::RequiresAction) => "[requires action]".to_owned(),
+        ThreadEntry::State(ThreadState::Idle { stop_reason }) => {
+            format!("[idle: {}]", stop_reason.unwrap_or_else(|| "unknown".into()))
+        }
+        ThreadEntry::State(ThreadState::Other(state)) => format!("[state: {state}]"),
     }
 }
 
