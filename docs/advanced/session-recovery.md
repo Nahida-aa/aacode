@@ -388,8 +388,16 @@ T3 Code 官方文档 `docs/user/providers-acp.md:97-110`（`## Native sessions`�
    `native sessions import resume`，`settingsSearch.ts:1087-1095`）。
    点目标 ACP agent 的卡片（`aria-label="Select {provider}"`）进入实例详情；
    或用 URL 直达 `/settings/providers?instanceId=<id>`。
-2. 在 **Native sessions** 区块（描述："Resume agent-owned conversations as T3 threads."，
-   `AcpSessionManagementSection.tsx:417-418`）；
+2. 在实例详情里找 **Native sessions** 区块（描述："Resume agent-owned conversations as T3 threads."，
+   `AcpSessionManagementSection.tsx:417-418`）。**这个区块不是总会出现**，必须同时满足：
+   - provider 的 `driver === "acpRegistry"`（`ProviderInstanceCard.tsx:1477`）——
+     内建 provider（如 Codex / Claude 的专用实现）不走这个区块；
+   - 有 `environmentId`（同上）；
+   - agent 在 `initialize` 声明了 `sessionCapabilities.list`
+     （`nativeSessions.canList === true`，`AcpSessionManagementSection.tsx:176,191`），
+     或至少声明了 logout / configurableProviders，否则整个 section 返回 null（`:191`）。
+   所以"没看到 Native sessions"通常意味着 agent 没有声明 `session/list` 能力，
+   或者你用的是非 acpRegistry 类型的 provider——这正是 §7.3 说的入口隐藏问题的一个具体表现。
 3. 选一个 project（下拉框 `aria-label="Project for ACP sessions"`），点 **List sessions**
    （列表非空后按钮变成 **Refresh**）；
 4. 会话列表出现：每行显示 `session.title ?? sessionId` 和灰色小字 sessionId，
