@@ -118,11 +118,33 @@ async fn main() -> Result<()> {
                             _ => "permission denied".to_owned(),
                         };
 
+                        // 请求一个表单字段，验证 elicitation 路径
+                        use agent_client_protocol::v2::schema as s2;
+                        let mut properties = indexmap::IndexMap::new();
+                        properties.insert(
+                            "color".to_owned(),
+                            s2::ElicitationPropertySchema::String(s2::StringPropertySchema::new()),
+                        );
+                        let schema_req = s2::CreateElicitationRequest::new(
+                            s2::ElicitationMode::Form(s2::ElicitationFormMode::new(
+                                s2::ElicitationSessionScope::new(session_id.clone()),
+                                {
+                                    let mut schema = s2::ElicitationSchema::new();
+                                    schema.properties = properties;
+                                    schema.required = Some(vec!["color".to_owned()]);
+                                    schema
+                                },
+                            )),
+                            "What is your favorite color?",
+                        );
+                        let answer = connection.send_request_to(Client, schema_req).block_task().await?;
+                        let outcome2 = format!("{outcome}; elicitation={:?}", answer.action);
+
                         send_update(
                             &connection,
                             &session_id,
                             schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
-                                schema::ContentBlock::from(outcome),
+                                schema::ContentBlock::from(outcome2),
                                 schema::MessageId::new("result"),
                             )),
                         )?;

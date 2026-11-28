@@ -2,6 +2,8 @@
 //!
 //! 不依赖 iced、不依赖 LLM provider。aacode-cli 与桌面端共用这一层。
 
+pub mod elicitation;
+pub mod v2_content_value { pub use agent_client_protocol::v2::schema::ElicitationContentValue; }
 pub mod entries;
 pub mod permission;
 pub mod spawn;
@@ -9,6 +11,7 @@ pub mod session_v1;
 pub mod session_loop;
 pub mod session;
 
+pub use elicitation::{ElicitationChannels, ElicitationClient, ElicitationDecision, ElicitationMode, ElicitationPrompt, Field as ElicitationField, FieldKind as ElicitationFieldKind, elicitation_channels};
 pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
 pub use session_loop::{Input as SessionInput, run_session_auto, run_session_v1, run_session_v2};
 pub use permission::{PermissionChannels, PermissionClient, PermissionDecision, PermissionOptionInfo, PermissionPrompt, permission_channels};

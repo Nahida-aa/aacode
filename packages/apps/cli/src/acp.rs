@@ -3,8 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use acp_client::{
-    AcpAgentSpec, PermissionDecision, PermissionPrompt, SessionInput, ThreadEntry, ThreadState,
-    ToolStatus, permission_channels,
+    AcpAgentSpec, ElicitationDecision, ElicitationFieldKind, ElicitationMode, ElicitationPrompt,
+    PermissionDecision, PermissionPrompt, SessionInput, ThreadEntry, ThreadState, ToolStatus,
+    elicitation_channels, permission_channels,
 };
 use std::path::PathBuf;
 use tokio::sync::mpsc::unbounded_channel;
@@ -33,6 +34,8 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
 
     let (permissions, permission_client) = permission_channels();
     let mut permission_channels = permissions;
+    let (elicitation, elicitation_client) = elicitation_channels();
+    let mut elicitation = elicitation;
     let route_task = tokio::spawn(async move {
         let mut pending_permission: Option<PermissionPrompt> = None;
         loop {
@@ -42,6 +45,15 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
                         Some(prompt) => {
                             show_permission(&prompt);
                             pending_permission = Some(prompt);
+                        }
+                        None => break,
+                    }
+                }
+                elicitation_prompt = elicitation.prompt_rx.recv() => {
+                    match elicitation_prompt {
+                        Some(prompt) => {
+                            let decision = show_elicitation(&prompt);
+                            let _ = elicitation.decision_tx.send(decision);
                         }
                         None => break,
                     }
@@ -106,6 +118,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         },
         Arc::new(tokio::sync::Mutex::new(cancel_rx)),
         Some(Arc::new(permission_client)),
+        Some(Arc::new(elicitation_client)),
         resume_id,
         session_name.map(|name| {
             let name = name.to_owned();
@@ -163,6 +176,70 @@ async fn read_stdin_lines(tx: tokio::sync::mpsc::UnboundedSender<String>) {
             }
         }
     }
+}
+
+fn show_elicitation(prompt: &ElicitationPrompt) -> ElicitationDecision {
+    use acp_client::v2_content_value::ElicitationContentValue;
+    match &prompt.mode {
+        ElicitationMode::Url { message, url } => {
+            eprintln!("\n信息请求: {message}");
+            eprintln!("  请在浏览器打开: {url}");
+            eprint!("完成后按回车继续，其它输入取消: ");
+            let answer = blocking_line();
+            if answer.is_empty() {
+                ElicitationDecision::Accept(Vec::new())
+            } else {
+                ElicitationDecision::Cancel
+            }
+        }
+        ElicitationMode::Form { message, fields } => {
+            eprintln!("\n信息请求: {message}");
+            let mut content = Vec::new();
+            for field in fields {
+                eprintln!("  {}{}: {}", field.name, if field.required { " *" } else { "" },
+                    field.description.as_deref().unwrap_or(""));
+                let answer = match &field.kind {
+                    ElicitationFieldKind::Enum { values } | ElicitationFieldKind::MultiSelect { values } => {
+                        for (i, value) in values.iter().enumerate() {
+                            eprintln!("    [{}] {}", i + 1, value);
+                        }
+                        let answer = blocking_line();
+                        match answer.parse::<usize>() {
+                            Ok(i) if i >= 1 && i <= values.len() => values[i - 1].clone(),
+                            _ => String::new(),
+                        }
+                    }
+                    _ => blocking_line(),
+                };
+                if answer.is_empty() && field.required {
+                    return ElicitationDecision::Decline;
+                }
+                if !answer.is_empty() {
+                    let value = match field.kind {
+                        ElicitationFieldKind::Integer => answer.parse::<i64>()
+                            .map(ElicitationContentValue::Integer)
+                            .unwrap_or_else(|_| ElicitationContentValue::String(answer.clone())),
+                        ElicitationFieldKind::Number => answer.parse::<f64>()
+                            .map(ElicitationContentValue::Number)
+                            .unwrap_or_else(|_| ElicitationContentValue::String(answer.clone())),
+                        ElicitationFieldKind::Boolean => ElicitationContentValue::Boolean(
+                            matches!(answer.to_lowercase().as_str(), "y" | "yes" | "true" | "1"),
+                        ),
+                        _ => ElicitationContentValue::String(answer.clone()),
+                    };
+                    content.push((field.name.clone(), value));
+                }
+            }
+            ElicitationDecision::Accept(content)
+        }
+    }
+}
+
+fn blocking_line() -> String {
+    use std::io::BufRead as _;
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    line.trim().to_owned()
 }
 
 fn show_permission(prompt: &PermissionPrompt) {

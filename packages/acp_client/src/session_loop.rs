@@ -34,6 +34,7 @@ pub async fn run_session_v1<F>(
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
+    elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -159,6 +160,7 @@ pub async fn run_session_v2<F>(
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
+    elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -247,6 +249,24 @@ where
             },
             agent_client_protocol::on_receive_request!(),
         )
+        .on_receive_request(
+            async move |request: v2::CreateElicitationRequest,
+                        responder: agent_client_protocol::v2::Responder<v2::CreateElicitationResponse>,
+                        _conn: V2ConnectionTo<agent_client_protocol::Agent>| {
+                if let Some(client) = &elicitation_client {
+                    let prompt = crate::elicitation::ElicitationPrompt::from_v2(&request);
+                    if client.prompt_tx.send(prompt).is_ok() {
+                        let decision = client.decision_rx.lock().await.recv().await;
+                        if let Some(decision) = decision {
+                            return responder.respond(decision.into_response());
+                        }
+                    }
+                }
+                use v2::{CreateElicitationResponse, ElicitationAction};
+                responder.respond(CreateElicitationResponse::new(ElicitationAction::Decline))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
         .connect_with(agent.transport, async move |connection| {
             let init = connection.send_request(v2::InitializeRequest::new(
                 agent_client_protocol::schema::ProtocolVersion::V2,
@@ -300,6 +320,7 @@ pub async fn run_session_auto<F>(
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
     permission_client: Option<Arc<PermissionClient>>,
+    elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -322,6 +343,7 @@ where
         },
         Arc::clone(&cancel_rx),
         permission_client.clone(),
+        elicitation_client.clone(),
         resume_id.clone(),
         on_session.clone(),
     )
@@ -341,6 +363,7 @@ where
                 },
                 cancel_rx,
                 permission_client,
+                elicitation_client,
                 resume_id,
                 on_session,
             )
