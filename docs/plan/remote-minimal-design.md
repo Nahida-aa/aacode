@@ -115,6 +115,53 @@ aacode-cli remote --host 192.168.1.10:3773 --code K7QM2
 3. 验证：本机 CLI 与远端 CLI 同时连一个 host，看到相同条目、都能发 prompt
 4. 以后：桌面端作为另一个客户端接入（不改 host）
 
+
+## 8. t3code 的架构参照（2026-11-29 补充）
+
+事实来源：`t3code:docs/internals/01_architecture.md` / `05_remote.md` /
+`09_connection-runtime.md` / `03_providers.md`。
+
+### server 形态
+
+t3code 的 server 是**独立进程**，由桌面端 spawn 和管理：
+
+```text
+node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
+```
+
+- 独立进程隔离 native 模块崩溃风险（架构文档明确 native 不能进 Electron main 启动路径）
+- 桌面端管生命周期：启动、健康探测、SIGTERM + force-kill
+- **桌面端关最后一个窗口会停掉它自己的 server**；要长期运行得用 `t3 service install`
+  或手动 `t3 serve`
+
+这印证我们的判断：**host 必须是独立进程**，执行归属不能在 UI 里。
+「谁 spawn 它」是后续问题——桌面端 / CLI / 后台服务都可以 spawn，不影响执行模型。
+
+### 主人的几个机制（值得吸收）
+
+1. **执行归属**：provider 进程、终端、Git、checkpoint、项目文件都在 server。
+   远端客户端**绝不用自己的文件系统/凭证替代环境的**。对应我们：host 拥有 agent 进程和会话状态。
+2. **一条边界**：`contracts` 是独立版本化的 client↔server wire 边界；web/desktop/mobile 共用
+   `client-runtime` 的连接管理。我们最小版直接用领域类型当载荷，是有意的技术债。
+3. **单一重试 owner**：transport 重试只有 supervisor 一个 owner，避免多个重连循环打架；
+   HTTP 凭证刷新失败不拆健康 socket。
+4. **路由不可信**：direct/Tailscale/SSH/T3 Connect 只是到达 server 的方式，执行模型不变；
+   路由是「不可信提示」，必须验证对端是期望的 environment 才发凭证。
+5. **provider 严格 ACP**：非一方 agent 严格走规范，缺失能力让 orchestration 优雅降级，
+   不加 vendor hack。我们已按这个方向做（v1/v2 降级、能力降级）。
+6. **结算分离**：provider turn 结束 与 follow-up 结算是两个里程碑；客户端只渲染持久化状态，
+   不从本地时钟推导。
+
+### 与本设计的对应
+
+| t3code | aacode 最小版 |
+|---|---|
+| `apps/server` 独立进程 | `aacode-host` 独立进程 |
+| `client-runtime` 跨端共享 | `acp_client` 领域类型跨端复用 |
+| `contracts` 版本化 wire | 最小版直接用领域类型（债） |
+| direct / relay 路由 | LAN / Tailscale direct（最小版） |
+| background service 长期运行 | 最小版不做，靠 host 进程常驻 |
+
 ## 6. 开放问题（设计阶段不决定）
 
 - 并发 prompt 仲裁
