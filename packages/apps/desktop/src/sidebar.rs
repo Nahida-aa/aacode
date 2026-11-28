@@ -80,6 +80,10 @@ impl ThreadSidebar {
 /// 组件抛给宿主的消息。
 #[derive(Debug, Clone)]
 pub enum SidebarMessage {
+    /// 侧边栏顶部的切换按钮（关闭本侧边栏）。
+    Toggle,
+    /// 侧边栏顶部的搜索按钮。
+    Search,
     /// 点「新线程」。
     CreateNewThread,
     /// 打开某条线程。
@@ -99,9 +103,23 @@ pub fn view<'a, Message: Clone + 'a>(
     let on_message: Rc<dyn Fn(SidebarMessage) -> Message + 'a> = Rc::new(on_message);
     let colors = theme.colors();
 
-    // 侧边栏顶部留空（还没设计）。只占标题栏高度、用侧边栏背景色。
-    let mut header = row![]
-        .height(aa_ui_iced::platform_title_bar_height(16.0));
+    // 侧边栏顶部：切换按钮（图标表示当前打开）+ 搜索按钮，贴在同一条边。
+    let toggle = Rc::clone(&on_message);
+    let search = Rc::clone(&on_message);
+    let mut header = row![
+        IconButton::new(
+            aa_icons::IconName::ThreadsSidebarLeftOpen,
+            Some(toggle(SidebarMessage::Toggle)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+        IconButton::new(aa_icons::IconName::MagnifyingGlass, Some(search(SidebarMessage::Search)))
+            .icon_size(IconSize::Small)
+            .into_element(theme),
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center)
+    .height(aa_ui_iced::platform_title_bar_height(16.0));
     // Zed: 标题栏让出的那侧窗口按钮由 sidebar header 画，
     // 用同一个 controls_group 保证与标题栏按钮同款、同像素。
     if let Some(map) = map_window_control {

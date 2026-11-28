@@ -72,6 +72,12 @@ impl App {
             Message::SidebarMessage(side, sidebar_message) => {
                 if side == SidebarSide::Left {
                     match sidebar_message {
+                        SidebarMessage::Toggle => {
+                            return self.update(Message::ToggleSidebar(SidebarSide::Left));
+                        }
+                        SidebarMessage::Search => {
+                            return self.update(Message::Search);
+                        }
                         SidebarMessage::ActivateThread(id) => {
                             if let Some(left) = self.workspace.left_mut() {
                                 left.activate(id);
@@ -113,41 +119,27 @@ impl App {
         // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。
         // 切换按钮在标题栏两端：位置天然固定（标题栏的宽度变化是主区那一列的事，
         // 但按钮贴在窗口两端，x 不变），点击发 ToggleSidebar。
-        let left_toggle = aa_ui_iced::IconButton::new(
-            if self.workspace.is_open(SidebarSide::Left) {
-                aa_icons::IconName::ThreadsSidebarLeftOpen
-            } else {
-                aa_icons::IconName::ThreadsSidebarLeftClosed
-            },
-            Some(Message::ToggleSidebar(SidebarSide::Left)),
-        )
-        .icon_size(aa_ui_iced::IconSize::Small)
-        .into_element(&self.theme);
-        let right_toggle = aa_ui_iced::IconButton::new(
-            if self.workspace.is_open(SidebarSide::Right) {
-                aa_icons::IconName::ThreadsSidebarRightOpen
-            } else {
-                aa_icons::IconName::ThreadsSidebarRightClosed
-            },
-            Some(Message::ToggleSidebar(SidebarSide::Right)),
-        )
-        .icon_size(aa_ui_iced::IconSize::Small)
-        .into_element(&self.theme);
-
-        // 搜索图标按钮：放在左侧栏切换按钮右边，只有左侧栏打开时才显示。
-        let search_button = if self.workspace.is_open(SidebarSide::Left) {
-            Some(
-                aa_ui_iced::IconButton::new(aa_icons::IconName::MagnifyingGlass, Some(Message::Search))
-                    .icon_size(aa_ui_iced::IconSize::Small)
-                    .into_element(&self.theme),
+        // 侧边栏关闭时按钮在标题栏；打开时按钮移到 sidebar header（见 sidebar.rs）。
+        let left_toggle = (!self.workspace.is_open(SidebarSide::Left)).then(|| {
+            aa_ui_iced::IconButton::new(
+                aa_icons::IconName::ThreadsSidebarLeftClosed,
+                Some(Message::ToggleSidebar(SidebarSide::Left)),
             )
-        } else {
-            None
-        };
+            .icon_size(aa_ui_iced::IconSize::Small)
+            .into_element(&self.theme)
+        });
+        let right_toggle = (!self.workspace.is_open(SidebarSide::Right)).then(|| {
+            aa_ui_iced::IconButton::new(
+                aa_icons::IconName::ThreadsSidebarRightClosed,
+                Some(Message::ToggleSidebar(SidebarSide::Right)),
+            )
+            .icon_size(aa_ui_iced::IconSize::Small)
+            .into_element(&self.theme)
+        });
 
         let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
-            .left(row_with_optional(left_toggle, search_button))
-            .right(right_toggle)
+            .left(maybe_element(left_toggle))
+            .right(maybe_element(right_toggle))
             .window_controls(true)
             .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
             .hide_right_controls(self.workspace.is_open(SidebarSide::Right))
@@ -188,15 +180,9 @@ impl App {
     }
 }
 
-/// 把可选的第二个按钮接到第一个按钮右边（组成标题栏 left 插槽）。
-fn row_with_optional<'a>(
-    first: iced::Element<'a, Message>,
-    second: Option<iced::Element<'a, Message>>,
-) -> iced::Element<'a, Message> {
-    match second {
-        Some(second) => iced::widget::row![first, second].into(),
-        None => first,
-    }
+/// Option<Element> 转成 TitleBar 插槽需要的 Element（None 用空占位）。
+fn maybe_element<'a>(element: Option<iced::Element<'a, Message>>) -> iced::Element<'a, Message> {
+    element.unwrap_or_else(|| iced::widget::text("").into())
 }
 
 /// 自绘标题栏（CSD）必须关掉窗口管理器的装饰，否则会出现两层标题栏。
