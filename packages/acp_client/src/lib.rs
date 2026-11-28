@@ -3,7 +3,9 @@
 //! 不依赖 iced、不依赖 LLM provider。aacode-cli 与桌面端共用这一层。
 
 pub mod entries;
+pub mod spawn;
 pub mod session;
 
 pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
-pub use session::{spawn_prompt, SessionError};
+pub use spawn::{AcpAgentSpec, SpawnedAgent};
+pub use session::{spawn_prompt, spawn_prompt_command, SessionError};

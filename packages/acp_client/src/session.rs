@@ -1,11 +1,12 @@
 //! 一次 ACP 会话：spawn agent → initialize → session/new → prompt → 等 idle。
 
 use std::path::Path;
-use std::str::FromStr;
 
 use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::v2::{ConnectionTo, Responder, schema};
-use agent_client_protocol::{AcpAgent, Client, Error};
+use agent_client_protocol::{Client, Error};
+
+use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::entries::ThreadProjection;
@@ -31,11 +32,11 @@ impl From<Error> for SessionError {
 /// `command` 是启动 agent 的命令行（如 `rig acp`）。权限请求自动拒绝——
 /// 交互审批是阶段 2 的事。
 pub async fn spawn_prompt(
-    command: &str,
+    spec: &AcpAgentSpec,
     cwd: &Path,
     prompt: &str,
 ) -> Result<Vec<crate::entries::ThreadEntry>, SessionError> {
-    let agent = AcpAgent::from_str(command).map_err(|error| SessionError::Spawn(error.to_string()))?;
+    let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
     let (update_tx, mut update_rx) = unbounded_channel();
 
     Client
@@ -58,7 +59,7 @@ pub async fn spawn_prompt(
             },
             agent_client_protocol::on_receive_request!(),
         )
-        .connect_with(agent, async move |connection| {
+        .connect_with(agent.transport, async move |connection| {
             let initialize = connection
                 .send_request(schema::InitializeRequest::new(
                     ProtocolVersion::V2,
@@ -138,3 +139,12 @@ fn reject_permission(
 // 让 MaybeUndefined 在签名里被用到，提示后续阶段要处理快照语义。
 #[allow(dead_code)]
 fn _uses_maybe_undefined(_: MaybeUndefined<Vec<schema::ContentBlock>>) {}
+
+/// 便捷入口：从命令行字符串启动 agent。
+pub async fn spawn_prompt_command(
+    command: &str,
+    cwd: &Path,
+    prompt: &str,
+) -> Result<Vec<crate::entries::ThreadEntry>, SessionError> {
+    spawn_prompt(&AcpAgentSpec::from_command(command), cwd, prompt).await
+}

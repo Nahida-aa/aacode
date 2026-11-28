@@ -12,7 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let command = args.next().ok_or("用法: one_shot <agent 命令> <prompt>")?;
     let prompt = args.next().ok_or("用法: one_shot <agent 命令> <prompt>")?;
 
-    let entries = acp_client::spawn_prompt(&command, &std::env::current_dir()?, &prompt).await?;
+    let entries = acp_client::spawn_prompt_command(&command, &std::env::current_dir()?, &prompt).await?;
     for entry in entries {
         println!("{entry:?}");
     }

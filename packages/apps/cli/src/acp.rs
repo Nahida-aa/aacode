@@ -5,14 +5,19 @@
 
 use std::path::PathBuf;
 
-use acp_client::{ThreadEntry, ThreadState, ToolStatus};
+use acp_client::{AcpAgentSpec, ThreadEntry, ThreadState, ToolStatus};
 
 pub async fn run(command: &str, prompt: &str) -> Result<(), String> {
+    run_with_spec(&AcpAgentSpec::from_command(command), prompt).await
+}
+
+/// 可配置的入口：给未来的 `--cwd` / `--env` 参数用。
+pub async fn run_with_spec(spec: &AcpAgentSpec, prompt: &str) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    eprintln!("连接 ACP agent: {command}");
+    eprintln!("连接 ACP agent: {} {:?}", spec.command, spec.args);
     eprintln!("发送 prompt: {prompt}");
 
-    let entries = acp_client::spawn_prompt(command, &cwd, prompt)
+    let entries = acp_client::spawn_prompt(spec, &cwd, prompt)
         .await
         .map_err(|error| error.to_string())?;
 
@@ -51,6 +56,17 @@ fn render(entry: ThreadEntry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spec_from_command_carries_cwd_and_env() {
+        let spec = AcpAgentSpec::new("agent")
+            .cwd("/tmp")
+            .env("RUST_LOG", "debug")
+            .no_process_group();
+        assert_eq!(spec.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+        assert_eq!(spec.env.get("RUST_LOG").map(String::as_str), Some("debug"));
+        assert!(!spec.process_group);
+    }
 
     #[test]
     fn renders_the_four_core_entry_kinds() {
