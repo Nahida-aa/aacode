@@ -141,6 +141,10 @@ pub fn view<'a, Message: Clone + 'a>(
 - **`on_message` 可能要 `Clone`**：每个按钮都要一份闭包，而 `Fn` 不一定 `Clone`；aa-term 用 `Rc<dyn Fn(SidebarMessage) -> Message>` 共享一份（`sidebar/src/lib.rs:323`）。
 - **契约用 trait 时带关联 Message 类型**：`workspace::Sidebar { type Message; fn view(&self, theme) -> Element<Self::Message>; fn width/set_width/side() }`（`multi_workspace/mod.rs:86`）。宿主用 `MultiWorkspace<S: Sidebar>` 泛型，**不是** `Box<dyn Sidebar>`——iced 没有 Entity 那层间接，且宿主需要在 trait 之外驱动组件自己的操作（如新建线程）。
 - 无绝对定位，所以组件不能自己贴边/浮层；位置由父布局决定。
+- **拖拽手柄**：6px 手柄作为真实布局空间（Zed `SIDEBAR_RESIZE_HANDLE_SIZE`），
+  按下只发消息，之后由全局指针事件（`event::listen_with`）驱动——iced 手柄控件只在
+  指针位于命中区时收事件，拖快会丢。双击复位宽度。宽度在组件 `set_width` 里 clamp
+  到 `THREADS_LIST_MIN/MAX_WIDTH`（200/800，Zed 同值）。
 - **两侧类型可以不同**：aacode 的 `MultiWorkspace<L, R>` 用两个泛型，左侧真实线程列表、
   右侧占位。`layout(theme, main, map_left, map_right)` 分别映射两种 `Sidebar::Message`；
   两个 `Fn` 都不能 `Clone`，各用一份 `Rc` 共享（与 aa-term 单侧同款）。
@@ -267,3 +271,4 @@ aacode 的侧边栏顶部**还没设计**——不要编造 "Threads" 标题、�
 | 2026-11-29 | 补「两侧泛型不同 + 分别 map + Rc 共享」实证 | aacode `workspace/multi_workspace/mod.rs`、`desktop/src/sidebar.rs` |
 | 2026-11-29 | 侧边栏顶部留空、搜索按钮条件显示；切换按钮必须可点 | aacode `f60e198` |
 | 2026-11-29 | 图标必须内嵌才能用，否则运行时 panic；MagnifyingGlass 已补 | aa-stack `c813ee6`；aa-ui-iced `icon.rs:112` |
+| 2026-11-29 | 侧边栏拖拽手柄：全局指针事件驱动 + clamp + 双击复位 | aacode `ad38656`；aa-term 同款做法 |
