@@ -103,30 +103,34 @@ pub fn view<'a, Message: Clone + 'a>(
     let on_message: Rc<dyn Fn(SidebarMessage) -> Message + 'a> = Rc::new(on_message);
     let colors = theme.colors();
 
-    // 侧边栏顶部：切换按钮（图标表示当前打开）+ 搜索按钮，贴在同一条边。
-    let toggle = Rc::clone(&on_message);
-    let search = Rc::clone(&on_message);
-    let mut header = row![
-        IconButton::new(
-            aa_icons::IconName::ThreadsSidebarLeftOpen,
-            Some(toggle(SidebarMessage::Toggle)),
-        )
-        .icon_size(IconSize::Small)
-        .into_element(theme),
-        IconButton::new(aa_icons::IconName::MagnifyingGlass, Some(search(SidebarMessage::Search)))
-            .icon_size(IconSize::Small)
-            .into_element(theme),
-    ]
-    .spacing(2)
-    .align_y(Alignment::Center)
-    .height(aa_ui_iced::platform_title_bar_height(16.0));
-    // Zed: 标题栏让出的那侧窗口按钮由 sidebar header 画，
-    // 用同一个 controls_group 保证与标题栏按钮同款、同像素。
+    // 侧边栏顶部顺序（与标题栏一致）：窗口三按钮 → 侧边栏切换按钮 → 搜索按钮。
+    // 标题栏让出的那侧窗口按钮由 sidebar header 画，必须放在最前面，
+    // 才能和标题栏的 [窗口按钮, 切换按钮] 横向顺序对齐。
+    let mut header = row![]
+        .spacing(2)
+        .align_y(Alignment::Center)
+        .height(aa_ui_iced::platform_title_bar_height(16.0));
     if let Some(map) = map_window_control {
         if let Some(controls) = controls_group(theme, &button_layout.left, map) {
             header = header.push(controls);
         }
     }
+    let toggle = Rc::clone(&on_message);
+    let search = Rc::clone(&on_message);
+    header = header
+        .push(
+            IconButton::new(
+                aa_icons::IconName::ThreadsSidebarLeftOpen,
+                Some(toggle(SidebarMessage::Toggle)),
+            )
+            .icon_size(IconSize::Small)
+            .into_element(theme),
+        )
+        .push(
+            IconButton::new(aa_icons::IconName::MagnifyingGlass, Some(search(SidebarMessage::Search)))
+                .icon_size(IconSize::Small)
+                .into_element(theme),
+        );
     // 「新线程」按钮（Zed 的 render_new_thread_button）。
     let on_new = Rc::clone(&on_message);
     let new_thread = button(text("＋ New Thread").size(13.))
