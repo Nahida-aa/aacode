@@ -67,7 +67,10 @@ SDK 不支持在同一连接上从 v2 切 v1，所以降级必然重启 agent �
 
 - **elicitation 自动 decline**：agent 请求结构化输入（form / url）时直接拒绝，不渲染表单。协议合法，agent 会走备选路径。
 - **没有 agent registry**：用命令行显式指定 agent 启动命令。registry 是「有很多 agent 之后」的问题。
-- **权限交互用单行输入**：只有数字选项，不能处理自由文本参数。
+- **权限交互用单行数字选项**：只支持 agent 给出的 allow/reject 类选项，按数字选择。
+  如果 agent 需要用户输入自由文本参数（如「允许哪个命令」「输入批准理由」「自定义路径」），
+  当前无法表达——非数字输入一律当作取消。ACP 标准 `PermissionOption` 主要是选项列表模型，
+  标准 kind 就是 allow/reject 四种，自由文本属于部分 agent 的扩展用法，暂未支持。
 - **session 记录不含 transcript**：只存 agent 的 session id；历史由 agent 自己保存和重放。
 
 ## 6. 代码结构
