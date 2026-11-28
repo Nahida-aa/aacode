@@ -1,4 +1,4 @@
-//! `aacode-cli remote`：连 aacode-host 的远端 REPL。
+//! `aacode-cli remote`：连 aacode-server 的远端 REPL。
 
 use std::io::BufRead;
 
@@ -6,6 +6,12 @@ use futures::{SinkExt, StreamExt};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::protocol::{ClientMessage, HostMessage};
+
+/// stdin 的一行，或 EOF（管道结束）。EOF 不代表退出——agent 可能还在慢慢回。
+enum RemoteInput {
+    Line(String),
+    Eof,
+}
 
 pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let url = format!("ws://{host}");
@@ -21,7 +27,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?;
 
-    let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<RemoteInput>();
     tokio::spawn(async move {
         loop {
             let line = tokio::task::spawn_blocking(|| {
@@ -37,16 +43,20 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
             .flatten();
             match line {
                 Some(line) => {
-                    if line_tx.send(line).is_err() {
+                    if line_tx.send(RemoteInput::Line(line)).is_err() {
                         break;
                     }
                 }
-                None => break,
+                None => {
+                    let _ = line_tx.send(RemoteInput::Eof);
+                    break;
+                }
             }
         }
     });
 
     let mut authenticated = false;
+    let mut stdin_open = true;
     loop {
         tokio::select! {
             incoming = reader.next() => {
@@ -70,14 +80,22 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::Error { message } => eprintln!("error: {message}"),
                 }
             }
-            line = line_rx.recv() => {
-                let Some(line) = line else { break };
-                if !authenticated { continue; }
-                if line == "/exit" { break; }
-                if line.is_empty() { continue; }
-                writer.send(Message::Text(
-                    ClientMessage::Prompt { session_id: String::new(), text: line }.to_json().into(),
-                )).await.map_err(|error| error.to_string())?;
+            input = line_rx.recv(), if stdin_open => {
+                let Some(input) = input else { break };
+                match input {
+                    RemoteInput::Eof => {
+                        eprintln!("stdin 已关闭；仍在等待 agent 消息，Ctrl-C 退出。");
+                        stdin_open = false; // 禁用 line 分支，避免 closed channel 忙循环
+                    }
+                    RemoteInput::Line(line) => {
+                        if !authenticated { continue; }
+                        if line == "/exit" { break; }
+                        if line.is_empty() { continue; }
+                        writer.send(Message::Text(
+                            ClientMessage::Prompt { session_id: String::new(), text: line }.to_json().into(),
+                        )).await.map_err(|error| error.to_string())?;
+                    }
+                }
             }
         }
     }

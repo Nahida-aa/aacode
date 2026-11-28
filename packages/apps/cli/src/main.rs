@@ -28,7 +28,7 @@ aacode-cli — ACP 客户端
   --env-clear           不继承当前环境变量，只保留 --env
   --no-process-group    关闭独立进程组（不推荐：wrapper 可能残留 agent）
   --session <NAME>      恢复/保存本地会话记录（agent 的 session id）
-  remote --host <ADDR> --code <CODE>   连 aacode-host
+  remote --host <ADDR> --code <CODE>   连 aacode-server
   --                    之后的内容全部当作 prompt
 ";
 

@@ -1,4 +1,4 @@
-//! aacode-host：远程最小版的独立 host 进程。
+//! aacode-server：远程最小版的独立 server 进程。
 //!
 //! 内部跑 acp_client 连外部 agent；对外 WebSocket + 配对码。
 //! 最小版：单会话、LAN/Tailscale 直连、不做公网/后台服务。
@@ -45,7 +45,7 @@ async fn run() -> Result<(), String> {
     }
     let command = agent_args
         .first()
-        .ok_or("用法: aacode-host [--port=N] [--lan] <agent 命令> [参数...]")?
+        .ok_or("用法: aacode-server [--port=N] [--lan] <agent 命令> [参数...]")?
         .clone();
     let mut spec = AcpAgentSpec::from_command(&command);
     spec.args.extend(agent_args.into_iter().skip(1));
@@ -56,7 +56,7 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|error| format!("监听 {bind}:{port} 失败: {error}"))?;
 
-    eprintln!("aacode-host 已启动");
+    eprintln!("aacode-server 已启动");
     eprintln!("配对码: {code}");
     eprintln!("监听: {bind}:{port}");
     eprintln!("agent: {} {:?}", spec.command, spec.args);

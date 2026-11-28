@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["packages/acp_client", "packages/apps/aa-agent-cli", "packages/apps/cli", "packages/apps/desktop", "packages/apps/host", "packages/settings", "packages/workspace"]
+members = ["packages/acp_client", "packages/apps/aa-agent-cli", "packages/apps/cli", "packages/apps/desktop", "packages/apps/server", "packages/settings", "packages/workspace"]
 # `cargo run` 在 workspace 根默认跑桌面端；要跑别的用 `cargo run -p aacode-cli`。
 default-members = ["packages/apps/desktop"]
 

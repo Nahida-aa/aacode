@@ -31,7 +31,7 @@
     │  WebSocket（LAN 或 Tailscale 直连）
     │  配对码认证
     ▼
-aacode-host（独立进程，跑在家里那台电脑上，长期运行）
+aacode-server（独立进程，跑在家里那台电脑上，长期运行）
     │  ACP（进程内 acp_client）
     ▼
 外部 agent（opencode acp / 其它 ACP server）
@@ -47,7 +47,7 @@ aacode-host（独立进程，跑在家里那台电脑上，长期运行）
 
 ## 3. 组件
 
-### 3.1 `aacode-host`（独立二进制，新 crate）
+### 3.1 `aacode-server`（独立二进制，新 crate）
 
 - 内部用 `acp_client` 跑一个或多个 ACP 会话（最小版一个）
 - 监听地址：`127.0.0.1` 默认；`--lan` 时监听 LAN/Tailscale 地址
@@ -110,7 +110,7 @@ aacode-cli remote --host 192.168.1.10:3773 --code K7QM2
 
 ## 5. 阶段
 
-1. `aacode-host`：spawn agent + WebSocket + 配对码 + 单会话
+1. `aacode-server`：spawn agent + WebSocket + 配对码 + 单会话
 2. `aacode-cli remote`：连 host 的 REPL
 3. 验证：本机 CLI 与远端 CLI 同时连一个 host，看到相同条目、都能发 prompt
 4. 以后：桌面端作为另一个客户端接入（不改 host）
@@ -156,7 +156,7 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 
 | t3code | aacode 最小版 |
 |---|---|
-| `apps/server` 独立进程 | `aacode-host` 独立进程 |
+| `apps/server` 独立进程 | `aacode-server` 独立进程 |
 | `client-runtime` 跨端共享 | `acp_client` 领域类型跨端复用 |
 | `contracts` 版本化 wire | 最小版直接用领域类型（债） |
 | direct / relay 路由 | LAN / Tailscale direct（最小版） |
