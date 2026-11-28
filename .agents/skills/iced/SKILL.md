@@ -142,7 +142,8 @@ pub fn view<'a, Message: Clone + 'a>(
 - **契约用 trait 时带关联 Message 类型**：`workspace::Sidebar { type Message; fn view(&self, theme) -> Element<Self::Message>; fn width/set_width/side() }`（`multi_workspace/mod.rs:86`）。宿主用 `MultiWorkspace<S: Sidebar>` 泛型，**不是** `Box<dyn Sidebar>`——iced 没有 Entity 那层间接，且宿主需要在 trait 之外驱动组件自己的操作（如新建线程）。
 - 无绝对定位，所以组件不能自己贴边/浮层；位置由父布局决定。
 - **拖拽手柄**：6px 手柄作为真实布局空间（Zed `SIDEBAR_RESIZE_HANDLE_SIZE`），
-  透明背景（不画 border 色，否则和 sidebar 的 1px 竖线叠成粗线）。
+  竖线画在手柄**正中**（6px = 2.5px 透明 + 1px rule + 2.5px 透明），sidebar 不再自己画线——
+  否则手柄在 sidebar 右侧相邻、线不在命中区中心。
   `mouse_area::interaction(mouse::Interaction::ResizingHorizontally)` 让悬停时光标变左右箭头。
   按下只发消息，之后由全局指针事件（`event::listen_with`）驱动——iced 手柄控件只在
   指针位于命中区时收事件，拖快会丢。双击复位宽度。宽度在组件 `set_width` 里 clamp
