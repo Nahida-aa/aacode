@@ -32,6 +32,8 @@ description: 把 Zed 的 gpui 写法翻译成 iced 0.14 的对照表。设计 aa
 | 组件形态 | `Entity<T>` + `impl Render for T` + `cx` | struct（状态）+ Message enum + `view(state, theme, on_message)` 自由函数 |
 | 组件状态 | 挂在 Entity 上，任何处 `cx.update` 可改 | 放组件 struct；`view(&self)` 只读，改必经 Message → 父 `update` |
 | 组件复用 | Entity 共享 + `Box<dyn SidebarHandle>` | 泛型 `MultiWorkspace<S: Sidebar>`（无 Entity 间接，宿主需驱动组件操作） |
+| 窗口装饰 | Zed 平台层自己处理（CSD/SSD、实时读 portal） | iced 用 `window::Settings { decorations: false }` + `aa_ui_iced::TitleBar` 自绘；不关就是双重标题栏 |
+| 窗口按钮布局 | xdg-desktop-portal 实时读系统设置 | `WindowButtonLayout::read_from_system()` 启动时读一次，无实时订阅 |
 | 焦点 | `FocusHandle` | widget 自己管理（无等价全局机制） |
 | 根（全局服务） | `AppState`（`Arc` + `set_global`，`main.rs:656`） | 无 Global；合进 `App` struct |
 | 根（窗口 UI） | `MultiWorkspace`（Entity，`workspace.rs:2428`） | `App` + `MultiWorkspace::layout` 摆位；无 Entity |
@@ -96,3 +98,4 @@ UI 永远只看 `ThreadEntry`（全量、append-only、压缩是标记），不�
 | 2026-11-29 | 初版；记录无绝对定位 / 手柄拖拽 / 字体等 5 个现实问题 | aa-term `main.rs` + `multi_workspace/mod.rs`；Zed 本地克隆 |
 | 2026-11-29 | 补「两个根」对照；命名规则改为都不加 `State` 后缀 | Zed `main.rs:656` / `workspace.rs:2428`；项目决定 |
 | 2026-11-29 | 补组件形态 / 组件状态 / 组件复用三行对照 | aa-term `sidebar/src/lib.rs`、`workspace/multi_workspace/mod.rs:86` |
+| 2026-11-29 | 补窗口装饰 / 按钮布局两行对照 | aa-term `main.rs:1745`；aa-ui-iced `title_bar.rs` 模块头 |

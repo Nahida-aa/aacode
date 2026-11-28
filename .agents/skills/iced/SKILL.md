@@ -166,6 +166,25 @@ pub fn view<'a, Message: Clone + 'a>(
 
 aa-term 已改为依赖 aa-stack 的 `aa_ui_iced` / `aa_theme_iced` / `aa_ui_core` / `aa_theme_core`（本地 path），**不再依赖 gpui_learn**。
 
+## 自绘标题栏（CSD）必须关系统装饰
+
+`aa_ui_iced::TitleBar` 是**自绘窗口框架**，不是系统标题栏。用了它就必须：
+
+```rust
+.window(window::Settings { decorations: false, ..Default::default() })
+```
+
+否则窗口管理器画一层系统标题栏 + 我们画一层，变成**双重标题栏**。
+aa-term `main.rs:1745` 同款，并有测试断言 `!window_settings().decorations`。
+
+窗口按钮位置**不要硬编码** `WindowButtonLayout::linux_default()`：
+`aa_ui_iced::WindowButtonLayout::read_from_system()` 会读 KDE `~/.config/kwinrc` 的
+`ButtonsOnLeft/Right`、GNOME `org.gnome.desktop.wm.preferences button-layout`，
+兜底才是 `linux_default()`（全在右）。
+- 只在 `boot` 读一次存进 App，别在 `view` 里每帧读（要起子进程 `gsettings`）。
+- iced/winit 没有 Zed 的 xdg-desktop-portal 实时订阅管道：系统设置改了要重启应用。
+- 全屏时 `TitleBar::fullscreen(true)` 会让窗口按钮整体不渲染。
+
 ## 字体（踩过的坑）
 
 - `Font` 只是 family/weight/style 的**描述**，字体文件要另行注册。
@@ -214,6 +233,8 @@ struct App { .. }
 - ❌ 把 `--env` 之类的 CLI 选项逻辑塞进 `view` → `view` 只构造 UI。
 - ❌ `Message` 没 `Send + 'static` → 编译不过。
 - ❌ 依赖 `gpui_learn` 的 iced 组件 → 已改用 aa-stack。
+- ❌ 用了 `aa_ui_iced::TitleBar` 却没设 `decorations: false` → 双重标题栏。
+- ❌ 硬编码 `WindowButtonLayout::linux_default()` → 应 `read_from_system()` 跟随系统设置。
 
 ## 更新记录
 
@@ -223,3 +244,4 @@ struct App { .. }
 | 2026-11-29 | 新增命名规则：状态不加 `State` 后缀、用文档注释说明；澄清 Zed 的两个根 | Zed `main.rs:656`（AppState）+ `workspace.rs:2428`（MultiWorkspace）；项目决定 |
 | 2026-11-29 | 区分「应用状态」与「组件内部状态」；修正注释措辞 | `iced_core/src/widget/tree.rs:12/212`（Tree/State） |
 | 2026-11-29 | 补组件化章节（struct+Message+view、状态归属、组件只报意图、Rc 共享闭包、泛型 trait） | aa-term `sidebar/src/lib.rs:105-130,300-340`、`workspace/multi_workspace/mod.rs:86` |
+| 2026-11-29 | 补 CSD 必须关装饰、窗口按钮布局 read_from_system 两个坑 | aa-term `main.rs:1745`；aa-ui-iced `title_bar.rs` 模块头 |
