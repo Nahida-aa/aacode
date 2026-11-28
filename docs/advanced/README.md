@@ -24,4 +24,4 @@
 
 | 文档 | 需求 |
 |---|---|
-| [session-recovery.md](session-recovery.md) | 会话误删 / 本地状态丢失后，从 agent 重新发现并切换回原会话（含 T3 Code / Zed 客户端与 OpenCode agent 实测） |
+| [session-recovery.md](session-recovery.md) | 会话误删 / 本地状态丢失后从 agent 重新发现并切换：协议能力、T3 Code / Zed / OpenCode 源码实测、**两家 UI 的具体操作路径与官方用户文档对照** |

@@ -334,6 +334,88 @@ Delete+Confirm 流程一致；"Import 为本地 thread"也验证了我们第 4 �
    但 v2 没有——即使头部实现也做不到全版本实时。我们可把"监听 `session_info_update`
    更新标题 + 用户主动 Refresh"作为基线，不承诺 agent 列表的强实时。
 
+## 7. 用户视角：在 Zed / T3 Code 里到底怎么操作
+
+> 前面几节讲的是"代码支不支持"，这一节讲"作为用户去哪里点"。
+> 两者完全不同——能力存在不等于入口好找。
+
+### 7.1 Zed：Thread History → Import Threads
+
+前置条件：目标 agent 必须已作为 External Agent 配置好（Settings → External Agents →
+Add Agent，或 ACP Registry 安装），否则导入弹窗里不会出现它（`external-agents.md:165-180,196`）。
+Zed 当前不要求 `acp-beta` flag——Registry 和外部 agent 都已正式化。
+
+Zed 官方文档 `docs/src/ai/external-agents.md:188-196`（`## Importing Threads`）原文路径：
+
+1. 打开 Threads Sidebar（快捷键 `{#kb multi_workspace::ToggleWorkspaceSidebar}`）；
+2. 打开 **Thread History**：侧栏底部**时钟图标**按钮（tooltip "Show Thread History"，
+   `sidebar.rs:7781-7794`），或快捷键 `cmd-g`（macOS）/ `ctrl-g`（Linux/Windows），
+   或命令面板运行 `agents sidebar: toggle thread history`
+   （action `agents_sidebar::ToggleThreadHistory`，`sidebar.rs:91-99`）。
+   **注意：命令面板没有"打开导入弹窗"的命令**，只能先到这里。
+3. 点 **Import Threads** 按钮（Thread History 工具栏的下载图标，
+   `threads_archive_view.rs:1000-1007`，tooltip 就是 "Import Threads"）。
+4. 在弹窗里勾选要导入的 agent（`ThreadImportModal`），再点一次 **Import Threads**；
+   弹窗标题是 "Import External Agent Threads"（`thread_import.rs:573`），
+   每个 agent 一行带 checkbox 和 "N threads" / "No threads"。
+5. Zed 通过 ACP 连到这些 agent，把不在历史里的 session 加进来。
+6. 导入的 thread 是**归档状态**（`thread_import.rs:884`），不在活跃线程列表；
+   回到 Thread History 找到它、点开才 restore 并继续（`external-agents.md:194`，
+   `sidebar.rs:4360-4440` 的 `open_thread_from_archive` → `unarchive`）。
+
+**另一个更容易发现的入口**：首次使用且已配置 external agent 时，侧栏底部会自动出现
+onboarding 横幅："Looking for threads from external agents?" / "Import threads from agents
+like Claude Agent, Codex, and more, whether started in Zed or another client."，
+按钮 "Import Threads"（`sidebar.rs:7853-7891,8038-8101`）。点它会同时打开 Thread History
+和导入弹窗（`:7874-7877`）。dismiss 状态存在 KVP `dismissed-acp-thread-import`
+（`thread_import.rs:48-50`）。
+
+限制（官方明说，`external-agents.md:196`）：只有已配置的 External Agent 出现在弹窗；
+没有关联工作目录的 session 会被跳过；重复导入是安全的（已有的会跳过）。
+agent 不支持 `session/list` 时弹窗里该 agent 显示提示
+"Importing threads from this agent is not possible as it doesn't support ACP's session/list capability."
+（`thread_import.rs:123`）。
+
+**这个入口的位置决定了很多人找不到**：它不在聊天界面，也不在"新建会话"菜单，
+而在 **Thread History（归档视图）** 里，需要先切到那个视图才能看到 Import 按钮。
+
+### 7.2 T3 Code：Settings → Providers → 实例卡片 → Native sessions
+
+T3 Code 官方文档 `docs/user/providers-acp.md:97-110`（`## Native sessions`）原文路径：
+
+1. 进入 **Settings → Providers**，选中那个 ACP agent 的实例（展开 provider card）；
+2. 在 **Native sessions** 区块（描述："Resume agent-owned conversations as T3 threads."，
+   `AcpSessionManagementSection.tsx:417-418`）；
+3. 选一个 project（下拉框），点 **List sessions**；
+4. 会话列表出现，每行有 **Import** 按钮；已导入的显示 **Imported**；
+5. 导入后创建一个由该原生 session 支撑的确定性 T3 thread；
+   再次导入同一个 session 会返回已有 thread（即使换一个客户端导入也一样）。
+6. 列表有 **Load more** 按钮翻页；**Delete** 按钮删除 agent 侧会话（需谨慎，见 6.3）。
+7. 导入后用户回到正常的 thread 列表/聊天界面使用那个 thread。
+
+按钮文案来自 `AcpSessionManagementSection.tsx:464-552`：
+"List sessions" / "Refresh" / "Loading" / "Import" / "Imported" / "Importing" / "Delete" / "Load more"。
+E2E 脚本也用这些名字定位（`acp-refresh-keeps-deleted-session-removed.e2e.ts:113`）。
+
+**这个入口同样不在聊天界面**，而在设置页的 provider 实例卡片里——所以"列表/导入"
+被当作**配置/管理操作**，而不是日常对话操作。
+
+### 7.3 对我们的启示
+
+两家的共同点：
+
+- 会话发现是**管理/导入入口**，不是主聊天流里的下拉切换器；
+- 用户要先"导入"才能"切换"，导入后成为本地 thread；
+- 入口都藏得比较深（Zed 在 Thread History，T3 Code 在 Settings → Providers）。
+
+如果我们想做得更好，可以考虑：
+
+1. 在聊天界面提供"从 agent 打开会话…"的直接入口（命令面板 + 按钮），
+   减少用户去找入口的成本；
+2. 把"列出"做成按需（用户点才拉），而不是启动即拉全部；
+3. 明确区分三个动作：**打开本地 thread** / **从 agent 导入（保留原会话）** /
+   **删除 agent 会话（不可逆）**，别把它们混在一个"删除"按钮里。
+
 ## 参考
 
 - <https://agentclientprotocol.com/protocol/v1/session-list.md>
