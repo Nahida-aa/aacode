@@ -84,7 +84,6 @@ pub enum SidebarMessage {
     CreateNewThread,
     /// 打开某条线程。
     ActivateThread(String),
-    Close,
     /// 窗口按钮（标题栏让位、由 sidebar header 画）。
     WindowControl(WindowControl),
 }
@@ -100,20 +99,9 @@ pub fn view<'a, Message: Clone + 'a>(
     let on_message: Rc<dyn Fn(SidebarMessage) -> Message + 'a> = Rc::new(on_message);
     let colors = theme.colors();
 
-    // 顶部：标题 + 关闭按钮（Zed 侧边栏顶部的 sidebar-close-toggle）。
-    // Zed `render_sidebar_header`：侧边栏自己画一段与标题栏等高的 header，
-    // 用侧边栏背景色 —— 标题栏只覆盖主区，不跨到侧边栏上方。
-    let mut header = row![text("Threads").size(13.).color(colors.text_muted)]
-        .align_y(Alignment::Center)
-        .spacing(4)
-        .height(aa_ui_iced::platform_title_bar_height(16.0))
-        // 左侧给固定在窗口边缘的切换按钮留位，避免叠在 "Threads" 上。
-        .padding(iced::Padding {
-            top: 0.0,
-            right: 8.0,
-            bottom: 0.0,
-            left: 32.0,
-        });
+    // 侧边栏顶部留空（还没设计）。只占标题栏高度、用侧边栏背景色。
+    let mut header = row![]
+        .height(aa_ui_iced::platform_title_bar_height(16.0));
     // Zed: 标题栏让出的那侧窗口按钮由 sidebar header 画，
     // 用同一个 controls_group 保证与标题栏按钮同款、同像素。
     if let Some(map) = map_window_control {
@@ -121,16 +109,6 @@ pub fn view<'a, Message: Clone + 'a>(
             header = header.push(controls);
         }
     }
-    let on_close = Rc::clone(&on_message);
-    header = header.push(
-        IconButton::new(
-            aa_icons::IconName::ThreadsSidebarLeftOpen,
-            Some(on_close(SidebarMessage::Close)),
-        )
-        .icon_size(IconSize::Small)
-        .into_element(theme),
-    );
-
     // 「新线程」按钮（Zed 的 render_new_thread_button）。
     let on_new = Rc::clone(&on_message);
     let new_thread = button(text("＋ New Thread").size(13.))
