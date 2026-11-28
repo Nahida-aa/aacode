@@ -112,7 +112,12 @@ pub fn view<'a, Message: Clone + 'a>(
     // 与标题栏 content（spacing=0）的「窗口按钮→切换按钮」距离一致。
     let mut header = row![]
         .align_y(Alignment::Center)
-        .height(aa_ui_iced::platform_title_bar_height(16.0));
+        .height(aa_ui_iced::platform_title_bar_height(16.0))
+        // Zed `pr_1p5`（6px）：最右按钮与分割线之间留间隙。
+        .padding(iced::Padding {
+            right: 6.0,
+            ..Default::default()
+        });
     if let Some(map) = map_window_control {
         if let Some(controls) = controls_group(theme, &button_layout.left, map) {
             header = header.push(controls);
