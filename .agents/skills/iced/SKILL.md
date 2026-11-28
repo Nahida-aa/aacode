@@ -193,6 +193,8 @@ aa-term `main.rs:1745` 同款，并有测试断言 `!window_settings().decoratio
 - `Font` 只是 family/weight/style 的**描述**，字体文件要另行注册。
 - 等宽字体**必须注册整套字族**，只给 Regular 会让 cosmic-text 合成假粗体，列对不齐（aa-term `main.rs:285` 注释）。
 - 主题色走 `aa_theme_iced::Theme`（zed 语义令牌），不要直接用 iced 内置配色。
+- `iced::Padding` **不接受 `[f32; 4]` 字面量**：写 `iced::Padding { top, right, bottom, left }`，
+  否则编译不过（踩过）。
 - **图标必须内嵌才能用**：`aa_icons::svg_bytes()` 只内嵌了 iced 侧用到的少数图标
   （窗口控制、Menu、ChevronDown、GitBranch、侧栏切换、MagnifyingGlass）。用新图标前
   先确认它在 `svg_bytes()` 里；否则运行时 panic「图标未随 aa_icons 内嵌」
