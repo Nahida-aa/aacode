@@ -17,7 +17,7 @@ use crate::permission::{
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use crate::session::{PromptOutcome, SessionError};
 
-fn send_update(
+pub(crate) fn send_update(
     connection: &ConnectionTo<agent_client_protocol::Agent>,
     session_id: &v1::SessionId,
     update: v1::SessionUpdate,
@@ -25,7 +25,7 @@ fn send_update(
     connection.send_notification(v1::SessionNotification::new(session_id.clone(), update))
 }
 
-fn text_content(block: &v1::ContentBlock) -> String {
+pub(crate) fn text_content(block: &v1::ContentBlock) -> String {
     match block {
         v1::ContentBlock::Text(text) => text.text.clone(),
         v1::ContentBlock::Image(_) => "[image]".into(),
@@ -37,7 +37,7 @@ fn text_content(block: &v1::ContentBlock) -> String {
 }
 
 /// 把 v1 的 SessionUpdate 投影到统一的 ThreadEntry。
-fn apply_v1(projection: &mut ThreadProjection, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
+pub(crate) fn apply_v1(projection: &mut ThreadProjection, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
     let mut entries = Vec::new();
     match update {
         v1::SessionUpdate::UserMessageChunk(chunk) => {

@@ -17,7 +17,7 @@ const USAGE: &str = "\
 aacode-cli — ACP 客户端
 
 用法:
-  aacode-cli acp [选项] <agent 命令> <prompt...>
+  aacode-cli acp [选项] <agent 命令>          # 进入交互式多轮对话
 
 选项:
   --cwd <PATH>          子进程工作目录（与 ACP session cwd 分开）
@@ -31,7 +31,7 @@ aacode-cli — ACP 客户端
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match parse(&args) {
-        Ok(Some((spec, prompt))) => acp::run_with_spec(&spec, &prompt).await,
+        Ok(Some((spec, _prompt))) => acp::run_session(&spec).await,
         Ok(None) => {
             print!("{USAGE}");
             return;
@@ -47,7 +47,7 @@ async fn main() {
     }
 }
 
-/// 返回 `None` = 没有参数，打印 usage。
+/// 返回 `None` = 没有参数，打印 usage。prompt 可为空（REPL 模式）。
 fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, String)>, String> {
     if args.is_empty() {
         return Ok(None);
@@ -117,9 +117,6 @@ fn parse(args: &[String]) -> Result<Option<(AcpAgentSpec, String)>, String> {
 
     let spec = spec.ok_or("acp 需要 <agent 命令>")?;
     let prompt = prompt_parts.join(" ");
-    if prompt.is_empty() {
-        return Err("acp 需要 <prompt...>（或用 -- 传入空 prompt 之前的选项）".to_owned());
-    }
     Ok(Some((spec, prompt)))
 }
 
