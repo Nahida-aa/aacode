@@ -63,6 +63,22 @@ impl ThreadProjection {
         &self.entries
     }
 
+    /// 应用一条 update，返回本次受影响（新增或改变）的 entry。
+    /// 实时渲染用：调用方只重画这些 entry，而不是整个列表。
+    pub fn apply_with_changes(&mut self, update: acp::SessionUpdate) -> Vec<ThreadEntry> {
+        let before_len = self.entries.len();
+        let before: Vec<ThreadEntry> = self.entries.clone();
+        self.apply(update);
+        self.entries[..before_len.min(self.entries.len())]
+            .iter()
+            .zip(before.iter())
+            .enumerate()
+            .filter_map(|(at, (now, old))| (now != old).then_some(at))
+            .chain(before_len..self.entries.len())
+            .map(|at| self.entries[at].clone())
+            .collect()
+    }
+
     pub fn apply(&mut self, update: acp::SessionUpdate) {
         match update {
             acp::SessionUpdate::UserMessageChunk(chunk) => {

@@ -8,4 +8,4 @@ pub mod session;
 
 pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
 pub use spawn::{AcpAgentSpec, SpawnedAgent};
-pub use session::{spawn_prompt, spawn_prompt_command, SessionError};
+pub use session::{PromptOutcome, SessionError, run_prompt, spawn_prompt_command};

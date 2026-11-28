@@ -6,4 +6,4 @@ edition = "2024"
 # 纯 ACP 客户端：连外部 agent。不依赖 LLM provider、不依赖自研 agent、不读设置。
 [dependencies]
 acp_client.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }

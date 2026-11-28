@@ -1,22 +1,29 @@
-//! `aacode-cli acp`：连一个外部 ACP agent，发一条 prompt，打印 thread entries。
-//!
-//! 这是 aacode 作为「纯 ACP 客户端」的第一个纵切。协议核心在 `acp_client`，
-//! 这里只做终端前端：参数、流程提示、渲染。
+//! `aacode-cli acp`：连一个外部 ACP agent，发一条 prompt，实时打印 thread entries。
 
 use acp_client::{AcpAgentSpec, ThreadEntry, ThreadState, ToolStatus};
+use tokio::sync::mpsc::unbounded_channel;
 
 pub async fn run_with_spec(spec: &AcpAgentSpec, prompt: &str) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     eprintln!("连接 ACP agent: {} {:?}", spec.command, spec.args);
     eprintln!("发送 prompt: {prompt}");
+    eprintln!("Ctrl-C 请求取消当前回合。");
 
-    let entries = acp_client::spawn_prompt(spec, &cwd, prompt)
-        .await
-        .map_err(|error| error.to_string())?;
+    let (cancel_tx, cancel_rx) = unbounded_channel();
+    let ctrlc_tx = cancel_tx.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            eprintln!("\n取消当前回合…");
+            let _ = ctrlc_tx.send(());
+        }
+    });
 
-    for entry in entries {
+    acp_client::run_prompt(spec, &cwd, prompt, |entry| {
         println!("{}", render(entry));
-    }
+    }, cancel_rx)
+    .await
+    .map_err(|error| error.to_string())?;
+
     Ok(())
 }
 

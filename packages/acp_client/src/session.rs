@@ -1,15 +1,17 @@
 //! 一次 ACP 会话：spawn agent → initialize → session/new → prompt → 等 idle。
+//!
+//! entry 是**实时**推给调用方的（`on_entry` 回调），不等回合结束。
+//! 取消通过 [`PromptHandle::cancel`] 发协议级 `session/cancel`，不杀进程。
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::v2::{ConnectionTo, Responder, schema};
 use agent_client_protocol::{Client, Error};
-
-use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use crate::entries::ThreadProjection;
+use crate::entries::{ThreadEntry, ThreadProjection};
+use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -27,17 +29,38 @@ impl From<Error> for SessionError {
     }
 }
 
-/// 与一个 stdio ACP agent 跑一次 prompt，返回投影后的 thread entries。
+/// 一次 prompt 的结果：终态 + 完整 entry 快照。
+#[derive(Debug)]
+pub struct PromptOutcome {
+    pub entries: Vec<ThreadEntry>,
+    pub stop_reason: Option<String>,
+}
+
+/// 与一个 stdio ACP agent 跑一次 prompt。
 ///
-/// `command` 是启动 agent 的命令行（如 `rig acp`）。权限请求自动拒绝——
-/// 交互审批是阶段 2 的事。
-pub async fn spawn_prompt(
+/// - `on_entry` 在每个 `session/update` 到达时被调用（实时渲染用）
+/// - 返回的 [`PromptHandle`] 可在运行期间请求协议级取消
+/// - 权限请求当前自动拒绝（交互审批是下一步）
+pub async fn run_prompt<F>(
     spec: &AcpAgentSpec,
     cwd: &Path,
     prompt: &str,
-) -> Result<Vec<crate::entries::ThreadEntry>, SessionError> {
+    on_entry: F,
+    cancel_rx: UnboundedReceiver<()>,
+) -> Result<PromptOutcome, SessionError>
+where
+    F: FnMut(ThreadEntry) + Send + 'static,
+{
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let (update_tx, mut update_rx) = unbounded_channel();
+    let (idle_tx, mut idle_rx) = unbounded_channel::<Option<String>>();
+    let collected: Arc<Mutex<Vec<ThreadEntry>>> = Arc::new(Mutex::new(Vec::new()));
+    let on_entry = Arc::new(Mutex::new(on_entry));
+
+    let collected_for_handler = Arc::clone(&collected);
+    let on_entry_for_handler = Arc::clone(&on_entry);
+    let projection_for_handler = Arc::new(Mutex::new(ThreadProjection::new()));
+    let idle_tx_for_handler = idle_tx.clone();
+    let active_for_handler = Arc::new(Mutex::new(false));
 
     Client
         .v2()
@@ -45,9 +68,37 @@ pub async fn spawn_prompt(
         .on_receive_notification(
             async move |notification: schema::UpdateSessionNotification,
                         _connection: ConnectionTo<agent_client_protocol::Agent>| {
-                update_tx
-                    .send(notification)
-                    .map_err(Error::into_internal_error)
+                let update = notification.update;
+                let is_idle = matches!(update, schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)));
+                let is_active = matches!(update, schema::SessionUpdate::StateUpdate(_));
+                {
+                    let mut active = active_for_handler.lock().expect("active 锁被污染");
+                    if is_idle && !*active {
+                        return Ok(()); // active 之前的 idle 不是本回合终态
+                    }
+                    if is_active && !is_idle {
+                        *active = true;
+                    }
+                }
+                let mut projection = projection_for_handler
+                    .lock()
+                    .expect("projection 锁被污染");
+                let changed = projection.apply_with_changes(update.clone());
+                drop(projection);
+                for entry in changed {
+                    if let Ok(mut list) = collected_for_handler.lock() {
+                        list.push(entry.clone());
+                    }
+                    if let Ok(mut callback) = on_entry_for_handler.lock() {
+                        callback(entry.clone());
+                    }
+                }
+                if is_idle {
+                    if let schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)) = update {
+                        let _ = idle_tx_for_handler.send(idle.stop_reason.map(|reason| format!("{reason:?}")));
+                    }
+                }
+                Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
         )
@@ -62,7 +113,7 @@ pub async fn spawn_prompt(
         .connect_with(agent.transport, async move |connection| {
             let initialize = connection
                 .send_request(schema::InitializeRequest::new(
-                    ProtocolVersion::V2,
+                    agent_client_protocol::schema::ProtocolVersion::V2,
                     schema::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
                 ))
                 .block_task()
@@ -77,48 +128,34 @@ pub async fn spawn_prompt(
                 .start_session()
                 .block_task()
                 .await?;
-            let session = opened.session;
+            let session = Arc::new(opened.session);
+
+            // 取消监听：收到信号就发协议级 session/cancel。
+            let session_for_cancel = Arc::clone(&session);
+            let cancel_task = tokio::spawn(async move {
+                let mut rx = cancel_rx;
+                while rx.recv().await.is_some() {
+                    if let Err(error) = session_for_cancel.cancel_active_work() {
+                        eprintln!("session/cancel 发送失败: {error}");
+                    }
+                }
+            });
 
             session.send_prompt(prompt).block_task().await?;
-            let entries = wait_until_idle(&mut update_rx, session.session_id()).await?;
+            let stop_reason = idle_rx.recv().await.ok_or_else(|| {
+                Error::internal_error().data("agent disconnected before idle")
+            })?;
+            cancel_task.abort();
             session.close().block_task().await?;
-            Ok(entries)
+
+            let entries = collected.lock().expect("entry 锁被污染").clone();
+            Ok(PromptOutcome {
+                entries,
+                stop_reason,
+            })
         })
         .await
         .map_err(SessionError::from)
-}
-
-async fn wait_until_idle(
-    updates: &mut UnboundedReceiver<schema::UpdateSessionNotification>,
-    session_id: &schema::SessionId,
-) -> Result<Vec<crate::entries::ThreadEntry>, Error> {
-    let mut projection = ThreadProjection::new();
-    let mut observed_active = false;
-    loop {
-        let notification = updates
-            .recv()
-            .await
-            .ok_or_else(|| Error::internal_error().data("agent disconnected"))?;
-        if &notification.session_id != session_id {
-            continue;
-        }
-        match notification.update {
-            schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)) => {
-                if observed_active {
-                    projection.apply(schema::SessionUpdate::StateUpdate(
-                        schema::StateUpdate::Idle(idle),
-                    ));
-                    return Ok(projection.entries().to_vec());
-                }
-            }
-            schema::SessionUpdate::StateUpdate(_) => {
-                observed_active = true;
-                projection.apply(notification.update);
-            }
-            update if observed_active => projection.apply(update),
-            _ => {}
-        }
-    }
 }
 
 fn reject_permission(
@@ -136,15 +173,14 @@ fn reject_permission(
     schema::RequestPermissionResponse::new(schema::CancelledPermissionOutcome::new().into())
 }
 
-// 让 MaybeUndefined 在签名里被用到，提示后续阶段要处理快照语义。
-#[allow(dead_code)]
-fn _uses_maybe_undefined(_: MaybeUndefined<Vec<schema::ContentBlock>>) {}
-
-/// 便捷入口：从命令行字符串启动 agent。
+/// 便捷入口：从命令行字符串启动 agent，收集全部 entry 后返回。
 pub async fn spawn_prompt_command(
     command: &str,
     cwd: &Path,
     prompt: &str,
-) -> Result<Vec<crate::entries::ThreadEntry>, SessionError> {
-    spawn_prompt(&AcpAgentSpec::from_command(command), cwd, prompt).await
+) -> Result<Vec<ThreadEntry>, SessionError> {
+    let spec = AcpAgentSpec::from_command(command);
+    let (_cancel_tx, cancel_rx) = unbounded_channel();
+    let outcome = run_prompt(&spec, cwd, prompt, |_| {}, cancel_rx).await?;
+    Ok(outcome.entries)
 }
