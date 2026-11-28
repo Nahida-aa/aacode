@@ -5,7 +5,7 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{WindowButtonLayout, WindowControl};
-use iced::widget::{container, text};
+use iced::widget::{Space, container, rule, text};
 use iced::{Alignment, Element, Length, Task, window};
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
 
@@ -139,7 +139,32 @@ impl App {
             |_message| Message::DragWindow, // 右侧占位无消息，给个永不会发出的占位
         );
 
-        iced::widget::column![title_bar, body]
+        // Zed/aa-zed 在 CSD 下让侧边栏从窗口最顶开始，竖线贯穿整窗高度。
+        // iced 没有绝对定位：用 Stack 叠一条 1px 竖线到侧边栏右边缘。
+        let left_width = self.workspace.sidebar_width(SidebarSide::Left);
+        let colors = self.theme.colors();
+        let separator = container(
+            iced::widget::row![
+                Space::new().width(left_width),
+                rule::vertical(1.0).style(move |_| rule::Style {
+                    color: colors.border,
+                    radius: 0.0.into(),
+                    fill_mode: rule::FillMode::Full,
+                    snap: true,
+                }),
+                Space::new().width(Length::Fill),
+            ],
+        )
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        iced::widget::Stack::new()
+            .push(
+                iced::widget::column![title_bar, body]
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .push(separator)
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
@@ -181,6 +206,15 @@ mod tests {
     #[test]
     fn csd_decorations_are_disabled() {
         assert!(!window_settings().decorations, "自绘标题栏必须关掉窗口装饰");
+    }
+
+    #[test]
+    fn separator_width_tracks_sidebar() {
+        let (mut app, _) = App::boot();
+        let open_width = app.workspace.sidebar_width(SidebarSide::Left);
+        assert!(open_width > 0.0);
+        let _ = app.update(Message::ToggleSidebar(SidebarSide::Left));
+        assert_eq!(app.workspace.sidebar_width(SidebarSide::Left), 0.0);
     }
 
     #[test]

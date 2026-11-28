@@ -78,6 +78,24 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         self.left.as_mut()
     }
 
+    /// 侧边栏宽度（未开或不存在时 0）。供宿主画贯穿标题栏的竖线用。
+    pub fn sidebar_width(&self, side: SidebarSide) -> f32 {
+        match side {
+            SidebarSide::Left => self
+                .left
+                .as_ref()
+                .filter(|_| self.left_open)
+                .map(Sidebar::width)
+                .unwrap_or(0.0),
+            SidebarSide::Right => self
+                .right
+                .as_ref()
+                .filter(|_| self.right_open)
+                .map(Sidebar::width)
+                .unwrap_or(0.0),
+        }
+    }
+
     /// 排出 `[左侧栏?, 主区, 右侧栏?]`。两侧消息类型可以不同，分别映射。
     pub fn layout<'a, Message: Clone + 'a>(
         &'a self,
