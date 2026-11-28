@@ -90,7 +90,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         current_session = Some(session_id.clone());
                         for prompt in pending_prompts.drain(..) {
                             writer.send(Message::Text(
-                                ClientMessage::Prompt { session_id: session_id.clone(), text: prompt }
+                                ClientMessage::Prompt { session_id: session_id.clone(), text: prompt, steer: true }
                                     .to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                         }
@@ -132,7 +132,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         };
                         writer.send(Message::Text(
-                            ClientMessage::Prompt { session_id, text: line }.to_json().into(),
+                            ClientMessage::Prompt { session_id, text: line, steer: true }.to_json().into(),
                         )).await.map_err(|error| error.to_string())?;
                     }
                 }

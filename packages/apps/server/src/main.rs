@@ -133,9 +133,14 @@ async fn handle_client(
                             HostMessage::SessionCreated { session_id: id }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::Prompt { session_id, text } => {
+                    ClientMessage::Prompt { session_id, text, steer } => {
                         if let Some(handle) = state.registry.handle(&session_id).await {
-                            let _ = handle.input_tx.send(SessionInput::Prompt(text));
+                            let input = if steer {
+                                SessionInput::steer(text)
+                            } else {
+                                SessionInput::follow_up(text)
+                            };
+                            let _ = handle.input_tx.send(input);
                         }
                     }
                     ClientMessage::Cancel { session_id } => {

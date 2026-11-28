@@ -72,7 +72,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
                     let input = if line == "/exit" || line == "/quit" {
                         SessionInput::Stop
                     } else if !line.is_empty() {
-                        SessionInput::Prompt(line)
+                        SessionInput::steer(line)
                     } else {
                         continue;
                     };

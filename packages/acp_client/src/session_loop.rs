@@ -19,11 +19,30 @@ use crate::session::SessionError;
 use crate::session_v1::apply_v1;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 
+/// 用户输入的一个回合。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptMode {
+    /// 立即送入当前回合：ACP 会让 agent hold 并在下一次模型调用前插入（steering）。
+    Steer,
+    /// 等当前回合 idle 后再发（follow-up）。
+    FollowUp,
+}
+
 /// 用户输入流的一个回合。`stop` 表示用户要退出。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    Prompt(String),
+    Prompt { text: String, mode: PromptMode },
     Stop,
+}
+
+impl Input {
+    pub fn steer(text: impl Into<String>) -> Self {
+        Self::Prompt { text: text.into(), mode: PromptMode::Steer }
+    }
+
+    pub fn follow_up(text: impl Into<String>) -> Self {
+        Self::Prompt { text: text.into(), mode: PromptMode::FollowUp }
+    }
 }
 
 /// 在一个 v1 连接里跑多轮对话。
@@ -137,28 +156,62 @@ where
                 callback(session_id.to_string());
             }
 
+            let mut follow_ups: Vec<String> = Vec::new();
+            let mut turns: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
+
             loop {
-                let Some(input) = input_rx.lock().await.recv().await else { break };
-                match input {
-                    Input::Stop => break,
-                    Input::Prompt(prompt) => {
-                        // 每个回合单独监听 cancel，避免上一回合的信号串进下一回合。
-                        let conn_for_cancel = connection.clone();
-                        let sid = session_id.clone();
-                        let cancel_for_turn = Arc::clone(&cancel_rx);
-                        let cancel_task = tokio::spawn(async move {
-                            if cancel_for_turn.lock().await.recv().await.is_some() {
-                                let _ = conn_for_cancel.send_notification(v1::CancelNotification::new(sid));
-                            }
-                        });
+                // 空闲且有排队的 follow-up：发出去
+                if turns.is_empty() && !follow_ups.is_empty() {
+                    let text = follow_ups.remove(0);
+                    spawn_v1_prompt(
+                        &mut turns,
+                        &connection,
+                        &session_id,
+                        text,
+                        &cancel_rx,
+                    );
+                }
 
-                        let response = connection.send_request(v1::PromptRequest::new(
-                            session_id.clone(),
-                            vec![v1::ContentBlock::Text(v1::TextContent::new(prompt))],
-                        )).block_task().await?;
-
-                        cancel_task.abort();
-                        eprintln!("[idle: {:?}]", response.stop_reason);
+                tokio::select! {
+                    // 某个回合结束（turn 可能是 steer 叠加的多个）
+                    Some(result) = turns.join_next() => {
+                        if let Err(error) = result {
+                            eprintln!("prompt task 错误: {error}");
+                        }
+                    }
+                    input = async {
+                        let mut guard = input_rx.lock().await;
+                        guard.recv().await
+                    } => {
+                        let Some(input) = input else { break };
+                        match input {
+                            Input::Stop => break,
+                            Input::Prompt { text, mode } => match mode {
+                                PromptMode::Steer => {
+                                    // steer：立即发，agent 会 hold 并插入当前回合
+                                    spawn_v1_prompt(
+                                        &mut turns,
+                                        &connection,
+                                        &session_id,
+                                        text,
+                                        &cancel_rx,
+                                    );
+                                }
+                                PromptMode::FollowUp => {
+                                    if turns.is_empty() {
+                                        spawn_v1_prompt(
+                                            &mut turns,
+                                            &connection,
+                                            &session_id,
+                                            text,
+                                            &cancel_rx,
+                                        );
+                                    } else {
+                                        follow_ups.push(text);
+                                    }
+                                }
+                            },
+                        }
                     }
                 }
             }
@@ -302,27 +355,58 @@ where
                 callback(session.session_id().to_string());
             }
 
-            loop {
-                match input_rx.lock().await.recv().await {
-                    Some(Input::Stop) | None => break,
-                    Some(Input::Prompt(prompt)) => {
-                        let session_for_cancel = Arc::clone(&session);
-                        let cancel_for_turn = Arc::clone(&cancel_rx);
-                        let cancel_task = tokio::spawn(async move {
-                            if cancel_for_turn.lock().await.recv().await.is_some() {
-                                let _ = session_for_cancel.cancel_active_work();
-                            }
-                        });
+            // 全局 cancel 监听：收到信号就取消当前活跃工作
+            let cancel_session = Arc::clone(&session);
+            let cancel_task = tokio::spawn(async move {
+                let mut rx = cancel_rx;
+                while rx.lock().await.recv().await.is_some() {
+                    let _ = cancel_session.cancel_active_work();
+                }
+            });
 
-                        session.send_prompt(&prompt).block_task().await?;
-                        let stop_reason = idle_rx.recv().await.ok_or_else(|| {
-                            Error::internal_error().data("agent disconnected before idle")
-                        })?;
-                        cancel_task.abort();
-                        eprintln!("[idle: {}]", stop_reason.unwrap_or_else(|| "unknown".into()));
+            let mut follow_ups: Vec<String> = Vec::new();
+            let mut idle_seen = true;
+            loop {
+                // 空闲时优先发排队的 follow-up
+                let input = if idle_seen && !follow_ups.is_empty() {
+                    Input::Prompt {
+                        text: follow_ups.remove(0),
+                        mode: PromptMode::FollowUp,
+                    }
+                } else {
+                    let guard_future = async {
+                        let mut guard = input_rx.lock().await;
+                        guard.recv().await
+                    };
+                    tokio::select! {
+                        stop = idle_rx.recv() => {
+                            if let Some(reason) = stop {
+                                eprintln!("[idle: {}]", reason.unwrap_or_else(|| "unknown".into()));
+                            }
+                            idle_seen = true;
+                            continue;
+                        }
+                        input = guard_future => {
+                            let Some(input) = input else { break };
+                            input
+                        }
+                    }
+                };
+
+                match input {
+                    Input::Stop => break,
+                    Input::Prompt { text, mode } => {
+                        // v2 的 session/prompt 在回合运行时也可发送，agent 会 hold 并在
+                        // 下一次模型调用前插入（steering）。idle 由 handler 统一处理。
+                        session.send_prompt(&text).block_task().await?;
+                        idle_seen = false;
+                        if mode == PromptMode::FollowUp {
+                            // follow-up 已等到 idle 才发，无需额外处理
+                        }
                     }
                 }
             }
+            cancel_task.abort();
             Ok(())
         })
         .await
@@ -389,4 +473,38 @@ where
         }
         Err(error) => Err(error),
     }
+}
+
+/// 发一个 v1 prompt，在后台等 response。cancel 只作用于本回合。
+fn spawn_v1_prompt(
+    turns: &mut tokio::task::JoinSet<()>,
+    connection: &ConnectionTo<agent_client_protocol::Agent>,
+    session_id: &v1::SessionId,
+    text: String,
+    cancel_rx: &Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
+) {
+    let connection = connection.clone();
+    let session_id = session_id.clone();
+    let cancel_rx = Arc::clone(cancel_rx);
+    turns.spawn(async move {
+        let cancel_conn = connection.clone();
+        let cancel_sid = session_id.clone();
+        let cancel_task = tokio::spawn(async move {
+            if cancel_rx.lock().await.recv().await.is_some() {
+                let _ = cancel_conn.send_notification(v1::CancelNotification::new(cancel_sid));
+            }
+        });
+        let response = connection
+            .send_request(v1::PromptRequest::new(
+                session_id,
+                vec![v1::ContentBlock::Text(v1::TextContent::new(text))],
+            ))
+            .block_task()
+            .await;
+        cancel_task.abort();
+        match response {
+            Ok(response) => eprintln!("[idle: {:?}]", response.stop_reason),
+            Err(error) => eprintln!("prompt 错误: {error}"),
+        }
+    });
 }

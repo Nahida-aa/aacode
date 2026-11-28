@@ -15,8 +15,8 @@ pub enum ClientMessage {
     SessionList,
     /// 新建会话。
     SessionNew,
-    /// 发一条 prompt。
-    Prompt { session_id: String, text: String },
+    /// 发一条 prompt（默认 steer：插入当前回合）。
+    Prompt { session_id: String, text: String, steer: bool },
     /// 权限选择。
     PermissionDecision {
         session_id: String,
