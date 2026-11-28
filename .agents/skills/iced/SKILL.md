@@ -239,6 +239,16 @@ struct App { .. }
 - ❌ 用了 `aa_ui_iced::TitleBar` 却没设 `decorations: false` → 双重标题栏。
 - ❌ 硬编码 `WindowButtonLayout::linux_default()` → 应 `read_from_system()` 跟随系统设置。
 
+## 侧边栏顶部别自作主张
+
+aacode 的侧边栏顶部**还没设计**——不要编造 "Threads" 标题、搜索框之类的内容。
+当前只占 `platform_title_bar_height` 高度、用侧边栏背景色留空。
+搜索是**图标按钮**，放在标题栏左侧切换按钮的右边，**仅侧边栏打开时显示**
+（`row_with_optional` 把两个按钮并进 TitleBar 的 left 插槽）。
+
+切换按钮必须在标题栏两端且点击有效——曾经在「整体」重构里被误删，
+只剩一个空的 `SidebarMessage::Close` 分支，点了没反应。
+
 ## 更新记录
 
 | 日期 | 改动 | 依据 |
@@ -249,3 +259,4 @@ struct App { .. }
 | 2026-11-29 | 补组件化章节（struct+Message+view、状态归属、组件只报意图、Rc 共享闭包、泛型 trait） | aa-term `sidebar/src/lib.rs:105-130,300-340`、`workspace/multi_workspace/mod.rs:86` |
 | 2026-11-29 | 补 CSD 必须关装饰、窗口按钮布局 read_from_system 两个坑 | aa-term `main.rs:1745`；aa-ui-iced `title_bar.rs` 模块头 |
 | 2026-11-29 | 补「两侧泛型不同 + 分别 map + Rc 共享」实证 | aacode `workspace/multi_workspace/mod.rs`、`desktop/src/sidebar.rs` |
+| 2026-11-29 | 侧边栏顶部留空、搜索按钮条件显示；切换按钮必须可点 | aacode `f60e198` |
