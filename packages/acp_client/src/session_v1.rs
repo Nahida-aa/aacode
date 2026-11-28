@@ -30,40 +30,10 @@ pub(crate) fn text_content(block: &v1::ContentBlock) -> String {
 
 /// 把 v1 的 SessionUpdate 投影到统一的 ThreadEntry。
 pub(crate) fn apply_v1(projection: &mut ThreadProjection, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
-    let mut entries = Vec::new();
-    match update {
-        v1::SessionUpdate::UserMessageChunk(chunk) => {
-            entries.extend(projection.push_user_text(text_content(&chunk.content)));
-        }
-        v1::SessionUpdate::AgentMessageChunk(chunk) => {
-            entries.extend(projection.push_agent_text(
-                chunk.message_id.as_ref().map(|id| id.to_string()).unwrap_or_else(|| "v1-agent".into()),
-                text_content(&chunk.content),
-            ));
-        }
-        v1::SessionUpdate::ToolCall(call) => {
-            entries.extend(projection.push_tool(
-                call.tool_call_id.to_string(),
-                call.title,
-                crate::entries::ToolStatus::Pending,
-            ));
-        }
-        v1::SessionUpdate::ToolCallUpdate(update) => {
-            entries.extend(projection.push_tool(
-                update.tool_call_id.to_string(),
-                update.fields.title.clone().unwrap_or_default(),
-                update.fields.status.map(|status| match status {
-                    v1::ToolCallStatus::Pending => crate::entries::ToolStatus::Pending,
-                    v1::ToolCallStatus::InProgress => crate::entries::ToolStatus::InProgress,
-                    v1::ToolCallStatus::Completed => crate::entries::ToolStatus::Completed,
-                    v1::ToolCallStatus::Failed => crate::entries::ToolStatus::Failed,
-                    _ => crate::entries::ToolStatus::InProgress,
-                }).unwrap_or(crate::entries::ToolStatus::InProgress),
-            ));
-        }
-        _ => {}
+    match crate::compat::from_v1(update) {
+        Some(v2_update) => projection.apply_with_changes(v2_update),
+        None => Vec::new(),
     }
-    entries
 }
 
 /// 用 v1 协议跑一次 prompt。API 形状与 v2 的 `run_prompt` 保持一致。

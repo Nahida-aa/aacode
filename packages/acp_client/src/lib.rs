@@ -2,6 +2,7 @@
 //!
 //! 不依赖 iced、不依赖 LLM provider。aacode-cli 与桌面端共用这一层。
 
+pub mod compat;
 pub mod elicitation;
 pub mod v2_content_value { pub use agent_client_protocol::v2::schema::ElicitationContentValue; }
 pub mod entries;
