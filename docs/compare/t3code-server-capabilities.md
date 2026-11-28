@@ -54,6 +54,19 @@ t3code 明确区分**通用 ACP adapter**和**一方专用 flavor**：
 用户提到的「针对特定 agent 写导致丢失能力」正是这里的问题：一旦按某个 agent 写死分支，
 能力就被那个 agent 的实现限制了；而严格按 ACP + 能力降级，能保住规范定义的能力。
 
+**具体证据（2026-11-29 核实）**：
+
+- 通用 ACP adapter（`packages/provider-acp/src/server/adapter.ts:605`）完整定义了原生 steering：
+  `steering.send` 把消息排进正在跑的 turn，另有 `steersWithPrompt`（再发一个 `session/prompt`
+  让 agent 结束当前 prompt 并在新 prompt 下继续 turn）
+- opencode 专用 adapter（`packages/provider-opencode`）走的是 opencode 原生 `steerTurn` API
+  （`adapter.test.ts:523` "keeps queued steers behind a cold catalog lookup..."），
+  **不是** ACP 的 steering 路径
+
+也就是说 opencode 的 ACP server 本身能表达的 steering 能力，被 t3code 的专用 adapter 绕开了。
+这不是 ACP 能力不足，是专用适配器自己把自己限制住了。我们的方向——严格 ACP、不给特定 agent
+写分支——正好避开这个坑。
+
 ## 4. 对我们的决定
 
 - **只把 ACP 做好**：通用 ACP client（`acp_client`）严格按协议，v1/v2 都通过能力/版本降级，不给具体 agent 写特例
