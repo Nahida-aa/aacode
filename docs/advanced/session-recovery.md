@@ -383,19 +383,37 @@ agent 不支持 `session/list` 时弹窗里该 agent 显示提示
 
 T3 Code 官方文档 `docs/user/providers-acp.md:97-110`（`## Native sessions`）原文路径：
 
-1. 进入 **Settings → Providers**，选中那个 ACP agent 的实例（展开 provider card）；
+1. 进入 **Settings → Providers**（设置侧栏 Agents 分组下的 "Providers"；
+   也可在设置内按 `/` 搜索 "native sessions"，searchTerms 含
+   `native sessions import resume`，`settingsSearch.ts:1087-1095`）。
+   点目标 ACP agent 的卡片（`aria-label="Select {provider}"`）进入实例详情；
+   或用 URL 直达 `/settings/providers?instanceId=<id>`。
 2. 在 **Native sessions** 区块（描述："Resume agent-owned conversations as T3 threads."，
    `AcpSessionManagementSection.tsx:417-418`）；
-3. 选一个 project（下拉框），点 **List sessions**；
-4. 会话列表出现，每行有 **Import** 按钮；已导入的显示 **Imported**；
-5. 导入后创建一个由该原生 session 支撑的确定性 T3 thread；
-   再次导入同一个 session 会返回已有 thread（即使换一个客户端导入也一样）。
-6. 列表有 **Load more** 按钮翻页；**Delete** 按钮删除 agent 侧会话（需谨慎，见 6.3）。
-7. 导入后用户回到正常的 thread 列表/聊天界面使用那个 thread。
+3. 选一个 project（下拉框 `aria-label="Project for ACP sessions"`），点 **List sessions**
+   （列表非空后按钮变成 **Refresh**）；
+4. 会话列表出现：每行显示 `session.title ?? sessionId` 和灰色小字 sessionId，
+   右侧有 **Import** 按钮；已导入的显示 **Imported**。
+5. 点 Import → toast **`ACP session imported`**；重复导入显示
+   **`ACP session already imported`**（幂等）。导入创建一个**确定性 threadId**
+   （按 driver + providerInstanceId + sessionId 派生，`AcpRegistrySessions.ts:30-39`），
+   同一 session 永远映射到同一 thread，换客户端导入也一样。
+6. 列表有 **Load more** 按钮翻页；**Delete** 按钮删除 agent 侧会话
+   （确认框："Permanently delete native ACP session ...?"，需谨慎，见 6.3）。
+7. **导入后不会自动跳转**（组件里没有 navigate）：用户要自己回主界面左侧栏
+   Threads 列表按会话标题找到并打开那个 thread；首条消息会 **resume 原生会话**
+   而不是重放历史（`ProviderSwitch.integration.test.ts:1661-1667`）。
 
 按钮文案来自 `AcpSessionManagementSection.tsx:464-552`：
 "List sessions" / "Refresh" / "Loading" / "Import" / "Imported" / "Importing" / "Delete" / "Load more"。
 E2E 脚本也用这些名字定位（`acp-refresh-keeps-deleted-session-removed.e2e.ts:113`）。
+
+**无 feature flag / 实验开关**：区块是否出现完全由能力探测决定——
+`provider.nativeSessions.canList === true`（`AcpSessionManagementSection.tsx:176-191`），
+`canLoad || canResume` 决定 Import 按钮是否可用（`:177-179`）；
+探针读 `sessionCapabilities.list` / `loadSession` / `sessionCapabilities.resume`
+（`probe.ts:359-361`）。设置内没有相关开关键。权限门槛是
+ReadScope（列表）/ OperateScope（导入），不是功能开关。
 
 **这个入口同样不在聊天界面**，而在设置页的 provider 实例卡片里——所以"列表/导入"
 被当作**配置/管理操作**，而不是日常对话操作。
