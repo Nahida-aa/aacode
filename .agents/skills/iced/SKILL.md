@@ -1,6 +1,6 @@
 ---
 name: iced
-description: iced 0.14 的实际 API 与本项目惯例。写或改 aacode 桌面端的 iced 代码前必读：Application 是函数式构建器（不是 trait）、boot/update/view/subscription 签名、Task/Subscription、Element::map、flow layout 限制、侧边栏拖拽与字体注册。参考本地 aa-term 实例。
+description: iced 0.14 的实际 API 与本项目惯例。写或改 aacode 桌面端的 iced 代码前必读：Application 是函数式构建器（不是 trait）、boot/update/view/subscription 签名、Task/Subscription、组件化（struct+Message+view 函数）、Element::map、flow layout 限制、侧边栏拖拽与字体注册。参考本地 aa-term 实例。
 ---
 
 # iced 0.14（本项目桌面端）
@@ -107,6 +107,43 @@ pub fn layout<'a, Message: Clone + 'a>(
 
 侧边栏自己 `view` 出 `Sidebar::Message`，`MultiWorkspace::layout` 用 `map` 并进宿主的 `Message`。
 
+## 组件化：struct（状态）+ Message enum + view 函数
+
+aa-term 的实际做法（`packages/sidebar/src/lib.rs`），可直接照抄：
+
+```rust
+// 1. 组件自己的状态放组件 struct，不放 App
+pub struct Sidebar {
+    width: f32,
+    default_width: f32,
+    contents: SidebarContents,
+    renaming: Option<RenamingEntry>,  // 行内重命名：字符串 + id
+}
+
+// 2. 组件抛出的消息单独成 enum
+pub enum SidebarMessage {
+    CreateNewThread, ActivateEntry(ThreadId), ShowContextMenu(ThreadId),
+    RenameInput(String), RenameCommit, RenameCancel,
+}
+
+// 3. 渲染是自由函数：state + theme + 消息映射 → Element
+pub fn view<'a, Message: Clone + 'a>(
+    state: &'a Sidebar,
+    theme: &'a AppTheme,
+    on_message: impl Fn(SidebarMessage) -> Message + 'a,
+) -> Element<'a, Message>
+```
+
+要点：
+
+- **状态归属按「谁的知识」判**：宽度上下限是侧边栏的知识 → 放 `Sidebar`；主题归 app 所有 → 显式传参，组件不持有。
+- **组件只报意图，不自己决策**：右键行时组件只发 `ShowContextMenu(ThreadId)`；菜单内容、鼠标位置都归宿主（源码注释 `:307`）。这样组件不依赖 store / 其他面板。
+- **`on_message` 可能要 `Clone`**：每个按钮都要一份闭包，而 `Fn` 不一定 `Clone`；aa-term 用 `Rc<dyn Fn(SidebarMessage) -> Message>` 共享一份（`sidebar/src/lib.rs:323`）。
+- **契约用 trait 时带关联 Message 类型**：`workspace::Sidebar { type Message; fn view(&self, theme) -> Element<Self::Message>; fn width/set_width/side() }`（`multi_workspace/mod.rs:86`）。宿主用 `MultiWorkspace<S: Sidebar>` 泛型，**不是** `Box<dyn Sidebar>`——iced 没有 Entity 那层间接，且宿主需要在 trait 之外驱动组件自己的操作（如新建线程）。
+- 无绝对定位，所以组件不能自己贴边/浮层；位置由父布局决定。
+
+不要做的事：给每个组件都建一个 `Entity` 式的全局 id（iced 没有）；把菜单/权限决策塞进组件；让组件直接读 app 全局状态。
+
 ## 布局限制（与 gpui 的关键差别）
 
 - **只有 flow 布局**：`row` / `column` / `container` 嵌套，**没有绝对定位 / overlay**。
@@ -185,3 +222,4 @@ struct App { .. }
 | 2026-11-29 | 初版；纠正「`Application` 是 trait」的错误 | iced 0.14 `application.rs:535/598/623` + aa-term `main.rs:276` |
 | 2026-11-29 | 新增命名规则：状态不加 `State` 后缀、用文档注释说明；澄清 Zed 的两个根 | Zed `main.rs:656`（AppState）+ `workspace.rs:2428`（MultiWorkspace）；项目决定 |
 | 2026-11-29 | 区分「应用状态」与「组件内部状态」；修正注释措辞 | `iced_core/src/widget/tree.rs:12/212`（Tree/State） |
+| 2026-11-29 | 补组件化章节（struct+Message+view、状态归属、组件只报意图、Rc 共享闭包、泛型 trait） | aa-term `sidebar/src/lib.rs:105-130,300-340`、`workspace/multi_workspace/mod.rs:86` |
