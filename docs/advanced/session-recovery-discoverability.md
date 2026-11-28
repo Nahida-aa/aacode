@@ -49,12 +49,28 @@ UI 入口都藏得很深：
   **不是 ACP 协议**。在 `packages/provider-opencode/src` 里搜索
   `session/list` / `listSessions` / `session/load` / `resumeSession` **无任何结果**。
   也就是说这个集成根本不暴露 ACP 的会话发现/恢复能力。
-- 结果：用户用 OpenCode 专用 provider 时，如果本地 thread 丢了，**没有任何 UI 路径**
-  能从 OpenCode 侧把会话找回来——尽管 OpenCode 本身作为 ACP agent 完整支持
-  `session/list` + `session/load`（见 session-recovery.md §6.0）。
+- 服务端也有显式拒绝：`AcpRegistrySessions.ts:138-143` 对没有 `acpSessionManagement`
+  的实例返回 `session_list_unsupported`；`:153-161` 要求 `nativeSessions.canLoad || canResume`
+  否则 `session_resume_unsupported`。OpenCode 实例（快照里根本没有 `nativeSessions` 字段）
+  调这些 RPC 必然失败。
+- 结果：用户用 OpenCode 专用 provider 时，**没有任何 UI 路径**能从 OpenCode 侧把会话找回来。
+  唯一的"续接"方式是：**还在原来的 T3 线程里、且还是同一个 provider 实例**——
+  T3 线程里保存了 `nativeThreadRef`，发消息时用 `session.get(nativeThreadId)` 续接
+  （`packages/provider-opencode/src/server/adapter.ts:3692,3689-3707`；v2 `:4974`）。
+  官方文档 `docs/user/providers-opencode.md:58-61` 也只说"断线后再发一条 prompt 续接同一个
+  OpenCode session"，前提就是同一个线程/实例。
+- **换 provider 实例或删掉实例后，旧会话在 T3 里彻底无法找回**：新实例只会 `session.create`
+  开新会话（`adapter.ts:3649` / v2 `:4915`），不会枚举旧实例的会话。磁盘上其实有 OpenCode
+  会话数据（`~/.opencode/storage/message/session-1`），但 T3 只把它用于**用量统计**
+  （`packages/provider-opencode/src/server/usage.ts`），没做成可恢复会话的 UI。
+- 官方文档 `docs/user/providers-opencode.md`（全文 93 行）里**没有任何**
+  "Native sessions / List sessions / Import / resume existing sessions" 章节；
+  `docs/user/welcome-page.md:85-91` 的首次导入也只覆盖 Claude / Codex / Pi，不含 OpenCode。
 
 这把问题从"入口藏得深"升级为"**入口对主流 provider 根本不存在**"：
-用户甚至没有"导入"这个选项，连理解概念模型的机会都没有。
+用户甚至没有"导入"这个选项，连理解概念模型的机会都没有。而且 OpenCode 本身作为 ACP
+agent 完整支持 `session/list` + `session/load`（见 session-recovery.md §6.0）——
+能力在 agent 侧，只是 T3 Code 的专用集成没接。
 
 （注意：`client.ts:9` 的 `acpRegistryAgentIds: ["opencode", "opencode-v2"]` 表示同一 agent
 也可以通过 Registry 方式接入，此时才有 Native sessions 区块。但用户默认的专用 provider
