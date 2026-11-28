@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 aacode_settings.workspace = true
+acp_client.workspace = true
 aa_agent.workspace = true
 aa_language_models.workspace = true
 aa_language_model.workspace = true

@@ -21,7 +21,8 @@ use std::sync::Arc;
 use futures::StreamExt;
 
 use aa_agent::Session;
-use aa_agent::agent_loop::AgentLoop;
+use aa_agent::agent_loop::{AgentError, AgentLoop};
+use aa_agent::cancel::{CancelReason, CancelToken};
 use aa_agent::session::{Header, Turn};
 use aa_agent::tool::ToolEvents;
 use aa_language_model::provider::{
@@ -30,6 +31,8 @@ use aa_language_model::provider::{
 use aa_language_model::request::Request;
 use aacode_settings::{Settings, default_path, derived_env_name};
 
+mod acp;
+mod cancel;
 mod session_file;
 mod tools;
 
@@ -42,6 +45,7 @@ aacode — 多提供商 LLM 客户端 / coding agent
   aacode-cli [--settings <PATH>] chat <provider> <model> [prompt...]
   aacode-cli [--settings <PATH>] run [选项] <provider> <model> <prompt...>
   aacode-cli run --fake [选项] <prompt...>     # 离线冒烟：不连 LLM，用剧本驱动
+  aacode-cli acp <agent 命令> <prompt...>      # 纯 ACP 客户端：连外部 agent
 
 chat 不给 prompt 就进入交互模式（多轮，/exit 退出，/help 看命令）。
 
@@ -90,6 +94,8 @@ struct Args {
 }
 
 enum Command {
+    /// 纯 ACP 客户端：连外部 agent，发一条 prompt（不读设置、不连自研 agent）。
+    Acp { agent_command: String, prompt: String },
     /// 列出设置里的端点和模型（不需要密钥）。
     Providers,
     /// 调端点的 `GET /models`（需要密钥）。
@@ -134,6 +140,11 @@ async fn main() -> ExitCode {
 
 async fn run(args: Args) -> Result<(), String> {
     // `--fake` 完全不碰磁盘设置：没有 settings.jsonc 也能跑冒烟。
+    if let Command::Acp { agent_command, prompt } = &args.command {
+        // ACP 客户端不读设置、不需要密钥，也不装自研 agent 的取消 hub。
+        return acp::run(agent_command, prompt).await;
+    }
+
     if args.fake && !matches!(args.command, Command::Run { .. }) {
         return Err("--fake 只能和 run 一起用".to_owned());
     }
@@ -160,7 +171,13 @@ async fn run(args: Args) -> Result<(), String> {
 
     let settings_ref = || settings.as_ref().expect("非 fake 路径一定加载了设置");
 
+    // Ctrl-C 是应用层的事：库只收一个 CancelToken。
+    let cancel = cancel::CancelHub::new();
+    cancel.install();
+
     match args.command {
+        // 上面已提前返回；这里只为穷尽匹配。
+        Command::Acp { .. } => unreachable!("ACP 分支已在前面返回"),
         Command::Providers => {
             list_providers(settings_ref());
             Ok(())
@@ -178,6 +195,7 @@ async fn run(args: Args) -> Result<(), String> {
                 prompt,
                 args.session,
                 args.resume,
+                &cancel,
             )
             .await
         }
@@ -200,6 +218,7 @@ async fn run(args: Args) -> Result<(), String> {
                 model.as_deref(),
                 prompt,
                 options,
+                &cancel,
             )
             .await
         }
@@ -415,6 +434,7 @@ async fn chat(
     prompt: Option<String>,
     session_name: Option<String>,
     resume: bool,
+    cancel: &cancel::CancelHub,
 ) -> Result<(), String> {
     let resolved = settings
         .resolve(provider)
@@ -430,12 +450,22 @@ async fn chat(
     let (mut session, mut file) = open_session(session_name, resume, provider, model_id, cwd, "")?;
 
     let Some(prompt) = prompt else {
-        return chat_repl(&resolved, &model, &mut session, &mut file, &compaction).await;
+        return chat_repl(
+            &resolved,
+            &model,
+            &mut session,
+            &mut file,
+            &compaction,
+            cancel,
+        )
+        .await;
     };
 
     session.push_user_text(prompt);
-    chat_turn(&resolved, &model, &mut session, true, &compaction).await?;
-    persist(&mut file, &session)
+    let outcome = chat_turn(&resolved, &model, &mut session, true, &compaction, cancel).await?;
+    persist(&mut file, &session)?;
+    report_cancelled(&outcome);
+    Ok(())
 }
 
 /// 交互模式：一行一轮，历史留在同一个会话里。
@@ -445,6 +475,7 @@ async fn chat_repl(
     session: &mut Session,
     file: &mut Option<session_file::SessionFile>,
     compaction: &aa_agent::CompactionConfig,
+    cancel: &cancel::CancelHub,
 ) -> Result<(), String> {
     eprintln!("# 交互模式：输入内容回车发送；/help 看命令，/exit 退出");
 
@@ -479,8 +510,31 @@ async fn chat_repl(
         }
 
         session.push_user_text(line);
-        chat_turn(resolved, model, session, false, compaction).await?;
+        let outcome = chat_turn(resolved, model, session, false, compaction, cancel).await;
+        // 取消/失败也要把已经写进会话的半截 turn 落盘。
         persist(file, session)?;
+        report_cancelled(&outcome?);
+    }
+}
+
+/// 一轮的结果。取消不是错误：会话已经收尾，交互模式可以继续下一轮。
+enum TurnOutcome {
+    Complete,
+    Cancelled(CancelReason),
+}
+
+fn report_cancelled(outcome: &TurnOutcome) {
+    if let TurnOutcome::Cancelled(reason) = outcome {
+        eprintln!("# 已取消（{}）", cancel_label(*reason));
+    }
+}
+
+fn cancel_label(reason: CancelReason) -> &'static str {
+    match reason {
+        CancelReason::User => "用户取消",
+        CancelReason::Timeout => "超时",
+        CancelReason::Upstream => "上游取消",
+        CancelReason::Budget => "轮数预算用尽",
     }
 }
 
@@ -491,18 +545,41 @@ async fn chat_turn(
     session: &mut Session,
     verbose: bool,
     compaction: &aa_agent::CompactionConfig,
-) -> Result<(), String> {
+    cancel: &cancel::CancelHub,
+) -> Result<TurnOutcome, String> {
+    let token = cancel.begin();
+    let result = chat_turn_inner(resolved, model, session, verbose, compaction, &token).await;
+    cancel.finish();
+    result
+}
+
+async fn chat_turn_inner(
+    resolved: &aacode_settings::ResolvedProvider,
+    model: &LanguageModel,
+    session: &mut Session,
+    verbose: bool,
+    compaction: &aa_agent::CompactionConfig,
+    cancel: &CancelToken,
+) -> Result<TurnOutcome, String> {
     // 超预算时先压缩旧对话；chat 没有工具，传空工具表。
-    aa_agent::compaction::maybe_compact(
+    match aa_agent::compaction::maybe_compact(
         &resolved.client,
         model,
         session,
         &[],
         compaction,
         &CliEvents,
+        cancel,
     )
     .await
-    .map_err(|error| error.to_string())?;
+    {
+        Ok(_) => {}
+        // 压缩被取消：没有写压缩事件，这一轮直接结束。
+        Err(aa_agent::compaction::CompactionError::Cancelled(reason)) => {
+            return Ok(TurnOutcome::Cancelled(reason));
+        }
+        Err(error) => return Err(error.to_string()),
+    }
 
     let request = Request {
         messages: session.messages().to_vec(),
@@ -523,54 +600,68 @@ async fn chat_turn(
     let mut signature: Option<String> = None;
     let mut usage: Option<TokenUsage> = None;
     let mut stop: Option<StopReason> = None;
+    let mut cancelled = None;
 
-    while let Some(event) = stream.next().await {
-        match event.map_err(|error| error.to_string())? {
-            CompletionEvent::Text(delta) => {
-                print!("{delta}");
-                let _ = std::io::stdout().flush();
-                text.push_str(&delta);
-            }
-            CompletionEvent::Reasoning {
-                text: delta,
-                signature: delta_signature,
-            } => {
-                // 暗色显示思考；不支持思考的端点和模型不会发这个事件。
-                print!("\x1b[2m{delta}\x1b[0m");
-                let _ = std::io::stdout().flush();
-                reasoning.push_str(&delta);
-                if delta_signature.is_some() {
-                    signature = delta_signature;
-                }
-            }
-            CompletionEvent::ToolUse { name, .. } => {
-                // chat 不注册工具；模型主动要求工具时说明清楚，而不是静默丢弃。
-                eprintln!("\n[tool] {name}（chat 不带工具，已忽略）");
-            }
-            CompletionEvent::Usage(value) => usage = Some(value),
-            CompletionEvent::Stop(reason) => {
-                stop = Some(reason);
+    loop {
+        tokio::select! {
+            biased;
+            reason = cancel.cancelled() => {
+                cancelled = Some(reason);
                 break;
             }
+            event = stream.next() => match event {
+                Some(Ok(CompletionEvent::Text(delta))) => {
+                    print!("{delta}");
+                    let _ = std::io::stdout().flush();
+                    text.push_str(&delta);
+                }
+                Some(Ok(CompletionEvent::Reasoning {
+                    text: delta,
+                    signature: delta_signature,
+                })) => {
+                    // 暗色显示思考；不支持思考的端点和模型不会发这个事件。
+                    print!("\x1b[2m{delta}\x1b[0m");
+                    let _ = std::io::stdout().flush();
+                    reasoning.push_str(&delta);
+                    if delta_signature.is_some() {
+                        signature = delta_signature;
+                    }
+                }
+                Some(Ok(CompletionEvent::ToolUse { name, .. })) => {
+                    // chat 不注册工具；模型主动要求工具时说明清楚，而不是静默丢弃。
+                    eprintln!("\n[tool] {name}（chat 不带工具，已忽略）");
+                }
+                Some(Ok(CompletionEvent::Usage(value))) => usage = Some(value),
+                Some(Ok(CompletionEvent::Stop(reason))) => {
+                    stop = Some(reason);
+                    break;
+                }
+                Some(Err(error)) => return Err(error.to_string()),
+                None => break,
+            },
         }
     }
+    drop(stream);
 
     println!();
-    if verbose {
-        match stop {
-            Some(reason) => println!("[stop] {reason:?}"),
-            None => eprintln!("[warn] 流结束了但没有 Stop 事件"),
+    if cancelled.is_none() {
+        if verbose {
+            match stop {
+                Some(reason) => println!("[stop] {reason:?}"),
+                None => eprintln!("[warn] 流结束了但没有 Stop 事件"),
+            }
+            if let Some(usage) = usage {
+                println!(
+                    "[usage] input={} output={}",
+                    usage.input_tokens, usage.output_tokens
+                );
+            }
+        } else if stop.is_none() {
+            eprintln!("[warn] 流结束了但没有 Stop 事件");
         }
-        if let Some(usage) = usage {
-            println!(
-                "[usage] input={} output={}",
-                usage.input_tokens, usage.output_tokens
-            );
-        }
-    } else if stop.is_none() {
-        eprintln!("[warn] 流结束了但没有 Stop 事件");
     }
 
+    // 半截文本也是模型真实输出：提交它，和 agent loop 的收尾规则一致。
     session.push_assistant(Turn {
         text,
         reasoning: (!reasoning.is_empty()).then_some(reasoning),
@@ -579,7 +670,11 @@ async fn chat_turn(
         stop,
         usage,
     });
-    Ok(())
+
+    Ok(match cancelled {
+        Some(reason) => TurnOutcome::Cancelled(reason),
+        None => TurnOutcome::Complete,
+    })
 }
 
 /// 打开会话：新建、按名字恢复，或恢复最近一次。
@@ -670,6 +765,7 @@ async fn agent(
     model_id: Option<&str>,
     prompt: String,
     options: RunOptions,
+    cancel: &cancel::CancelHub,
 ) -> Result<(), String> {
     let RunOptions {
         dir,
@@ -724,11 +820,14 @@ async fn agent(
         let (mut session, mut file) =
             open_session(session_name, resume, "fake", "fake", cwd, &system)?;
         session.push_user_text(&prompt);
-        AgentLoop::new(Arc::new(client), registry)
-            .run(&model, &mut session, &CliEvents)
-            .await
-            .map_err(|error| error.to_string())?;
-        persist(&mut file, &session)?;
+        run_agent(
+            AgentLoop::new(Arc::new(client), registry),
+            &model,
+            &mut session,
+            &mut file,
+            cancel,
+        )
+        .await?;
         println!();
         return Ok(());
     }
@@ -750,16 +849,43 @@ async fn agent(
         open_session(session_name, resume, provider, model_id, cwd, &system)?;
     session.push_user_text(&prompt);
 
-    AgentLoop::new(Arc::new(resolved.client), registry)
-        .with_compaction(compaction)
-        .run(&model, &mut session, &CliEvents)
-        .await
-        .map_err(|error| error.to_string())?;
-    persist(&mut file, &session)?;
+    run_agent(
+        AgentLoop::new(Arc::new(resolved.client), registry).with_compaction(compaction),
+        &model,
+        &mut session,
+        &mut file,
+        cancel,
+    )
+    .await?;
 
     // 文本已经在事件回调里流式打印过，这里只收尾。
     println!();
     Ok(())
+}
+
+/// 跑一次 agent 任务并落盘。取消也走这里：会话已经在库里收尾。
+async fn run_agent(
+    agent: AgentLoop,
+    model: &LanguageModel,
+    session: &mut Session,
+    file: &mut Option<session_file::SessionFile>,
+    cancel: &cancel::CancelHub,
+) -> Result<(), String> {
+    let token = cancel.begin();
+    let result = agent.run(model, session, &CliEvents, &token).await;
+    cancel.finish();
+
+    // 取消/失败时 session 里可能已有半截 turn 或哨兵结果，一并写盘。
+    persist(file, session)?;
+
+    match result {
+        Ok(_) => Ok(()),
+        Err(AgentError::Cancelled(reason)) => {
+            eprintln!("# 已取消（{}）", cancel_label(reason));
+            Ok(())
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// 把 agent 的进度回调转成终端输出。
@@ -872,6 +998,19 @@ fn parse_args(raw: Vec<String>) -> Result<Option<Args>, String> {
     };
 
     let command = match name.as_str() {
+        "acp" => {
+            let agent_command = positional
+                .first()
+                .cloned()
+                .ok_or("acp 需要 <agent 命令>（如 `rig acp`）")?;
+            if positional.len() < 2 {
+                return Err("acp 需要 <agent 命令> <prompt...>".to_owned());
+            }
+            Command::Acp {
+                agent_command,
+                prompt: positional[1..].join(" "),
+            }
+        }
         "providers" => {
             expect_no_positional(&name, &positional)?;
             Command::Providers

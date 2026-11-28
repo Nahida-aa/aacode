@@ -5,5 +5,5 @@
 pub mod entries;
 pub mod session;
 
-pub use entries::{ThreadEntry, ThreadProjection};
+pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
 pub use session::{spawn_prompt, SessionError};
