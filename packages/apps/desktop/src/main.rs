@@ -1594,7 +1594,7 @@ fn resize_handle_id(direction: window::Direction) -> iced::widget::Id {
 
 /// 自绘窗口（decorations = false）没有系统边框，四边/四角拖动缩放要自己画
 /// 透明热区，按下时交给 winit 的 `drag_resize_window`。
-fn resize_handles(window_id: window::Id) -> Element<'_, Message> {
+fn resize_handles<'a>(window_id: window::Id) -> Element<'a, Message> {
     use iced::window::Direction;
 
     const EDGE: f32 = 5.0;
@@ -2057,6 +2057,38 @@ mod tests {
             WindowControl::Maximize,
         ));
         assert!(control.units() > 0, "双击 maximize 也应作用于主窗口");
+    }
+
+    /// decorations = false 的窗口没有系统边框，四边/四角必须都有缩放热区。
+    #[test]
+    fn window_view_has_all_resize_handles() {
+        let (app, _) = App::boot();
+        let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+        for direction in [
+            window::Direction::North,
+            window::Direction::South,
+            window::Direction::East,
+            window::Direction::West,
+            window::Direction::NorthEast,
+            window::Direction::NorthWest,
+            window::Direction::SouthEast,
+            window::Direction::SouthWest,
+        ] {
+            assert!(
+                ui.find(resize_handle_id(direction)).is_ok(),
+                "缺少 {direction:?} 缩放热区"
+            );
+        }
+    }
+
+    #[test]
+    fn drag_resize_returns_side_effect() {
+        let (mut app, _) = App::boot();
+        let task = app.update(Message::DragResize(
+            window::Id::unique(),
+            window::Direction::East,
+        ));
+        assert!(task.units() > 0, "按下缩放热区后应交给 winit 的 drag_resize_window");
     }
 
     #[test]
