@@ -440,6 +440,10 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 图标用默认文字色。展开按钮是 Subtle/默认样式 + muted 图标，可点切换 Maximize/Minimize。
 Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 （`gpui/window.rs:4253`）；`pl_2/pt_2p5` 只是容器内部 padding。
+容器尺寸：外层 pl_2/pt_2p5 + 内层 py_1/px_2 = 左 16 / 上 14 / 右 8 / 下 4；
+标题字号 `text_ui`=14px、meta 12px。
+发送按钮有内容时图标 `Color::Accent`（`render_send_button`），空时 muted。
+编辑器字号走 `buffer_font_size`（默认 14px），不是 iced 默认。
 用户实际观察：状态栏在窗口底部，tooltip 向下越界后 y 翻到上方——
 **左侧按钮提示在右上方，右侧按钮提示在左上方**（不是单纯左右）。
 iced / iced-kit 都**没有「右上/左上」组合方向**（iced-kit 也只是包
@@ -626,6 +630,7 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 纠正 tooltip：在鼠标右下方（mouse+1,1），pl_2/pt_2p5 只是容器内部 padding | Zed `gpui/window.rs:4253`、`tooltip.rs:215`；aa-stack 本次 |
 | 2026-11-29 | 编辑器按钮提示改为自定义 Stack 气泡（iced/iced-kit 无组合方向） | iced-kit `overlay/tooltip.rs`；aacode 本次 |
 | 2026-11-29 | 回退：先用单方向 Tooltip（Top），去掉自定义坐标气泡 | 用户决定；aacode 本次 |
+| 2026-11-29 | tooltip 容器尺寸/字号、发送按钮 accent 图标、编辑器 14px 字号对齐 | Zed `tooltip.rs:208`、`render_send_button`、`inline_prompt_editor.rs:1172`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
 | 2026-11-29 | `decorations: false` 的窗口没有系统边框，必须自绘四边/四角热区并调 `window::drag_resize(id, Direction)`（Wayland 走 xdg_toplevel.resize） | iced_runtime `window.rs` + winit；aacode 本次 |

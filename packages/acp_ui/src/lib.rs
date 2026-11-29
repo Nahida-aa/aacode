@@ -353,10 +353,11 @@ impl AgentPanel {
             Tooltip::new(
                 IconButton::new(aa_icons::IconName::Send, send_message)
                     .style(aa_ui_iced::IconButtonStyle::Filled)
+                    // Zed render_send_button: 有内容时 icon_color(Color::Accent)。
                     .icon_color(if self.draft.is_empty() {
                         colors.text_muted
                     } else {
-                        colors.text
+                        colors.text_accent
                     })
                     .into_element(theme),
                 "Send Message",
