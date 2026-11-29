@@ -349,7 +349,9 @@ root 项要 `.expanded(true)` 才会画左侧 chevron——Zed 只给 root 项�
 `IconButton`（IconSize::Small 14px + Default 尺寸左右各 `px_1` 4px = **总宽 22px**）
 + muted 色，不是裸 Icon（会让 label 左移 8px）。子项缩进线也是 **22px 盒子居中 1px**。
 label 用 `TextSize::Default` = **14px**（`typography.rs:96`），不是 13px。
-取整：label 起点 = pl_0p5(2) + 22 + gap_2(8) = 32px。
+取整：label 起点（Zed）= pl_0p5(2) + 22 + gap_2(8) = 32px。
+实测视觉对比后把按钮到行左边缘从 2px 调到 **4px**（Zed 源码是 2px，
+按用户观察更宽才对齐），label 起点随之变成 34px。
 Disclosure 的 IconButton **总尺寸 22×22**（icon 14 + px_1×2；高 `ButtonSize::Default`=22），
 在 28px 行里垂直居中，**不是**撑满 28px。
 nav 总宽 226px（SIDEBAR_WIDTH），p_2p5=10px + border_r_1=1px → item 内容宽 205px。
@@ -547,5 +549,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 搜索框底色改 editor_background；TreeViewItem 显式 28px 行高 | Zed `render_search:3049`；aa-stack/aacode 本次 |
 | 2026-11-29 | hover 边框同底色，消除「hover 比 selected 小一圈」 | iced button 背景在 border 内侧；aa-stack 本次 |
 | 2026-11-29 | 内容区背景改 editor_background + pt_6/px_8；开窗聚焦搜索框 | Zed `settings_ui.rs:4134`；aacode 本次 |
+| 2026-11-29 | TreeViewItem 按钮到行左边缘 2→4px（按视觉对比） | 用户观察；aa-stack 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
