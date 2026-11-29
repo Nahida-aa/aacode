@@ -426,7 +426,11 @@ agent 输入区组件（Zed `inline_prompt_editor.rs`）：
 - `Tooltip::with_meta`（标题 + 键帽）✅ 已补 `Tooltip.meta()` + `keycaps()`
 - `KeybindingHint` 键帽样式 ✅ 已补
 - 模型选择器：通用 `Picker` 可覆盖，专门封装待接真实模型列表
-- 多行 editor（@ mention / 补全）：仍未做，当前是单行 text_input
+- 多行 editor：已做第一版——aa_ui_iced `prompt_editor()`（iced `text_editor`，
+  样式用 editor_background），App 状态用 `text_editor::Content`；
+  **Enter 发送、Ctrl/Cmd+Enter 换行**（编辑器自带 Enter action 忽略，
+  统一由全局键盘事件处理，并按 window id 过滤设置窗口）。
+  仍缺 @ mention 补全 / 斜杠命令菜单。
 
 ## 底部 toast（ToastLayer）
 
@@ -579,5 +583,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | agent 对话区背景用 editor_background（与 editor/terminal 同色）；纠正误用 panel_background | Zed `editor.rs:13415`、`terminal.rs:3627`；aacode `39ba506` |
 | 2026-11-29 | 最终确认：agent 面板根背景同侧边栏（surface），仅输入框 editor_background | 用户观察；aacode 本次 |
 | 2026-11-29 | 补 agent 输入区组件：ContextChip、Tooltip.meta(keycaps)、KeybindingHint 键帽 | Zed `inline_prompt_editor.rs`；aa-stack/aacode 本次 |
+| 2026-11-29 | 多行编辑器第一版（text_editor）；Enter 发送 / Ctrl+Cmd+Enter 换行 | iced-kit composer；Zed prompt editor；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

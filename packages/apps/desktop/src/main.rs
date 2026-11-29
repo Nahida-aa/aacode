@@ -8,7 +8,9 @@ use aa_ui_iced::{
     ContextChip, ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenu, Toast, Tooltip,
     WindowButtonLayout, WindowControl, toast_overlay,
 };
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    button, column, container, row, scrollable, text, text_editor, text_input,
+};
 use iced::{Alignment, Element, Length, Task, window};
 use std::path::{Path, PathBuf};
 use workspace::{MultiWorkspace, SidebarSide};
@@ -80,10 +82,14 @@ struct App {
     my_client_id: Option<String>,
     server_status: String,
     prompt_text: String,
+    /// agent 输入区的多行草稿。
+    prompt_content: text_editor::Content,
     current_session: Option<String>,
     chat_lines: Vec<String>,
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
     server_sessions: Vec<acp_client::SessionSummary>,
+    /// 每个 session 的 config options（agent 上报，整体替换）。
+    config_options: std::collections::HashMap<String, Vec<acp_client::ConfigOption>>,
     projects: Vec<aacode_protocol::Project>,
     recent_projects: Vec<String>,
     /// 已应用的项目增量版本号；用于忽略过期广播和断线续传。
@@ -148,6 +154,9 @@ enum Message {
     LocalServerStarted(Result<aacode_protocol::LocalBootstrap, String>),
     ServerEvent(server_client::Event),
     PromptChanged(String),
+    PromptEdit(text_editor::Action),
+    /// 键盘 Enter：普通=发送，Ctrl/Cmd=换行。
+    PromptEnter(bool, window::Id),
     SendPrompt,
     WindowControl(window::Id, WindowControl),
     /// 点搜索按钮（占位，还没设计搜索行为）。
@@ -372,9 +381,11 @@ impl App {
                 my_client_id: None,
                 server_status: initial_status,
                 prompt_text: String::new(),
+                prompt_content: text_editor::Content::new(),
                 current_session: None,
                 chat_lines: Vec::new(),
                 server_sessions: Vec::new(),
+                config_options: std::collections::HashMap::new(),
                 projects: Vec::new(),
                 recent_projects: Vec::new(),
                 project_sequence: None,
@@ -967,8 +978,30 @@ impl App {
                 self.prompt_text = value;
                 Task::none()
             }
+            Message::PromptEdit(action) => {
+                // Enter 走全局键盘事件（发送 / Ctrl+Enter 换行），编辑器自带 Enter 忽略。
+                if !matches!(action, text_editor::Action::Edit(text_editor::Edit::Enter)) {
+                    self.prompt_content.perform(action);
+                }
+                Task::none()
+            }
+            Message::PromptEnter(newline, window_id) => {
+                // 设置窗口里的 Enter 不能触发主窗口发送。
+                if self.settings_window == Some(window_id) {
+                    return Task::none();
+                }
+                if newline {
+                    self.prompt_content.perform(text_editor::Action::Edit(
+                        text_editor::Edit::Insert('\n'),
+                    ));
+                    Task::none()
+                } else {
+                    self.update(Message::SendPrompt)
+                }
+            }
             Message::SendPrompt => {
-                let text = std::mem::take(&mut self.prompt_text);
+                let text = self.prompt_content.text();
+                self.prompt_content = text_editor::Content::new();
                 if let (Some(session), Some(id)) = (&self.server, &self.current_session) {
                     if !text.trim().is_empty() {
                         self.chat_lines.push(format!("you> {text}"));
@@ -1054,6 +1087,9 @@ impl App {
                     self.selected_agent = Some(agent.name.clone());
                 }
                 self.server_status = format!("已添加 agent: {}", agent.name);
+            }
+            HostMessage::SessionConfigOptions { session_id, options } => {
+                self.config_options.insert(session_id, options);
             }
             HostMessage::ProjectAdded { project, origin, sequence } => {
                 if self.project_sequence.is_some_and(|known| known >= sequence) {
@@ -1195,22 +1231,12 @@ impl App {
             );
         }
         let mut prompt_row = row![
-            text_input("输入消息…", &self.prompt_text)
-                .on_input(Message::PromptChanged)
-                .on_submit(Message::SendPrompt)
-                .padding(8)
-                .style(move |_, _| iced::widget::text_input::Style {
-                    background: iced::Background::Color(colors.editor_background),
-                    border: iced::Border {
-                        color: colors.border,
-                        width: 1.0,
-                        radius: 4.0.into(),
-                    },
-                    icon: colors.text_muted,
-                    placeholder: colors.text_placeholder,
-                    value: colors.text,
-                    selection: colors.text_accent,
-                }),
+            aa_ui_iced::prompt_editor(
+                &self.prompt_content,
+                "输入消息…（Enter 发送，Ctrl/Cmd+Enter 换行）",
+                Message::PromptEdit,
+                &self.theme,
+            ),
             Tooltip::new(
                 button("发送").on_press(Message::SendPrompt),
                 "Send Message",
@@ -1511,6 +1537,14 @@ fn maybe_element<'a>(element: Option<iced::Element<'a, Message>>) -> iced::Eleme
 /// 全局事件：记录指针位置与窗口尺寸；鼠标按下/松开驱动拖拽状态。
 fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window::Id) -> Option<Message> {
     match event {
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+            modifiers,
+            ..
+        }) => Some(Message::PromptEnter(
+            modifiers.control() || modifiers.command(),
+            window_id,
+        )),
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
             Some(Message::CursorMoved(position, window_id))
         }
@@ -1713,6 +1747,23 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn prompt_editor_handles_enter_and_newline() {
+        let (mut app, _) = App::boot();
+        let action = text_editor::Action::Edit(text_editor::Edit::Insert('a'));
+        let _ = app.update(Message::PromptEdit(action));
+        assert_eq!(app.prompt_content.text(), "a");
+
+        // Ctrl/Cmd+Enter 插入换行
+        let id = window::Id::unique();
+        let _ = app.update(Message::PromptEnter(true, id));
+        assert_eq!(app.prompt_content.text(), "a\n");
+
+        // 普通 Enter 发送并清空草稿
+        let _ = app.update(Message::PromptEnter(false, id));
+        assert!(app.prompt_content.text().is_empty());
+    }
+
     #[test]
     fn theme_selection_switches_static_and_dynamic() {
         let (mut app, _) = App::boot();
