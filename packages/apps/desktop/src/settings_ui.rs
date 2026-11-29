@@ -4,8 +4,10 @@
 //! 右侧设置项，改动即时生效并写回 settings.jsonc。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{Button, Icon, IconButton, IconSize};
-use iced::widget::{button, container, text, text_input};
+use aa_ui_iced::{
+    Button, Icon, IconButton, IconSize, TitleBar, TreeViewItem, WindowControl,
+};
+use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
 
 /// 设置界面的分类（左侧列表）。
@@ -13,7 +15,7 @@ use iced::{Alignment, Element, Fill};
 pub enum Category {
     #[default]
     General,
-    TitleBar,
+    Appearance,
 }
 
 /// 设置界面自己的应用状态（窗口开没开由宿主的 settings_window id 决定）。
@@ -44,6 +46,10 @@ pub enum Message {
     SelectCategory(Category),
     SearchInput(String),
     ButtonLayoutInput(String),
+    /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
+    WindowControl(WindowControl),
+    DragWindow,
+    ToggleMaximize,
     UsePreset(String),
 }
 
@@ -55,7 +61,7 @@ pub fn window_view<'a>(
     let colors = theme.colors();
 
     let nav = container(
-        iced::widget::column![search_box(state, theme), category_list(state)]
+        iced::widget::column![search_box(state, theme), category_list(state, theme)]
             .spacing(12), // Zed mb_3
     )
     .width(226.0) // Zed SIDEBAR_WIDTH
@@ -80,7 +86,17 @@ pub fn window_view<'a>(
             ..container::Style::default()
         });
 
-    iced::widget::row![nav, page]
+    // Zed 设置窗口（非 macOS）用自绘 PlatformTitleBar；我们用自己的 TitleBar。
+    let title_bar = TitleBar::new(theme)
+        .center(text("aacode — Settings").size(13.).color(colors.text))
+        .window_controls(true)
+        .on_drag(Message::DragWindow)
+        .on_double_click(Message::ToggleMaximize)
+        .on_window_control(Message::WindowControl)
+        .into_element();
+
+    iced::widget::column![title_bar, iced::widget::row![nav, page].height(Fill)]
+        .spacing(0)
         .width(Fill)
         .height(Fill)
         .into()
@@ -102,7 +118,7 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
                 background: iced::Background::Color(iced::Color::TRANSPARENT),
                 border: iced::Border::default(),
                 icon: colors.text_muted,
-                placeholder: colors.text_muted,
+                placeholder: colors.text_placeholder,
                 value: colors.text,
                 selection: colors.text_accent,
             }),
@@ -139,39 +155,28 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
         .into()
 }
 
-/// 左侧分类列表。
-fn category_list<'a>(state: &'a SettingsUi) -> Element<'a, Message> {
+/// 左侧分类列表：Zed 用 `TreeViewItem`，我们复用 iced 侧同款组件。
+fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Message> {
     let query = state.search.to_lowercase();
     let show = |label: &str| query.is_empty() || label.to_lowercase().contains(&query);
-    fn item<'a>(label: &'static str, category: Category, current: Category) -> Element<'a, Message> {
-        let selected = category == current;
-        button(text(label).size(13.))
-            .on_press(Message::SelectCategory(category))
-            .width(Fill)
-            .padding([6, 10])
-            .style(move |_, status| button::Style {
-                background: match status {
-                    button::Status::Hovered | button::Status::Pressed => {
-                        Some(iced::Background::Color(
-                            iced::Color::from_rgba(0.5, 0.5, 0.5, 0.12),
-                        ))
-                    }
-                    _ if selected => Some(iced::Background::Color(
-                        iced::Color::from_rgba(0.5, 0.5, 0.5, 0.20),
-                    )),
-                    _ => None,
-                },
-                ..button::Style::default()
-            })
-            .into()
-    }
-
     let mut items = iced::widget::column![].spacing(2);
     if show("General") {
-        items = items.push(item("General", Category::General, state.category));
+        items = items.push(
+            TreeViewItem::new("General")
+                .expanded(true)
+                .selected(state.category == Category::General)
+                .on_press(Message::SelectCategory(Category::General))
+                .into_element(theme),
+        );
     }
-    if show("Title Bar") {
-        items = items.push(item("Title Bar", Category::TitleBar, state.category));
+    if show("Appearance") {
+        items = items.push(
+            TreeViewItem::new("Appearance")
+                .expanded(true) // Zed root 项带展开箭头
+                .selected(state.category == Category::Appearance)
+                .on_press(Message::SelectCategory(Category::Appearance))
+                .into_element(theme),
+        );
     }
     container(items).width(Fill).into()
 }
@@ -183,13 +188,13 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
     column = column.push(
         text(match state.category {
             Category::General => "General",
-            Category::TitleBar => "Title Bar",
+            Category::Appearance => "Appearance",
         })
         .size(16.)
         .color(colors.text),
     );
 
-    if state.category == Category::TitleBar {
+    if state.category == Category::Appearance {
         column = column.push(text("Window Button Layout").size(14.).color(colors.text));
         column = column.push(
             text("Choose the built-in layout or enter a GNOME-style string.")
