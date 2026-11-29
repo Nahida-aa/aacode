@@ -4,6 +4,7 @@
 
 pub mod agent_info;
 pub mod compat;
+pub mod config_options;
 pub mod discovery;
 pub mod elicitation;
 pub mod v2_content_value { pub use agent_client_protocol::v2::schema::ElicitationContentValue; }
@@ -22,6 +23,10 @@ pub mod session;
 pub use agent_info::{
     AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
     ImportSelection, SessionSummary, probe_capabilities,
+};
+pub use config_options::{
+    ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,
+    ConfigOptionValueChoice, from_v2 as config_options_from_v2,
 };
 pub use discovery::{DiscoveredSession, list_agent_sessions};
 pub use elicitation::{ElicitationChannels, ElicitationClient, ElicitationDecision, ElicitationMode, ElicitationPrompt, Field as ElicitationField, FieldKind as ElicitationFieldKind, elicitation_channels};

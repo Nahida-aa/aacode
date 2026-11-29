@@ -116,6 +116,21 @@ fn text_block(text: &str) -> schema::ContentBlock {
     schema::ContentBlock::from(text.to_owned())
 }
 
+fn model_option(current: &str) -> schema::SessionConfigOption {
+    let choices = vec![
+        schema::SessionConfigSelectOption::new("m1", "Fake Model 1"),
+        schema::SessionConfigSelectOption::new("m2", "Fake Model 2"),
+    ];
+    schema::SessionConfigOption::select(
+        "model",
+        "Model",
+        current,
+        schema::SessionConfigSelectOptions::Ungrouped(choices),
+    )
+    .description("fake agent 的模型列表")
+    .category(schema::SessionConfigOptionCategory::Model)
+}
+
 fn invalid_params(message: impl ToString) -> Error {
     Error::invalid_params().data(message.to_string())
 }
@@ -171,7 +186,10 @@ async fn main() -> Result<()> {
                         responder: Responder<schema::NewSessionResponse>,
                         connection: ConnectionTo<Client>| {
                 let id = new_agent.create(request.cwd.clone(), None, None);
-                responder.respond(schema::NewSessionResponse::new(id.clone()))?;
+                responder.respond(
+                    schema::NewSessionResponse::new(id.clone())
+                        .config_options(vec![model_option("m1")]),
+                )?;
                 send_update(&connection, &id,
                     schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
                         schema::IdleStateUpdate::new(),
@@ -226,6 +244,25 @@ async fn main() -> Result<()> {
                     schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
                         schema::IdleStateUpdate::new(),
                     )))
+            },
+            on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: schema::SetSessionConfigOptionRequest,
+                        responder: Responder<schema::SetSessionConfigOptionResponse>,
+                        connection: ConnectionTo<Client>| {
+                let value = match request.value {
+                    schema::SessionConfigOptionValue::Id { value } => value.to_string(),
+                    schema::SessionConfigOptionValue::Boolean { value } => value.to_string(),
+                    _ => "unknown".to_owned(),
+                };
+                eprintln!("fake agent 收到 set_config_option: {} = {}", request.config_id, value);
+                let options = vec![model_option(&value)];
+                let _ = send_update(&connection, &request.session_id,
+                    schema::SessionUpdate::ConfigOptionUpdate(
+                        schema::ConfigOptionUpdate::new(options.clone()),
+                    ));
+                responder.respond(schema::SetSessionConfigOptionResponse::new(options))
             },
             on_receive_request!(),
         )

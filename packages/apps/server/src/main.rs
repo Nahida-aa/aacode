@@ -12,7 +12,7 @@ mod session_registry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use acp_client::SessionInput;
+use acp_client::{ConfigOptionChoice, SessionInput};
 use agents::AgentRegistry;
 use environment::{ServerDescriptor, descriptor, load_or_create_access_token, write_local_bootstrap};
 use axum::{
@@ -367,8 +367,20 @@ async fn handle_client(
                     ClientMessage::SessionList => {
                         let sessions = state.registry.list().await;
                         writer.send(WsMessage::Text(
-                            HostMessage::SessionListed { sessions }.to_json().into()
+                            HostMessage::SessionListed { sessions: sessions.clone() }.to_json().into()
                         )).await?;
+                        // 新客户端连上/刷新时重放 config options（模型列表等）。
+                        for summary in &sessions {
+                            let options = state.registry.config_options(&summary.session_id).await;
+                            if !options.is_empty() {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::SessionConfigOptions {
+                                        session_id: summary.session_id.clone(),
+                                        options,
+                                    }.to_json().into()
+                                )).await?;
+                            }
+                        }
                     }
                     ClientMessage::ProjectList { after_sequence } => {
                         let sequence = state.projects.sequence();
@@ -504,6 +516,11 @@ async fn handle_client(
                         // drop handle（关闭 input_tx/decision_tx）→ session loop 退出 →
                         // terminal settlement 在 session task 里完成。
                         state.registry.remove(&session_id).await;
+                    }
+                    ClientMessage::ConfigOptionSelect { session_id, config_id, value } => {
+                        if let Some(handle) = state.registry.handle(&session_id).await {
+                            let _ = handle.config_tx.send(ConfigOptionChoice { config_id, value });
+                        }
                     }
                     ClientMessage::Cancel { session_id } => {
                         if let Some(handle) = state.registry.handle(&session_id).await {

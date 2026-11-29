@@ -13,6 +13,7 @@ use agent_client_protocol::v2::schema as v2;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+use crate::config_options::{ConfigOption, ConfigOptionChoice, ConfigOptionValueChoice, from_v2 as config_options_from_v2};
 use crate::entries::ThreadEntry;
 use crate::permission::{PermissionClient, PermissionDecision, PermissionPrompt};
 use crate::session::SessionError;
@@ -236,6 +237,8 @@ pub async fn run_session_v2<F>(
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
     on_capabilities: Option<Arc<dyn Fn(v2::AgentCapabilities) + Send + Sync>>,
+    on_config_options: Option<Arc<dyn Fn(Vec<ConfigOption>) + Send + Sync>>,
+    config_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<ConfigOptionChoice>>>,
     fork_from: Option<String>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
@@ -255,6 +258,7 @@ where
     let idle_for_handler = idle_tx.clone();
     let active = Arc::new(Mutex::new(false));
     let own_id_for_handler = Arc::clone(&own_session_id);
+    let on_config_for_handler = on_config_options.clone();
 
     Client
         .v2()
@@ -273,6 +277,12 @@ where
                     return Ok(());
                 }
                 let update = notification.update;
+                if let v2::SessionUpdate::ConfigOptionUpdate(config_update) = &update {
+                    if let Some(callback) = &on_config_for_handler {
+                        callback(config_options_from_v2(&config_update.config_options));
+                    }
+                    return Ok(());
+                }
                 let is_idle = matches!(update, v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(_)));
                 let is_state = matches!(update, v2::SessionUpdate::StateUpdate(_));
                 {
@@ -367,16 +377,25 @@ where
             if let Some(callback) = &on_capabilities {
                 callback(init.capabilities.clone());
             }
-            let session = if let Some(parent) = fork_from {
-                Arc::new(
-                    connection.fork_session(v2::SessionId::new(parent), cwd)
-                        .start_session().block_task().await?.session,
-                )
+            let (session_handle, initial_options) = if let Some(parent) = fork_from {
+                let setup = connection.fork_session(v2::SessionId::new(parent), cwd)
+                    .start_session().block_task().await?;
+                let options = config_options_from_v2(&setup.response.config_options);
+                (setup.session, options)
             } else if let Some(id) = resume_id {
-                Arc::new(connection.resume_session(v2::SessionId::new(id), cwd).start_session().block_task().await?.session)
+                let setup = connection.resume_session(v2::SessionId::new(id), cwd)
+                    .start_session().block_task().await?;
+                let options = config_options_from_v2(&setup.response.config_options);
+                (setup.session, options)
             } else {
-                Arc::new(connection.build_session(cwd).start_session().block_task().await?.session)
+                let setup = connection.build_session(cwd).start_session().block_task().await?;
+                let options = config_options_from_v2(&setup.response.config_options);
+                (setup.session, options)
             };
+            let session = Arc::new(session_handle);
+            if let Some(callback) = &on_config_options {
+                callback(initial_options);
+            }
             // 告知通知处理器本会话的 id；之后其它 session_id 的 update 走 subagent 路由。
             *own_session_id.lock().expect("own id 锁被污染") =
                 Some(session.session_id().to_string());
@@ -429,6 +448,23 @@ where
                             let Some(input) = input else { break };
                             input
                         }
+                        choice = async {
+                            let mut guard = config_rx.lock().await;
+                            guard.recv().await
+                        } => {
+                            if let Some(choice) = choice {
+                                let value = match choice.value {
+                                    ConfigOptionValueChoice::Id { value } =>
+                                        v2::SessionConfigOptionValue::id(v2::SessionConfigValueId::new(value)),
+                                    ConfigOptionValueChoice::Boolean { value } =>
+                                        v2::SessionConfigOptionValue::boolean(value),
+                                };
+                                let _ = session.set_config_option(
+                                    v2::SessionConfigId::new(choice.config_id), value,
+                                ).block_task().await;
+                            }
+                            continue;
+                        }
                     }
                 };
 
@@ -464,6 +500,8 @@ pub async fn run_session_auto<F>(
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
     on_capabilities: Option<Arc<dyn Fn(v2::AgentCapabilities) + Send + Sync>>,
+    on_config_options: Option<Arc<dyn Fn(Vec<ConfigOption>) + Send + Sync>>,
+    config_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<ConfigOptionChoice>>>,
     fork_from: Option<String>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
@@ -490,6 +528,8 @@ where
         elicitation_client.clone(),
         on_other_session.clone(),
         on_capabilities.clone(),
+        on_config_options.clone(),
+        config_rx.clone(),
         fork_from.clone(),
         resume_id.clone(),
         on_session.clone(),

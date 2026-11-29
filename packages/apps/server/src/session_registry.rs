@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use acp_client::{
-    AcpAgentSpec, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
+    AcpAgentSpec, ConfigOption, ConfigOptionChoice, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
     SessionInput, SessionSummary, ThreadEntry, elicitation_channels, permission_channels,
 };
 use tokio::sync::{Mutex, broadcast, mpsc};
@@ -19,6 +19,7 @@ pub struct SessionHandle {
     pub cancel_tx: mpsc::UnboundedSender<()>,
     pub permission_tx: mpsc::UnboundedSender<PermissionDecision>,
     pub elicitation_tx: mpsc::UnboundedSender<ElicitationDecision>,
+    pub config_tx: mpsc::UnboundedSender<ConfigOptionChoice>,
 }
 
 /// 惰性导入的会话：只登记元信息，首次交互才连 agent。
@@ -42,6 +43,8 @@ pub struct SessionRegistry {
     meta: Mutex<HashMap<String, SessionSummary>>,
     /// 我们内部 id → agent 的 session id；on_session 回调 / 导入登记时写入。
     agent_session_ids: std::sync::Mutex<HashMap<String, String>>,
+    /// agent 上报的 config options，供新客户端连上后重放。
+    config_options: std::sync::Mutex<HashMap<String, Vec<ConfigOption>>>,
     /// 已导入的 agent 会话：`agent/session_id` → 我们内部的 session id。
     imported: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
@@ -54,6 +57,7 @@ impl SessionRegistry {
             sessions: Mutex::new(HashMap::new()),
             meta: Mutex::new(HashMap::new()),
             agent_session_ids: std::sync::Mutex::new(HashMap::new()),
+            config_options: std::sync::Mutex::new(HashMap::new()),
             imported: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
         }
@@ -67,6 +71,11 @@ impl SessionRegistry {
             a.archived.cmp(&b.archived).then_with(|| a.session_id.cmp(&b.session_id))
         });
         summaries
+    }
+
+    pub async fn config_options(&self, id: &str) -> Vec<ConfigOption> {
+        self.config_options.lock().expect("config options 锁被污染")
+            .get(id).cloned().unwrap_or_default()
     }
 
     pub async fn summary(&self, id: &str) -> Option<SessionSummary> {
@@ -216,6 +225,7 @@ impl SessionRegistry {
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel::<()>();
         let (permissions, permission_client) = permission_channels();
         let (elicitations, elicitation_client) = elicitation_channels();
+        let (config_tx, config_rx) = mpsc::unbounded_channel::<ConfigOptionChoice>();
 
         let id_for_handler = id.clone();
         let perm_tx = self.broadcast_tx.clone();
@@ -272,6 +282,8 @@ impl SessionRegistry {
                     state,
                 });
             });
+        let config_broadcast_tx = self.broadcast_tx.clone();
+        let registry_for_options = Arc::clone(self);
         tokio::spawn(async move {
             let result = acp_client::run_session_auto(
                 &spec,
@@ -288,6 +300,21 @@ impl SessionRegistry {
                 Some(Arc::new(elicitation_client)),
                 Some(on_other),
                 None,
+                Some({
+                    let tx = config_broadcast_tx.clone();
+                    let id = id.clone();
+                    Arc::new(move |options: Vec<acp_client::ConfigOption>| {
+                        let mut store = registry_for_options.config_options
+                            .lock().expect("config options 锁被污染");
+                        store.insert(id.clone(), options.clone());
+                        drop(store);
+                        let _ = tx.send(HostMessage::SessionConfigOptions {
+                            session_id: id.clone(),
+                            options,
+                        });
+                    })
+                }),
+                Arc::new(Mutex::new(config_rx)),
                 fork_from,
                 resume_id,
                 Some(Arc::new(move |agent_sid: String| {
@@ -312,6 +339,7 @@ impl SessionRegistry {
             cancel_tx,
             permission_tx: permissions.decision_tx,
             elicitation_tx: elicitations.decision_tx,
+            config_tx,
         }
     }
 }

@@ -2,7 +2,7 @@
 //! 载荷直接复用 acp_client 领域类型；server / CLI / GUI 共用这一份。
 
 use acp_client::{
-    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
+    AgentCapabilitiesSummary, ConfigOption, ConfigOptionValueChoice, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
     ImportSelection, SessionSummary,
     ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt, ThreadEntry,
 };
@@ -69,6 +69,12 @@ pub enum ClientMessage {
         session_id: String,
         decision: ElicitationDecision,
     },
+    /// 选择 session config option（模型 / 思考等级等）。
+    ConfigOptionSelect {
+        session_id: String,
+        config_id: String,
+        value: ConfigOptionValueChoice,
+    },
     /// 取消当前回合。
     Cancel { session_id: String },
     /// 关闭会话（结算所有 pending 交互）。
@@ -123,6 +129,8 @@ pub enum HostMessage {
         session_id: String,
         prompt: ElicitationPrompt,
     },
+    /// session 的 config options（agent 上报的模型/选项列表，整体替换）。
+    SessionConfigOptions { session_id: String, options: Vec<ConfigOption> },
     /// 回合结束。
     TurnEnd { session_id: String, stop_reason: Option<String> },
     /// 子 agent 的会话更新（按 child session id 路由，不混进父会话条目）。

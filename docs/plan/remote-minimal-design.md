@@ -299,3 +299,15 @@ UI 显示「Set up an agent」空状态。我们现在也一样：
 - 协议加 `AgentAdd { command, args, name }` / `AgentAdded`，运行时添加并写回配置（0600）
 - CLI `/agent add <command> [args...]`；GUI 收到 `Agents` 空列表显示提示
 - 实测：空 agent 配置启动 → 添加 opencode → 广播生效
+
+### ACP config options（模型选择的数据链路）
+
+对齐 Zed：模型不是独立协议概念，而是 `SessionConfigOption` 里 `category:"model"` 的 select。
+
+- `acp_client/config_options.rs` 把 schema 的 select/boolean/分组投影成 serde 领域类型
+- `session/new` / `session/load` / `session/fork` 响应的 `configOptions` 立即回调；
+  `session/update` 的 `config_option_update` 同样回调（整体替换，不 merge）
+- server 把每个 session 最新的 options 存在注册表，`SessionList` 时重放给新客户端
+- 协议：`SessionConfigOptions` 事件 + `ConfigOptionSelect` 命令；
+  acp_client 用 `session.set_config_option` 发出，响应/更新整体替换
+- 假 agent 声明 m1/m2 两个模型；实测重连重放 + `/model m2` 切换成功

@@ -98,6 +98,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
     ));
     let callback_printed = Arc::clone(&printed);
 
+    let (_config_dummy_tx, config_dummy_rx) = tokio::sync::mpsc::unbounded_channel();
     let result = acp_client::run_session_auto(
         spec,
         effective_cwd,
@@ -121,6 +122,8 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         Some(Arc::new(elicitation_client)),
         None,
         None,
+        None,
+        Arc::new(tokio::sync::Mutex::new(config_dummy_rx)),
         None,
         resume_id,
         session_name.map(|name| {

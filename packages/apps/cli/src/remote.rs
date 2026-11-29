@@ -69,6 +69,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut pending_project: Option<String> = None;
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
+    let mut config_options: std::collections::HashMap<String, Vec<acp_client::ConfigOption>> =
+        std::collections::HashMap::new();
     let mut known_sessions: Vec<acp_client::SessionSummary> = Vec::new();
     let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
     let mut projects: Vec<crate::protocol::Project> = Vec::new();
@@ -171,6 +173,20 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         eprintln!("已添加 agent {} — {} {:?}", agent.name, agent.command, agent.args);
                         if !agents.iter().any(|item| item.name == agent.name) {
                             agents.push(agent);
+                        }
+                    }
+                    HostMessage::SessionConfigOptions { session_id, options } => {
+                        config_options.insert(session_id.clone(), options);
+                        let models: Vec<_> = config_options[&session_id].iter()
+                            .filter(|option| option.category == "model")
+                            .collect();
+                        for option in &models {
+                            if let acp_client::ConfigOptionKind::Select { current_value, options } = &option.kind {
+                                eprintln!("会话 {session_id} 模型 {} 当前 {:?}: {}",
+                                    option.name, current_value,
+                                    options.iter().map(|item| item.name.as_str())
+                                        .collect::<Vec<_>>().join(", "));
+                            }
                         }
                     }
                     HostMessage::ProjectAdded { project, origin: _, sequence: _ } => {
@@ -341,6 +357,27 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             }
                             continue;
                         }
+                        if let Some(value) = line.strip_prefix("/model ") {
+                            if let (Some(session_id), Some(option)) = (
+                                &current_session,
+                                config_options.get(current_session.as_deref().unwrap_or(""))
+                                    .and_then(|options| options.iter()
+                                        .find(|option| option.category == "model")),
+                            ) {
+                                writer.send(Message::Text(
+                                    ClientMessage::ConfigOptionSelect {
+                                        session_id: session_id.clone(),
+                                        config_id: option.config_id.clone(),
+                                        value: acp_client::ConfigOptionValueChoice::Id {
+                                            value: value.trim().to_owned(),
+                                        },
+                                    }.to_json().into()
+                                )).await.map_err(|error| error.to_string())?;
+                            } else {
+                                eprintln!("当前会话没有模型选项");
+                            }
+                            continue;
+                        }
                         if let Some(rest) = line.strip_prefix("/agent add ") {
                             let parts: Vec<String> = rest.split_whitespace()
                                 .map(str::to_owned).collect();
@@ -422,7 +459,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/agent add <command> [args...]；/projects /project add <path> /project rename <id> <title> /project remove <id> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
+                                "/model <value> 切换模型；/agent add <command> [args...]；/projects /project add <path> /project rename <id> <title> /project remove <id> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
                                 "/sessions /archive /use <id> /close /exit"
                             ));
                             continue;
