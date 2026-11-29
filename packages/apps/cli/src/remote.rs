@@ -117,10 +117,15 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::AgentSessions { sessions } => {
                         eprintln!("agent 上的会话：");
                         for (i, item) in sessions.iter().enumerate() {
-                            eprintln!("  [{}] {} / {} — {} ({})", i + 1,
+                            let dirs = std::iter::once(item.session.cwd.as_str())
+                                .chain(item.session.additional_directories.iter().map(String::as_str))
+                                .collect::<Vec<_>>().join(", ");
+                            eprintln!("  [{}] {} / {} — {} ({}){}", i + 1,
                                 item.agent,
                                 item.session.title.as_deref().unwrap_or("(无标题)"),
-                                item.session.id, item.session.cwd);
+                                item.session.id, dirs,
+                                item.session.updated_at.as_deref()
+                                    .map(|time| format!(" @ {time}")).unwrap_or_default());
                         }
                         agent_sessions = sessions;
                         eprintln!("输入序号导入，其它输入取消：");

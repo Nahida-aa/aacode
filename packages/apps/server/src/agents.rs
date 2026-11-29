@@ -99,14 +99,21 @@ impl AgentRegistry {
         };
 
         let mut all = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for agent in selected {
             let sessions = list_agent_sessions(&agent.spec())
                 .await
                 .map_err(|error| format!("{}: {error}", agent.name))?;
-            all.extend(sessions.into_iter().map(|session| DiscoveredAgentSession {
-                agent: agent.name.clone(),
-                session,
-            }));
+            for session in sessions {
+                // 对齐 Zed：session_id 全局去重，第一个 agent 的版本胜出。
+                if !seen.insert(session.id.clone()) {
+                    continue;
+                }
+                all.push(DiscoveredAgentSession {
+                    agent: agent.name.clone(),
+                    session,
+                });
+            }
         }
         Ok(all)
     }

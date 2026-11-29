@@ -182,12 +182,10 @@ async fn handle_client(
                             }
                         };
                         let id = state.registry.create_fork(spec, parent_session_id).await;
+                        // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
-                            session_id: id.clone(),
+                            session_id: id,
                         });
-                        writer.send(Message::Text(
-                            HostMessage::SessionCreated { session_id: id }.to_json().into()
-                        )).await?;
                     }
                     ClientMessage::AgentListSessions { agents } => {
                         match state.agents.list_sessions(&agents).await {
@@ -213,11 +211,8 @@ async fn handle_client(
                                 continue;
                             }
                         };
-                        let id = state.registry.import(spec, agent_session_id, PathBuf::from(cwd)).await;
-                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated { session_id: id.clone() });
-                        writer.send(Message::Text(
-                            HostMessage::SessionCreated { session_id: id }.to_json().into()
-                        )).await?;
+                        let id = state.registry.import(spec, &agent, agent_session_id, PathBuf::from(cwd)).await;
+                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated { session_id: id });
                     }
                     ClientMessage::SessionList => {
                         let sessions = state.registry.list().await;
@@ -237,12 +232,10 @@ async fn handle_client(
                         };
                         let id = state.registry.create(spec).await;
                         // 广播让所有客户端知道有新会话
+                        // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
-                            session_id: id.clone(),
+                            session_id: id,
                         });
-                        writer.send(Message::Text(
-                            HostMessage::SessionCreated { session_id: id }.to_json().into()
-                        )).await?;
                     }
                     ClientMessage::Prompt { session_id, text, steer } => {
                         if let Some(handle) = state.registry.handle(&session_id).await {

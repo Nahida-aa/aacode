@@ -60,7 +60,7 @@ server 可以同时配置多个 agent（`--agents agents.json`，格式见 `agen
 ## 实现
 
 - `acp_client/src/discovery.rs`：独立 API，连上 agent → initialize → `session/list` → 断开；
-  先试 v1，v2-only agent 重启后走 v2
+  先试 v1，v2-only agent 重启后走 v2；分页拉全部、不按 cwd 过滤（对齐 Zed）
 - `acp_client/src/agent_info.rs`：`AgentDescriptor` / `DiscoveredAgentSession` / 能力探测
 - server `agents.rs`：`AgentRegistry`，配置、选 agent、查列表、探能力
 - 协议：`AgentList` / `Agents` / `AgentListSessions { agents }` / `AgentSessions` /
@@ -88,3 +88,10 @@ server 可以同时配置多个 agent（`--agents agents.json`，格式见 `agen
 - `opencode acp`：v1，已实测
 - `glm-acp-agent`（`/home/aa/.bun/bin/glm-acp-agent`，v1.13.0）：待用于 v2 路径实测
 - `codebaddy` / `codebaddy-acp`：GitHub / npm 均搜不到，名字可能有误，待确认
+
+## 与 Zed 对照
+
+见 `docs/compare/zed-session-import.md`。我们已对齐：分页拉取、不按 cwd 过滤、
+`cwd + additional_directories` 一起保存、按 `session_id` 跨 agent 去重、用导入时的
+cwd 恢复（不是当前工作目录）。有意不同：Zed 选 agent 后批量导入并标记 archived，
+我们逐条选会话并立即连回 agent（按需求）。

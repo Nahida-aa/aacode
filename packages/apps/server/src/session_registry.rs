@@ -25,6 +25,8 @@ pub struct SessionRegistry {
     cwd: PathBuf,
     broadcast_tx: broadcast::Sender<HostMessage>,
     sessions: Mutex<HashMap<String, SessionHandle>>,
+    /// 已导入的 agent 会话：`agent/session_id` → 我们内部的 session id。
+    imported: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
 }
 
@@ -34,6 +36,7 @@ impl SessionRegistry {
             cwd,
             broadcast_tx,
             sessions: Mutex::new(HashMap::new()),
+            imported: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
         }
     }
@@ -47,19 +50,31 @@ impl SessionRegistry {
     }
 
     pub async fn create(self: &Arc<Self>, spec: AcpAgentSpec) -> String {
-        self.create_with(spec, None, None, self.cwd.clone()).await
+        self.create_with(spec, None, None, self.cwd.clone(), None).await
     }
 
     pub async fn create_fork(self: &Arc<Self>, spec: AcpAgentSpec, parent_id: String) -> String {
-        self.create_with(spec, Some(parent_id), None, self.cwd.clone()).await
+        self.create_with(spec, Some(parent_id), None, self.cwd.clone(), None).await
     }
 
     /// 导入 agent 已有的会话：用它的 id 走 session/load 连接。
     ///
     /// cwd 必须用会话自己的（agent 的 session/load 要求匹配原工作目录），
     /// 不是 server 的默认 cwd。
-    pub async fn import(self: &Arc<Self>, spec: AcpAgentSpec, agent_session_id: String, cwd: PathBuf) -> String {
-        self.create_with(spec, None, Some(agent_session_id), cwd).await
+    pub async fn import(
+        self: &Arc<Self>,
+        spec: AcpAgentSpec,
+        agent: &str,
+        agent_session_id: String,
+        cwd: PathBuf,
+    ) -> String {
+        let key = format!("{agent}/{agent_session_id}");
+        if let Some(id) = self.imported.lock().await.get(&key) {
+            return id.clone();
+        }
+        let id = self.create_with(spec, None, Some(agent_session_id), cwd, Some(key.clone())).await;
+        self.imported.lock().await.insert(key, id.clone());
+        id
     }
 
     async fn create_with(
@@ -68,6 +83,7 @@ impl SessionRegistry {
         fork_from: Option<String>,
         resume_id: Option<String>,
         cwd: PathBuf,
+        imported_key: Option<String>,
     ) -> String {
         let mut next = self.next_id.lock().await;
         *next += 1;
@@ -106,6 +122,7 @@ impl SessionRegistry {
         let id_for_handler = id.clone();
         let id_for_error = id.clone();
         let id_for_end = id.clone();
+        let key_for_end = imported_key;
         let registry = Arc::clone(self);
         let end_tx = self.broadcast_tx.clone();
         let entry_tx = self.broadcast_tx.clone();
@@ -159,6 +176,12 @@ impl SessionRegistry {
             // terminal settlement：移除 handle（drop decision_tx → pending handler
             // 以 cancelled 结算），并通知所有客户端会话已结束。
             registry.remove(&id_for_end).await;
+            if let Some(key) = key_for_end {
+                let mut imported = registry.imported.lock().await;
+                if imported.get(&key) == Some(&id_for_end) {
+                    imported.remove(&key);
+                }
+            }
             let _ = end_tx.send(HostMessage::SessionEnded {
                 session_id: id_for_end,
                 reason: result.err().map(|error| error.to_string()),
