@@ -33,7 +33,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 
 // 避开 t3code 的 3773，aacode 用自己的默认端口。
-const DEFAULT_PORT: u16 = 4773;
+const DEFAULT_PORT: u16 = 19999;
 
 #[tokio::main]
 async fn main() {

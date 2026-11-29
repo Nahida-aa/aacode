@@ -1434,12 +1434,12 @@ mod tests {
     fn error_toast_carries_copy_text() {
         let (mut app, _) = App::boot();
         let _ = app.update(Message::ShowToast(Box::new(Toast::error(
-            "连接断开: http://127.0.0.1:4773",
+            "连接断开: http://127.0.0.1:19999",
         ))));
         let toast = app.toast.as_ref().unwrap();
         assert_eq!(
             toast.copy_text.as_deref(),
-            Some("连接断开: http://127.0.0.1:4773")
+            Some("连接断开: http://127.0.0.1:19999")
         );
     }
 

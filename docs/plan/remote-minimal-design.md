@@ -50,7 +50,8 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 ### 3.1 `aacode-server`（独立二进制，新 crate）
 
 - 内部用 `acp_client` 跑一个或多个 ACP 会话（最小版一个）
-- 监听地址：`127.0.0.1` 默认；`--lan` 时监听 LAN/Tailscale 地址
+- 监听：`0.0.0.0:{port}`，默认端口 **19999**（不与 t3code 的 3773 冲突）
+- 一台设备只起一个 server：同机引导文件 `local_server.json` 按这个假设设计
 - 传输：**axum** 统一承载 HTTP + WebSocket（`/ws` 双向流式推 entry，`/healthz` 健康检查）
   - 不用裸 `TcpStream` 手搓升级：后续 REST 端点、静态资源、CORS、graceful shutdown
     都挂在同一个 Router 上。对照 t3code：Node http + Effect `HttpRouter`/`HttpApi`
@@ -131,7 +132,7 @@ ACP 是 client↔agent 协议，这里需要 client↔host 的「UI 同步协议
 复用 `aacode-cli` 的 REPL 交互逻辑，加一个 `remote` 子命令：
 
 ```bash
-aacode-cli remote --host 192.168.1.10:4773 --code K7QM2
+aacode-cli remote --host 192.168.1.10:19999 --code K7QM2
 # 进入 REPL，体验与本地 acp 模式一致
 ```
 
