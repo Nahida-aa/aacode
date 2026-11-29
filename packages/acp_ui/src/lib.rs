@@ -131,7 +131,7 @@ impl AgentPanel {
             mention_menu: None,
             expanded: false,
             following: false,
-            model: "Default".to_owned(),
+            model: "Select a Model".to_owned(),
             model_menu: None,
         }
     }
@@ -431,7 +431,7 @@ impl AgentPanel {
                         Button::new(self.model.clone(), Some(Message::ToggleModelMenu))
                             .end_icon(aa_icons::IconName::ChevronDown)
                             .into_element(theme),
-                        "Select Model",
+                        "Change Model",
                     )
                     .into_element(theme),
                 )
