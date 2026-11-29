@@ -445,6 +445,8 @@ Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(6) 小空隙。
 发送按钮有内容时图标 `Color::Accent`（`render_send_button`），空时 muted。
 编辑器字号走 Zed `agent_buffer_font_size`（默认 12px，不是 `buffer_font_size` 15px）。
+编辑器折行要显式 `.wrapping(Wrapping::WordOrGlyph)`（默认 Word 不拆超长词/URL，
+表现为「长行不换行、继续单行」）；需要 iced 的 `advanced` feature。
 编辑器行数从设置读 `agent.message_editor_min_lines`（默认 4，max = min×2），
 高度 = clamp(草稿行数, min, max) × 18px——超过 min 就长高、到 max 封顶。
 编辑器所在列必须 `width(Fill)`；**同一行里不能再有第二个 `Space(Fill)`**——
@@ -655,3 +657,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 编辑器列 width(Fill)，修复长行后半截被裁 | 用户观察；aacode 本次 |
 | 2026-11-29 | 输入区限宽从 agent.max_content_width 读（默认 850，对齐 Zed 左边距） | Zed `default.json:1218`；aacode 本次 |
 | 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
+| 2026-11-29 | 长行不换行：显式 WordOrGlyph wrapping + iced advanced feature | iced Wrapping 默认值；aa-stack 本次 |
