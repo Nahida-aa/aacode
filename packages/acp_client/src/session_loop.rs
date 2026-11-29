@@ -55,6 +55,7 @@ pub async fn run_session_v1<F>(
     permission_client: Option<Arc<PermissionClient>>,
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
+    on_capabilities: Option<Arc<dyn Fn(v2::AgentCapabilities) + Send + Sync>>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -234,6 +235,8 @@ pub async fn run_session_v2<F>(
     permission_client: Option<Arc<PermissionClient>>,
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
+    on_capabilities: Option<Arc<dyn Fn(v2::AgentCapabilities) + Send + Sync>>,
+    fork_from: Option<String>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -358,7 +361,15 @@ where
             if init.capabilities.session.is_none() {
                 return Err(Error::invalid_params().data("agent did not advertise v2 session capability"));
             }
-            let session = if let Some(id) = resume_id {
+            if let Some(callback) = &on_capabilities {
+                callback(init.capabilities.clone());
+            }
+            let session = if let Some(parent) = fork_from {
+                Arc::new(
+                    connection.fork_session(v2::SessionId::new(parent), cwd)
+                        .start_session().block_task().await?.session,
+                )
+            } else if let Some(id) = resume_id {
                 Arc::new(connection.resume_session(v2::SessionId::new(id), cwd).start_session().block_task().await?.session)
             } else {
                 Arc::new(connection.build_session(cwd).start_session().block_task().await?.session)
@@ -436,6 +447,8 @@ pub async fn run_session_auto<F>(
     permission_client: Option<Arc<PermissionClient>>,
     elicitation_client: Option<Arc<crate::elicitation::ElicitationClient>>,
     on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
+    on_capabilities: Option<Arc<dyn Fn(v2::AgentCapabilities) + Send + Sync>>,
+    fork_from: Option<String>,
     resume_id: Option<String>,
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
@@ -460,6 +473,8 @@ where
         permission_client.clone(),
         elicitation_client.clone(),
         on_other_session.clone(),
+        on_capabilities.clone(),
+        fork_from.clone(),
         resume_id.clone(),
         on_session.clone(),
     )
@@ -480,6 +495,7 @@ where
                 cancel_rx,
                 permission_client,
                 elicitation_client,
+                None,
                 None,
                 resume_id,
                 on_session,

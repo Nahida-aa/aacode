@@ -117,6 +117,30 @@ async fn handle_client(
                             HostMessage::Error { message: "未认证".into() }.to_json().into()
                         )).await;
                     }
+                    ClientMessage::Capabilities => {
+                        writer.send(Message::Text(
+                            HostMessage::CapabilitiesResult {
+                                fork: state.registry.supports_fork(),
+                            }.to_json().into()
+                        )).await?;
+                    }
+                    ClientMessage::SessionFork { parent_session_id } => {
+                        if !state.registry.supports_fork() {
+                            writer.send(Message::Text(
+                                HostMessage::Error {
+                                    message: "agent 不支持 session/fork".into(),
+                                }.to_json().into()
+                            )).await?;
+                            continue;
+                        }
+                        let id = state.registry.create_fork(parent_session_id).await;
+                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
+                            session_id: id.clone(),
+                        });
+                        writer.send(Message::Text(
+                            HostMessage::SessionCreated { session_id: id }.to_json().into()
+                        )).await?;
+                    }
                     ClientMessage::SessionList => {
                         let sessions = state.registry.list().await;
                         writer.send(Message::Text(

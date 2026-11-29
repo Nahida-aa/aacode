@@ -120,6 +120,8 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         Some(Arc::new(permission_client)),
         Some(Arc::new(elicitation_client)),
         None,
+        None,
+        None,
         resume_id,
         session_name.map(|name| {
             let name = name.to_owned();

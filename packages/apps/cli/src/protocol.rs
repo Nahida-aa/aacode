@@ -13,6 +13,10 @@ pub enum ClientMessage {
     Auth { code: String },
     /// 列出会话。
     SessionList,
+    /// 查询能力（agent 声明的 ACP 能力）。
+    Capabilities,
+    /// 从已有会话分叉（agent 必须声明 fork 能力）。
+    SessionFork { parent_session_id: String },
     /// 新建会话。
     SessionNew,
     /// 发一条 prompt（默认 steer：插入当前回合）。
@@ -40,6 +44,8 @@ pub enum HostMessage {
     AuthResult { ok: bool, reason: Option<String> },
     /// 会话列表。
     SessionListed { sessions: Vec<String> },
+    /// agent 能力。
+    CapabilitiesResult { fork: bool },
     /// 新会话已创建。
     SessionCreated { session_id: String },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。

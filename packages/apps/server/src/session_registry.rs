@@ -27,6 +27,8 @@ pub struct SessionRegistry {
     broadcast_tx: broadcast::Sender<HostMessage>,
     sessions: Mutex<HashMap<String, SessionHandle>>,
     next_id: Mutex<u64>,
+    /// 最近一次 initialize 声明的 fork 能力（agent 级，不随 session 变）
+    supports_fork: std::sync::atomic::AtomicBool,
 }
 
 impl SessionRegistry {
@@ -37,7 +39,12 @@ impl SessionRegistry {
             broadcast_tx,
             sessions: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
+            supports_fork: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub fn supports_fork(&self) -> bool {
+        self.supports_fork.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub async fn list(&self) -> Vec<String> {
@@ -45,6 +52,14 @@ impl SessionRegistry {
     }
 
     pub async fn create(self: &Arc<Self>) -> String {
+        self.create_with(None).await
+    }
+
+    pub async fn create_fork(self: &Arc<Self>, parent_id: String) -> String {
+        self.create_with(Some(parent_id)).await
+    }
+
+    async fn create_with(self: &Arc<Self>, fork_from: Option<String>) -> String {
         let mut next = self.next_id.lock().await;
         *next += 1;
         let id = format!("s{}", *next);
@@ -87,6 +102,25 @@ impl SessionRegistry {
         let entry_tx = self.broadcast_tx.clone();
         let subagent_tx = self.broadcast_tx.clone();
         let id_for_subagent = id.clone();
+        let fork_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let on_caps_flag = Arc::clone(&fork_flag);
+        let on_capabilities: Arc<dyn Fn(acp_client::V2AgentCapabilities) + Send + Sync> =
+            Arc::new(move |caps| {
+                on_caps_flag.store(
+                    caps.session.as_ref().and_then(|session| session.fork.as_ref()).is_some(),
+                    std::sync::atomic::Ordering::Release,
+                );
+            });
+        let registry_caps = Arc::clone(self);
+        let caps_flag = Arc::clone(&fork_flag);
+        tokio::spawn(async move {
+            // capabilities 在 initialize 时到达；等一小段时间后同步到 registry
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            registry_caps.supports_fork.store(
+                caps_flag.load(std::sync::atomic::Ordering::Acquire),
+                std::sync::atomic::Ordering::Release,
+            );
+        });
         let on_other: Arc<dyn Fn(acp_client::V2SessionNotification) + Send + Sync> =
             Arc::new(move |notification| {
                 use acp_client::v2_content_value as _v2cv;
@@ -125,6 +159,8 @@ impl SessionRegistry {
                 Some(Arc::new(permission_client)),
                 Some(Arc::new(elicitation_client)),
                 Some(on_other),
+                Some(on_capabilities),
+                None,
                 None,
                 None,
             )

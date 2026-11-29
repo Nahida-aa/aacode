@@ -8,7 +8,7 @@ edition = "2024"
 # 刻意不依赖 iced、不依赖任何 LLM provider：它只认识 ACP 协议。
 
 [dependencies]
-agent-client-protocol = { version = "5.5.1", features = ["process", "stdio", "unstable_protocol_v2"] }
+agent-client-protocol = { version = "5.5.1", features = ["process", "stdio", "unstable_protocol_v2", "unstable_session_fork"] }
 blocking = "1"
 indexmap = "2"
 libc = "0.2"

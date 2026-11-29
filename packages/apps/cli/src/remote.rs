@@ -101,6 +101,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
                     }
+                    HostMessage::CapabilitiesResult { fork } => {
+                        eprintln!("能力: fork={}", if fork { "支持" } else { "不支持" });
+                    }
                     HostMessage::SessionEnded { session_id, reason } => {
                         eprintln!("会话 {session_id} 已结束: {}", reason.unwrap_or_else(|| "正常".into()));
                         if current_session.as_deref() == Some(session_id.as_str()) {
@@ -130,6 +133,18 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/new" {
                             writer.send(Message::Text(
                                 ClientMessage::SessionNew.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if line == "/capabilities" {
+                            writer.send(Message::Text(
+                                ClientMessage::Capabilities.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if let Some(parent) = line.strip_prefix("/fork ") {
+                            writer.send(Message::Text(
+                                ClientMessage::SessionFork { parent_session_id: parent.trim().to_owned() }.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }

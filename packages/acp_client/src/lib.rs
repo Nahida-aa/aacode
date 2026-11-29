@@ -8,6 +8,7 @@ pub mod v2_content_value { pub use agent_client_protocol::v2::schema::Elicitatio
 /// 给 server 用：v2 session update 通知类型（subagent 路由）
 pub use agent_client_protocol::v2::schema::UpdateSessionNotification as V2SessionNotification;
 pub use agent_client_protocol::v2::schema::SessionUpdate as V2Update;
+pub use agent_client_protocol::v2::schema::AgentCapabilities as V2AgentCapabilities;
 pub use agent_client_protocol::schema::MaybeUndefined;
 pub mod entries;
 pub mod permission;
