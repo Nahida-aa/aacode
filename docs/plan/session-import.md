@@ -51,9 +51,22 @@ server 可以同时配置多个 agent（`--agents agents.json`，格式见 `agen
 ```
 
 用户先 `/agents` 看有哪些 agent，再 `/import opencode,glm` 选要查哪些 agent 的会话
-（不给参数 = 全部）。列表里每条带 agent 名，选序号后 server 自动生成元数据并用
-对应 agent 的 spec 连接。`/new [agent]` / `/capabilities [agent]` / `/fork [agent] <id>`
-同理，不给名字用第一个 agent。
+（不给参数 = 全部）。列表里每条带 agent 名。
+
+**导入端点的表达力**：`SessionImport { selections: Vec<ImportSelection> }`，每个
+selection = `agent + session_ids`：
+
+- 一条：`1`
+- 多条：`1,3,5`（可跨 agent）
+- 某 agent 的多条：`opencode:1,2`
+- 某 agent 的全部会话：`opencode:*`（session_ids 为空，覆盖 Zed 的选法）
+- 所有 agent 的全部会话：`*`（selections 为空）
+
+server 按选择解析 cwd、生成内部元数据、去重；不存在的会话 id 明确报错。
+
+**惰性登记**：导入只登记元信息，不启动 agent 进程。一次导入几百个会话如果全 spawn
+不可接受（实测 opencode 有 995 个会话）。首次交互（prompt / cancel / permission /
+elicitation）才经 `handle()` 连回 agent，走 `session/load`。这与 Zed 一致。
 
 能力（`probe_capabilities`）也是连上 agent 只做 initialize 读声明，不给任何 agent 写分支。
 

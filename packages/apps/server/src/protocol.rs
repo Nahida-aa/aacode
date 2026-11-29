@@ -2,7 +2,8 @@
 //! 载荷直接复用 acp_client 领域类型（最小版有意的技术债，见 remote-minimal-design.md）。
 
 use acp_client::{
-    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession,
+    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
+    ImportSelection,
     ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt, ThreadEntry,
 };
 use serde::{Deserialize, Serialize};
@@ -22,8 +23,9 @@ pub enum ClientMessage {
     SessionFork { agent: String, parent_session_id: String },
     /// 查询一个或多个 agent 设备上的会话列表（names 为空 = 全部）。
     AgentListSessions { agents: Vec<String> },
-    /// 导入一个 agent 已有的会话（server 自动生成元数据并连接）。
-    SessionImport { agent: String, agent_session_id: String, cwd: String },
+    /// 批量导入：每个 selection 是「agent + 若干会话 id」；
+    /// session_ids 为空 = 该 agent 的全部会话；selections 为空 = 所有 agent 的全部会话。
+    SessionImport { selections: Vec<ImportSelection> },
     /// 用某个 agent 新建会话。
     SessionNew { agent: String },
     /// 发一条 prompt（默认 steer：插入当前回合）。
@@ -57,6 +59,8 @@ pub enum HostMessage {
     CapabilitiesResult { agent: String, capabilities: AgentCapabilitiesSummary },
     /// 一个或多个 agent 设备上的会话列表。
     AgentSessions { sessions: Vec<DiscoveredAgentSession> },
+    /// 批量导入结果。
+    SessionsImported { sessions: Vec<ImportedSession> },
     /// 新会话已创建。
     SessionCreated { session_id: String },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。

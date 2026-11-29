@@ -130,6 +130,17 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         agent_sessions = sessions;
                         eprintln!("输入序号导入，其它输入取消：");
                     }
+                    HostMessage::SessionsImported { sessions } => {
+                        eprintln!("已导入 {} 个会话:", sessions.len());
+                        for item in &sessions {
+                            eprintln!("  {} / {} -> {} ({})", item.agent,
+                                item.title.as_deref().unwrap_or("(无标题)"),
+                                item.session_id, item.cwd);
+                        }
+                        if let Some(first) = sessions.first() {
+                            current_session = Some(first.session_id.clone());
+                        }
+                    }
                     HostMessage::CapabilitiesResult { agent, capabilities } => {
                         eprintln!("{agent} 能力: protocol={} fork={}",
                             capabilities.protocol,
@@ -182,17 +193,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if importing {
                             importing = false;
-                            if let Ok(i) = line.parse::<usize>() {
-                                if i >= 1 && i <= agent_sessions.len() {
-                                    let session = agent_sessions[i - 1].clone();
+                            match parse_import_selection(&line, &agent_sessions, &agents) {
+                                Ok(selections) => {
                                     writer.send(Message::Text(
-                                        ClientMessage::SessionImport {
-                                            agent: session.agent,
-                                            agent_session_id: session.session.id,
-                                            cwd: session.session.cwd,
-                                        }.to_json().into()
+                                        ClientMessage::SessionImport { selections }.to_json().into()
                                     )).await.map_err(|error| error.to_string())?;
                                 }
+                                Err(error) => eprintln!("导入选择无效: {error}"),
                             }
                             continue;
                         }
@@ -210,8 +217,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if line == "/help" {
                             eprintln!("{}", concat!(
-                                "/agents 列 agent；/new [agent] 新建；/import [agent1,agent2] 查会话并导入；",
-                                "/capabilities [agent] 查能力；/fork [agent] <parent_id>；",
+                                "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
+                                "/new [agent] 新建；/capabilities [agent] 查能力；/fork [agent] <parent_id>；",
                                 "/sessions /close /exit"
                             ));
                             continue;
@@ -302,4 +309,70 @@ fn pick_agent(agents: &[acp_client::AgentDescriptor], requested: Option<&str>) -
         .first()
         .map(|agent| agent.name.clone())
         .ok_or_else(|| "agent 列表还没到，稍后再试".into())
+}
+
+/// 解析导入选择。列表编号是当前 /import 结果里的全局序号。
+///
+/// - `1` / `1,3,5`：按编号选一条或多条（可跨 agent）
+/// - `opencode:*`：该 agent 的全部会话（server 重新查，覆盖该 agent 所有目录）
+/// - `opencode:1,2`：该 agent 名下的这两条
+/// - `*`：所有 agent 的全部会话（Zed 的选择方式）
+fn parse_import_selection(
+    input: &str,
+    listed: &[acp_client::DiscoveredAgentSession],
+    agents: &[acp_client::AgentDescriptor],
+) -> Result<Vec<acp_client::ImportSelection>, String> {
+    use std::collections::BTreeMap;
+
+    let input = input.trim();
+    if input.is_empty() {
+        return Err("空的导入选择".into());
+    }
+    if input == "*" {
+        return Ok(Vec::new()); // 空 selections = 所有 agent
+    }
+
+    let resolve_index = |raw: &str, agent_filter: Option<&str>| -> Result<String, String> {
+        let index: usize = raw.trim().parse()
+            .map_err(|_| format!("非法序号 `{raw}`"))?;
+        listed.get(index.wrapping_sub(1))
+            .filter(|item| agent_filter.is_none() || item.agent == agent_filter.unwrap_or_default())
+            .map(|item| item.session.id.clone())
+            .ok_or_else(|| format!("序号 {index} 不在当前列表中"))
+    };
+
+    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for token in input.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|token| !token.is_empty())
+    {
+        if token == "*" {
+            return Ok(Vec::new());
+        }
+        if let Some((agent, rest)) = token.split_once(':') {
+            if !agents.iter().any(|item| item.name == agent) {
+                return Err(format!("未知 agent: {agent}"));
+            }
+            if rest == "*" {
+                grouped.entry(agent.to_owned()).or_default(); // 空 id 列表 = 全部
+            } else {
+                for raw in rest.split(',') {
+                    grouped.entry(agent.to_owned())
+                        .or_default()
+                        .push(resolve_index(raw, Some(agent))?);
+                }
+            }
+        } else {
+            let index = token.parse::<usize>().ok()
+                .and_then(|index| index.checked_sub(1))
+                .ok_or_else(|| format!("序号 `{token}` 不在当前列表中"))?;
+            let item = listed.get(index)
+                .ok_or_else(|| format!("序号 `{token}` 不在当前列表中"))?;
+            grouped.entry(item.agent.clone())
+                .or_default()
+                .push(item.session.id.clone());
+        }
+    }
+    Ok(grouped.into_iter()
+        .map(|(agent, session_ids)| acp_client::ImportSelection { agent, session_ids })
+        .collect())
 }

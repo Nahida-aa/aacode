@@ -21,10 +21,24 @@ pub struct SessionHandle {
     pub elicitation_tx: mpsc::UnboundedSender<ElicitationDecision>,
 }
 
+/// 惰性导入的会话：只登记元信息，首次交互才连 agent。
+#[derive(Clone)]
+struct PendingSession {
+    spec: AcpAgentSpec,
+    resume_id: String,
+    cwd: PathBuf,
+    imported_key: String,
+}
+
+enum SessionEntry {
+    Live(SessionHandle),
+    Pending(PendingSession),
+}
+
 pub struct SessionRegistry {
     cwd: PathBuf,
     broadcast_tx: broadcast::Sender<HostMessage>,
-    sessions: Mutex<HashMap<String, SessionHandle>>,
+    sessions: Mutex<HashMap<String, SessionEntry>>,
     /// 已导入的 agent 会话：`agent/session_id` → 我们内部的 session id。
     imported: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
@@ -49,18 +63,34 @@ impl SessionRegistry {
         self.sessions.lock().await.keys().cloned().collect()
     }
 
+    async fn next_id(&self) -> String {
+        let mut next = self.next_id.lock().await;
+        *next += 1;
+        format!("s{}", *next)
+    }
+
     pub async fn create(self: &Arc<Self>, spec: AcpAgentSpec) -> String {
-        self.create_with(spec, None, None, self.cwd.clone(), None).await
+        let id = self.next_id().await;
+        let handle = self.spawn(
+            id.clone(), spec, None, None, self.cwd.clone(), None,
+        ).await;
+        self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
+        id
     }
 
     pub async fn create_fork(self: &Arc<Self>, spec: AcpAgentSpec, parent_id: String) -> String {
-        self.create_with(spec, Some(parent_id), None, self.cwd.clone(), None).await
+        let id = self.next_id().await;
+        let handle = self.spawn(
+            id.clone(), spec, Some(parent_id), None, self.cwd.clone(), None,
+        ).await;
+        self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
+        id
     }
 
-    /// 导入 agent 已有的会话：用它的 id 走 session/load 连接。
+    /// 导入 = 惰性登记元数据，不启动 agent 进程。
     ///
-    /// cwd 必须用会话自己的（agent 的 session/load 要求匹配原工作目录），
-    /// 不是 server 的默认 cwd。
+    /// 一次导入几百个会话时，spawn 全部 agent 不可接受。首次交互经 `handle()` 才
+    /// 连接 agent（走 session/load）。cwd 必须用会话自己的（ACP 要求匹配原工作目录）。
     pub async fn import(
         self: &Arc<Self>,
         spec: AcpAgentSpec,
@@ -69,27 +99,61 @@ impl SessionRegistry {
         cwd: PathBuf,
     ) -> String {
         let key = format!("{agent}/{agent_session_id}");
+        let mut sessions = self.sessions.lock().await;
         if let Some(id) = self.imported.lock().await.get(&key) {
             return id.clone();
         }
-        let id = self.create_with(spec, None, Some(agent_session_id), cwd, Some(key.clone())).await;
+        let id = self.next_id().await;
+        sessions.insert(id.clone(), SessionEntry::Pending(PendingSession {
+            spec,
+            resume_id: agent_session_id,
+            cwd,
+            imported_key: key.clone(),
+        }));
         self.imported.lock().await.insert(key, id.clone());
         id
     }
 
-    async fn create_with(
+    /// 取会话入口；惰性导入的会话在这里首次连上 agent。
+    pub async fn handle(self: &Arc<Self>, id: &str) -> Option<SessionHandle> {
+        let mut sessions = self.sessions.lock().await;
+        match sessions.get(id) {
+            Some(SessionEntry::Live(handle)) => Some(handle.clone()),
+            Some(SessionEntry::Pending(pending)) => {
+                let pending = pending.clone();
+                let handle = self.spawn(
+                    id.to_owned(),
+                    pending.spec,
+                    None,
+                    Some(pending.resume_id),
+                    pending.cwd,
+                    Some(pending.imported_key),
+                ).await;
+                sessions.insert(id.to_owned(), SessionEntry::Live(handle.clone()));
+                Some(handle)
+            }
+            None => None,
+        }
+    }
+
+    /// 移除会话：pending 直接丢元数据；live 的 drop handle 让 pending
+    /// permission/elicitation handler 收到 None 并以 cancelled/decline 结算。
+    pub async fn remove(&self, id: &str) {
+        self.sessions.lock().await.remove(id);
+        let mut imported = self.imported.lock().await;
+        imported.retain(|_, value| value != id);
+    }
+
+    /// 启动一个 agent 进程并接好全部通道。调用方负责把 handle 放进 sessions。
+    async fn spawn(
         self: &Arc<Self>,
+        id: String,
         spec: AcpAgentSpec,
         fork_from: Option<String>,
         resume_id: Option<String>,
         cwd: PathBuf,
-        imported_key: Option<String>,
-    ) -> String {
-        let mut next = self.next_id.lock().await;
-        *next += 1;
-        let id = format!("s{}", *next);
-        drop(next);
-
+        _imported_key: Option<String>,
+    ) -> SessionHandle {
         let (input_tx, input_rx) = mpsc::unbounded_channel::<SessionInput>();
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel::<()>();
         let (permissions, permission_client) = permission_channels();
@@ -122,7 +186,6 @@ impl SessionRegistry {
         let id_for_handler = id.clone();
         let id_for_error = id.clone();
         let id_for_end = id.clone();
-        let key_for_end = imported_key;
         let registry = Arc::clone(self);
         let end_tx = self.broadcast_tx.clone();
         let entry_tx = self.broadcast_tx.clone();
@@ -165,46 +228,26 @@ impl SessionRegistry {
                 Some(Arc::new(elicitation_client)),
                 Some(on_other),
                 None,
-                None,
-                None,
+                fork_from,
+                resume_id,
                 None,
             )
             .await;
             if let Err(error) = &result {
                 eprintln!("会话 {id_for_error} 错误: {error}");
             }
-            // terminal settlement：移除 handle（drop decision_tx → pending handler
-            // 以 cancelled 结算），并通知所有客户端会话已结束。
             registry.remove(&id_for_end).await;
-            if let Some(key) = key_for_end {
-                let mut imported = registry.imported.lock().await;
-                if imported.get(&key) == Some(&id_for_end) {
-                    imported.remove(&key);
-                }
-            }
             let _ = end_tx.send(HostMessage::SessionEnded {
                 session_id: id_for_end,
                 reason: result.err().map(|error| error.to_string()),
             });
         });
 
-        let handle = SessionHandle {
+        SessionHandle {
             input_tx,
             cancel_tx,
             permission_tx: permissions.decision_tx,
             elicitation_tx: elicitations.decision_tx,
-        };
-        self.sessions.lock().await.insert(id.clone(), handle);
-        id
-    }
-
-    pub async fn handle(&self, id: &str) -> Option<SessionHandle> {
-        self.sessions.lock().await.get(id).cloned()
-    }
-
-    /// 会话结束时移除 handle：drop decision_tx 会让所有 pending 的
-    /// permission/elicitation handler 收到 None 并以 cancelled/decline 结算。
-    pub async fn remove(&self, id: &str) -> Option<SessionHandle> {
-        self.sessions.lock().await.remove(id)
+        }
     }
 }

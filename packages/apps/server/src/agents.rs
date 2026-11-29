@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use acp_client::{
-    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, list_agent_sessions,
-    probe_capabilities,
+    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportSelection,
+    list_agent_sessions, probe_capabilities,
 };
 
 pub struct AgentRegistry {
@@ -117,4 +117,47 @@ impl AgentRegistry {
         }
         Ok(all)
     }
+
+    /// 把选择翻译成要导入的会话。只查被选中的 agent；
+    /// selection 的 session_ids 为空 = 该 agent 全部；selections 为空 = 全部 agent。
+    pub async fn resolve_import(
+        &self,
+        selections: &[ImportSelection],
+    ) -> Result<Vec<DiscoveredAgentSession>, String> {
+        let names: Vec<String> = if selections.is_empty() {
+            self.names()
+        } else {
+            selections.iter().map(|selection| selection.agent.clone()).collect()
+        };
+        let available = self.list_sessions(&names).await?;
+
+        if selections.is_empty() {
+            return Ok(available);
+        }
+
+        let mut resolved = Vec::new();
+        for selection in selections {
+            for item in &available {
+                if item.agent != selection.agent {
+                    continue;
+                }
+                if selection.session_ids.is_empty()
+                    || selection.session_ids.contains(&item.session.id)
+                {
+                    resolved.push(item.clone());
+                }
+            }
+            // 明确报错，不静默跳过不存在的会话。
+            for id in &selection.session_ids {
+                if !available.iter().any(|item| {
+                    item.agent == selection.agent && &item.session.id == id
+                }) {
+                    return Err(format!("agent {} 上没有会话 {id}", selection.agent));
+                }
+            }
+        }
+        // 多个 selection 可能指向同一会话（list_sessions 已按 id 去重）。
+        Ok(resolved)
+    }
+
 }

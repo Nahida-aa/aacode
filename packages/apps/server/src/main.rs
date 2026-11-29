@@ -201,9 +201,9 @@ async fn handle_client(
                             }
                         }
                     }
-                    ClientMessage::SessionImport { agent, agent_session_id, cwd } => {
-                        let spec = match state.agents.spec(&agent) {
-                            Ok(spec) => spec,
+                    ClientMessage::SessionImport { selections } => {
+                        let resolved = match state.agents.resolve_import(&selections).await {
+                            Ok(resolved) => resolved,
                             Err(error) => {
                                 writer.send(Message::Text(
                                     HostMessage::Error { message: error }.to_json().into()
@@ -211,8 +211,29 @@ async fn handle_client(
                                 continue;
                             }
                         };
-                        let id = state.registry.import(spec, &agent, agent_session_id, PathBuf::from(cwd)).await;
-                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated { session_id: id });
+                        let mut imported = Vec::new();
+                        for item in resolved {
+                            let spec = state.agents.spec(&item.agent)?;
+                            let id = state.registry.import(
+                                spec,
+                                &item.agent,
+                                item.session.id.clone(),
+                                PathBuf::from(&item.session.cwd),
+                            ).await;
+                            let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
+                                session_id: id.clone(),
+                            });
+                            imported.push(acp_client::ImportedSession {
+                                agent: item.agent,
+                                agent_session_id: item.session.id,
+                                session_id: id,
+                                cwd: item.session.cwd,
+                                title: item.session.title,
+                            });
+                        }
+                        writer.send(Message::Text(
+                            HostMessage::SessionsImported { sessions: imported }.to_json().into()
+                        )).await?;
                     }
                     ClientMessage::SessionList => {
                         let sessions = state.registry.list().await;

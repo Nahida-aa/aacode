@@ -32,6 +32,26 @@ pub struct DiscoveredAgentSession {
     pub session: DiscoveredSession,
 }
 
+/// 一次导入选择：`agent` + 该 agent 上要导入的会话 id。
+///
+/// `session_ids` 为空 = 该 agent 的全部会话（Zed 的选择方式）。
+/// 多个 selection 可以覆盖不同 agent 的任意多条会话。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ImportSelection {
+    pub agent: String,
+    pub session_ids: Vec<String>,
+}
+
+/// 导入结果。server 自动生成内部元数据并连接。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ImportedSession {
+    pub agent: String,
+    pub agent_session_id: String,
+    pub session_id: String,
+    pub cwd: String,
+    pub title: Option<String>,
+}
+
 /// agent 声明的能力摘要。只透传，不推断、不伪造。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentCapabilitiesSummary {
