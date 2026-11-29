@@ -44,6 +44,8 @@ pub struct SessionSummary {
     pub agent: String,
     pub cwd: String,
     pub title: Option<String>,
+    /// agent 报告的最近活跃时间（RFC3339），用于 Zed 式相对时间显示。
+    pub updated_at: Option<String>,
     pub archived: bool,
 }
 

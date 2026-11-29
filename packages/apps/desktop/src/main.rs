@@ -449,6 +449,10 @@ impl App {
                     self.settings.category = category;
                     Task::none()
                 }
+                SettingsMessage::ToggleCategory(category) => {
+                    self.settings.toggle_expanded(category);
+                    Task::none()
+                }
                 SettingsMessage::SearchInput(text) => {
                     self.settings.search = text;
                     Task::none()
@@ -653,12 +657,21 @@ impl App {
         let groups: Vec<ProjectGroupInfo> = self.projects.iter().map(|project| {
             let threads = self.server_sessions.iter()
                 .filter(|session| session.project_id.as_deref() == Some(project.id.as_str()))
-                .map(|session| ThreadInfo::new(
-                    session.session_id.clone(),
-                    session.title.clone().unwrap_or_else(|| session.session_id.clone()),
-                ))
+                .map(|session| {
+                    let mut info = ThreadInfo::new(
+                        session.session_id.clone(),
+                        session.title.clone().unwrap_or_else(|| session.session_id.clone()),
+                    );
+                    info.timestamp = session.updated_at.as_deref().and_then(format_relative_time);
+                    info
+                })
                 .collect();
-            ProjectGroupInfo { id: project.id.clone(), title: project.title.clone(), threads }
+            ProjectGroupInfo {
+                id: project.id.clone(),
+                title: project.title.clone(),
+                threads,
+                active: self.current_project.as_deref() == Some(project.id.as_str()),
+            }
         })
         .filter(|group| !group.threads.is_empty()
             || Some(group.id.as_str()) == self.current_project.as_deref())
@@ -1328,4 +1341,34 @@ fn connect_popover_content<'a>(host: &'a str, code: &'a str) -> iced::Element<'a
     .spacing(8)
     .padding(12)
     .into()
+}
+
+/// RFC3339 的 agent 时间戳 → Zed 风格 "Nm/Nh/Nd/Nw/Nmo"。
+fn format_relative_time(value: &str) -> Option<String> {
+    let date = value.get(0..10)?;
+    let time = value.get(11..19)?;
+    let parse = |part: &str| part.parse::<u64>().ok();
+    let (year, month, day) = (parse(date.get(0..4)?)?, parse(date.get(5..7)?)?, parse(date.get(8..10)?)?);
+    let (hour, minute, second) = (parse(time.get(0..2)?)?, parse(time.get(3..5)?)?, parse(time.get(6..8)?)?);
+    // days-from-civil（Howard Hinnant 算法），避开 chrono 依赖。
+    let year = year as i64;
+    let month = month as i64;
+    let day = day as i64;
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let stamp = days as i64 * 86400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    let minutes = (now - stamp).max(0) / 60;
+    let text = if minutes < 60 { format!("{}m", minutes.max(1)) }
+        else if minutes < 1440 { format!("{}h", minutes / 60) }
+        else if minutes < 10080 { format!("{}d", minutes / 1440) }
+        else if minutes < 57600 { format!("{}w", minutes / 10080) }
+        else { format!("{}mo", minutes / 43200) };
+    Some(text)
 }

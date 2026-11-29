@@ -300,6 +300,7 @@ async fn handle_client(
                                 item.session.id.clone(),
                                 PathBuf::from(&item.session.cwd),
                                 item.session.title.clone(),
+                                item.session.updated_at.clone(),
                                 &project.id,
                             ).await;
                             let summary = state.registry.summary(&id).await

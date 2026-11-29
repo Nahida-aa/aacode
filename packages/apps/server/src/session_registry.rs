@@ -101,6 +101,7 @@ impl SessionRegistry {
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title: None,
+            updated_at: None,
             archived: false,
         });
         id
@@ -122,6 +123,7 @@ impl SessionRegistry {
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title: Some(format!("fork of {parent_id}")),
+            updated_at: None,
             archived: false,
         });
         id
@@ -138,6 +140,7 @@ impl SessionRegistry {
         agent_session_id: String,
         cwd: PathBuf,
         title: Option<String>,
+        updated_at: Option<String>,
         project_id: &str,
     ) -> String {
         let key = format!("{agent}/{agent_session_id}");
@@ -161,6 +164,7 @@ impl SessionRegistry {
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title,
+            updated_at,
             archived: true,
         });
         id

@@ -42,6 +42,8 @@ pub struct ProjectGroupInfo {
     pub id: String,
     pub title: String,
     pub threads: Vec<ThreadInfo>,
+    /// 当前选中的项目：标题用主文字色，否则用 muted（与 Zed 一致）。
+    pub active: bool,
 }
 
 /// 侧边栏应用状态：列表、当前打开项。宽度之类归组件自己（见 `impl Sidebar`）。
@@ -241,18 +243,39 @@ pub fn view<'a, Message: Clone + 'a>(
             list = list.push(container(item.into_element()).padding([0, 4]));
         }
     } else {
-        for group in &state.groups {
+        for (index, group) in state.groups.iter().enumerate() {
+            // Zed：非首个分组上方 1px 分隔线（render_list_entry 的 border_t_1）。
+            if index > 0 {
+                list = list.push(
+                    rule::horizontal(1.0).style(move |_| rule::Style {
+                        color: colors.border,
+                        radius: 0.0.into(),
+                        fill_mode: rule::FillMode::Full,
+                        snap: true,
+                    }),
+                );
+            }
             let collapsed = state.collapsed.contains(&group.id);
-            let label = format!("{} ({})", group.title, group.threads.len());
             let on_group = Rc::clone(&on_message);
             let gid = group.id.clone();
-            let header = button(text(label).size(12))
-                .on_press(on_group(SidebarMessage::ActivateProject(gid)))
-                .width(Length::Fill);
-            list = list.push(container(header).padding(iced::Padding {
-                top: 4.0, right: 8.0, bottom: 4.0, left: 8.0,
-            }));
+            let header = aa_ui_iced::ListHeader::new(theme, group.title.clone())
+                .expanded(!collapsed)
+                .selected(group.active)
+                .on_press(move || on_group(SidebarMessage::ActivateProject(gid.clone())))
+                .into_element();
+            list = list.push(header);
             if collapsed {
+                continue;
+            }
+            if group.threads.is_empty() {
+                // Zed：展开但无会话 → "No threads yet"（placeholder 色 + 圆点）。
+                list = list.push(
+                    container(row![
+                        text("●").size(8).color(colors.icon_placeholder),
+                        text("No threads yet").size(12).color(colors.text_placeholder),
+                    ].spacing(7))
+                    .padding(iced::Padding { top: 4.0, right: 8.0, bottom: 8.0, left: 8.0 }),
+                );
                 continue;
             }
             for thread in &group.threads {
