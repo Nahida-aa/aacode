@@ -1160,8 +1160,9 @@ impl App {
         // 标题栏是 workspace 列的第一个 child，不横跨全宽。
         // 最顶部左侧那一段是 sidebar 自己的 header（等高、sidebar 背景），
         // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
-        // Zed agent panel / dock 根节点用 panel_background，不是最浅的 background。
-        let main_background = colors.panel_background;
+        // Zed 的 editor / terminal / agent 对话区都是 editor_background（base）。
+        // panel_background 是 mantle，那是侧边栏/dock 的色，不是这里要的。
+        let main_background = colors.editor_background;
         let header = column![
             text(&self.server_status).size(14),
             text(self.current_session.as_deref().unwrap_or("未选择会话")).size(12),
