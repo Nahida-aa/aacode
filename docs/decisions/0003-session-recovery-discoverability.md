@@ -18,9 +18,12 @@
   （`AcpSessionManagementSection.tsx:414-552`），且只在 `driver === "acpRegistry"` 时渲染
   （`ProviderInstanceCard.tsx:1477`）；
 - 更严重：T3 Code 的 OpenCode 专用 provider 走私有 SDK，没有接入会话列表能力
-  （OpenCode 自己的 CLI 有 `client.session.list`，是 T3 的集成没接，不是 agent 不支持），
-  连 Native sessions 区块都不出现——用户**根本没有**恢复入口。
-  而且欢迎页导入只覆盖 Claude / Codex / Pi，OpenCode 被两条导入路径同时漏掉。
+  （OpenCode SDK v1/v2 都有 `Session.list()`、CLI 自己就在用，是 T3 未接入的产品限制，
+  不是 agent 技术能力缺失），连 Native sessions 区块都不出现——用户**根本没有**恢复入口。
+  而且欢迎页导入在 schema 层就只接受 Claude / Codex / Pi
+  (`contracts/src/agentSessions.ts:5`)，OpenCode 被两条导入路径同时漏掉；
+  `AcpRegistrySearchStep.tsx:165` 还主动把 OpenCode 的 ACP registry ID 过滤掉，
+  说明这是有意保持"专用 provider"轨道的产品分层。
 
 问题：需求发生的时刻（"我的会话不见了，慌了"）与入口的位置（管理/设置菜单）错配；
 "导入"这个心智模型还要求用户先理解"agent 拥有原生会话 → 导入成 thread"。

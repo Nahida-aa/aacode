@@ -45,8 +45,10 @@
   调用——不缓存消息，只靠 `session/load` 回放；侧栏只存元信息
   (`crates/agent_ui/src/thread_metadata_store.rs:1413-1509`)；
 - **能力在 agent 侧存在，T3 专用 provider 是"没接"而非"不能"**：
-  OpenCode 自己的 CLI `session list` 直接调 `client.session.list(...)`
-  （`opencode/packages/cli/src/commands/handlers/session/list.ts:10-31`），
+  OpenCode SDK v1/v2 都有 `Session.list()`（v2 支持 directory/cursor/search/limit/archived 分页，
+  `~/.config/opencode/node_modules/@opencode-ai/sdk/dist/v2/gen/sdk.gen.d.ts:379-395`），
+  OpenCode CLI 自己的 `session list` 就调它
+  （`opencode/packages/cli/src/commands/handlers/session/list.ts:10-31`）。
   T3 的 OpenCode 集成用了 SDK 的 create/get/messages/children/status/abort/fork/summarize/update
   等大量方法（`packages/provider-opencode/src/server/adapter.ts`），**唯独没调 `session.list`**；
   会话管理接口 `acpSessionManagement`（`provider-core/src/server/driver.ts:69-91`）
