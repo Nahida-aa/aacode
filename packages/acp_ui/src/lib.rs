@@ -277,28 +277,36 @@ impl AgentPanel {
         let chat = iced::widget::scrollable(
             iced::widget::column(self.chat_lines.iter().map(|line| {
                 let is_user = line.starts_with("you>");
+                // Zed 用户消息卡片：editor_background 填充 + 1px border + rounded_md。
+                // 助手消息保持透明无边框，两者一眼能分开。
                 let bubble = iced::widget::container(
-                    iced::widget::text(line.clone()).size(13.).color(colors.text),
+                    iced::widget::text(line.clone())
+                        .size(13.)
+                        .color(colors.text),
                 )
                 .padding(iced::Padding {
-                    top: 8.0,
-                    right: 12.0,
-                    bottom: 8.0,
-                    left: 12.0,
+                    top: 12.0,
+                    right: 8.0,
+                    bottom: 12.0,
+                    left: 8.0,
                 })
                 .style(move |_| iced::widget::container::Style {
-                    background: if is_user {
-                        Some(iced::Background::Color(colors.element_background))
-                    } else {
-                        None
-                    },
+                    background: is_user.then(|| iced::Background::Color(colors.editor_background)),
                     border: iced::Border {
-                        color: colors.border_variant,
-                        width: if is_user { 0.0 } else { 1.0 },
-                        radius: 8.0.into(),
+                        color: colors.border,
+                        width: if is_user { 1.0 } else { 0.0 },
+                        radius: 6.0.into(),
                     },
                     ..iced::widget::container::Style::default()
+                })
+                .id(if is_user {
+                    iced::widget::Id::from("aacode-user-message")
+                } else {
+                    iced::widget::Id::from("aacode-assistant-message")
                 });
+                // 用户消息靠右、最长占内容区 4/5：左侧 padding 吃掉 1/5，
+                // 文本默认按词折行，所以长消息会自动换行而不是溢出。
+                let user_gutter = if is_user { viewport_width * 0.2 } else { 0.0 };
                 iced::widget::container(bubble)
                     .width(Length::Fill)
                     .align_x(if is_user {
@@ -310,7 +318,7 @@ impl AgentPanel {
                         top: 0.0,
                         right: if is_user { 16.0 } else { 0.0 },
                         bottom: 0.0,
-                        left: if is_user { 0.0 } else { 16.0 },
+                        left: if is_user { user_gutter } else { 16.0 },
                     })
                     .into()
             }))
@@ -534,6 +542,29 @@ impl AgentPanel {
 #[cfg(test)]
 mod bounds_tests {
     use super::*;
+
+    #[test]
+    fn user_message_is_right_aligned_and_capped_at_four_fifths() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        panel.push_line("you> hello".to_owned());
+        let width = 1000.0_f32;
+        let element = panel.view(&theme, None, 4, None, width);
+        let mut simulator = iced_test::Simulator::with_size(
+            iced_test::core::Settings::default(),
+            iced::Size::new(width, 768.0),
+            element,
+        );
+        let target = simulator
+            .find(iced_test::selector::id("aacode-user-message"))
+            .expect("用户消息容器应被渲染");
+        let bounds = target.visible_bounds().expect("应有可见边界");
+        assert!(bounds.x > width / 2.0, "用户消息应靠右: {bounds:?}");
+        assert!(
+            bounds.width <= width * 0.8 + 1.0,
+            "用户消息最长占 4/5 宽: {bounds:?}"
+        );
+    }
 
     /// 用 iced_test 打出编辑器各元素的实际布局边界，便于和 Zed 逐像素对齐。
     #[test]
