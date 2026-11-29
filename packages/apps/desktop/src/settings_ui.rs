@@ -5,8 +5,8 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, ContextMenuEntry, Dropdown, Icon, IconButton, IconSize, TitleBar,
-    TreeViewItem, WindowButtonLayout, WindowControl,
+    Button, ContextMenu, ContextMenuEntry, Dropdown, Icon, IconButton, IconSize,
+    SettingsSectionHeader, TitleBar, TreeViewItem, WindowButtonLayout, WindowControl,
 };
 use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
@@ -284,7 +284,7 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
         Category::General => {
             // Zed 设置页用 SectionHeader 分组；第一页先放 General Settings。
             column = column.push(
-                text("General Settings").size(14.).color(colors.text),
+                SettingsSectionHeader::new("General Settings").into_element(theme),
             );
             column = column.push(
                 text("Window Button Layout").size(13.).color(colors.text),
@@ -312,7 +312,7 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
             );
         }
         Category::Appearance => {
-            column = column.push(text("Theme").size(14.).color(colors.text));
+            column = column.push(SettingsSectionHeader::new("Theme").into_element(theme));
             column = column.push(
                 text("Theme Mode").size(13.).color(colors.text),
             );
