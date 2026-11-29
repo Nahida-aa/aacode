@@ -448,7 +448,8 @@ meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(
 `inline_prompt_editor`，那是内联补全）：用 `agent_buffer_font_size`(12px) +
 `buffer_line_height` comfortable(1.618) → 20px/行 + 等宽 buffer font；
 iced 要显式 `.line_height(Relative(1.618))`，否则默认行距更紧。
-编辑器行与动作行（+ 按钮那行）之间是 Zed `.gap_2()` = **8px**。
+编辑器行与动作行（+ 按钮那行）Zed 是 `.gap_2()` = 8px，但我们的编辑器行还含
+`pt_1`(4) 与展开按钮撑出的高度，叠加后视觉间距偏大；按用户观察收到 **4px**。
 第一行到 strip 顶部 = strip `py_2`(8) + 编辑器行 `.pt_1()`(4) = **12px**；
 message_editor 自身没有上下 padding（左右 4/8），别从 `inline_prompt_editor` 抄 p_2。
 初始 4 行 ≈ 80px + strip 上下 8px ≈ 96px。引错文件导致中间改成 15/13px 是错的。
@@ -668,3 +669,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 纠正字号：message_editor.rs:2122 用 agent_buffer_font_size(12)+等宽 | 用户指出引错文件；aa-stack 本次 |
 | 2026-11-29 | 行高显式 Relative(1.618)；编辑器行↔动作行 gap_2=8px | Zed `default.json:54`、`thread_view.rs:5681`；aa-stack/aacode 本次 |
 | 2026-11-29 | 首行到顶部 12px（strip 8 + 编辑器行 pt_1 4），去掉编辑器上下 padding | Zed `thread_view.rs:5687`；aa-stack/aacode 本次 |
+| 2026-11-29 | 最后行到 + 按钮视觉间距收至 4px（Zed 行间 8 + 我们的额外高度） | 用户观察；aacode 本次 |
