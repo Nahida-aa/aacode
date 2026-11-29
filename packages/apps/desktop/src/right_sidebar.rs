@@ -64,6 +64,7 @@ pub fn view<'a, Message: Clone + 'a>(
     // 这样关闭/打开两种状态下切换按钮和窗口按钮的横向位置不变。
     // 设计上是 Zed 底部栏搬到顶部，左右各留 `p_1` = 4px（不是 header 的 6px）。
     let mut header = row![]
+        .spacing(4.0) // Zed header .gap_1()：窗口按钮组的 12px 之外再叠 4px
         .align_y(Alignment::Center)
         .height(aa_ui_iced::platform_title_bar_height(16.0))
         .padding(iced::Padding {
@@ -88,9 +89,9 @@ pub fn view<'a, Message: Clone + 'a>(
             &button_layout.right,
             map,
             iced::Padding {
-                // 图标按钮间距按 Zed 状态栏工具组 gap_1 = 4px；
-                // 右侧仍留 12px 贴窗口边缘。
-                left: 4.0,
+                // 窗口按钮组自己左右各 12px（Zed LinuxWindowControls 的 px_3）；
+                // 与切换按钮之间再由 header 的 gap_1 叠 4px，合计 16px。
+                left: aa_ui_iced::CAPTION_GROUP_PADDING,
                 right: aa_ui_iced::CAPTION_GROUP_PADDING,
                 ..Default::default()
             },

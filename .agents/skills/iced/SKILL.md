@@ -313,11 +313,13 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 左右各 `p_1` = 4px（`sidebar.rs:7769`），图标按钮之间 `gap_1` = 4px，
 上边 1px border（我们的 `header_rule`）。**不要**套 Zed 顶部 header 的
 `pl/pr_1p5` = 6px，那是另一个位置。（之前按 6px 算出 3.5px 单边 padding，已废弃。）
-左侧栏 toggle→搜索 `Space::width(4.0)`；右侧栏 toggle→窗口按钮组用
-`controls_group_with_padding` 把左 padding 设为 4.0，右侧仍 12px 贴窗口边缘。
-Zed 的 `gap_0p5`=2px 只用于「侧边栏切换按钮 + 分隔线」那组（`status_bar.rs:280`），
-我们 header 里没有分隔线，所以不用 2px。改组间距别动全局 `CAPTION_GROUP_PADDING`，
-否则标题栏也跟着变。
+图标按钮之间（toggle↔搜索）由 header 的 `row.spacing(4.0)` 提供，不再塞独立 Space。
+
+**窗口三按钮 ↔ 图标按钮 = 16px**，拆成两段（Zed 同款）：
+窗口按钮组自己的 `px_3` = 12px（我们 `CAPTION_GROUP_PADDING`），
+父容器 header 的 `gap_1` = 4px（`row.spacing(4.0)`）。别合并成一段或只留一段；
+切换按钮自己不带这段 padding。Zed 的 `gap_0p5`=2px 只用于「切换按钮 + 分隔线」
+那组（`status_bar.rs:280`），我们 header 没分隔线所以不用 2px。
 
 ## 更新记录
 
@@ -340,3 +342,4 @@ Zed 的 `gap_0p5`=2px 只用于「侧边栏切换按钮 + 分隔线」那组（`
 | 2026-11-29 | 修 sidebar 各自读系统布局导致标题栏让位后按钮消失；改为 boot 解析一次注入两侧 | aacode 本次 |
 | 2026-11-29 | 图标按钮间距统一为 Zed 状态栏 gap_1=4px（左 toggle↔搜索、右 toggle↔窗口按钮） | Zed `status_bar.rs:195/214/280`；aacode 本次 |
 | 2026-11-29 | header 按「底部栏搬到顶部」处理：左右 padding 各 4px（p_1），废弃 3.5px/6px 算法 | Zed `sidebar.rs:7769`；aacode 本次 |
+| 2026-11-29 | 窗口按钮↔图标按钮改回 Zed 两段式 12+4=16px；header 统一 spacing(4) | Zed `platform_linux.rs:49`、`sidebar.rs:7647`；aacode 本次 |

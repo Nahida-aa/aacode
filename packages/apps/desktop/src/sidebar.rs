@@ -120,6 +120,7 @@ pub fn view<'a, Message: Clone + 'a>(
     // 不设 row spacing：controls_group 自带 12px 右 padding，
     // 与标题栏 content（spacing=0）的「窗口按钮→切换按钮」距离一致。
     let mut header = row![]
+        .spacing(4.0) // Zed header .gap_1()：窗口按钮组的 12px 之外再叠 4px
         .align_y(Alignment::Center)
         .height(aa_ui_iced::platform_title_bar_height(16.0))
         // 设计上这是 Zed 底部栏搬到顶部，所以用底部栏 `p_1` = 左右各 4px，
@@ -145,8 +146,7 @@ pub fn view<'a, Message: Clone + 'a>(
             .icon_size(IconSize::Small)
             .into_element(theme),
         )
-        // 图标按钮间距按 Zed 状态栏工具组 gap_1 = 4px（不影响窗口按钮→切换按钮的距离）。
-        .push(iced::widget::Space::new().width(4.0))
+
         .push(
             IconButton::new(aa_icons::IconName::MagnifyingGlass, Some(search(SidebarMessage::Search)))
                 .icon_size(IconSize::Small)
