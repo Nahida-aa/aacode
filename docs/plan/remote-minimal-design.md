@@ -59,6 +59,20 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 - 生命周期：独立进程，关掉桌面端/远端不影响它（这是相对「桌面端当 host」的优势）
 - 不依赖 iced
 
+### 3.1.1 server 身份（`/environment`）
+
+对齐 t3code 的 `/.well-known/t3/environment`：未认证的轻量描述端点，客户端配对前可读：
+
+```json
+{ "server_id": "uuid", "label": "...", "platform": "linux",
+  "version": "0.1.0", "protocol_version": 1,
+  "capabilities": { "agents": true, "session_import": true, ... } }
+```
+
+`server_id` 原子落盘（`AACODE_SERVER_ID` 或 `{config_dir}/aacode/server_id`），跨重启稳定。
+用途：客户端连接目录的 key、多 route 重连时确认还是同一台 server、协议版本不兼容时
+明确报错、server 级能力降级。server 自身不知道其它 server 的存在。
+
 ### 3.2 配对与认证
 
 - host 启动生成配对码（6 位短码）

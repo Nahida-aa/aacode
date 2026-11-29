@@ -4,6 +4,7 @@
 //! 最小版：LAN/Tailscale 直连、不做公网/后台服务。
 
 mod agents;
+mod environment;
 mod protocol;
 mod session_registry;
 
@@ -12,6 +13,7 @@ use std::sync::Arc;
 
 use acp_client::SessionInput;
 use agents::AgentRegistry;
+use environment::{ServerDescriptor, descriptor};
 use axum::{
     Router,
     extract::{
@@ -72,7 +74,9 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|error| format!("监听 0.0.0.0:{port} 失败: {error}"))?;
 
+    let descriptor = descriptor()?;
     eprintln!("aacode-server 已启动");
+    eprintln!("server_id: {}", descriptor.server_id);
     eprintln!("配对码: {code}");
     eprintln!("监听: 0.0.0.0:{port}");
     for agent in agents.list() {
@@ -83,6 +87,7 @@ async fn run() -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let state = Arc::new(ServerState {
         code,
+        descriptor,
         registry: Arc::new(SessionRegistry::new(broadcast_tx.clone())),
         agents: Arc::new(agents),
         broadcast_tx,
@@ -91,14 +96,21 @@ async fn run() -> Result<(), String> {
 
     // axum 统一承载 HTTP + WebSocket：后续 REST 端点、静态资源、健康检查都挂在
     // 同一台 server 上，不再手搓 TcpStream/WebSocket 升级。
+
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/environment", get(environment_handler))
         .route("/ws", get(ws_upgrade))
         .with_state(state);
 
     axum::serve(listener, app)
         .await
         .map_err(|error| format!("server 运行失败: {error}"))
+}
+
+/// 未认证的 server 描述：客户端配对前就能识别身份与协议版本。
+async fn environment_handler(State(state): State<Arc<ServerState>>) -> axum::Json<ServerDescriptor> {
+    axum::Json(state.descriptor.clone())
 }
 
 async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<ServerState>>) -> Response {
@@ -111,6 +123,7 @@ async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<ServerState>>)
 
 struct ServerState {
     code: String,
+    descriptor: ServerDescriptor,
     registry: Arc<SessionRegistry>,
     agents: Arc<AgentRegistry>,
     broadcast_tx: broadcast::Sender<HostMessage>,
