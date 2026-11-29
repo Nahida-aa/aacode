@@ -19,10 +19,18 @@ pub enum Category {
     Appearance,
 }
 
+/// 导航当前选中的是哪一条（Zed `navbar_entry` 是单个索引，不是按页高亮）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectedNav {
+    Root(Category),
+    Section(Category),
+}
+
 /// 设置界面自己的应用状态（窗口开没开由宿主的 settings_window id 决定）。
 #[derive(Debug)]
 pub struct SettingsUi {
     pub category: Category,
+    selected_nav: SelectedNav,
     /// 根分类的展开态（子项 = 该页的 SectionHeader）。
     pub expanded: [bool; 2],
     /// 导航栏搜索框（Zed 设置窗口顶部同款）。
@@ -37,6 +45,16 @@ impl SettingsUi {
         !self.search.is_empty() || self.expanded[category as usize]
     }
 
+    pub fn select_root(&mut self, category: Category) {
+        self.category = category;
+        self.selected_nav = SelectedNav::Root(category);
+    }
+
+    pub fn select_section(&mut self, category: Category) {
+        self.category = category;
+        self.selected_nav = SelectedNav::Section(category);
+    }
+
     pub fn toggle_expanded(&mut self, category: Category) {
         self.expanded[category as usize] = !self.expanded[category as usize];
     }
@@ -44,6 +62,7 @@ impl SettingsUi {
     pub fn new(button_layout_value: String) -> Self {
         Self {
             category: Category::General,
+            selected_nav: SelectedNav::Root(Category::General),
             expanded: [false, false],
             search: String::new(),
             button_layout_value,
@@ -57,6 +76,7 @@ pub enum Message {
     Open,
     Close,
     SelectCategory(Category),
+    SelectSection(Category),
     ToggleCategory(Category),
     SearchInput(String),
     ButtonLayoutInput(String),
@@ -214,7 +234,7 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
         items = items.push(
             TreeViewItem::new(label)
                 .expanded(state.is_expanded(category))
-                .selected(state.category == category)
+                .selected(state.selected_nav == SelectedNav::Root(category))
                 .on_toggle(Message::ToggleCategory(category))
                 .on_press(Message::SelectCategory(category))
                 .into_element(theme),
@@ -223,8 +243,8 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
             items = items.push(
                 TreeViewItem::new(section)
                     .indent(1)
-                    .selected(state.category == category)
-                    .on_press(Message::SelectCategory(category))
+                    .selected(state.selected_nav == SelectedNav::Section(category))
+                    .on_press(Message::SelectSection(category))
                     .into_element(theme),
             );
         }
@@ -305,5 +325,19 @@ mod tests {
         assert!(!ui.is_expanded(Category::General));
         ui.search = "Theme".into();
         assert!(ui.is_expanded(Category::Appearance));
+    }
+
+    #[test]
+    fn selecting_section_does_not_select_root() {
+        let mut ui = SettingsUi::new("standard".into());
+        ui.select_section(Category::Appearance);
+        assert_eq!(ui.category, Category::Appearance);
+        assert!(matches!(
+            ui.selected_nav,
+            SelectedNav::Section(Category::Appearance)
+        ));
+        assert!(matches!(ui.selected_nav, SelectedNav::Root(_)) == false);
+        ui.select_root(Category::General);
+        assert!(matches!(ui.selected_nav, SelectedNav::Root(Category::General)));
     }
 }

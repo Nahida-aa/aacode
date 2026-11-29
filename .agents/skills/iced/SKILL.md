@@ -318,6 +318,9 @@ root 项要 `.expanded(true)` 才会画左侧 chevron——Zed 只给 root 项�
 不是单独的页图标：General → `General Settings`，Appearance → `Theme`。
 根项 `expanded` 或搜索有内容时才显示子项（`visible_navbar_entries`）；
 子项用 `TreeViewItem::indent(1)` 画缩进竖线。
+选中态是**单个条目**（Zed `navbar_entry`，`settings_ui.rs:4301`），不是按页高亮：
+选子项时 root 不亮。hover 用 `element_hover`、选中用 `element_active`@0.5 +
+`border`@0.4，两者不同且 hover 会覆盖选中底色（Zed `tree_view_item.rs:178-181`）。
 Zed 设置窗口（非 macOS）用自绘 `PlatformTitleBar`：标题栏**除了窗口按钮没有别的**
 （无菜单/标题文本），按钮布局走全局 `cx.button_layout()`。我们对应：
 `decorations: false` + `TitleBar.button_layout(app.button_layout)`，不画标题文本。
@@ -460,4 +463,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 设置窗口按钮布局走全局设置、标题栏不加多余内容；尺寸 900×750 / 最小 626×240 | Zed `window.rs:93`、`platform_title_bar.rs:136`；aacode 本次 |
 | 2026-11-29 | 导航 chevron 改 Small+muted；补底部 32px 快捷键提示栏 | Zed `tree_view_item.rs:92`、`settings_ui.rs:3290`；aacode 本次 |
 | 2026-11-29 | 导航子项 = 各页 SectionHeader，根项展开/搜索时显示（TreeViewItem indent(1)） | Zed `settings_ui.rs:2140`；aacode 本次 |
+| 2026-11-29 | 选中态改为单条目：选子项不高亮父项；hover/selected 取色分离 | Zed `settings_ui.rs:4301`、`tree_view_item.rs:178`；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
