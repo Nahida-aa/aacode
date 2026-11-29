@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    /// 认证：配对码。
-    Auth { code: String },
+    /// 认证：配对码 + 客户端的工作目录（同设备时用它作默认 cwd；server 校验后才采纳）。
+    Auth { code: String, cwd: Option<String> },
     /// 列出会话。
     SessionList,
     /// 列出 server 配置的 agent。

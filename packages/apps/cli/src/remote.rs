@@ -22,7 +22,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
 
     writer
         .send(Message::Text(
-            ClientMessage::Auth { code: code.to_owned() }.to_json().into(),
+            ClientMessage::Auth {
+                code: code.to_owned(),
+                cwd: std::env::current_dir().ok()
+                    .map(|path| path.to_string_lossy().into_owned()),
+            }.to_json().into(),
         ))
         .await
         .map_err(|error| error.to_string())?;
@@ -241,24 +245,19 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             // 一次性传两个：`/new <agent> <cwd>`
                             let rest = rest.trim();
                             let (agent, cwd) = match rest.split_once(char::is_whitespace) {
-                                Some((agent, cwd)) => (agent, cwd.trim()),
-                                None => {
-                                    eprintln!("用法: /new <agent> <cwd>；或直接 /new 交互选择");
-                                    continue;
-                                }
+                                Some((agent, cwd)) => (agent, Some(cwd.trim())),
+                                None => (rest, None), // 只用默认 cwd（同设备时即 CLI 当前目录）
                             };
-                            if cwd.is_empty() {
-                                eprintln!("用法: /new <agent> <cwd>；或直接 /new 交互选择");
+                            if cwd == Some("") {
+                                eprintln!("用法: /new <agent> [cwd]；或直接 /new 交互选择");
                                 continue;
                             }
+                            let cwd = cwd.unwrap_or(&default_cwd).to_owned();
                             match pick_agent(&agents, Some(agent)) {
                                 Ok(agent) => {
                                     select_next_created = true;
                                     writer.send(Message::Text(
-                                        ClientMessage::SessionNew {
-                                            agent,
-                                            cwd: cwd.to_owned(),
-                                        }.to_json().into()
+                                        ClientMessage::SessionNew { agent, cwd }.to_json().into()
                                     )).await.map_err(|error| error.to_string())?;
                                 }
                                 Err(error) => eprintln!("{error}"),
@@ -292,7 +291,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/new 交互选 cwd→agent，或 /new <agent> <cwd>；/capabilities [agent] 查能力；/fork <agent> <parent_id>；",
+                                "/new 交互选 cwd→agent，或 /new <agent> [cwd]（省略用默认目录）；/capabilities [agent] 查能力；/fork <agent> <parent_id>；",
                                 "/sessions /close /exit"
                             ));
                             continue;

@@ -67,6 +67,9 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 - 最小版不做设备审批 / 撤销
 - 客户端身份随 `AuthResult.client_id` 下发；`SessionCreated.origin` 让客户端只把
   自己发起的 `/new` `/fork` 设为当前会话（导入只登记，不自动进入）
+- 认证时客户端把自己的 cwd 带上（`Auth.cwd`）：同设备时它就是默认目录；server
+  校验绝对路径且真实存在后才采纳，否则回退到 server 启动目录。这样
+  `/new <agent>` 省略 cwd 时用 CLI 当前目录，远端设备路径不存在则明确用 server 目录。
 
 **安全边界**：LAN/Tailscale 是私有网络；配对码是第二道门。不暴露公网。
 

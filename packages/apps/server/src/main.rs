@@ -125,6 +125,8 @@ async fn handle_client(
     // 每个连接的身份：广播里带 origin，客户端只把「自己发起的」新会话设为当前。
     let client_id = format!("c{:x}", rand::random::<u64>());
     let mut authenticated = false;
+    /// 本次连接的默认 cwd：客户端同设备时给它自己的目录，否则 server 启动目录。
+    let mut preferred_cwd = state.cwd.clone();
     let mut rx = state.broadcast_tx.subscribe();
 
     loop {
@@ -133,14 +135,20 @@ async fn handle_client(
                 let Some(Ok(WsMessage::Text(text))) = incoming else { break };
                 let Some(message) = ClientMessage::from_json(&text) else { continue };
                 match message {
-                    ClientMessage::Auth { code } => {
+                    ClientMessage::Auth { code, cwd } => {
                         let ok = code == state.code;
+                        if ok {
+                            preferred_cwd = cwd
+                                .map(PathBuf::from)
+                                .filter(|path| path.is_absolute() && path.is_dir())
+                                .unwrap_or_else(|| state.cwd.clone());
+                        }
                         writer.send(WsMessage::Text(
                             HostMessage::AuthResult {
                                 ok,
                                 reason: if ok { None } else { Some("配对码错误".into()) },
                                 client_id: if ok { Some(client_id.clone()) } else { None },
-                                default_cwd: state.cwd.to_string_lossy().into_owned(),
+                                default_cwd: preferred_cwd.to_string_lossy().into_owned(),
                             }.to_json().into()
                         )).await?;
                         authenticated = ok;
@@ -199,7 +207,7 @@ async fn handle_client(
                         };
                         // fork 继承 server 默认目录；会话自己的 cwd 在导入时单独记录。
                         let id = state.registry.create_fork(
-                            spec, parent_session_id, state.cwd.clone(),
+                            spec, parent_session_id, preferred_cwd.clone(),
                         ).await;
                         // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
