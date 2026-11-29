@@ -123,9 +123,12 @@ impl App {
     pub(crate) fn update_sessions(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::ActivateThread(id) => {
+                // 左栏高亮和右侧面板必须一起切：以前只改了左栏，点别的会话
+                // 面板内容不变（一直停在 SessionListed 选中的第一个会话）。
                 if let Some(left) = self.workspace.left_mut() {
-                    left.activate(id);
+                    left.activate(id.clone());
                 }
+                self.sessions.current = Some(id);
                 Task::none()
             }
             Message::NewThreadInProject(project_id) => {
@@ -233,6 +236,35 @@ mod tests {
         )));
         assert!(!app.active_panel().has_mention_menu());
         assert!(app.active_panel().draft_text().contains("@project"));
+    }
+
+    /// 点左栏的一条会话，右侧面板必须跟着切到该会话的独立草稿。
+    #[test]
+    fn activating_thread_switches_the_agent_panel() {
+        let (mut app, _) = App::boot();
+        app.sessions
+            .panels
+            .insert("a".into(), acp_ui::AgentPanel::new("a"));
+        app.sessions
+            .panels
+            .insert("b".into(), acp_ui::AgentPanel::new("b"));
+
+        // 只给 b 的面板写草稿，用来区分当前显示的是哪一个。
+        let insert_b = iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Insert('B'),
+        );
+        app.sessions
+            .panels
+            .get_mut("b")
+            .unwrap()
+            .update(acp_ui::Message::PromptEdit(insert_b));
+
+        assert!(app.active_panel().draft_text().is_empty(), "初始是 fallback 面板");
+        let _ = app.update(AppMessage::Sessions(Message::ActivateThread("b".into())));
+
+        assert_eq!(app.sessions.current.as_deref(), Some("b"));
+        assert_eq!(app.workspace.left().unwrap().active(), Some("b"));
+        assert_eq!(app.active_panel().draft_text(), "B");
     }
 
     #[test]
