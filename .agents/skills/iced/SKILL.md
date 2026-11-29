@@ -294,9 +294,12 @@ iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用�
 `window::open(settings_window_settings())`，复用已开的窗口不重复开；
 `window::Event::Closed` 清掉 `settings_window` id。
 
-窗口内布局对齐 Zed：左侧 nav 宽 226px（`SIDEBAR_WIDTH`）、10px padding
-（`p_2p5`）、右 1px 边框、`panel_background` 底、顶部搜索框；右侧内容区
-`background` 底 + 16/20 padding。不画多余的窗口内标题行（系统标题栏已有）。
+窗口内布局对齐 Zed：左侧 nav 总宽 226px（`SIDEBAR_WIDTH`，其中 225 内容 + 1 竖线）、
+10px padding（`p_2p5`）、**只有右侧** 1px 边框（`border_r_1`）、`panel_background` 底、
+顶部搜索框；右侧内容区 `background` 底 + 16/20 padding。
+iced 的 `container::Style.border` 是四边，不能用来表达 Zed 的单边框——
+要用 1px `Divider::vertical()` 作为兄弟节点，否则一级 item 左边距多 1px、
+还会多出上下横线。
 
 Zed 设置搜索框**没有专门组件**：`render_search` 手搓 `h_flex`——放大镜 icon
 （muted 色）+ editor + 有输入时的清除按钮，尺寸 h_7=28px、py_1/pl_1p5/pr_0p5、
@@ -498,5 +501,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 分组标题改用 SettingsSectionHeader（muted 小字 + 横线），不是裸 text | Zed `section_items.rs`；aa-stack/aacode 本次 |
 | 2026-11-29 | 组件审计：补 Label/Divider/SettingItem/KeybindingHint；当前页面所需组件已同款 | Zed settings_ui imports；aa-stack `90a2991` |
 | 2026-11-29 | 剩余组件全补齐：Tooltip/Switch/Scrollable/Banner/NumberField/SettingsInputField/Picker 系列 | Zed settings_ui imports；aacode 本次 |
+| 2026-11-29 | nav 边框改成单侧竖线（Zed border_r_1），一级 item 左右间距对齐 | Zed `settings_ui.rs:3219`；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

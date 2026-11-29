@@ -115,18 +115,16 @@ pub fn window_view<'a>(
         ]
         .spacing(0)
     )
-    .width(226.0) // Zed SIDEBAR_WIDTH
+    .width(225.0) // Zed SIDEBAR_WIDTH 226 含 border_r_1；这里 225 + 下面 1px 竖线
     .height(Fill)
     .padding(10.0) // Zed p_2p5
     .style(move |_| container::Style {
         background: Some(iced::Background::Color(colors.panel_background)),
-        border: iced::Border {
-            color: colors.border,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
         ..container::Style::default()
     });
+
+    // Zed `.border_r_1()` 只有右侧一条线，不能用 container 的四边 border。
+    let nav_border = Divider::vertical().color(colors.border).into_element(theme);
 
     let page = container(settings_page(state, theme))
         .width(Fill)
@@ -148,7 +146,10 @@ pub fn window_view<'a>(
         .into_element();
 
     let content: Element<'a, Message> =
-        iced::widget::column![title_bar, iced::widget::row![nav, page].height(Fill)]
+        iced::widget::column![
+        title_bar,
+        iced::widget::row![nav, nav_border, page].height(Fill)
+    ]
             .spacing(0)
             .width(Fill)
             .height(Fill)
