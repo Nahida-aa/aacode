@@ -294,6 +294,13 @@ iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用�
 `window::open(settings_window_settings())`，复用已开的窗口不重复开；
 `window::Event::Closed` 清掉 `settings_window` id。
 
+窗口内布局对齐 Zed：左侧 nav 宽 226px（`SIDEBAR_WIDTH`）、10px padding
+（`p_2p5`）、右 1px 边框、`panel_background` 底、顶部搜索框；右侧内容区
+`background` 底 + 16/20 padding。不画多余的窗口内标题行（系统标题栏已有）。
+
+Zed 重复打开设置窗口时会 `activate_window()` 提到前台；iced runtime 没暴露
+等价 API，我们只能复用已开窗但不激活——代码里有注释说明。
+
 iced 0.14 函数式 `application` 的 `view` **拿不到 window id**（`ViewFn` 只有 `&State`），
 多窗口必须自己 `impl iced::Program` + `iced_winit::run(AacodeProgram)`：
 `view(state, window_id)` 按 id 分发主窗口 / 设置窗口，`title` 同理。
@@ -417,3 +424,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | TitleBar content.padding.right 恒为 0；右缘 4px 只来自右槽 pr_1，对齐 Zed | Zed `title_bar.rs:399`；aa-stack 本次 |
 | 2026-11-29 | 设置界面：模态浮层 + 分类列表；button_layout 即时生效并写回 JSONC（保注释） | aacode 本次 |
 | 2026-11-29 | 纠正：设置改成独立原生窗口；多窗口需自实现 Program + iced_winit::run | Zed `settings_ui.rs:850`；iced `application.rs:623`；aacode 本次 |
+| 2026-11-29 | 设置窗口 UI 对齐 Zed：226px nav + 搜索框 + panel_background，内容区 background | Zed `settings_ui.rs:75/3212`；aacode 本次 |

@@ -328,6 +328,9 @@ impl App {
             Message::SettingsMessage(message) => match message {
                 SettingsMessage::Open => {
                     if self.settings_window.is_some() {
+                        // Zed 这里会 `existing_window.update(... activate_window())`
+                        // 把已开的设置窗口提到前台；iced runtime 的 window API
+                        // 没暴露等价方法，所以目前只能什么都不做（不会重复开窗）。
                         return Task::none();
                     }
                     let (id, task) = window::open(settings_window_settings());
@@ -343,6 +346,10 @@ impl App {
                 }
                 SettingsMessage::SelectCategory(category) => {
                     self.settings.category = category;
+                    Task::none()
+                }
+                SettingsMessage::SearchInput(text) => {
+                    self.settings.search = text;
                     Task::none()
                 }
                 SettingsMessage::UsePreset(value) | SettingsMessage::ButtonLayoutInput(value) => {

@@ -4,9 +4,9 @@
 //! 右侧设置项，改动即时生效并写回 settings.jsonc。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{Button, IconButton, IconSize};
+use aa_ui_iced::Button;
 use iced::widget::{button, container, text, text_input};
-use iced::{Alignment, Element, Fill};
+use iced::{Element, Fill};
 
 /// 设置界面的分类（左侧列表）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,6 +20,8 @@ pub enum Category {
 #[derive(Debug)]
 pub struct SettingsUi {
     pub category: Category,
+    /// 导航栏搜索框（Zed 设置窗口顶部同款）。
+    pub search: String,
     /// 当前按钮布局字符串（platform_default / standard / 自定义 GNOME 字符串）。
     pub button_layout_value: String,
 }
@@ -28,6 +30,7 @@ impl SettingsUi {
     pub fn new(button_layout_value: String) -> Self {
         Self {
             category: Category::General,
+            search: String::new(),
             button_layout_value,
         }
     }
@@ -39,49 +42,59 @@ pub enum Message {
     Open,
     Close,
     SelectCategory(Category),
+    SearchInput(String),
     ButtonLayoutInput(String),
     UsePreset(String),
 }
 
-/// 独立设置窗口的内容（窗口本身有系统/自绘标题栏，不需要浮层外壳）。
+/// 独立设置窗口的内容（窗口本身有系统标题栏；对齐 Zed 的 nav + page 两栏）。
 pub fn window_view<'a>(
     state: &'a SettingsUi,
     theme: &'a AppTheme,
 ) -> Element<'a, Message> {
     let colors = theme.colors();
-    container(
+
+    let nav = container(
         iced::widget::column![
-            iced::widget::row![
-                text("Settings").size(16.).color(colors.text),
-                iced::widget::Space::new().width(Fill),
-                IconButton::new(aa_icons::IconName::GenericClose, Some(Message::Close))
-                    .icon_size(IconSize::Small)
-                    .into_element(theme),
-            ]
-            .align_y(Alignment::Center)
-            .padding([12, 16]),
-            iced::widget::rule::horizontal(1.0).style(move |_| iced::widget::rule::Style {
-                color: colors.border_variant,
-                radius: 0.0.into(),
-                fill_mode: iced::widget::rule::FillMode::Full,
-                snap: true,
-            }),
-            iced::widget::row![category_list(state.category), settings_page(state, theme)]
-                .height(Fill),
+            text_input("Search settings…", &state.search)
+                .on_input(Message::SearchInput)
+                .padding([6, 8]),
+            category_list(state),
         ]
-        .spacing(0),
+        .spacing(10),
     )
-    .width(Fill)
+    .width(226.0) // Zed SIDEBAR_WIDTH
     .height(Fill)
+    .padding(10.0) // Zed p_2p5
     .style(move |_| container::Style {
-        background: Some(iced::Background::Color(colors.elevated_surface_background)),
+        background: Some(iced::Background::Color(colors.panel_background)),
+        border: iced::Border {
+            color: colors.border,
+            width: 1.0,
+            radius: 0.0.into(),
+        },
         ..container::Style::default()
-    })
-    .into()
+    });
+
+    let page = container(settings_page(state, theme))
+        .width(Fill)
+        .height(Fill)
+        .padding([16, 20])
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(colors.background)),
+            ..container::Style::default()
+        });
+
+    iced::widget::row![nav, page]
+        .width(Fill)
+        .height(Fill)
+        .into()
 }
 
 /// 左侧分类列表。
-fn category_list<'a>(current: Category) -> Element<'a, Message> {
+fn category_list<'a>(state: &'a SettingsUi) -> Element<'a, Message> {
+    let query = state.search.to_lowercase();
+    let show = |label: &str| query.is_empty() || label.to_lowercase().contains(&query);
     fn item<'a>(label: &'static str, category: Category, current: Category) -> Element<'a, Message> {
         let selected = category == current;
         button(text(label).size(13.))
@@ -105,16 +118,14 @@ fn category_list<'a>(current: Category) -> Element<'a, Message> {
             .into()
     }
 
-    container(
-        iced::widget::column![
-            item("General", Category::General, current),
-            item("Title Bar", Category::TitleBar, current),
-        ]
-        .spacing(2),
-    )
-    .width(150.0)
-    .padding([12, 8])
-    .into()
+    let mut items = iced::widget::column![].spacing(2);
+    if show("General") {
+        items = items.push(item("General", Category::General, state.category));
+    }
+    if show("Title Bar") {
+        items = items.push(item("Title Bar", Category::TitleBar, state.category));
+    }
+    container(items).width(Fill).into()
 }
 
 /// 右侧设置项。
