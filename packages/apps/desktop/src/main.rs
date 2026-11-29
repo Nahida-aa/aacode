@@ -33,6 +33,8 @@ struct ServerSession {
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
 struct App {
     theme: AppTheme,
+    /// agent.message_editor_min_lines（Zed 默认 4，max = min*2）。
+    message_editor_min_lines: usize,
     /// 主题选择方式（static / dynamic），对应设置 theme.selection。
     theme_selection: String,
     /// static 主题名 / dynamic 的明暗主题名。
@@ -349,6 +351,9 @@ impl App {
             .map(|settings| settings.title_bar.button_layout.clone())
             .unwrap_or_else(|_| "platform_default".to_owned());
         let button_layout = button_layout_from_setting(&layout_value);
+        let message_editor_min_lines = aacode_settings::Settings::load(&settings_file_path())
+            .map(|settings| settings.agent.message_editor_min_lines)
+            .unwrap_or(4);
         let theme = aacode_settings::Settings::load(&settings_file_path())
             .map(|settings| settings.theme.clone())
             .unwrap_or_default();
@@ -401,6 +406,7 @@ impl App {
                     &theme_mode,
                     iced::theme::Mode::Dark,
                 ),
+                message_editor_min_lines,
                 theme_selection: theme_selection.clone(),
                 theme_name: theme_name.clone(),
                 theme_light: theme_light.clone(),
@@ -1301,6 +1307,7 @@ impl App {
             &self.server_status,
             session_label,
             self.project_path.as_deref(),
+            self.message_editor_min_lines,
         ).map(Message::AgentPanel);
 
         // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。

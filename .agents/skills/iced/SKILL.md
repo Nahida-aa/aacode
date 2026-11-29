@@ -445,8 +445,10 @@ Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(6) 小空隙。
 发送按钮有内容时图标 `Color::Accent`（`render_send_button`），空时 muted。
 编辑器字号走 Zed `agent_buffer_font_size`（默认 12px，不是 `buffer_font_size` 15px）。
-编辑器默认高度 4 行（`message_editor_min_lines`=4，max=8；`default.json:1423`），
-iced 用固定 72px（4×18）。**Enter 发送，Shift/Ctrl/Cmd+Enter 换行**。
+编辑器行数从设置读 `agent.message_editor_min_lines`（默认 4，max = min×2），
+高度 = clamp(草稿行数, min, max) × 18px——超过 min 就长高、到 max 封顶。
+aacode settings 里加了该字段，settings.example.jsonc 有示例。
+**Enter 发送，Shift/Ctrl/Cmd+Enter 换行**。
 展开按钮 `IconSize::Small`(14px)，发送按钮默认 `Medium`(16px)——**两者大小不同**。
 展开按钮与发送按钮**右边缘对齐**（Zed 也是这样）；之前误加 pr_2p5 让展开左移
 10px 是错的，已去掉。用户说的间距是两者的**上下间距**（编辑器行与动作行之间），
@@ -645,3 +647,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | `decorations: false` 的窗口没有系统边框，必须自绘四边/四角热区并调 `window::drag_resize(id, Direction)`（Wayland 走 xdg_toplevel.resize） | iced_runtime `window.rs` + winit；aacode 本次 |
 | 2026-11-29 | tooltip 内部对称留白（8/12），meta 不画键帽框 | 用户观察；aa-stack 本次 |
 | 2026-11-29 | 编辑器默认 4 行高；Shift+Enter 换行 | Zed `default.json:1423`；aa-stack/aacode 本次 |
+| 2026-11-29 | 行数改从 agent.message_editor_min_lines 读，max=min×2，动态长高 | Zed `agent_settings.rs:293`；aacode 本次 |

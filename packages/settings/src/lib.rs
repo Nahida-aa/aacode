@@ -104,6 +104,8 @@ pub struct Settings {
     pub title_bar: TitleBarSettings,
     /// 主题（对齐 Zed `theme` section）：mode = dark / light / system。
     #[serde(default)]
+    pub agent: AgentSettings,
+    #[serde(default)]
     pub theme: ThemeSettings,
     /// 用户文件里出现、但还没有适配器的 section。只用于提示，
     /// 不影响解析（内置默认文件里也有这类占位）。
@@ -298,6 +300,25 @@ pub fn set_string(path: &Path, section: &str, key: &str, value: &str) -> Result<
 /// 把 `title_bar.button_layout` 写回设置文件（保留注释和其它字段）。
 pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> {
     set_string(path, "title_bar", "button_layout", value)
+}
+
+/// agent 设置（Zed `agent.message_editor_min_lines`）。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AgentSettings {
+    #[serde(default = "default_message_editor_min_lines")]
+    pub message_editor_min_lines: usize,
+}
+
+fn default_message_editor_min_lines() -> usize {
+    4
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            message_editor_min_lines: default_message_editor_min_lines(),
+        }
+    }
 }
 
 /// 主题设置（Zed `theme` section 的第一版：只支持 mode）。

@@ -210,6 +210,7 @@ impl AgentPanel {
         server_status: &'a str,
         session_label: &'a str,
         project_path: Option<&'a std::path::Path>,
+        min_lines: usize,
     ) -> Element<'a, Message> {
         let colors = theme.colors();
 
@@ -307,6 +308,8 @@ impl AgentPanel {
             &self.draft,
             "",
             Message::PromptEdit,
+            self.draft.text().lines().count().max(1),
+            min_lines,
             theme,
         ));
         let editor_row = iced::widget::row![
