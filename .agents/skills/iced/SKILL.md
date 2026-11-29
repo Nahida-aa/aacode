@@ -444,9 +444,14 @@ Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 气泡内部对称留白（上下 8 / 左右 12），文字不贴边框；标题 14px；
 meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(6) 小空隙。
 `+` 按钮是正常 muted；**发送与展开默认要比 `+` 暗**：
-发送空草稿是 disabled + Muted（Zed `render_send_button:6889`），我们用 text_muted@0.5；
+发送空草稿是 disabled + Muted（Zed `render_send_button:6889`），用 text_muted@0.5；
 展开按钮外层有 `.opacity(0.5)`（`render_message_editor:5698`），用 text_muted@0.5；
 发送有内容时才 `Color::Accent`。
+
+**坑（别绕路）**：aa_ui_iced 的 `image_handle` 以前把 icon color 的 alpha 丢掉，
+导致 `a:0.5` 无效。已修：缓存 key 加 alpha，光栅化后按 byte 缩放 RGBA 的 alpha 通道
+（非预乘），等价于 gpui `Icon::color(Color::Muted.opacity(0.5))`。
+不要用「和底色混出暗色」的 workaround。
 aa-stack 随附字体在 `assets/fonts`：Lilex（等宽，Zed Mono 同源）/ IBM Plex Sans。
 iced 要 `font::load(include_bytes!)` 按 family name 注册；aa_ui_iced::load_fonts() 封装，
 aacode 在 boot 里 batch 加载。编辑器用 `Font::with_name("Lilex")`。
@@ -695,3 +700,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 发送左侧加模型选择按钮（文字+ChevronDown），与发送间距 4px | Zed `language_model_selector.rs:643`；aacode 本次 |
 | 2026-11-29 | 模型按钮 tooltip "Change Model"，未选显示 "Select a Model" | 用户纠正；aacode 本次 |
 | 2026-11-29 | 发送/展开默认图标比 + 暗（alpha 0.5） | Zed `render_send_button:6889`、`render_message_editor:5698`；aacode 本次 |
+| 2026-11-29 | 直接修 image_handle 保留 alpha，废弃混色 workaround | aa-ui-iced `icon.rs`；aa-stack 本次 |
