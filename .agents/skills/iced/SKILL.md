@@ -412,6 +412,12 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 对应 Zed `starts_open()`：有 worktree 就自动展开面板、不等完整扫描。
 点击文件树行发 `SidebarMessage::ToggleEntry(path)` 展开/收起。
 
+## agent 对话区背景
+
+Zed agent panel 根节点和 dock 用 `panel_background`（`agent_panel.rs:6737`、
+`dock.rs:1332`），不是最浅的 `background`（那个只在空场景露出来）。
+我们的主对话区也用 `panel_background`，输入框用 `editor_background`。
+
 ## 底部 toast（ToastLayer）
 
 Zed `ToastLayer`（`workspace/src/toast_layer.rs`）：底部居中的临时通知，
@@ -560,5 +566,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | TreeViewItem 按钮到行左边缘 2→4px（按视觉对比） | 用户观察；aa-stack 本次 |
 | 2026-11-29 | Theme 区字号对齐：SettingItem 标题/Dropdown 14px，Theme Name 做成 SettingItem | Zed `button.rs:516`、`typography.rs:96`；aa-stack/aacode 本次 |
 | 2026-11-29 | Theme Mode 改回 Static/Dynamic + 对应字段；补 buffer_font 抽象并注册 | Zed `page_data.rs:557`、`section_items.rs:37`；aa-stack/aacode 本次 |
+| 2026-11-29 | agent 对话区背景改 panel_background；输入框 editor_background | Zed `agent_panel.rs:6737`、`dock.rs:1332`；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

@@ -1160,7 +1160,8 @@ impl App {
         // 标题栏是 workspace 列的第一个 child，不横跨全宽。
         // 最顶部左侧那一段是 sidebar 自己的 header（等高、sidebar 背景），
         // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
-        let main_background = colors.background;
+        // Zed agent panel / dock 根节点用 panel_background，不是最浅的 background。
+        let main_background = colors.panel_background;
         let header = column![
             text(&self.server_status).size(14),
             text(self.current_session.as_deref().unwrap_or("未选择会话")).size(12),
@@ -1177,7 +1178,19 @@ impl App {
             text_input("输入消息…", &self.prompt_text)
                 .on_input(Message::PromptChanged)
                 .on_submit(Message::SendPrompt)
-                .padding(8),
+                .padding(8)
+                .style(move |_, _| iced::widget::text_input::Style {
+                    background: iced::Background::Color(colors.editor_background),
+                    border: iced::Border {
+                        color: colors.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    icon: colors.text_muted,
+                    placeholder: colors.text_placeholder,
+                    value: colors.text,
+                    selection: colors.text_accent,
+                }),
             button("发送").on_press(Message::SendPrompt),
         ]
         .spacing(8)
