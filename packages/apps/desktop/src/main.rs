@@ -66,6 +66,8 @@ struct App {
     server_sessions: Vec<acp_client::SessionSummary>,
     projects: Vec<aacode_protocol::Project>,
     recent_projects: Vec<String>,
+    /// 已应用的项目增量版本号；用于忽略过期广播和断线续传。
+    project_sequence: Option<u64>,
     current_project: Option<String>,
     selected_agent: Option<String>,
     catalog: aacode_remote_client::ConnectionCatalog,
@@ -269,6 +271,7 @@ impl App {
                 server_sessions: Vec::new(),
                 projects: Vec::new(),
                 recent_projects: Vec::new(),
+                project_sequence: None,
                 current_project: None,
                 selected_agent: None,
                 catalog: aacode_remote_client::ConnectionCatalog::load()
@@ -638,7 +641,9 @@ impl App {
                     }
                     for message in [
                         aacode_protocol::ClientMessage::AgentList,
-                        aacode_protocol::ClientMessage::ProjectList,
+                        aacode_protocol::ClientMessage::ProjectList {
+                            after_sequence: self.project_sequence,
+                        },
                         aacode_protocol::ClientMessage::SessionList,
                     ] {
                         let _ = session.outgoing.send(message);
@@ -679,6 +684,14 @@ impl App {
         }
     }
 
+    /// 追加/更新项目：同 id 或同路径的 local 占位被 server 项目替换。
+    fn upsert_project(&mut self, project: aacode_protocol::Project) {
+        self.projects.retain(|item| {
+            item.id != project.id && !(item.id.starts_with("local:") && item.path == project.path)
+        });
+        self.projects.push(project);
+    }
+
     /// 按项目 server 元数据把会话分进对应项目，交给左栏渲染。
     fn rebuild_thread_groups(&mut self) {
         let groups: Vec<ProjectGroupInfo> = self.projects.iter().map(|project| {
@@ -700,9 +713,7 @@ impl App {
                 active: self.current_project.as_deref() == Some(project.id.as_str()),
             }
         })
-        .filter(|group| !group.threads.is_empty()
-            || Some(group.id.as_str()) == self.current_project.as_deref())
-        .collect();
+        .collect(); // 空项目也要显示（Zed 的 "No threads yet"），不能只留当前项目
         if let Some(left) = self.workspace.left_mut() {
             left.set_groups(groups);
         }
@@ -727,37 +738,46 @@ impl App {
                 self.server_status = format!("当前 agent: {}",
                     self.selected_agent.as_deref().unwrap_or("无"));
             }
-            HostMessage::ProjectAdded { project, origin } => {
+            HostMessage::ProjectAdded { project, origin, sequence } => {
+                if self.project_sequence.is_some_and(|known| known >= sequence) {
+                    return Task::none();
+                }
+                self.project_sequence = Some(sequence);
                 if origin.is_some() && origin == self.my_client_id {
                     self.current_project = Some(project.id.clone());
                 }
-                let duplicate = self.projects.iter().any(|item| {
-                    item.id == project.id || item.path == project.path
-                });
-                if !duplicate {
-                    self.projects.push(project);
-                }
+                self.upsert_project(project);
                 self.rebuild_thread_groups();
             }
             HostMessage::Entry { entry, .. } => {
                 self.chat_lines.push(render_entry(&entry));
             }
-            HostMessage::Projects { projects, recent } => {
+            HostMessage::Projects { projects, recent, sequence } => {
+                if self.project_sequence.is_some_and(|known| known >= sequence) {
+                    return Task::none(); // 已有更新的状态，忽略旧快照
+                }
+                self.project_sequence = Some(sequence);
                 // 快照要合并，不能直接替换：ProjectAdded 可能先于/晚于快照到达，
                 // 直接替换会把刚追加的项目覆盖掉（Zed 的 Add Project 是追加语义）。
                 for project in projects {
-                    let duplicate = self.projects.iter().any(|item| {
-                        item.id == project.id || item.path == project.path
-                    });
-                    if !duplicate {
-                        self.projects.push(project);
-                    }
+                    self.upsert_project(project);
                 }
                 self.recent_projects = recent;
                 self.rebuild_thread_groups();
                 self.server_status = format!(
                     "项目 {} 个（最近 {}）", self.projects.len(), self.recent_projects.len()
                 );
+            }
+            HostMessage::ProjectRemoved { project_id, origin: _, sequence } => {
+                if self.project_sequence.is_some_and(|known| known >= sequence) {
+                    return Task::none();
+                }
+                self.project_sequence = Some(sequence);
+                self.projects.retain(|project| project.id != project_id);
+                if self.current_project.as_deref() == Some(project_id.as_str()) {
+                    self.current_project = None;
+                }
+                self.rebuild_thread_groups();
             }
             HostMessage::AgentSessions { sessions } => {
                 self.server_status = format!("agent 会话 {} 个", sessions.len());

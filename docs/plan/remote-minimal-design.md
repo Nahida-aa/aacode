@@ -241,3 +241,13 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 连上 server 后补报 `ProjectAdd`，由 server 项目快照接管；会话按
 `SessionSummary.project_id` 归到对应项目。点项目标题可折叠/选中，
 New Thread 用当前项目 + 当前 agent 发 `SessionNew`。
+
+### 项目增量协议（对齐 t3code 的 subscribeShell）
+
+- 项目存储带 `sequence`（原子落盘，兼容旧 `Vec<Project>` 格式）；
+  `ProjectAdd` / `ProjectUpdate` / `ProjectRemove` 都递增并广播，
+  `Projects` 快照也带 sequence
+- `ProjectList { after_sequence }`：客户端已有同等或更新版本时 server 不发快照，
+  靠增量续传；客户端用 `sequence` 丢弃过期广播
+- 客户端的追加语义：空项目也要显示（不再被 `rebuild_thread_groups` 过滤掉），
+  本地占位项目被同 path 的 server 项目替换

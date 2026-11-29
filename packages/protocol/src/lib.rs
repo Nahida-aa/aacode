@@ -45,10 +45,14 @@ pub enum ClientMessage {
     SessionImport { selections: Vec<ImportSelection> },
     /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
     SessionNew { agent: String, project_id: String },
-    /// 列出项目。
-    ProjectList,
+    /// 列出项目；after_sequence 表示客户端已有的版本号（断线续传用）。
+    ProjectList { after_sequence: Option<u64> },
     /// 添加项目（path 在 server 所在设备上校验）。
     ProjectAdd { path: String, title: Option<String> },
+    /// 改项目标题。
+    ProjectUpdate { id: String, title: String },
+    /// 删除项目（不删磁盘目录）。
+    ProjectRemove { id: String },
     /// 浏览 server 所在设备的目录（远程 GUI 选路径用）。
     ProjectBrowse { path: String },
     /// 发一条 prompt（默认 steer：插入当前回合）。
@@ -84,10 +88,12 @@ pub enum HostMessage {
     AgentSessions { sessions: Vec<DiscoveredAgentSession> },
     /// 批量导入结果。
     SessionsImported { sessions: Vec<ImportedSession> },
-    /// 项目列表；recent 是按会话活跃度排序的 project id。
-    Projects { projects: Vec<Project>, recent: Vec<String> },
-    /// 项目已添加。origin 是发起连接的 client_id；其它客户端只追加不切当前项目。
-    ProjectAdded { project: Project, origin: Option<String> },
+    /// 项目快照；sequence 与增量共用，用于判断新旧。
+    Projects { projects: Vec<Project>, recent: Vec<String>, sequence: u64 },
+    /// 项目新增/更新（按 id upsert）。origin 只有发起方切当前项目。
+    ProjectAdded { project: Project, origin: Option<String>, sequence: u64 },
+    /// 项目删除。
+    ProjectRemoved { project_id: String, origin: Option<String>, sequence: u64 },
     /// 目录浏览结果。
     ProjectEntries { entries: Vec<ProjectEntry>, truncated: bool },
     /// 新会话已创建。

@@ -285,7 +285,7 @@ async fn handle_client(
                         let mut imported = Vec::new();
                         for item in resolved {
                             let spec = state.agents.spec(&item.agent)?;
-                            let (project, created) = match state.projects.ensure(&item.session.cwd) {
+                            let (project, created, sequence) = match state.projects.ensure(&item.session.cwd) {
                                 Ok(result) => result,
                                 Err(error) => {
                                     writer.send(WsMessage::Text(
@@ -298,6 +298,7 @@ async fn handle_client(
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
                                     project: project.clone(),
                                     origin: Some(client_id.clone()),
+                                    sequence,
                                 });
                             }
                             let id = state.registry.import(
@@ -334,35 +335,71 @@ async fn handle_client(
                             HostMessage::SessionListed { sessions }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::ProjectList => {
-                        let projects = state.projects.list();
-                        // recent 由会话活跃度推导（对齐 t3code），不另存字段。
-                        let sessions = state.registry.list().await;
-                        let mut recent: Vec<(u64, String)> = Vec::new();
-                        for session in sessions {
-                            if let (Some(id), Ok(activity)) = (
-                                session.project_id.clone(),
-                                session.session_id.trim_start_matches('s').parse::<u64>(),
-                            ) {
-                                recent.push((activity, id));
+                    ClientMessage::ProjectList { after_sequence } => {
+                        let sequence = state.projects.sequence();
+                        // 客户端已有同等或更新的版本 → 不发快照，靠增量续传。
+                        if !after_sequence.is_some_and(|known| known >= sequence) {
+                            let projects = state.projects.list();
+                            let sessions = state.registry.list().await;
+                            let mut recent: Vec<(u64, String)> = Vec::new();
+                            for session in sessions {
+                                if let (Some(id), Ok(activity)) = (
+                                    session.project_id.clone(),
+                                    session.session_id.trim_start_matches('s').parse::<u64>(),
+                                ) {
+                                    recent.push((activity, id));
+                                }
                             }
+                            recent.sort_by(|a, b| b.0.cmp(&a.0));
+                            let mut seen = std::collections::HashSet::new();
+                            let recent: Vec<String> = recent.into_iter()
+                                .filter_map(|(_, id)| seen.insert(id.clone()).then_some(id))
+                                .collect();
+                            writer.send(WsMessage::Text(
+                                HostMessage::Projects { projects, recent, sequence }
+                                    .to_json().into()
+                            )).await?;
                         }
-                        recent.sort_by(|a, b| b.0.cmp(&a.0));
-                        let mut seen = std::collections::HashSet::new();
-                        let recent: Vec<String> = recent.into_iter()
-                            .filter_map(|(_, id)| seen.insert(id.clone()).then_some(id))
-                            .collect();
-                        writer.send(WsMessage::Text(
-                            HostMessage::Projects { projects, recent }.to_json().into()
-                        )).await?;
                     }
                     ClientMessage::ProjectAdd { path, title } => {
                         match state.projects.add(&path, title) {
-                            Ok(project) => {
-                                // 广播让所有客户端追加；origin 只有发起方切当前项目。
+                            Ok((project, sequence)) => {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
                                     project,
                                     origin: Some(client_id.clone()),
+                                    sequence,
+                                });
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::ProjectUpdate { id, title } => {
+                        match state.projects.update(&id, title) {
+                            Ok((project, sequence)) => {
+                                let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
+                                    project,
+                                    origin: Some(client_id.clone()),
+                                    sequence,
+                                });
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::ProjectRemove { id } => {
+                        match state.projects.remove(&id) {
+                            Ok(sequence) => {
+                                let _ = state.broadcast_tx.send(HostMessage::ProjectRemoved {
+                                    project_id: id,
+                                    origin: Some(client_id.clone()),
+                                    sequence,
                                 });
                             }
                             Err(error) => {

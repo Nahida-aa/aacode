@@ -11,9 +11,23 @@ use crate::protocol::{Project, ProjectEntry};
 
 const MAX_ENTRIES: usize = 500;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProjectStore {
+    sequence: u64,
+    projects: Vec<Project>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum StoredProjects {
+    Versioned(ProjectStore),
+    Legacy(Vec<Project>),
+}
+
 pub struct ProjectRegistry {
     path: PathBuf,
-    projects: Mutex<HashMap<String, Project>>,
+    projects: Mutex<std::collections::HashMap<String, Project>>,
+    sequence: Mutex<u64>,
 }
 
 fn store_path() -> Result<PathBuf, String> {
@@ -28,23 +42,38 @@ fn store_path() -> Result<PathBuf, String> {
 impl ProjectRegistry {
     pub fn load() -> Result<Self, String> {
         let path = store_path()?;
-        let projects = match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str::<Vec<Project>>(&text)
+        let (projects, sequence) = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<StoredProjects>(&text)
                 .map_err(|error| format!("解析 {} 失败: {error}", path.display()))?
-                .into_iter()
-                .map(|project| (project.id.clone(), project))
-                .collect(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            {
+                StoredProjects::Versioned(store) => (
+                    store.projects.into_iter()
+                        .map(|project| (project.id.clone(), project))
+                        .collect(),
+                    store.sequence,
+                ),
+                StoredProjects::Legacy(items) => (
+                    items.into_iter()
+                        .map(|project| (project.id.clone(), project))
+                        .collect(),
+                    0,
+                ),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (HashMap::new(), 0),
             Err(error) => return Err(format!("读取 {} 失败: {error}", path.display())),
         };
-        Ok(Self { path, projects: Mutex::new(projects) })
+        Ok(Self {
+            path,
+            projects: Mutex::new(projects),
+            sequence: Mutex::new(sequence),
+        })
     }
 
-    fn persist(&self) -> Result<(), String> {
-        let projects = self.projects.lock().expect("projects 锁被污染");
+    fn persist(&self, projects: &std::collections::HashMap<String, Project>, sequence: u64) -> Result<(), String> {
         let mut items: Vec<_> = projects.values().cloned().collect();
         items.sort_by(|a, b| a.id.cmp(&b.id));
-        let text = serde_json::to_string_pretty(&items)
+        let store = ProjectStore { sequence, projects: items };
+        let text = serde_json::to_string_pretty(&store)
             .map_err(|error| format!("序列化项目失败: {error}"))?;
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)
@@ -58,6 +87,16 @@ impl ProjectRegistry {
         Ok(())
     }
 
+    fn bump(&self) -> u64 {
+        let mut sequence = self.sequence.lock().expect("sequence 锁被污染");
+        *sequence += 1;
+        *sequence
+    }
+
+    pub fn sequence(&self) -> u64 {
+        *self.sequence.lock().expect("sequence 锁被污染")
+    }
+
     pub fn list(&self) -> Vec<Project> {
         let projects = self.projects.lock().expect("projects 锁被污染");
         let mut items: Vec<_> = projects.values().cloned().collect();
@@ -69,8 +108,8 @@ impl ProjectRegistry {
         self.projects.lock().expect("projects 锁被污染").get(id).cloned()
     }
 
-    /// path 必须是 server 所在设备上的绝对路径且真实存在。
-    pub fn add(&self, path: &str, title: Option<String>) -> Result<Project, String> {
+    /// path 必须是 server 所在设备上的绝对路径且真实存在。返回 (项目, 新 sequence)。
+    pub fn add(&self, path: &str, title: Option<String>) -> Result<(Project, u64), String> {
         let pathbuf = PathBuf::from(path);
         if !pathbuf.is_absolute() || !pathbuf.is_dir() {
             return Err(format!("非法项目路径 {path}: 需要绝对路径且目录存在"));
@@ -78,7 +117,7 @@ impl ProjectRegistry {
         let normalized = pathbuf.to_string_lossy().trim_end_matches('/').to_owned();
         let mut projects = self.projects.lock().expect("projects 锁被污染");
         if let Some(existing) = projects.values().find(|project| project.path == normalized) {
-            return Ok(existing.clone());
+            return Ok((existing.clone(), self.sequence()));
         }
         let project = Project {
             id: format!("p{:x}", rand::random::<u64>()),
@@ -91,18 +130,41 @@ impl ProjectRegistry {
             created_at: now(),
         };
         projects.insert(project.id.clone(), project.clone());
-        drop(projects);
-        self.persist()?;
-        Ok(project)
+        let sequence = self.bump();
+        self.persist(&projects, sequence)?;
+        Ok((project, sequence))
     }
 
-    /// 导入会话时按 cwd 找项目；没有就自动建一个（t3code onboarding 的简化版）。
-    pub fn ensure(&self, path: &str) -> Result<(Project, bool), String> {
+    /// 改标题；返回 (项目, 新 sequence)。
+    pub fn update(&self, id: &str, title: String) -> Result<(Project, u64), String> {
+        let mut projects = self.projects.lock().expect("projects 锁被污染");
+        let project = projects.get_mut(id).ok_or_else(|| format!("未知项目: {id}"))?;
+        project.title = title;
+        let cloned = project.clone();
+        let sequence = self.bump();
+        self.persist(&projects, sequence)?;
+        Ok((cloned, sequence))
+    }
+
+    /// 删除项目元数据（不动磁盘目录）；返回新 sequence。
+    pub fn remove(&self, id: &str) -> Result<u64, String> {
+        let mut projects = self.projects.lock().expect("projects 锁被污染");
+        if projects.remove(id).is_none() {
+            return Err(format!("未知项目: {id}"));
+        }
+        let sequence = self.bump();
+        self.persist(&projects, sequence)?;
+        Ok(sequence)
+    }
+
+    /// 导入会话时按 cwd 找项目；没有就自动建。返回 (项目, 是否新建, sequence)。
+    pub fn ensure(&self, path: &str) -> Result<(Project, bool, u64), String> {
         let normalized = PathBuf::from(path).to_string_lossy().trim_end_matches('/').to_owned();
         if let Some(project) = self.list().into_iter().find(|project| project.path == normalized) {
-            return Ok((project, false));
+            return Ok((project, false, self.sequence()));
         }
-        Ok((self.add(&normalized, None)?, true))
+        let (project, sequence) = self.add(&normalized, None)?;
+        Ok((project, true, sequence))
     }
 
     /// 浏览 server 所在设备的目录。

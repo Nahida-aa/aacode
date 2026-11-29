@@ -92,7 +92,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 ClientMessage::AgentList.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             writer.send(Message::Text(
-                                ClientMessage::ProjectList.to_json().into()
+                                ClientMessage::ProjectList { after_sequence: None }.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             writer.send(Message::Text(
                                 ClientMessage::SessionList.to_json().into()
@@ -162,12 +162,12 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
                     }
-                    HostMessage::Projects { projects: listed, recent } => {
+                    HostMessage::Projects { projects: listed, recent, sequence: _ } => {
                         projects = listed;
                         recent_projects = recent;
                         print_projects(&projects, &recent_projects);
                     }
-                    HostMessage::ProjectAdded { project, origin: _ } => {
+                    HostMessage::ProjectAdded { project, origin: _, sequence: _ } => {
                         eprintln!("已添加项目 {} — {} ({})", project.id, project.title, project.path);
                         if !projects.iter().any(|item| item.id == project.id) {
                             projects.push(project);
@@ -211,6 +211,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 item.title.as_deref().unwrap_or("(无标题)"),
                                 item.session_id, item.cwd);
                         }
+                    }
+                    HostMessage::ProjectRemoved { project_id, origin: _, sequence: _ } => {
+                        eprintln!("项目已删除: {project_id}");
                     }
                     HostMessage::CapabilitiesResult { agent, capabilities } => {
                         eprintln!("{agent} 能力: protocol={} fork={}",
@@ -334,7 +337,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if line == "/projects" {
                             writer.send(Message::Text(
-                                ClientMessage::ProjectList.to_json().into()
+                                ClientMessage::ProjectList { after_sequence: None }.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }
@@ -344,6 +347,24 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     path: path.trim().to_owned(),
                                     title: None,
                                 }.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if let Some(rest) = line.strip_prefix("/project rename ") {
+                            let mut parts = rest.splitn(2, char::is_whitespace);
+                            let id = parts.next().unwrap_or("").trim().to_owned();
+                            let title = parts.next().unwrap_or("").trim().to_owned();
+                            if !id.is_empty() && !title.is_empty() {
+                                writer.send(Message::Text(
+                                    ClientMessage::ProjectUpdate { id, title }.to_json().into()
+                                )).await.map_err(|error| error.to_string())?;
+                            }
+                            continue;
+                        }
+                        if let Some(id) = line.strip_prefix("/project remove ") {
+                            writer.send(Message::Text(
+                                ClientMessage::ProjectRemove { id: id.trim().to_owned() }
+                                    .to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }
@@ -381,7 +402,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/projects /project add <path> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
+                                "/projects /project add <path> /project rename <id> <title> /project remove <id> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
                                 "/sessions /archive /use <id> /close /exit"
                             ));
                             continue;
