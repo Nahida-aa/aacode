@@ -303,8 +303,37 @@ pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> 
 /// 主题设置（Zed `theme` section 的第一版：只支持 mode）。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ThemeSettings {
+    /// 选择方式：static（单一主题名）/ dynamic（按明暗切换）。
+    #[serde(default = "default_theme_selection")]
+    pub selection: String,
+    /// static 时的主题名。
+    #[serde(default = "default_theme_name")]
+    pub name: String,
+    /// dynamic 时 mode=light/system-light 用的主题名。
+    #[serde(default = "default_light_theme")]
+    pub light: String,
+    /// dynamic 时 mode=dark/system-dark 用的主题名。
+    #[serde(default = "default_dark_theme")]
+    pub dark: String,
+    /// 实际明暗模式：light / dark / system。
     #[serde(default = "default_theme_mode")]
     pub mode: String,
+}
+
+fn default_theme_selection() -> String {
+    "dynamic".to_owned()
+}
+
+fn default_theme_name() -> String {
+    "Catppuccin Macchiato".to_owned()
+}
+
+fn default_light_theme() -> String {
+    "Catppuccin Latte".to_owned()
+}
+
+fn default_dark_theme() -> String {
+    "Catppuccin Macchiato".to_owned()
 }
 
 fn default_theme_mode() -> String {
@@ -314,6 +343,10 @@ fn default_theme_mode() -> String {
 impl Default for ThemeSettings {
     fn default() -> Self {
         Self {
+            selection: default_theme_selection(),
+            name: default_theme_name(),
+            light: default_light_theme(),
+            dark: default_dark_theme(),
             mode: default_theme_mode(),
         }
     }

@@ -31,7 +31,13 @@ struct ServerSession {
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
 struct App {
     theme: AppTheme,
-    /// 主题模式（dark / light / system），对应设置 theme.mode。
+    /// 主题选择方式（static / dynamic），对应设置 theme.selection。
+    theme_selection: String,
+    /// static 主题名 / dynamic 的明暗主题名。
+    theme_name: String,
+    theme_light: String,
+    theme_dark: String,
+    /// 实际明暗模式（light / dark / system），对应设置 theme.mode。
     theme_mode: String,
     /// 系统明暗（theme.mode = system 时用）。
     system_mode: iced::theme::Mode,
@@ -249,6 +255,9 @@ fn activate_window(id: window::Id) -> Task<Message> {
 }
 
 fn main() -> Result<(), iced_winit::Error> {
+    // 编辑器字体目前没有随包资源，先注册 iced 默认字体作为 buffer_font；
+    // SettingsSectionHeader 的 Label 会走这个抽象（Zed buffer_font）。
+    aa_ui_iced::set_buffer_font(iced::Font::DEFAULT);
     // 解析 --user-data-dir（Zed 同名参数）：所有状态放进隔离目录。
     // 设置文件路径优先级：AACODE_SETTINGS > <user-data-dir>/settings.jsonc > 默认路径。
     let settings_path = parse_user_data_dir(std::env::args().skip(1).collect())
@@ -281,9 +290,14 @@ impl App {
             .map(|settings| settings.title_bar.button_layout.clone())
             .unwrap_or_else(|_| "platform_default".to_owned());
         let button_layout = button_layout_from_setting(&layout_value);
-        let theme_mode = aacode_settings::Settings::load(&settings_file_path())
-            .map(|settings| settings.theme.mode.clone())
-            .unwrap_or_else(|_| "system".to_owned());
+        let theme = aacode_settings::Settings::load(&settings_file_path())
+            .map(|settings| settings.theme.clone())
+            .unwrap_or_default();
+        let theme_selection = theme.selection;
+        let theme_name = theme.name;
+        let theme_light = theme.light;
+        let theme_dark = theme.dark;
+        let theme_mode = theme.mode;
         let mut left = ThreadSidebar::new();
         left.set_button_layout(button_layout);
         let mut right = RightSidebar::new();
@@ -322,7 +336,16 @@ impl App {
         };
         (
             Self {
-                theme: theme_from_mode(&theme_mode, iced::theme::Mode::Dark),
+                theme: theme_from_settings(
+                    &theme_selection,
+                    &theme_name,
+                    &theme_mode,
+                    iced::theme::Mode::Dark,
+                ),
+                theme_selection: theme_selection.clone(),
+                theme_name: theme_name.clone(),
+                theme_light: theme_light.clone(),
+                theme_dark: theme_dark.clone(),
                 theme_mode: theme_mode.clone(),
                 system_mode: iced::theme::Mode::Dark,
                 workspace: MultiWorkspace::new(left, right),
@@ -335,7 +358,7 @@ impl App {
                 project_menu: None,
                 project_search: String::new(),
                 project_path: None,
-                settings: SettingsUi::new(layout_value, theme_mode.clone()),
+                settings: SettingsUi::new(layout_value, theme_selection.clone(), theme_mode.clone()),
                 settings_window: None,
                 connect_menu: None,
                 remote_host: remote_host_default,
@@ -602,14 +625,31 @@ impl App {
                     self.settings.theme_menu = Some(
                         ContextMenu::new(position)
                             .entry(
-                                ContextMenuEntry::new("Dark")
-                                    .selected(self.theme_mode == "dark")
-                                    .on_press(SettingsMessage::ThemeMode("dark".into())),
+                                ContextMenuEntry::new("Static")
+                                    .selected(self.theme_selection == "static")
+                                    .on_press(SettingsMessage::ThemeSelection("static".into())),
                             )
+                            .entry(
+                                ContextMenuEntry::new("Dynamic")
+                                    .selected(self.theme_selection == "dynamic")
+                                    .on_press(SettingsMessage::ThemeSelection("dynamic".into())),
+                            ),
+                    );
+                    Task::none()
+                }
+                SettingsMessage::OpenAppearanceMenu => {
+                    let position = self.settings_cursor.unwrap_or(iced::Point::new(300.0, 260.0));
+                    self.settings.appearance_menu = Some(
+                        ContextMenu::new(position)
                             .entry(
                                 ContextMenuEntry::new("Light")
                                     .selected(self.theme_mode == "light")
                                     .on_press(SettingsMessage::ThemeMode("light".into())),
+                            )
+                            .entry(
+                                ContextMenuEntry::new("Dark")
+                                    .selected(self.theme_mode == "dark")
+                                    .on_press(SettingsMessage::ThemeMode("dark".into())),
                             )
                             .entry(
                                 ContextMenuEntry::new("System")
@@ -621,18 +661,61 @@ impl App {
                 }
                 SettingsMessage::CloseThemeMenu => {
                     self.settings.theme_menu = None;
+                    self.settings.appearance_menu = None;
                     Task::none()
                 }
                 SettingsMessage::ThemeMode(value) => {
                     self.settings.theme_menu = None;
                     self.settings.theme_mode = value.clone();
                     self.theme_mode = value.clone();
-                    self.theme = theme_from_mode(&value, self.system_mode);
+                    self.theme = theme_from_settings(
+                        &self.theme_selection,
+                        &self.theme_name,
+                        &self.theme_mode,
+                        self.system_mode,
+                    );
                     if let Err(error) =
                         aacode_settings::set_string(&settings_file_path(), "theme", "mode", &value)
                     {
                         eprintln!("写回主题设置失败：{error}");
                     }
+                    Task::none()
+                }
+                SettingsMessage::ThemeSelection(value) => {
+                    self.settings.theme_menu = None;
+                    self.settings.theme_selection = value.clone();
+                    self.theme_selection = value.clone();
+                    self.theme = theme_from_settings(
+                        &self.theme_selection,
+                        &self.theme_name,
+                        &self.theme_mode,
+                        self.system_mode,
+                    );
+                    if let Err(error) = aacode_settings::set_string(
+                        &settings_file_path(),
+                        "theme",
+                        "selection",
+                        &value,
+                    ) {
+                        eprintln!("写回主题选择方式失败：{error}");
+                    }
+                    Task::none()
+                }
+                SettingsMessage::ThemeName(value) => {
+                    self.settings.theme_name = value.clone();
+                    self.theme_name = value.clone();
+                    self.theme = theme_from_settings(
+                        &self.theme_selection,
+                        &self.theme_name,
+                        &self.theme_mode,
+                        self.system_mode,
+                    );
+                    let _ = aacode_settings::set_string(
+                        &settings_file_path(),
+                        "theme",
+                        "name",
+                        &value,
+                    );
                     Task::none()
                 }
                 SettingsMessage::UsePreset(value) | SettingsMessage::ButtonLayoutInput(value) => {
@@ -760,8 +843,13 @@ impl App {
             }
             Message::SystemThemeChanged(mode) => {
                 self.system_mode = mode;
-                if self.theme_mode == "system" {
-                    self.theme = theme_from_mode(&self.theme_mode, mode);
+                if self.theme_mode == "system" && self.theme_selection != "static" {
+                    self.theme = theme_from_settings(
+                        &self.theme_selection,
+                        &self.theme_name,
+                        &self.theme_mode,
+                        mode,
+                    );
                 }
                 Task::none()
             }
@@ -1412,6 +1500,25 @@ fn theme_from_mode(mode: &str, system: iced::theme::Mode) -> AppTheme {
     }
 }
 
+/// static 按主题名选，dynamic 按明暗模式选。
+fn theme_from_settings(
+    selection: &str,
+    name: &str,
+    mode: &str,
+    system: iced::theme::Mode,
+) -> AppTheme {
+    if selection == "static" {
+        let lower = name.to_lowercase();
+        if lower.contains("latte") || lower.contains("light") {
+            AppTheme::light()
+        } else {
+            AppTheme::dark()
+        }
+    } else {
+        theme_from_mode(mode, system)
+    }
+}
+
 /// 设置文件路径（与 boot 同源）。
 fn settings_file_path() -> std::path::PathBuf {
     SETTINGS_PATH
@@ -1566,6 +1673,17 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn theme_selection_switches_static_and_dynamic() {
+        let (mut app, _) = App::boot();
+        assert_eq!(app.theme_selection, "dynamic");
+        let _ = app.update(Message::SettingsMessage(
+            SettingsMessage::ThemeSelection("static".into()),
+        ));
+        assert_eq!(app.theme_selection, "static");
+        assert_eq!(app.settings.theme_selection, "static");
+    }
+
     #[test]
     fn error_toast_carries_copy_text() {
         let (mut app, _) = App::boot();

@@ -31,10 +31,16 @@ enum SelectedNav {
 #[derive(Debug)]
 pub struct SettingsUi {
     pub category: Category,
-    /// 当前主题模式（dark / light / system）。
+    /// 选择方式（static / dynamic）。
+    pub theme_selection: String,
+    /// static 主题名。
+    pub theme_name: String,
+    /// 当前明暗模式（dark / light / system）。
     pub theme_mode: String,
     /// Theme Mode 下拉菜单（Zed render_dropdown）。
     pub theme_menu: Option<ContextMenu<Message>>,
+    /// dynamic 下的 Mode 菜单。
+    pub appearance_menu: Option<ContextMenu<Message>>,
     selected_nav: SelectedNav,
     /// 根分类的展开态（子项 = 该页的 SectionHeader）。
     pub expanded: [bool; 2],
@@ -64,11 +70,18 @@ impl SettingsUi {
         self.expanded[category as usize] = !self.expanded[category as usize];
     }
 
-    pub fn new(button_layout_value: String, theme_mode: String) -> Self {
+    pub fn new(
+        button_layout_value: String,
+        theme_selection: String,
+        theme_mode: String,
+    ) -> Self {
         Self {
             category: Category::General,
+            theme_selection,
+            theme_name: "Catppuccin Macchiato".to_owned(),
             theme_mode,
             theme_menu: None,
+            appearance_menu: None,
             selected_nav: SelectedNav::Root(Category::General),
             expanded: [false, false],
             search: String::new(),
@@ -88,7 +101,10 @@ pub enum Message {
     SearchInput(String),
     ButtonLayoutInput(String),
     ThemeMode(String),
+    ThemeSelection(String),
+    ThemeName(String),
     OpenThemeMenu,
+    OpenAppearanceMenu,
     CloseThemeMenu,
     /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
     WindowControl(WindowControl),
@@ -167,10 +183,17 @@ pub fn window_view<'a>(
             .width(Fill)
             .height(Fill)
             .into();
+    let mut layers: Vec<Element<'a, Message>> = vec![content];
     if let Some(menu) = &state.theme_menu {
-        iced::widget::stack![content, menu.overlay(theme, Message::CloseThemeMenu)].into()
+        layers.push(menu.overlay(theme, Message::CloseThemeMenu));
+    }
+    if let Some(menu) = &state.appearance_menu {
+        layers.push(menu.overlay(theme, Message::CloseThemeMenu));
+    }
+    if layers.len() == 1 {
+        layers.pop().unwrap()
     } else {
-        content
+        iced::widget::Stack::with_children(layers).into()
     }
 }
 
@@ -327,28 +350,50 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
         }
         Category::Appearance => {
             column = column.push(SettingsSectionHeader::new("Theme").into_element(theme));
-            let label = match state.theme_mode.as_str() {
-                "light" => "Light",
-                "dark" => "Dark",
-                _ => "System",
+            let selection_label = if state.theme_selection == "static" {
+                "Static"
+            } else {
+                "Dynamic"
             };
             column = column.push(SettingItem::new(
                 "Theme Mode",
                 "Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.",
-                theme_picker(label, Message::OpenThemeMenu, theme),
+                theme_picker(selection_label, Message::OpenThemeMenu, theme),
             ).into_element(theme));
-            // Zed Theme Name 字段；内置主题只有两套，按模式推导显示。
-            let theme_name = match state.theme_mode.as_str() {
-                "light" => "Catppuccin Latte",
-                "dark" => "Catppuccin Macchiato",
-                _ => "Follows system appearance",
-            };
-            // Zed 也有 Theme Name 这个 SettingItem（title + description + 控件）。
-            column = column.push(SettingItem::new(
-                "Theme Name",
-                "The name of your selected theme.",
-                text(theme_name).size(14.).color(colors.text).into(),
-            ).into_element(theme));
+
+            if state.theme_selection == "static" {
+                column = column.push(SettingItem::new(
+                    "Theme Name",
+                    "The name of your selected theme.",
+                    SettingsInputField::new(
+                        state.theme_name.clone(),
+                        "Theme name",
+                        Message::ThemeName,
+                    )
+                    .into_element(theme),
+                ).into_element(theme));
+            } else {
+                let appearance = match state.theme_mode.as_str() {
+                    "light" => "Light",
+                    "dark" => "Dark",
+                    _ => "System",
+                };
+                column = column.push(SettingItem::new(
+                    "Mode",
+                    "Choose whether to use the selected light or dark theme or to follow your OS appearance configuration.",
+                    theme_picker(appearance, Message::OpenAppearanceMenu, theme),
+                ).into_element(theme));
+                column = column.push(SettingItem::new(
+                    "Light Theme",
+                    "The theme to use when mode is set to light, or when mode is set to system and it is in light mode.",
+                    text("Catppuccin Latte").size(14.).color(colors.text).into(),
+                ).into_element(theme));
+                column = column.push(SettingItem::new(
+                    "Dark Theme",
+                    "The theme to use when mode is set to dark, or when mode is set to system and it is in dark mode.",
+                    text("Catppuccin Macchiato").size(14.).color(colors.text).into(),
+                ).into_element(theme));
+            }
         }
     }
 
@@ -365,7 +410,7 @@ mod tests {
 
     #[test]
     fn toggle_category_expands_and_search_forces_expanded() {
-        let mut ui = SettingsUi::new("standard".into(), "system".into());
+        let mut ui = SettingsUi::new("standard".into(), "dynamic".into(), "system".into());
         assert!(!ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(ui.is_expanded(Category::General));
@@ -377,7 +422,7 @@ mod tests {
 
     #[test]
     fn selecting_section_does_not_select_root() {
-        let mut ui = SettingsUi::new("standard".into(), "system".into());
+        let mut ui = SettingsUi::new("standard".into(), "dynamic".into(), "system".into());
         ui.select_section(Category::Appearance);
         assert_eq!(ui.category, Category::Appearance);
         assert!(matches!(

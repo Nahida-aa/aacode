@@ -323,8 +323,12 @@ Theme 页对齐 Zed `theme_section()`（`page_data.rs:557`）：`Theme Mode`（S
 另有 `Theme Name`（按 Zed 做成 SettingItem：title 14px + description 12px muted +
 控件显示主题名，不是裸 text）。字号对齐：SettingItem 标题用 Zed 默认
 `TextSize::Default`=14px（aa_ui_iced 加了 `LabelSize::Medium`），描述 12px muted，
-Dropdown trigger 用 ButtonSize::Medium → 14px。**未对齐**：Zed `SettingsSectionHeader`
-用 `buffer_font`（编辑器字体），我们的 Label 只有 UI 字体，需要字体系统支持后再补。
+Dropdown trigger 用 ButtonSize::Medium → 14px。字体抽象已补：aa_ui_iced `set_buffer_font(Font)` / `Label::buffer_font()`，
+`SettingsSectionHeader` 用它；aacode 启动时注册 `Font::DEFAULT`（暂无随包字体资源）。
+Theme Mode 选项按 Zed 是 **Static / Dynamic**（不是 Dark/Light/System）：
+- Static → `Theme Name` 输入框
+- Dynamic → `Mode`（Light/Dark/System）+ `Light Theme` + `Dark Theme`
+设置字段：`theme.selection` / `name` / `light` / `dark` / `mode`。
 内容区（render_page）背景用 `editor_background`，**不是**外层窗口的 `background`
 （`settings_ui.rs:4134` vs `:4731`）；padding 用 pt_6=24 / px_8=8。
 Zed 打开设置窗口时焦点自动进搜索框：iced 给 text_input 设 `Id`，
@@ -555,5 +559,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 内容区背景改 editor_background + pt_6/px_8；开窗聚焦搜索框 | Zed `settings_ui.rs:4134`；aacode 本次 |
 | 2026-11-29 | TreeViewItem 按钮到行左边缘 2→4px（按视觉对比） | 用户观察；aa-stack 本次 |
 | 2026-11-29 | Theme 区字号对齐：SettingItem 标题/Dropdown 14px，Theme Name 做成 SettingItem | Zed `button.rs:516`、`typography.rs:96`；aa-stack/aacode 本次 |
+| 2026-11-29 | Theme Mode 改回 Static/Dynamic + 对应字段；补 buffer_font 抽象并注册 | Zed `page_data.rs:557`、`section_items.rs:37`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
