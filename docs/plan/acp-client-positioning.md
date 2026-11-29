@@ -94,3 +94,4 @@ aacode/
 | `../compare/session-and-context.md` | 会话记录 / 当前上下文 / 读者视图的六家对照 |
 | `../advanced/` | 差异化需求与竞品实测（如会话误删后的重新发现与切换） |
 | `../decisions/` | 已采纳的架构决策与取舍（ADR） |
+| `frontend-backend-status.md` | 前后端分离并行开发的当前状态快照（模块、水位差、编译验证） |

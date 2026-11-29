@@ -256,6 +256,12 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             title.unwrap_or_else(|| "?".into()),
                             state.unwrap_or_else(|| "?".into()));
                     }
+                    HostMessage::WorktreeCreated { project, .. } => {
+                        eprintln!("worktree 已创建：{} ({})", project.title, project.path);
+                        writer.send(Message::Text(
+                            ClientMessage::ProjectList { after_sequence: None }.to_json().into()
+                        )).await.map_err(|error| error.to_string())?;
+                    }
                     HostMessage::Error { message } => eprintln!("error: {message}"),
                 }
             }
