@@ -326,6 +326,7 @@ impl AgentPanel {
                 .into_element(theme),
                 "Expand Message Editor",
             )
+            .position(iced::widget::tooltip::Position::Left)
             .into_element(theme),
         ]
         .align_y(iced::Alignment::Start);
@@ -348,6 +349,7 @@ impl AgentPanel {
                 .into_element(theme),
                 "Add Context",
             )
+            .position(iced::widget::tooltip::Position::Right)
             .into_element(theme),
             iced::widget::Space::new().width(Length::Fill),
             Tooltip::new(
@@ -362,6 +364,7 @@ impl AgentPanel {
                 "Send Message",
             )
             .meta("Enter")
+            .position(iced::widget::tooltip::Position::Left)
             .into_element(theme),
         ]
         .spacing(8);
