@@ -307,6 +307,9 @@ gap_1p5=6px、rounded_sm=4px、`editor_background` 底 + 1px `border`，
 下边距 mb_3=12px。我们复刻时用 `Icon::color()`（新加的，对应 Zed `Icon::color`）染 muted。
 
 占位符用主题的 `text_placeholder` 令牌，不要用普通 text 色。
+搜索框**底色**用 `editor_background`（Zed `render_search` 的 `bg(editor_background)`），
+不是普通 `background`；aa_theme_iced 已补该 token（dark 0x24273a / light 0xeff1f5，
+与 aa_theme_gpui 同值）。
 设置页内容按 SectionHeader 分组（Zed `SettingsPageItem::SectionHeader`）：
 General 页先放 `General Settings`（含 button_layout），Appearance 页先放 `Theme`。
 
@@ -535,5 +538,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 焦点按窗口 id 分开跟踪；设置窗口 TitleBar 也传 focused | Zed `platform_title_bar.rs:113`；aacode 本次 |
 | 2026-11-29 | TreeViewItem：导航行无竖直 gap；Disclosure 箭头有自身 hover 底色 | Zed `tree_view_item.rs`、`settings_ui.rs:3233`；aa-stack/aacode 本次 |
 | 2026-11-29 | Disclosure 按钮尺寸 22×22（不是 28）；item 内容宽 205 | Zed `icon.rs:63`、`button_like.rs:467/818`；aa-stack 本次 |
+| 2026-11-29 | 搜索框底色改 editor_background；TreeViewItem 显式 28px 行高 | Zed `render_search:3049`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

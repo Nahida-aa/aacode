@@ -205,7 +205,8 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
             left: 6.0,  // pl_1p5
         })
         .style(move |_| container::Style {
-            background: Some(iced::Background::Color(colors.background)),
+            // Zed render_search 用 editor_background，不是普通 background。
+            background: Some(iced::Background::Color(colors.editor_background)),
             border: iced::Border {
                 color: colors.border,
                 width: 1.0,
