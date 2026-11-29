@@ -268,22 +268,14 @@ impl AgentPanel {
     ) -> Element<'a, Message> {
         let colors = theme.colors();
 
-        // 顶部细 header：标题 + 会话 + 状态，1px 下边框。
+        // 顶部细 header：会话名 + 连接状态（"Agent" 标题已移到窗口标题栏）。
         let panel_header = iced::widget::container(
-            iced::widget::column![
-                iced::widget::text("Agent").size(15.).color(colors.text),
-                iced::widget::row![
-                    iced::widget::text(session_label)
-                        .size(12.)
-                        .color(colors.text_muted),
-                    iced::widget::Space::new().width(Length::Fill),
-                    iced::widget::text(server_status)
-                        .size(12.)
-                        .color(colors.text_muted),
-                ]
-                .spacing(8),
+            iced::widget::row![
+                iced::widget::text(session_label).size(12.).color(colors.text_muted),
+                iced::widget::Space::new().width(Length::Fill),
+                iced::widget::text(server_status).size(12.).color(colors.text_muted),
             ]
-            .spacing(4),
+            .spacing(8),
         )
         .width(Length::Fill)
         .padding([10, 16])

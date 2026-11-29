@@ -179,9 +179,14 @@ impl App {
             );
         }
 
+        // Agent 会话标题放在标题栏中央（面板 header 只留会话名与连接状态）。
+        let title = iced::widget::text("Agent")
+            .size(13.)
+            .color(self.theme_palette.colors().text);
         let mut title_bar = aa_ui_iced::TitleBar::new(&self.theme_palette)
             .focused(self.chrome.main_focused)
             .left(maybe_element(left_toggle))
+            .center(title)
             .window_controls(true)
             .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
             .hide_right_controls(self.workspace.is_open(SidebarSide::Right))
