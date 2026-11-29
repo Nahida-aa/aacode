@@ -59,6 +59,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut my_client_id: Option<String> = None;
     /// 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
     let mut select_next_created = false;
+    /// `/new` 没给 agent 时，下一行输入 agent 名；不替用户猜默认 agent。
+    let mut awaiting_new_agent = false;
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
     let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
@@ -183,10 +185,33 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }
-                        if line == "/new" || line.starts_with("/new ") {
-                            let requested = line.strip_prefix("/new ").map(str::trim);
-                            let agent = pick_agent(&agents, requested);
-                            match agent {
+                        if awaiting_new_agent {
+                            awaiting_new_agent = false;
+                            let requested = line.trim();
+                            if requested != "/cancel" && !requested.is_empty() {
+                                match pick_agent(&agents, Some(requested)) {
+                                    Ok(agent) => {
+                                        select_next_created = true;
+                                        writer.send(Message::Text(
+                                            ClientMessage::SessionNew { agent }.to_json().into()
+                                        )).await.map_err(|error| error.to_string())?;
+                                    }
+                                    Err(error) => eprintln!("{error}"),
+                                }
+                            }
+                            continue;
+                        }
+                        if line == "/new" {
+                            eprintln!("选择 agent:");
+                            for agent in &agents {
+                                eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);
+                            }
+                            eprintln!("输入 agent 名（/cancel 取消）：");
+                            awaiting_new_agent = true;
+                            continue;
+                        }
+                        if let Some(requested) = line.strip_prefix("/new ") {
+                            match pick_agent(&agents, Some(requested.trim())) {
                                 Ok(agent) => {
                                     select_next_created = true;
                                     writer.send(Message::Text(
@@ -224,7 +249,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/new [agent] 新建；/capabilities [agent] 查能力；/fork [agent] <parent_id>；",
+                                "/new [agent] 新建（不给则交互选择）；/capabilities [agent] 查能力；/fork <agent> <parent_id>；",
                                 "/sessions /close /exit"
                             ));
                             continue;
@@ -242,15 +267,15 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if let Some(rest) = line.strip_prefix("/fork ") {
-                            // `/fork [agent] <parent_id>`
+                            // `/fork <agent> <parent_id>`：agent 必须显式给出。
                             let mut parts = rest.split_whitespace();
-                            let first = parts.next().unwrap_or("");
-                            let (agent, parent) = if agents.iter().any(|item| item.name == first) {
-                                (Some(first), parts.collect::<Vec<_>>().join(" "))
-                            } else {
-                                (None, rest.trim().to_owned())
-                            };
-                            match pick_agent(&agents, agent) {
+                            let requested = parts.next().unwrap_or("");
+                            let parent = parts.collect::<Vec<_>>().join(" ");
+                            if parent.is_empty() {
+                                eprintln!("用法: /fork <agent> <parent_id>");
+                                continue;
+                            }
+                            match pick_agent(&agents, Some(requested)) {
                                 Ok(agent) => {
                                     select_next_created = true;
                                     writer.send(Message::Text(
