@@ -35,8 +35,7 @@ pub fn load_or_create_server_id() -> Result<String, String> {
             .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
     }
     let temp = path.with_extension("tmp");
-    std::fs::write(&temp, &id)
-        .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
+    std::fs::write(&temp, &id).map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
     std::fs::rename(&temp, &path)
         .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
     restrict_permissions(&path);
@@ -56,15 +55,70 @@ fn generate_id() -> String {
     )
 }
 
+/// 环境名 = 设备名。优先显式配置，然后 hostname；`HOSTNAME` 是 bash 自己设的
+/// 变量，桌面端 spawn 的 server 进程里通常没有，所以还要读 `/etc/hostname`。
+fn environment_label() -> String {
+    if let Ok(label) = std::env::var("AACODE_SERVER_LABEL") {
+        if !label.is_empty() {
+            return label;
+        }
+    }
+    if let Ok(label) = std::env::var("HOSTNAME") {
+        if !label.is_empty() {
+            return label;
+        }
+    }
+    if let Ok(label) = std::fs::read_to_string("/etc/hostname") {
+        let label = label.trim();
+        if !label.is_empty() {
+            return label.to_owned();
+        }
+    }
+    "aacode".to_owned()
+}
+
+/// DMI chassis type → t3code 的 EnvironmentMachineKind。
+/// 见 SMBIOS 规范：9/10/14 = 笔记本，3/4/6/7/13 = 台式，23+ = 服务器。
+fn machine_from_chassis(chassis: &str) -> Option<&'static str> {
+    match chassis.trim().parse::<u32>() {
+        Ok(9 | 10 | 14) => Some("laptop"),
+        Ok(3 | 4 | 6 | 7 | 13) => Some("desktop"),
+        Ok(23 | 24 | 25) => Some("server"),
+        _ => None,
+    }
+}
+
+/// 设备类型（不是 OS）：显式配置 > DMI > 图形会话 > 未知（客户端回退 server）。
+fn detect_machine() -> Option<String> {
+    if let Ok(machine) = std::env::var("AACODE_SERVER_MACHINE") {
+        if !machine.is_empty() {
+            return Some(machine);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(chassis) = std::fs::read_to_string("/sys/class/dmi/id/chassis_type") {
+            if let Some(kind) = machine_from_chassis(&chassis) {
+                return Some(kind.to_owned());
+            }
+        }
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
+            return Some("desktop".to_owned());
+        }
+        return Some("linux".to_owned());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 pub fn descriptor() -> Result<ServerDescriptor, String> {
     Ok(ServerDescriptor {
         server_id: load_or_create_server_id()?,
-        label: std::env::var("AACODE_SERVER_LABEL")
-            .unwrap_or_else(|_| std::env::var("HOSTNAME").unwrap_or_else(|_| "aacode".into())),
+        label: environment_label(),
         platform: std::env::consts::OS.to_owned(),
-        // 设备类型与 OS 不是一回事：同一台 Linux 可能是服务器、笔记本或云主机。
-        // 显式配置优先，未配置就留空，客户端按 t3code 的默认值回退 server。
-        machine: std::env::var("AACODE_SERVER_MACHINE").ok(),
+        machine: detect_machine(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         protocol_version: PROTOCOL_VERSION,
         capabilities: ServerCapabilities {
@@ -78,14 +132,25 @@ pub fn descriptor() -> Result<ServerDescriptor, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::generate_id;
+    use super::{generate_id, machine_from_chassis};
+
+    #[test]
+    fn chassis_type_maps_to_machine_kind() {
+        assert_eq!(machine_from_chassis("10"), Some("laptop"));
+        assert_eq!(machine_from_chassis("3"), Some("desktop"));
+        assert_eq!(machine_from_chassis("23"), Some("server"));
+        assert_eq!(machine_from_chassis("garbage"), None);
+    }
 
     #[test]
     fn generated_id_has_uuid_shape() {
         let id = generate_id();
         let parts: Vec<_> = id.split('-').collect();
         assert_eq!(parts.len(), 5);
-        assert_eq!(parts.iter().map(|part| part.len()).collect::<Vec<_>>(), [8, 4, 4, 4, 12]);
+        assert_eq!(
+            parts.iter().map(|part| part.len()).collect::<Vec<_>>(),
+            [8, 4, 4, 4, 12]
+        );
         assert!(id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
     }
 }
@@ -112,7 +177,11 @@ pub fn load_or_create_access_token() -> Result<String, String> {
             return Ok(token);
         }
     }
-    let token = format!("{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>());
+    let token = format!(
+        "{:032x}{:032x}",
+        rand::random::<u128>(),
+        rand::random::<u128>()
+    );
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
@@ -148,11 +217,7 @@ fn local_bootstrap_path() -> Result<std::path::PathBuf, String> {
 
 /// server 启动成功后写引导文件：GUI 同机自动连接只读这里，
 /// 不会误连默认端口上的其它服务。
-pub fn write_local_bootstrap(
-    server_id: &str,
-    host: &str,
-    token: &str,
-) -> Result<(), String> {
+pub fn write_local_bootstrap(server_id: &str, host: &str, token: &str) -> Result<(), String> {
     use aacode_protocol::LocalBootstrap;
 
     let path = local_bootstrap_path()?;
