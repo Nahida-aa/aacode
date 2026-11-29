@@ -471,6 +471,8 @@ iced 会把 Fill 宽度平分给多个子节点，编辑器只剩一半，右侧
 aacode settings 里加了该字段，settings.example.jsonc 有示例。
 **Enter 发送，Shift/Ctrl/Cmd+Enter 换行**。
 展开按钮 `IconSize::Small`(14px)，发送按钮默认 `Medium`(16px)——**两者大小不同**。
+Zed `+` 右边还有 **Follow agent** 按钮（`IconName::Crosshair`、Small、muted、
+toggle 态用 agent 光标色高亮，tooltip Follow/Stop Following）；我们也加了。
 展开按钮与发送按钮**右边缘对齐**（Zed 也是这样）；之前误加 pr_2p5 让展开左移
 10px 是错的，已去掉。用户说的间距是两者的**上下间距**（编辑器行与动作行之间），
 已加大。
@@ -678,3 +680,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 首行到顶部 12px（strip 8 + 编辑器行 pt_1 4），去掉编辑器上下 padding | Zed `thread_view.rs:5687`；aa-stack/aacode 本次 |
 | 2026-11-29 | 最后行到 + 按钮视觉间距收至 4px（Zed 行间 8 + 我们的额外高度） | 用户观察；aacode 本次 |
 | 2026-11-29 | 加载 aa-stack 的 Lilex/IBM Plex Sans；编辑器用 Lilex | `assets/fonts`；aa-stack/aacode 本次 |
+| 2026-11-29 | `+` 右边加 Follow agent（Crosshair，toggle）；IconButton 补 toggle_state | Zed `render_follow_toggle:7131`；aa-stack/aacode 本次 |

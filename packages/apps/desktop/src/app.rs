@@ -209,6 +209,7 @@ impl App {
                 self.update_sessions(SessionsMessage::DismissMention)
             }
             acp_ui::Message::ToggleExpand => self.update_sessions(SessionsMessage::ToggleExpand),
+            acp_ui::Message::ToggleFollow => self.update_sessions(SessionsMessage::ToggleFollow),
         }
     }
 

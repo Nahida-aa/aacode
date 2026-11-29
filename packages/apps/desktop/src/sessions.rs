@@ -58,6 +58,7 @@ pub enum Message {
     DismissMention,
     /// 展开/收起面板里的条目。
     ToggleExpand,
+    ToggleFollow,
 }
 
 impl App {
@@ -213,6 +214,11 @@ impl App {
             Message::ToggleExpand => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleExpand);
+                Task::none()
+            }
+            Message::ToggleFollow => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::ToggleFollow);
                 Task::none()
             }
         }

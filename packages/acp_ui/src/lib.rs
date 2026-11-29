@@ -29,6 +29,7 @@ pub enum Message {
     DismissMention,
     /// 展开/收起编辑器。
     ToggleExpand,
+    ToggleFollow,
 }
 
 /// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
@@ -114,6 +115,7 @@ pub struct AgentPanel {
     editor_id: iced::widget::Id,
     mention_menu: Option<ContextMenu<Message>>,
     expanded: bool,
+    following: bool,
 }
 
 impl AgentPanel {
@@ -124,6 +126,7 @@ impl AgentPanel {
             editor_id: iced::widget::Id::from(format!("agent-prompt-{session_id}")),
             mention_menu: None,
             expanded: false,
+            following: false,
         }
     }
 
@@ -202,6 +205,10 @@ impl AgentPanel {
             }
             Message::ToggleExpand => {
                 self.expanded = !self.expanded;
+                None
+            }
+            Message::ToggleFollow => {
+                self.following = !self.following;
                 None
             }
         }
@@ -376,6 +383,20 @@ impl AgentPanel {
                 "Add Context",
             )
             .into_element(theme)).id("aacode-plus"),
+            iced::widget::container(Tooltip::new(
+                IconButton::new(aa_icons::IconName::Crosshair, Some(Message::ToggleFollow))
+                    .icon_size(IconSize::Small)
+                    .icon_color(colors.text_muted)
+                    .toggle_state(self.following)
+                    .selected_icon_color(colors.text_accent)
+                    .into_element(theme),
+                if self.following {
+                    "Stop Following"
+                } else {
+                    "Follow Agent"
+                },
+            )
+            .into_element(theme)).id("aacode-follow"),
             iced::widget::Space::new().width(Length::Fill),
             iced::widget::container(Tooltip::new(
                 IconButton::new(aa_icons::IconName::Send, send_message)
@@ -462,6 +483,7 @@ mod bounds_tests {
             "aacode-editor-row",
             "aacode-action-row",
             "aacode-plus",
+            "aacode-follow",
             "aacode-send",
             "aacode-expand",
         ] {
