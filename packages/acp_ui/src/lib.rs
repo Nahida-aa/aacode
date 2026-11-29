@@ -371,7 +371,11 @@ impl AgentPanel {
                     Some(Message::ToggleExpand),
                 )
                 .icon_size(IconSize::Small)
-                .icon_color(colors.text_muted)
+                // Zed 展开按钮外层 .opacity(0.5)（hover 才恢复），比 + 号暗。
+                .icon_color(iced::Color {
+                    a: 0.5,
+                    ..colors.text_muted
+                })
                 .into_element(theme),
                 "Expand Message Editor",
             )
@@ -443,7 +447,11 @@ impl AgentPanel {
                     .style(aa_ui_iced::IconButtonStyle::Filled)
                     // Zed render_send_button: 有内容时 icon_color(Color::Accent)。
                     .icon_color(if self.draft.is_empty() {
-                        colors.text_muted
+                        // Zed 空草稿是 disabled + Muted，比 + 号暗。
+                        iced::Color {
+                            a: 0.5,
+                            ..colors.text_muted
+                        }
                     } else {
                         colors.text_accent
                     })
