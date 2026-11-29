@@ -414,9 +414,11 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 
 ## agent 对话区背景
 
-Zed agent panel 根节点和 dock 用 `panel_background`（`agent_panel.rs:6737`、
-`dock.rs:1332`），不是最浅的 `background`（那个只在空场景露出来）。
-我们的主对话区也用 `panel_background`，输入框用 `editor_background`。
+Zed 的 editor / terminal / agent 对话区背景是 **`editor_background`**（base `0x24273a`），
+`terminal.background` 也是同值；`panel_background` 是 mantle `0x1e2030`，那是
+侧边栏/dock 的色，不是对话区。我们的主对话区用 `editor_background`，
+输入框也是。注意 `agent_panel.rs:6737` 的 `panel_background` 是面板里某个
+特定覆盖层，不是根背景——别按那一行改成侧边栏色。
 
 ## 底部 toast（ToastLayer）
 
@@ -566,6 +568,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | TreeViewItem 按钮到行左边缘 2→4px（按视觉对比） | 用户观察；aa-stack 本次 |
 | 2026-11-29 | Theme 区字号对齐：SettingItem 标题/Dropdown 14px，Theme Name 做成 SettingItem | Zed `button.rs:516`、`typography.rs:96`；aa-stack/aacode 本次 |
 | 2026-11-29 | Theme Mode 改回 Static/Dynamic + 对应字段；补 buffer_font 抽象并注册 | Zed `page_data.rs:557`、`section_items.rs:37`；aa-stack/aacode 本次 |
-| 2026-11-29 | agent 对话区背景改 panel_background；输入框 editor_background | Zed `agent_panel.rs:6737`、`dock.rs:1332`；aacode 本次 |
+| 2026-11-29 | agent 对话区背景用 editor_background（与 editor/terminal 同色）；纠正误用 panel_background | Zed `editor.rs:13415`、`terminal.rs:3627`；aacode `39ba506` |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
