@@ -55,40 +55,140 @@ fn generate_id() -> String {
     )
 }
 
-/// 环境名 = 设备名。优先显式配置，然后 hostname；`HOSTNAME` 是 bash 自己设的
-/// 变量，桌面端 spawn 的 server 进程里通常没有，所以还要读 `/etc/hostname`。
+fn normalize_label(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// `/etc/machine-info` 里的 `PRETTY_HOSTNAME="..."`，与 t3code 同款解析。
+fn pretty_hostname_from_machine_info(text: &str) -> Option<String> {
+    for line in text.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == "PRETTY_HOSTNAME" {
+                return normalize_label(value.trim().trim_matches('"'));
+            }
+        }
+    }
+    None
+}
+
+fn command_output(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    normalize_label(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// 友好机器名：macOS 用 ComputerName，Linux 用 PRETTY_HOSTNAME / hostnamectl。
+fn friendly_label() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        command_output("scutil", &["--get", "ComputerName"])
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(text) = std::fs::read_to_string("/etc/machine-info") {
+            if let Some(value) = pretty_hostname_from_machine_info(&text) {
+                return Some(value);
+            }
+        }
+        command_output("hostnamectl", &["--pretty"])
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+fn kernel_release() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default()
+}
+
+fn is_wsl(kernel: &str) -> bool {
+    kernel.to_ascii_lowercase().contains("microsoft")
+}
+
+/// 环境名 = 设备名。优先级对齐 t3code：
+/// 显式配置 > 友好机器名 > hostname（WSL 加发行版后缀）> /etc/hostname > aacode。
 fn environment_label() -> String {
     if let Ok(label) = std::env::var("AACODE_SERVER_LABEL") {
-        if !label.is_empty() {
+        if let Some(label) = normalize_label(&label) {
             return label;
         }
     }
+    if let Some(label) = friendly_label() {
+        return label;
+    }
     if let Ok(label) = std::env::var("HOSTNAME") {
-        if !label.is_empty() {
-            return label;
+        if let Some(label) = normalize_label(&label) {
+            return if is_wsl(&kernel_release()) {
+                let distro = std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
+                if distro.is_empty() {
+                    format!("{label} WSL")
+                } else {
+                    format!("{label} WSL ({distro})")
+                }
+            } else {
+                label
+            };
         }
     }
     if let Ok(label) = std::fs::read_to_string("/etc/hostname") {
-        let label = label.trim();
-        if !label.is_empty() {
-            return label.to_owned();
+        if let Some(label) = normalize_label(&label) {
+            return label;
         }
     }
     "aacode".to_owned()
 }
 
-/// DMI chassis type → t3code 的 EnvironmentMachineKind。
-/// 见 SMBIOS 规范：9/10/14 = 笔记本，3/4/6/7/13 = 台式，23+ = 服务器。
+/// DMI chassis type → t3code 的 EnvironmentMachineKind（同款映射表）。
 fn machine_from_chassis(chassis: &str) -> Option<&'static str> {
     match chassis.trim().parse::<u32>() {
-        Ok(9 | 10 | 14) => Some("laptop"),
-        Ok(3 | 4 | 6 | 7 | 13) => Some("desktop"),
-        Ok(23 | 24 | 25) => Some("server"),
+        Ok(3 | 4 | 5 | 6 | 7 | 13 | 15 | 16) => Some("desktop"),
+        Ok(8 | 9 | 10 | 14 | 31) => Some("laptop"),
+        Ok(17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 28) => Some("server"),
         _ => None,
     }
 }
 
-/// 设备类型（不是 OS）：显式配置 > DMI > 图形会话 > 未知（客户端回退 server）。
+/// 虚拟化厂商标记 → cloud（t3code VIRTUALIZATION_MARKERS 同款）。
+const VIRTUALIZATION_MARKERS: &[&str] = &[
+    "qemu",
+    "kvm",
+    "bochs",
+    "vmware",
+    "virtualbox",
+    "innotek",
+    "xen",
+    "parallels",
+    "amazon ec2",
+    "google compute engine",
+    "digitalocean",
+    "hetzner",
+    "linode",
+    "vultr",
+    "scaleway",
+    "openstack",
+    "virtual machine",
+];
+
+/// DMI 先判云主机，再回落到 chassis type。
+fn machine_from_dmi(vendor: &str, product: &str, chassis: Option<&str>) -> Option<&'static str> {
+    let identity = format!("{vendor} {product}").to_ascii_lowercase();
+    if VIRTUALIZATION_MARKERS
+        .iter()
+        .any(|marker| identity.contains(marker))
+    {
+        return Some("cloud");
+    }
+    chassis.and_then(machine_from_chassis)
+}
+
+/// 设备类型（不是 OS）：显式配置 > WSL > DMI（云/机箱）> 图形会话 > linux。
 fn detect_machine() -> Option<String> {
     if let Ok(machine) = std::env::var("AACODE_SERVER_MACHINE") {
         if !machine.is_empty() {
@@ -97,10 +197,15 @@ fn detect_machine() -> Option<String> {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(chassis) = std::fs::read_to_string("/sys/class/dmi/id/chassis_type") {
-            if let Some(kind) = machine_from_chassis(&chassis) {
-                return Some(kind.to_owned());
-            }
+        // WSL 2 在 DMI 里表现为 Hyper-V VM，必须先识别，否则会误判成 cloud。
+        if is_wsl(&kernel_release()) {
+            return Some("linux".to_owned());
+        }
+        let vendor = std::fs::read_to_string("/sys/class/dmi/id/sys_vendor").unwrap_or_default();
+        let product = std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
+        let chassis = std::fs::read_to_string("/sys/class/dmi/id/chassis_type").ok();
+        if let Some(kind) = machine_from_dmi(&vendor, &product, chassis.as_deref()) {
+            return Some(kind.to_owned());
         }
         if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
             return Some("desktop".to_owned());
@@ -132,7 +237,10 @@ pub fn descriptor() -> Result<ServerDescriptor, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{generate_id, machine_from_chassis};
+    use super::{
+        generate_id, is_wsl, machine_from_chassis, machine_from_dmi,
+        pretty_hostname_from_machine_info,
+    };
 
     #[test]
     fn chassis_type_maps_to_machine_kind() {
@@ -140,6 +248,34 @@ mod tests {
         assert_eq!(machine_from_chassis("3"), Some("desktop"));
         assert_eq!(machine_from_chassis("23"), Some("server"));
         assert_eq!(machine_from_chassis("garbage"), None);
+    }
+
+    #[test]
+    fn machine_info_pretty_hostname_is_parsed() {
+        let text = "# comment\nPRETTY_HOSTNAME=\"Garuda Linux\"\nNAME=Garuda\n";
+        assert_eq!(
+            pretty_hostname_from_machine_info(text).as_deref(),
+            Some("Garuda Linux")
+        );
+        assert_eq!(pretty_hostname_from_machine_info("NAME=x"), None);
+    }
+
+    #[test]
+    fn virtualization_dmi_maps_to_cloud() {
+        assert_eq!(
+            machine_from_dmi("QEMU", "Standard PC", Some("3")),
+            Some("cloud")
+        );
+        assert_eq!(
+            machine_from_dmi("Lecoo", "N155A", Some("10")),
+            Some("laptop")
+        );
+    }
+
+    #[test]
+    fn wsl_kernel_is_recognized() {
+        assert!(is_wsl("5.15.90.1-microsoft-standard-WSL2"));
+        assert!(!is_wsl("6.6.10-arch1-1"));
     }
 
     #[test]
