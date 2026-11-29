@@ -587,6 +587,14 @@ mod tests {
     }
 
     #[test]
+    fn standard_button_layout_maps_to_linux_default() {
+        let standard = button_layout_from_setting("standard");
+        let default = aa_ui_iced::WindowButtonLayout::linux_default();
+        assert_eq!(standard.left, default.left);
+        assert_eq!(standard.right, default.right);
+    }
+
+    #[test]
     fn right_sidebar_toggle_closes_and_opens() {
         let (mut app, _) = App::boot();
         assert!(!app.workspace.is_open(SidebarSide::Right));
