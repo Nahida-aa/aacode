@@ -304,6 +304,8 @@ gap_1p5=6px、rounded_sm=4px、`editor_background` 底 + 1px `border`，
 下边距 mb_3=12px。我们复刻时用 `Icon::color()`（新加的，对应 Zed `Icon::color`）染 muted。
 
 占位符用主题的 `text_placeholder` 令牌，不要用普通 text 色。
+设置页内容按 SectionHeader 分组（Zed `SettingsPageItem::SectionHeader`）：
+General 页先放 `General Settings`（含 button_layout），Appearance 页先放 `Theme`。
 左侧导航 Zed 用 `TreeViewItem`（`settings_ui.rs:3241`），已移植到 aa_ui_iced
 （28px、箭头/缩进线、选中 `element_active`@0.5 + `border`@0.4、hover `element_hover`）。
 页签标题按 Zed `page_data.rs:1686`：General / **Appearance**（不是 Title Bar）。
