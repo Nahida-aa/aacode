@@ -431,7 +431,8 @@ impl AgentPanel {
                 iced::widget::column![editor_row, action_row].spacing(4),
             )
             // 窗口比 max_content_width 窄时跟着收，否则右侧字符会被窗口裁掉。
-            .width((max_content_width as f32).min(viewport_width - 16.0).max(200.0))
+            // Zed 外层 strip 没有水平 padding；只用内层 px_2(8)，别再外缩 8px。
+            .width((max_content_width as f32).min(viewport_width).max(200.0))
             .padding(iced::Padding {
                 top: 8.0,
                 right: 8.0,
@@ -476,21 +477,36 @@ mod bounds_tests {
     #[test]
     fn print_composer_bounds() {
         let theme = aa_theme_iced::Theme::dark();
-        let panel = AgentPanel::new("debug");
-        let element = panel.view(&theme, "status", "session", None, 4, 850, 1280.0);
-        let mut simulator = iced_test::simulator(element);
-        for id in [
-            "aacode-editor-row",
-            "aacode-action-row",
-            "aacode-plus",
-            "aacode-follow",
-            "aacode-send",
-            "aacode-expand",
-        ] {
-            let target = simulator
-                .find(iced_test::selector::id(id))
-                .unwrap_or_else(|_| panic!("找不到 {id}"));
-            println!("{id}: {:?}", target.visible_bounds());
+        for width in [1024.0_f32, 600.0, 400.0] {
+            let panel = AgentPanel::new("debug");
+            let element = panel.view(
+                &theme,
+                "status",
+                "session",
+                None,
+                4,
+                850,
+                width,
+            );
+            let mut simulator = iced_test::Simulator::with_size(
+                iced_test::core::Settings::default(),
+                iced::Size::new(width, 768.0),
+                element,
+            );
+            println!("--- viewport width {width} ---");
+            for id in [
+                "aacode-editor-row",
+                "aacode-action-row",
+                "aacode-plus",
+                "aacode-follow",
+                "aacode-send",
+                "aacode-expand",
+            ] {
+                let target = simulator
+                    .find(iced_test::selector::id(id))
+                    .unwrap_or_else(|_| panic!("找不到 {id}"));
+                println!("{id}: {:?}", target.visible_bounds());
+            }
         }
     }
 }

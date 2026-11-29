@@ -466,8 +466,9 @@ message_editor 自身没有上下 padding（左右 4/8），别从 `inline_promp
 高度 = clamp(草稿行数, min, max) × 18px——超过 min 就长高、到 max 封顶。
 编辑器所在列必须 `width(Fill)`；**同一行里不能再有第二个 `Space(Fill)`**——
 iced 会把 Fill 宽度平分给多个子节点，编辑器只剩一半，右侧字符就像被覆盖。
-输入区限宽也从设置读 `agent.max_content_width`（Zed 默认 850，居中 + 左右 8px）；
-之前写死 720 会让左边距多约 65px（1280 窗口下 288 vs Zed 223）。
+输入区限宽从 `agent.max_content_width`（默认 850）读：外层居中、**没有水平 padding**，
+内层 `.px_2()`=8。所以宽窗口左边距 = (W−850)/2+8（1024→95），窄窗口 = 8。
+之前外层多缩了 8px（写 `viewport−16`），窄窗口变成 16px，已去掉。
 aacode settings 里加了该字段，settings.example.jsonc 有示例。
 **Enter 发送，Shift/Ctrl/Cmd+Enter 换行**。
 展开按钮 `IconSize::Small`(14px)，发送按钮默认 `Medium`(16px)——**两者大小不同**。
@@ -681,3 +682,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 最后行到 + 按钮视觉间距收至 4px（Zed 行间 8 + 我们的额外高度） | 用户观察；aacode 本次 |
 | 2026-11-29 | 加载 aa-stack 的 Lilex/IBM Plex Sans；编辑器用 Lilex | `assets/fonts`；aa-stack/aacode 本次 |
 | 2026-11-29 | `+` 右边加 Follow agent（Crosshair，toggle）；IconButton 补 toggle_state | Zed `render_follow_toggle:7131`；aa-stack/aacode 本次 |
+| 2026-11-29 | 去掉外层多余的 8px 水平缩进，窄窗口编辑器左边距 8px（对齐 Zed） | iced_test 多宽度 bounds 实测；aacode 本次 |
