@@ -145,8 +145,8 @@ pub fn view<'a, Message: Clone + 'a>(
             .icon_size(IconSize::Small)
             .into_element(theme),
         )
-        // 切换按钮与搜索按钮之间的间距（不影响窗口按钮→切换按钮的距离）。
-        .push(iced::widget::Space::new().width(2.0))
+        // 图标按钮间距按 Zed 状态栏工具组 gap_1 = 4px（不影响窗口按钮→切换按钮的距离）。
+        .push(iced::widget::Space::new().width(4.0))
         .push(
             IconButton::new(aa_icons::IconName::MagnifyingGlass, Some(search(SidebarMessage::Search)))
                 .icon_size(IconSize::Small)

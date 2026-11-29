@@ -87,8 +87,9 @@ pub fn view<'a, Message: Clone + 'a>(
             &button_layout.right,
             map,
             iced::Padding {
-                // 切换按钮 → 窗口按钮的间距调小一点；右侧仍留 12px 贴窗口边缘。
-                left: 8.0,
+                // 图标按钮间距按 Zed 状态栏工具组 gap_1 = 4px；
+                // 右侧仍留 12px 贴窗口边缘。
+                left: 4.0,
                 right: aa_ui_iced::CAPTION_GROUP_PADDING,
                 ..Default::default()
             },
