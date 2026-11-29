@@ -55,9 +55,11 @@ impl From<acp_v1::SessionInfo> for DiscoveredSession {
 ///
 /// 先试 v1；agent 只支持 v2 时重启走 v2。两者都不支持时返回明确错误——不伪造列表。
 pub async fn list_agent_sessions(spec: &AcpAgentSpec) -> Result<Vec<DiscoveredSession>, SessionError> {
-    match list_v1(spec).await {
+    // 先 v2：v2-only agent 对 v1 initialize 会报 "Unsupported protocol version"，
+    // 与「v1-only agent 拒绝 v2」的报错形状不同，不能靠后者识别。
+    match list_v2(spec).await {
         Ok(sessions) => Ok(sessions),
-        Err(error) if is_v1_only(&error) => list_v2(spec).await,
+        Err(error) if is_v1_only(&error) => list_v1(spec).await,
         Err(error) => Err(error),
     }
 }

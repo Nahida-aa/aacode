@@ -1,0 +1,11 @@
+[package]
+name = "aacode-fake-agent"
+version = "0.1.0"
+edition = "2024"
+
+# 可编程的 ACP v2 agent：用来把 v2-only 路径（fork / subagent / permission /
+# 历史重放）端到端跑通。不是测试剧本，是一个真的 stdio ACP agent。
+
+[dependencies]
+agent-client-protocol = { version = "5.5.1", features = ["stdio", "unstable_protocol_v2", "unstable_session_fork"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }

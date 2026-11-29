@@ -40,6 +40,8 @@ pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionEntry>>,
     /// 会话元信息（含归档标记），与 live handle 分离，便于列表/切换。
     meta: Mutex<HashMap<String, SessionSummary>>,
+    /// 我们内部 id → agent 的 session id；on_session 回调 / 导入登记时写入。
+    agent_session_ids: std::sync::Mutex<HashMap<String, String>>,
     /// 已导入的 agent 会话：`agent/session_id` → 我们内部的 session id。
     imported: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
@@ -51,6 +53,7 @@ impl SessionRegistry {
             broadcast_tx,
             sessions: Mutex::new(HashMap::new()),
             meta: Mutex::new(HashMap::new()),
+            agent_session_ids: std::sync::Mutex::new(HashMap::new()),
             imported: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
         }
@@ -67,7 +70,14 @@ impl SessionRegistry {
     }
 
     pub async fn summary(&self, id: &str) -> Option<SessionSummary> {
-        self.meta.lock().await.get(id).cloned()
+        let mut summary = self.meta.lock().await.get(id).cloned()?;
+        summary.agent_session_id = self.agent_session_ids.lock().expect("agent session id 锁被污染").get(id).cloned();
+        Some(summary)
+    }
+
+    /// 我们内部 id → agent session id，供 fork 解析。
+    pub async fn agent_session_id(&self, id: &str) -> Option<String> {
+        self.agent_session_ids.lock().expect("agent session id 锁被污染").get(id).cloned()
     }
 
     async fn next_id(&self) -> String {
@@ -86,6 +96,7 @@ impl SessionRegistry {
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
         self.meta.lock().await.insert(id.clone(), SessionSummary {
             session_id: id.clone(),
+            agent_session_id: None,
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title: None,
@@ -104,6 +115,7 @@ impl SessionRegistry {
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
         self.meta.lock().await.insert(id.clone(), SessionSummary {
             session_id: id.clone(),
+            agent_session_id: None,
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title: Some(format!("fork of {parent_id}")),
@@ -132,13 +144,15 @@ impl SessionRegistry {
         let id = self.next_id().await;
         sessions.insert(id.clone(), SessionEntry::Pending(PendingSession {
             spec,
-            resume_id: agent_session_id,
+            resume_id: agent_session_id.clone(),
             cwd: cwd.clone(),
             imported_key: key.clone(),
         }));
         self.imported.lock().await.insert(key, id.clone());
+        self.agent_session_ids.lock().expect("agent session id 锁被污染").insert(id.clone(), agent_session_id.clone());
         self.meta.lock().await.insert(id.clone(), SessionSummary {
             session_id: id.clone(),
+            agent_session_id: None,
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title,
@@ -174,6 +188,7 @@ impl SessionRegistry {
     pub async fn remove(&self, id: &str) {
         self.sessions.lock().await.remove(id);
         self.meta.lock().await.remove(id);
+        self.agent_session_ids.lock().expect("agent session id 锁被污染").remove(id);
         let mut imported = self.imported.lock().await;
         imported.retain(|_, value| value != id);
     }
@@ -217,6 +232,8 @@ impl SessionRegistry {
             }
         });
 
+        let id_for_session = id.clone();
+        let registry_for_session = Arc::clone(self);
         let id_for_handler = id.clone();
         let id_for_error = id.clone();
         let id_for_end = id.clone();
@@ -237,7 +254,7 @@ impl SessionRegistry {
                 };
                 let state = match &notification.update {
                     acp_client::V2Update::StateUpdate(state) => Some(format!("{state:?}")),
-                    _ => None,
+                    other => Some(format!("{other:?}")),
                 };
                 let _ = subagent_tx.send(HostMessage::SubagentUpdate {
                     parent_session_id: id_for_subagent.clone(),
@@ -264,7 +281,11 @@ impl SessionRegistry {
                 None,
                 fork_from,
                 resume_id,
-                None,
+                Some(Arc::new(move |agent_sid: String| {
+                    let mut map = registry_for_session.agent_session_ids
+                        .lock().expect("agent session id 锁被污染");
+                    map.insert(id_for_session.clone(), agent_sid);
+                })),
             )
             .await;
             if let Err(error) = &result {

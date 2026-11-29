@@ -205,9 +205,32 @@ async fn handle_client(
                                 continue;
                             }
                         };
-                        // fork 继承 server 默认目录；会话自己的 cwd 在导入时单独记录。
+                        // 客户端传的是我们内部 session id；ACP fork 要的是 agent 的 id。
+                        let parent = match state.registry.summary(&parent_session_id).await {
+                            Some(summary) => summary,
+                            None => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error {
+                                        message: format!("未知会话: {parent_session_id}"),
+                                    }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        let parent_agent_id = match parent.agent_session_id.clone() {
+                            Some(id) => id,
+                            None => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error {
+                                        message: format!("会话 {parent_session_id} 还没连上 agent，无法 fork"),
+                                    }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        // fork 继承父会话的工作目录。
                         let id = state.registry.create_fork(
-                            spec, &agent, parent_session_id, preferred_cwd.clone(),
+                            spec, &agent, parent_agent_id, PathBuf::from(&parent.cwd),
                         ).await;
                         let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {

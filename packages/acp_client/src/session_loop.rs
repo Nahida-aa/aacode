@@ -263,8 +263,11 @@ where
             async move |notification: v2::UpdateSessionNotification,
                         _conn: V2ConnectionTo<agent_client_protocol::Agent>| {
                 // 按 child session 路由：非本 session 的 update 不当作父会话内容。
+                // initialize / new_session / resume_session 期间还没拿到自己的 id，
+                // 这时的 update 一律按本会话处理，不能误判成 subagent。
+                let sid = notification.session_id.to_string();
                 let is_own = own_id_for_handler.lock().expect("own id 锁被污染")
-                    .as_deref() == Some(notification.session_id.to_string().as_str());
+                    .as_deref().map(|own| own == sid.as_str()).unwrap_or(true);
                 if !is_own {
                     let _ = other_tx.send(notification);
                     return Ok(());
@@ -374,8 +377,21 @@ where
             } else {
                 Arc::new(connection.build_session(cwd).start_session().block_task().await?.session)
             };
+            // 告知通知处理器本会话的 id；之后其它 session_id 的 update 走 subagent 路由。
+            *own_session_id.lock().expect("own id 锁被污染") =
+                Some(session.session_id().to_string());
             if let Some(callback) = &on_session {
                 callback(session.session_id().to_string());
+            }
+            // 其它 session_id 的 update（subagent 内容）转给调用方，不混进父会话条目。
+            if let Some(callback) = &on_other_session {
+                let callback = Arc::clone(callback);
+                let mut rx = other_rx;
+                tokio::spawn(async move {
+                    while let Some(notification) = rx.recv().await {
+                        callback(notification);
+                    }
+                });
             }
 
             // 全局 cancel 监听：收到信号就取消当前活跃工作

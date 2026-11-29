@@ -131,8 +131,30 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                     }
                     HostMessage::Entry { entry, .. } => println!("{}", render_entry(entry)),
-                    HostMessage::PermissionRequest { .. } => eprintln!("权限请求（远端暂用默认回答）"),
-                    HostMessage::ElicitationRequest { .. } => eprintln!("信息请求（远端暂跳过）"),
+                    HostMessage::PermissionRequest { session_id, prompt } => {
+                        // 远端最小版没有交互 UI：允许 Allow* 选项，否则取消。
+                        // 必须明确回答，否则 agent 会一直等决策。
+                        let option_id = prompt.options.iter()
+                            .find(|option| option.kind.starts_with("Allow"))
+                            .map(|option| option.id.clone());
+                        eprintln!("权限请求: {} -> {}", prompt.title,
+                            option_id.as_deref().unwrap_or("取消"));
+                        writer.send(Message::Text(
+                            ClientMessage::PermissionDecision {
+                                session_id,
+                                decision: acp_client::PermissionDecision { option_id },
+                            }.to_json().into()
+                        )).await.map_err(|error| error.to_string())?;
+                    }
+                    HostMessage::ElicitationRequest { session_id, prompt } => {
+                        eprintln!("信息请求: {:?} -> 拒绝", prompt.mode);
+                        writer.send(Message::Text(
+                            ClientMessage::ElicitationDecision {
+                                session_id,
+                                decision: acp_client::ElicitationDecision::Decline,
+                            }.to_json().into()
+                        )).await.map_err(|error| error.to_string())?;
+                    }
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
                     }

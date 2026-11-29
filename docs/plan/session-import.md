@@ -129,3 +129,5 @@ opencode 也不在 ACP 层过滤，只在 title 里带 `(@explore subagent)` 后
 （id / agent / cwd / title / archived）。CLI 把活跃会话和归档会话分开列，
 连上时不自动选中归档会话；要聊导入的会话用 `/use <id>` 显式切换。
 `/sessions` 重新查询，`/archive` 只看归档。
+
+互操作实测见 `docs/plan/v2-interop-testing.md`。
