@@ -392,6 +392,12 @@ Zed `ToastLayer`（`workspace/src/toast_layer.rs`）：底部居中的临时通�
 计时/epoch 在 App：`ShowToast` 起 4s 计时，`ToastHovered(true)` 暂停、
 `false` 后 2s 重排；epoch 防止旧计时器清掉新 toast。
 
+**复制按钮在应用层，不在 ToastLayer**：Zed `MessageNotification` 按 `copy_text`
+条件渲染 `CopyButton`（tooltip "Copy Message"），普通 `Toast::new` 不设它。
+我们的 `Toast` 加了 `ToastKind::{Info,Error}` + `copy_text`：`Toast::error(msg)`
+自动带原文，渲染时补 `CopyButton` + XCircle 图标。宿主 `CopyText(String)` →
+`iced::clipboard::write`。断开连接 / HostMessage::Error 都发错误 toast。
+
 ## 打开本地项目（暂不持久化）
 
 Zed 点 `Open Local Folders` **不直接写库**：`open_local_project` 只弹系统目录框，
@@ -511,5 +517,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 剩余组件全补齐：Tooltip/Switch/Scrollable/Banner/NumberField/SettingsInputField/Picker 系列 | Zed settings_ui imports；aacode 本次 |
 | 2026-11-29 | nav 边框改成单侧竖线（Zed border_r_1），一级 item 左右间距对齐 | Zed `settings_ui.rs:3219`；aacode 本次 |
 | 2026-11-29 | 补 ToastLayer 底部 toast 浮层（计时/epoch/hover 暂停/中键关闭） | Zed `toast_layer.rs`；aa-stack/aacode 本次 |
+| 2026-11-29 | 错误 toast 带 CopyButton + copy_text；断连/HostError 走错误通知 | Zed `notifications.rs:1056`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

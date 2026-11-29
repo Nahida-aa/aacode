@@ -112,9 +112,11 @@ enum Message {
     SettingsMessage(SettingsMessage),
     SettingsWindowOpened(window::Id),
     SystemThemeChanged(iced::theme::Mode),
-    ShowToast(String),
+    ShowToast(Box<Toast<Message>>),
     DismissToast(u64),
     ToastHovered(bool),
+    /// 复制 toast 原文到剪贴板。
+    CopyText(String),
     /// 某个窗口被关掉（系统 X 按钮）。
     WindowClosed(window::Id),
     OpenRemoteFolder,
@@ -288,7 +290,7 @@ impl App {
             ),
         };
         let connected_host = auto.as_ref().map(|(host, _)| host.clone()).unwrap_or_default();
-        // 手动连接框也不写死 3773：优先用引导/目录里已知的地址，否则留空让用户填。
+        // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
         let remote_host_default = if !connected_host.is_empty() {
             connected_host.clone()
         } else {
@@ -367,7 +369,7 @@ impl App {
                         eprintln!("Project Panel: 尚未接入");
                     }
                     SidebarMessage::ChangesPanel => {
-                        return self.update(Message::ShowToast("Changes Panel: 尚未接入".into()));
+                        return self.update(Message::ShowToast(Box::new(Toast::new("Changes Panel: 尚未接入"))));
                     }
                     SidebarMessage::ProjectPanel => {
                         if let Some(right) = self.workspace.right_mut() {
@@ -694,10 +696,10 @@ impl App {
                 self.settings_window = Some(id);
                 Task::none()
             }
-            Message::ShowToast(message) => {
+            Message::ShowToast(toast) => {
                 self.toast_epoch = self.toast_epoch.wrapping_add(1);
                 self.toast_hovered = false;
-                self.toast = Some(Toast::new(message));
+                self.toast = Some(*toast);
                 let epoch = self.toast_epoch;
                 Task::perform(
                     async move {
@@ -712,6 +714,7 @@ impl App {
                 }
                 Task::none()
             }
+            Message::CopyText(text) => iced::clipboard::write(text),
             Message::ToastHovered(hovered) => {
                 self.toast_hovered = hovered;
                 if !hovered && self.toast.is_some() {
@@ -760,6 +763,8 @@ impl App {
                 self.connect_menu = None;
                 self.active_connection = Some((host.clone(), code.clone()));
                 self.connected_host = host.clone();
+                // 手动连接走配对码/目录令牌，不能再拿同机引导的 server_id 校验远端。
+                self.expected_server_id = None;
                 self.server_status = format!("连接 {host}…");
                 self.chat_lines.clear();
                 Task::none()
@@ -799,8 +804,9 @@ impl App {
                 server_client::Event::Disconnected(error) => {
                     self.server = None;
                     self.active_connection = None;
-                    self.server_status = format!("连接断开: {error}");
-                    Task::none()
+                    let message = format!("连接断开: {error}");
+                    self.server_status = message.clone();
+                    return self.update(Message::ShowToast(Box::new(aa_ui_iced::Toast::error(message))));
                 }
             },
             Message::PromptChanged(value) => {
@@ -933,7 +939,9 @@ impl App {
                 self.server_status = format!("会话 {session_id} 已结束");
             }
             HostMessage::Error { message } => {
-                self.server_status = format!("错误: {message}");
+                let text = format!("错误: {message}");
+                self.server_status = text.clone();
+                return self.update(Message::ShowToast(Box::new(aa_ui_iced::Toast::error(text))));
             }
             HostMessage::PermissionRequest { session_id, prompt } => {
                 let option_id = prompt.options.iter()
@@ -1191,6 +1199,7 @@ impl App {
             self.toast.as_ref(),
             Message::DismissToast(self.toast_epoch),
             Message::ToastHovered,
+            Message::CopyText,
         ));
         stack.into()
     }
@@ -1399,7 +1408,7 @@ mod tests {
     #[test]
     fn toast_show_and_dismiss() {
         let (mut app, _) = App::boot();
-        let _ = app.update(Message::ShowToast("hello".into()));
+        let _ = app.update(Message::ShowToast(Box::new(Toast::new("hello"))));
         assert!(app.toast.is_some());
         let epoch = app.toast_epoch;
         let _ = app.update(Message::DismissToast(epoch.wrapping_sub(1)));
@@ -1409,9 +1418,23 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn error_toast_carries_copy_text() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::ShowToast(Box::new(Toast::error(
+            "连接断开: http://127.0.0.1:4773",
+        ))));
+        let toast = app.toast.as_ref().unwrap();
+        assert_eq!(
+            toast.copy_text.as_deref(),
+            Some("连接断开: http://127.0.0.1:4773")
+        );
+    }
+
+    #[test]
     fn toast_hover_pauses_dismissal() {
         let (mut app, _) = App::boot();
-        let _ = app.update(Message::ShowToast("hello".into()));
+        let _ = app.update(Message::ShowToast(Box::new(Toast::new("hello"))));
         let epoch = app.toast_epoch;
         let _ = app.update(Message::ToastHovered(true));
         let _ = app.update(Message::DismissToast(epoch));
