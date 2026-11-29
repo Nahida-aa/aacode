@@ -430,7 +430,10 @@ agent 输入区组件（Zed `inline_prompt_editor.rs`）：
   样式用 editor_background），App 状态用 `text_editor::Content`；
   **Enter 发送、Ctrl/Cmd+Enter 换行**（编辑器自带 Enter action 忽略，
   统一由全局键盘事件处理，并按 window id 过滤设置窗口）。
-  仍缺 @ mention 补全 / 斜杠命令菜单。
+  @ mention 补第一版：输入 `@` 异步列出当前项目根目录条目（最多 20 个），
+  输入 `/` 弹静态斜杠命令菜单，选中后 `Edit::Paste` 插回编辑器；
+  菜单用 `ContextMenu` 叠在主视图 Stack 上，位置取 `last_cursor`。
+  仍缺：按已输入前缀实时过滤、文件图标、键盘上下选择。
 
 ## 底部 toast（ToastLayer）
 
@@ -584,5 +587,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 最终确认：agent 面板根背景同侧边栏（surface），仅输入框 editor_background | 用户观察；aacode 本次 |
 | 2026-11-29 | 补 agent 输入区组件：ContextChip、Tooltip.meta(keycaps)、KeybindingHint 键帽 | Zed `inline_prompt_editor.rs`；aa-stack/aacode 本次 |
 | 2026-11-29 | 多行编辑器第一版（text_editor）；Enter 发送 / Ctrl+Cmd+Enter 换行 | iced-kit composer；Zed prompt editor；aa-stack/aacode 本次 |
+| 2026-11-29 | @ mention 补全（项目目录条目）+ / 斜杠命令菜单 | Zed inline_prompt_editor；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

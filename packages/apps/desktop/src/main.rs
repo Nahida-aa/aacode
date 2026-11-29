@@ -84,6 +84,8 @@ struct App {
     prompt_text: String,
     /// agent 输入区的多行草稿。
     prompt_content: text_editor::Content,
+    /// 输入 @ / / 时弹出的补全菜单。
+    mention_menu: Option<ContextMenu<Message>>,
     current_session: Option<String>,
     chat_lines: Vec<String>,
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
@@ -155,6 +157,9 @@ enum Message {
     ServerEvent(server_client::Event),
     PromptChanged(String),
     PromptEdit(text_editor::Action),
+    MentionOptions(Vec<String>),
+    InsertMention(String),
+    DismissMention,
     /// 键盘 Enter：普通=发送，Ctrl/Cmd=换行。
     PromptEnter(bool, window::Id),
     SendPrompt,
@@ -382,6 +387,7 @@ impl App {
                 server_status: initial_status,
                 prompt_text: String::new(),
                 prompt_content: text_editor::Content::new(),
+                mention_menu: None,
                 current_session: None,
                 chat_lines: Vec::new(),
                 server_sessions: Vec::new(),
@@ -980,9 +986,72 @@ impl App {
             }
             Message::PromptEdit(action) => {
                 // Enter 走全局键盘事件（发送 / Ctrl+Enter 换行），编辑器自带 Enter 忽略。
-                if !matches!(action, text_editor::Action::Edit(text_editor::Edit::Enter)) {
-                    self.prompt_content.perform(action);
+                if matches!(action, text_editor::Action::Edit(text_editor::Edit::Enter)) {
+                    return Task::none();
                 }
+                let trigger = match &action {
+                    text_editor::Action::Edit(text_editor::Edit::Insert('@')) => Some(true),
+                    text_editor::Action::Edit(text_editor::Edit::Insert('/')) => Some(false),
+                    _ => None,
+                };
+                self.prompt_content.perform(action);
+                match trigger {
+                    Some(true) => {
+                        // @：列出当前项目根目录下的文件/目录作为 context。
+                        let root = self.project_path.clone();
+                        return Task::perform(
+                            async move {
+                                let Some(root) = root else {
+                                    return Vec::new();
+                                };
+                                let Ok(entries) = std::fs::read_dir(root) else {
+                                    return Vec::new();
+                                };
+                                let mut names: Vec<String> = entries
+                                    .filter_map(Result::ok)
+                                    .map(|e| {
+                                        let mut name = e
+                                            .file_name()
+                                            .to_string_lossy()
+                                            .into_owned();
+                                        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                                            name.push('/');
+                                        }
+                                        name
+                                    })
+                                    .collect();
+                                names.sort();
+                                names.truncate(20);
+                                names
+                            },
+                            Message::MentionOptions,
+                        );
+                    }
+                    Some(false) => {
+                        let position =
+                            self.last_cursor.unwrap_or(iced::Point::new(400.0, 600.0));
+                        self.mention_menu = Some(slash_menu(position));
+                    }
+                    None => {
+                        self.mention_menu = None;
+                    }
+                }
+                Task::none()
+            }
+            Message::MentionOptions(options) => {
+                let position = self.last_cursor.unwrap_or(iced::Point::new(400.0, 600.0));
+                self.mention_menu = Some(mention_menu(position, options));
+                Task::none()
+            }
+            Message::InsertMention(text) => {
+                self.prompt_content.perform(text_editor::Action::Edit(
+                    text_editor::Edit::Paste(std::sync::Arc::new(text)),
+                ));
+                self.mention_menu = None;
+                Task::none()
+            }
+            Message::DismissMention => {
+                self.mention_menu = None;
                 Task::none()
             }
             Message::PromptEnter(newline, window_id) => {
@@ -1421,6 +1490,9 @@ impl App {
                 Message::DismissProjectMenu,
             ));
         }
+        if let Some(menu) = &self.mention_menu {
+            stack = stack.push(menu.overlay(&self.theme, Message::DismissMention));
+        }
         stack = stack.push(toast_overlay(
             &self.theme,
             self.toast.as_ref(),
@@ -1560,6 +1632,32 @@ fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window:
         iced::Event::Window(iced::window::Event::Closed) => Some(Message::WindowClosed(window_id)),
         _ => None,
     }
+}
+
+/// 输入 `@` 后的上下文补全菜单（当前项目目录条目）。
+fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<Message> {
+    let mut menu = ContextMenu::new(position);
+    for option in options {
+        menu = menu.entry(
+            ContextMenuEntry::new(option.clone()).on_press(Message::InsertMention(option)),
+        );
+    }
+    menu
+}
+
+/// 输入 `/` 后的斜杠命令菜单（第一版先放静态项）。
+fn slash_menu(position: iced::Point) -> ContextMenu<Message> {
+    let mut menu = ContextMenu::new(position);
+    for (label, text) in [
+        ("Project Context", "@project"),
+        ("Terminal", "@terminal"),
+        ("Current File", "@file"),
+    ] {
+        menu = menu.entry(
+            ContextMenuEntry::new(label).on_press(Message::InsertMention(text.to_owned())),
+        );
+    }
+    menu
 }
 
 /// 按设置里的 mode 选主题；system 跟随系统明暗。
@@ -1747,6 +1845,18 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn slash_opens_menu_and_inserts_mention() {
+        let (mut app, _) = App::boot();
+        assert!(app.mention_menu.is_none());
+        let slash = text_editor::Action::Edit(text_editor::Edit::Insert('/'));
+        let _ = app.update(Message::PromptEdit(slash));
+        assert!(app.mention_menu.is_some());
+        let _ = app.update(Message::InsertMention("@project".into()));
+        assert!(app.mention_menu.is_none());
+        assert!(app.prompt_content.text().contains("@project"));
+    }
+
     #[test]
     fn prompt_editor_handles_enter_and_newline() {
         let (mut app, _) = App::boot();
