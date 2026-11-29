@@ -426,7 +426,9 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 切会话就是切实例，不是切换同一个编辑器的 Content。`AgentPanel::update()` 返回
 `Some(text)` 表示宿主应发送，`view()` 只画当前实例。
 
-**agent 面板整体外观**（Zed 风格）：根背景 surface_background（同侧边栏）；
+**agent 面板整体外观**（Zed 风格）：标题在主窗口标题栏**左对齐**（`TitleBar::left()`，
+在切换按钮之后），文字是当前会话 id（如 s1），不是固定的 "Agent"；面板 header 只留
+会话名与连接状态。根背景 surface_background（同侧边栏）；
 顶部细 header（标题 + 会话 + 状态 + 下边框）；消息气泡——用户右对齐带
 `element_background`，助手左对齐透明带 1px 边框。
 底部**消息编辑器**不是圆角盒子（Zed `render_message_editor:5655`）：整条 strip
@@ -708,4 +710,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 直接修 image_handle 保留 alpha，废弃混色 workaround | aa-ui-iced `icon.rs`；aa-stack 本次 |
 | 2026-11-29 | pt_1 移到编辑器列自身，展开按钮贴行顶（Zed absolute top_0） | bounds 实测；aacode 本次 |
 | 2026-11-29 | 展开按钮 hover 恢复不透明度（opacity 0.5→1.0） | Zed `render_message_editor:5698`；aacode `fe9d8a8` |
+| 2026-11-29 | 标题改当前会话 id，左对齐放标题栏（不再居中、不再固定 "Agent"） | 用户要求；aacode 本次 |
 | 2026-11-29 | 行数用 split('\n') 而非 lines()，末尾换行立即长高 | 用户观察；aacode 本次 |
