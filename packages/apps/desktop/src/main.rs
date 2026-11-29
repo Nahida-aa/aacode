@@ -145,6 +145,9 @@ impl App {
                     SidebarMessage::ProjectPanel => {
                         eprintln!("Project Panel: 尚未接入");
                     }
+                    SidebarMessage::ChangesPanel => {
+                        eprintln!("Changes Panel: 尚未接入");
+                    }
                     SidebarMessage::Search if side == SidebarSide::Left => {
                         return self.update(Message::Search);
                     }

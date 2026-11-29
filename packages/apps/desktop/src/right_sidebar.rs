@@ -75,6 +75,16 @@ pub fn view<'a, Message: Clone + 'a>(
         })
         .push(iced::widget::Space::new().width(Length::Fill));
 
+    // Changes Panel 按钮（Diff 图标 = 上加号/下减号），放 Project Panel 左边。
+    let changes = Rc::clone(&on_message);
+    header = header.push(
+        IconButton::new(
+            aa_icons::IconName::Diff,
+            Some(changes(SidebarMessage::ChangesPanel)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+    );
     // Project Panel 按钮（Zed project_panel.rs:8302 用 FileTree 图标 + "Project Panel" tooltip）。
     // 放在切换按钮左侧；只在右侧栏打开时可见（本组件只在打开时渲染）。
     let project_panel = Rc::clone(&on_message);

@@ -111,6 +111,8 @@ pub enum SidebarMessage {
     DragWindow,
     /// Project Panel 图标按钮（右侧栏 header，对应 Zed FileTree 图标）。
     ProjectPanel,
+    /// Changes Panel 图标按钮（右侧栏 header，用 Diff 的正负号图标）。
+    ChangesPanel,
 }
 
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。
