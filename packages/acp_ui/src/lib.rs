@@ -27,6 +27,8 @@ pub enum Message {
     /// 把补全项插回当前草稿。
     InsertMention(String),
     DismissMention,
+    /// 展开/收起编辑器。
+    ToggleExpand,
 }
 
 /// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
@@ -97,6 +99,7 @@ pub struct AgentPanel {
     /// 每个会话独立的 editor id，焦点/光标互不干扰。
     editor_id: iced::widget::Id,
     mention_menu: Option<ContextMenu<Message>>,
+    expanded: bool,
 }
 
 impl AgentPanel {
@@ -106,6 +109,7 @@ impl AgentPanel {
             draft: text_editor::Content::new(),
             editor_id: iced::widget::Id::from(format!("agent-prompt-{session_id}")),
             mention_menu: None,
+            expanded: false,
         }
     }
 
@@ -180,6 +184,10 @@ impl AgentPanel {
             }
             Message::DismissMention => {
                 self.mention_menu = None;
+                None
+            }
+            Message::ToggleExpand => {
+                self.expanded = !self.expanded;
                 None
             }
         }
@@ -305,10 +313,17 @@ impl AgentPanel {
             editor_lines,
             iced::widget::Space::new().width(Length::Fill),
             Tooltip::new(
-                IconButton::new(aa_icons::IconName::Maximize, None::<Message>)
-                    .icon_size(IconSize::Small)
-                    .icon_color(colors.text_muted)
-                    .into_element(theme),
+                IconButton::new(
+                    if self.expanded {
+                        aa_icons::IconName::Minimize
+                    } else {
+                        aa_icons::IconName::Maximize
+                    },
+                    Some(Message::ToggleExpand),
+                )
+                .icon_size(IconSize::Small)
+                .icon_color(colors.text_muted)
+                .into_element(theme),
                 "Expand Message Editor",
             )
             .into_element(theme),
@@ -341,7 +356,7 @@ impl AgentPanel {
                     .icon_color(if self.draft.is_empty() {
                         colors.text_muted
                     } else {
-                        colors.background
+                        colors.text
                     })
                     .into_element(theme),
                 "Send Message",

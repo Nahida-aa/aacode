@@ -169,6 +169,7 @@ enum Message {
     /// 点搜索按钮（占位，还没设计搜索行为）。
     Search,
     DragWindow(window::Id),
+    DragResize(window::Id, window::Direction),
     SidebarResizeStart(SidebarSide),
     SidebarResetWidth(SidebarSide),
     CursorMoved(iced::Point, window::Id),
@@ -214,13 +215,18 @@ impl iced::Program for AacodeProgram {
         window_id: window::Id,
     ) -> Element<'a, Self::Message> {
         if state.settings_window == Some(window_id) {
-            settings_ui::window_view(
+            let content = settings_ui::window_view(
                 &state.settings,
                 &state.theme,
                 state.button_layout,
                 state.settings_focused,
             )
-                .map(Message::SettingsMessage)
+                .map(Message::SettingsMessage);
+            // 设置窗口同样关掉了系统装饰，需要自绘缩放热区。
+            iced::widget::Stack::with_children(vec![content, resize_handles(window_id)])
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
         } else {
             App::view(state, window_id)
         }
@@ -460,6 +466,10 @@ impl App {
                 acp_ui::Message::OpenFileMention => self.update(Message::OpenFileMention),
                 acp_ui::Message::InsertMention(text) => self.update(Message::InsertMention(text)),
                 acp_ui::Message::DismissMention => self.update(Message::DismissMention),
+                acp_ui::Message::ToggleExpand => {
+                    self.active_panel_mut().update(acp_ui::Message::ToggleExpand);
+                    Task::none()
+                }
             },
             Message::ToggleSidebar(side) => {
                 self.workspace.toggle(side);
@@ -816,6 +826,9 @@ impl App {
                 self.pending_window_drag = Some(id);
                 Task::none()
             }
+            // 自绘边框的缩放热区：交给 winit 的 drag_resize_window
+            //（Wayland 下走 xdg_toplevel.resize，X11/Windows 由 WM 处理）。
+            Message::DragResize(id, direction) => window::drag_resize(id, direction),
             Message::SidebarResizeStart(side) => {
                 self.resizing_sidebar = Some(side);
                 Task::none()
@@ -1462,6 +1475,8 @@ impl App {
             Message::ToastHovered,
             Message::CopyText,
         ));
+        // 最上层：自绘窗口的边/角缩放热区，保证任何浮层都不会挡住边框。
+        stack = stack.push(resize_handles(window_id));
         stack.into()
     }
 }
@@ -1561,6 +1576,132 @@ fn project_popover_content<'a>(
     iced::widget::column![search_box, divider, recent, rule, buttons]
         .spacing(0)
         .into()
+}
+
+/// 缩放热区 id（测试用来确认四边/四角都在）。
+fn resize_handle_id(direction: window::Direction) -> iced::widget::Id {
+    iced::widget::Id::from(match direction {
+        window::Direction::North => "window-resize-north",
+        window::Direction::South => "window-resize-south",
+        window::Direction::East => "window-resize-east",
+        window::Direction::West => "window-resize-west",
+        window::Direction::NorthEast => "window-resize-north-east",
+        window::Direction::NorthWest => "window-resize-north-west",
+        window::Direction::SouthEast => "window-resize-south-east",
+        window::Direction::SouthWest => "window-resize-south-west",
+    })
+}
+
+/// 自绘窗口（decorations = false）没有系统边框，四边/四角拖动缩放要自己画
+/// 透明热区，按下时交给 winit 的 `drag_resize_window`。
+fn resize_handles(window_id: window::Id) -> Element<'_, Message> {
+    use iced::window::Direction;
+
+    const EDGE: f32 = 5.0;
+    const CORNER: f32 = 10.0;
+
+    let area = |width: Length, height: Length, direction: Direction| {
+        let interaction = match direction {
+            Direction::North | Direction::South => {
+                iced::mouse::Interaction::ResizingVertically
+            }
+            Direction::East | Direction::West => {
+                iced::mouse::Interaction::ResizingHorizontally
+            }
+            // NWSE（↖↘）与 NESW（↗↙）在 iced 里的命名正好相反。
+            Direction::NorthWest | Direction::SouthEast => {
+                iced::mouse::Interaction::ResizingDiagonallyDown
+            }
+            Direction::NorthEast | Direction::SouthWest => {
+                iced::mouse::Interaction::ResizingDiagonallyUp
+            }
+        };
+
+        container(
+            iced::widget::mouse_area(
+                iced::widget::Space::new().width(width).height(height),
+            )
+            .on_press(Message::DragResize(window_id, direction))
+            .interaction(interaction),
+        )
+        .id(resize_handle_id(direction))
+        .width(width)
+        .height(height)
+    };
+
+    // 上下边：整宽 5px。
+    let vertical = column![
+        area(Length::Fill, Length::Fixed(EDGE), Direction::North),
+        iced::widget::Space::new()
+            .width(Length::Fill)
+            .height(Length::Fill),
+        area(Length::Fill, Length::Fixed(EDGE), Direction::South),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
+
+    // 左右边：整高 5px。
+    let horizontal = row![
+        area(Length::Fixed(EDGE), Length::Fill, Direction::West),
+        iced::widget::Space::new()
+            .width(Length::Fill)
+            .height(Length::Fill),
+        area(Length::Fixed(EDGE), Length::Fill, Direction::East),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
+
+    // 四角：10x10，放在最后盖住边条，缩放目标更大。
+    let corners = column![
+        row![
+            area(
+                Length::Fixed(CORNER),
+                Length::Fixed(CORNER),
+                Direction::NorthWest
+            ),
+            iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fixed(CORNER)),
+            area(
+                Length::Fixed(CORNER),
+                Length::Fixed(CORNER),
+                Direction::NorthEast
+            ),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fixed(CORNER)),
+        iced::widget::Space::new()
+            .width(Length::Fill)
+            .height(Length::Fill),
+        row![
+            area(
+                Length::Fixed(CORNER),
+                Length::Fixed(CORNER),
+                Direction::SouthWest
+            ),
+            iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fixed(CORNER)),
+            area(
+                Length::Fixed(CORNER),
+                Length::Fixed(CORNER),
+                Direction::SouthEast
+            ),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fixed(CORNER)),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
+
+    iced::widget::Stack::with_children(vec![
+        vertical.into(),
+        horizontal.into(),
+        corners.into(),
+    ])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 /// Option<Element> 转成 TitleBar 插槽需要的 Element（None 用空占位）。
