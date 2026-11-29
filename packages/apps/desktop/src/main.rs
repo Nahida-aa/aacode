@@ -357,34 +357,79 @@ fn project_popover_content<'a>(
     theme: &'a aa_theme_iced::Theme,
     search: &'a str,
 ) -> iced::Element<'a, Message> {
-    use aa_ui_iced::Button;
+    use iced::widget::button;
 
     let colors = theme.colors();
 
-    // 1. 搜索框（Zed 的 picker 输入部分）
-    let search_box = iced::widget::text_input("搜索项目…", search)
+    // 1. 搜索框：Zed picker 的 editor 没有边框，直接坐在浮层背景上。
+    //    placeholder 用 text_muted，输入文字用 text。
+    let search_box = iced::widget::text_input("Search projects…", search)
         .on_input(Message::ProjectSearch)
-        .padding(8);
+        .padding([8, 8])
+        .style(move |_theme, _status| iced::widget::text_input::Style {
+            background: iced::Background::Color(iced::Color::TRANSPARENT),
+            border: iced::Border {
+                width: 0.0,
+                ..Default::default()
+            },
+            icon: colors.text_muted,
+            placeholder: colors.text_muted,
+            value: colors.text,
+            selection: colors.text,
+        });
 
-    // 2. Recent Projects（暂无项目系统，显示为禁用态占位）
+    // 2. Recent Projects：空列表文案用 text_muted，撑满宽度。
+    //    Zed 搜索框与列表之间**没有**分隔线（同一 picker）。
     let recent = iced::widget::container(
-        // Zed `no_matches_text`（sidebar_recent_projects.rs:286）：空列表原文。
         iced::widget::text("Recently opened projects will show up here").color(colors.text_muted),
     )
-    .padding([16, 8])
+    .padding(iced::Padding {
+        top: 16.0,
+        right: 12.0,
+        bottom: 20.0,
+        left: 12.0,
+    })
     .width(iced::Length::Fill);
 
-    // 3. 两个按钮（Zed: Open Local Folders / Open Remote Folder）
-    let local = Button::new("Open Local Folder", Some(Message::AddFolder));
-    let remote = Button::new("Open Remote Folder", Some(Message::OpenRemoteFolder));
+    // 3. 底部分隔线 + 两个按钮（Zed `sidebar_recent_projects.rs:393`）：
+    //    border_t_1 / border_variant；按钮是 ButtonLike 默认样式——透明底、
+    //    文字左对齐、宽度撑满、悬停才显 ghost_element_hover。
+    let rule = iced::widget::rule::horizontal(1.0).style(move |_| iced::widget::rule::Style {
+        color: colors.border_variant,
+        radius: 0.0.into(),
+        fill_mode: iced::widget::rule::FillMode::Full,
+        snap: true,
+    });
+    let footer_button = |label: &'static str, message: Message| {
+        button(
+            iced::widget::container(iced::widget::text(label).size(13.))
+                .width(iced::Length::Fill)
+                .align_x(iced::alignment::Horizontal::Left),
+        )
+        .on_press(message)
+        .width(iced::Length::Fill)
+        .padding([5, 8])
+        .style(move |_theme, status| button::Style {
+            background: match status {
+                button::Status::Hovered | button::Status::Pressed => {
+                    Some(iced::Background::Color(colors.ghost_element_hover))
+                }
+                _ => None,
+            },
+            text_color: colors.text,
+            border: iced::Border::default(),
+            shadow: iced::Shadow::default(),
+            snap: false,
+        })
+    };
     let buttons = iced::widget::column![
-        local.into_element(theme),
-        remote.into_element(theme),
+        footer_button("Open Local Folders", Message::AddFolder),
+        footer_button("Open Remote Folder", Message::OpenRemoteFolder),
     ]
-    .spacing(4);
+    .spacing(2);
 
-    iced::widget::column![search_box, recent, buttons]
-        .spacing(8)
+    iced::widget::column![search_box, recent, rule, buttons]
+        .spacing(0)
         .into()
 }
 
