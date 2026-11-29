@@ -8,6 +8,8 @@ use iced::Task;
 use crate::app::{App, Message as AppMessage};
 use crate::events;
 use crate::server_client;
+use crate::sessions::PendingRequest;
+use crate::thread_status::ThreadStatus;
 
 /// 已连接 server 的句柄。命令通道由 subscription 建立后回传。
 #[derive(Debug)]
@@ -28,6 +30,10 @@ pub struct Connection {
     pub server: Option<ServerSession>,
     /// server 分配给本次连接的 id（判断广播是不是自己发起的）。
     pub my_client_id: Option<String>,
+    /// 环境名（对应 t3code environment label，来自 ServerDescriptor.label）。
+    pub environment_label: Option<String>,
+    /// 环境平台，用来选侧边栏的环境图标。
+    pub environment_platform: Option<String>,
     pub status: String,
     pub catalog: aacode_remote_client::ConnectionCatalog,
 }
@@ -89,6 +95,9 @@ impl App {
                     outgoing,
                 } => {
                     self.connection.my_client_id = Some(client_id);
+                    // 环境名/平台随握手拿到，线程列表第二行用（t3code 同款来源）。
+                    self.connection.environment_label = Some(descriptor.label.clone());
+                    self.connection.environment_platform = Some(descriptor.platform.clone());
                     self.connection.status =
                         format!("已连接 {} ({})", descriptor.label, descriptor.server_id);
                     eprintln!(
@@ -222,9 +231,26 @@ impl App {
                 self.upsert_project(project);
                 self.rebuild_thread_groups();
             }
-            HostMessage::Entry { entry, .. } => {
-                self.active_panel_mut()
-                    .push_line(events::render_entry(&entry));
+            HostMessage::Entry { session_id, entry } => {
+                // 状态更新不塞进聊天区，而是驱动侧边栏的状态/计时。
+                if let acp_client::ThreadEntry::State(state) = &entry {
+                    use acp_client::ThreadState;
+                    let status = match state {
+                        ThreadState::Running => Some(ThreadStatus::Working),
+                        ThreadState::RequiresAction => Some(ThreadStatus::Input),
+                        ThreadState::Idle { .. } => Some(ThreadStatus::Waiting),
+                        ThreadState::Other(_) => None,
+                    };
+                    if let Some(status) = status {
+                        self.set_thread_status(session_id.clone(), status);
+                    }
+                } else {
+                    if matches!(entry, acp_client::ThreadEntry::UserText(_)) {
+                        self.set_thread_status(session_id.clone(), ThreadStatus::Working);
+                    }
+                    self.active_panel_mut()
+                        .push_line(events::render_entry(&entry));
+                }
             }
             HostMessage::Projects {
                 projects,
@@ -277,41 +303,49 @@ impl App {
                 self.connection.status = format!("agent 会话 {} 个", sessions.len());
             }
             HostMessage::SessionCreated { session_id, .. } => {
+                self.set_thread_status(session_id.clone(), ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {session_id}");
             }
-            HostMessage::SessionEnded { session_id, .. } => {
+            HostMessage::SessionEnded { session_id, reason } => {
+                self.sessions.pending.remove(&session_id);
+                let failed = reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.to_ascii_lowercase().contains("error"));
+                self.set_thread_status(
+                    session_id.clone(),
+                    if failed {
+                        ThreadStatus::Failed
+                    } else {
+                        ThreadStatus::Ready
+                    },
+                );
                 self.connection.status = format!("会话 {session_id} 已结束");
+            }
+            HostMessage::TurnEnd { session_id, .. } => {
+                self.sessions.pending.remove(&session_id);
+                self.set_thread_status(session_id, ThreadStatus::Waiting);
             }
             HostMessage::Error { message } => {
                 let text = format!("错误: {message}");
                 self.connection.status = text.clone();
+                if let Some(id) = self.sessions.current.clone() {
+                    self.set_thread_status(id, ThreadStatus::Failed);
+                }
                 return self.show_error_toast(text);
             }
             HostMessage::PermissionRequest { session_id, prompt } => {
-                let option_id = prompt
-                    .options
-                    .iter()
-                    .find(|option| option.kind.starts_with("Allow"))
-                    .map(|option| option.id.clone());
-                if let Some(session) = &self.connection.server {
-                    let _ =
-                        session
-                            .outgoing
-                            .send(aacode_protocol::ClientMessage::PermissionDecision {
-                                session_id,
-                                decision: events::aacode_client_decision(option_id),
-                            });
-                }
+                // 不再自动批准：保留请求等用户决策，侧边栏显示 Approval。
+                self.sessions
+                    .pending
+                    .insert(session_id.clone(), PendingRequest::Approval(prompt));
+                self.set_thread_status(session_id, ThreadStatus::Approval);
             }
-            HostMessage::ElicitationRequest { session_id, .. } => {
-                if let Some(session) = &self.connection.server {
-                    let _ = session.outgoing.send(
-                        aacode_protocol::ClientMessage::ElicitationDecision {
-                            session_id,
-                            decision: acp_client::ElicitationDecision::Decline,
-                        },
-                    );
-                }
+            HostMessage::ElicitationRequest { session_id, prompt } => {
+                // 同理，表单/URL 请求保留到用户处理，侧边栏显示 Input。
+                self.sessions
+                    .pending
+                    .insert(session_id.clone(), PendingRequest::Input(prompt));
+                self.set_thread_status(session_id, ThreadStatus::Input);
             }
             HostMessage::SubagentUpdate {
                 child_session_id,

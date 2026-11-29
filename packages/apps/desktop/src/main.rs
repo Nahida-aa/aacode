@@ -20,6 +20,7 @@ mod settings_ui;
 mod sidebar;
 mod sidebar_header;
 mod theme;
+mod thread_status;
 mod toast;
 
 use app::{App, Message};

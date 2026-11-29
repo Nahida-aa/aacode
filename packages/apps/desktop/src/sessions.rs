@@ -4,10 +4,21 @@
 //! 把消息翻译成对面板的更新或发给 server 的命令。
 
 use std::collections::HashMap;
+use std::time::SystemTime;
 
 use iced::{Task, window};
 
 use crate::app::{App, Message as AppMessage};
+use crate::thread_status::ThreadStatus;
+
+/// 一条正在等用户处理的 ACP 请求；状态栏据此显示 Approval / Input。
+#[derive(Debug, Clone)]
+pub enum PendingRequest {
+    /// `session/request_permission`：标题 + 若干 allow/reject 选项。
+    Approval(acp_client::PermissionPrompt),
+    /// `session/elicitation`（v2）：表单或 URL。
+    Input(acp_client::ElicitationPrompt),
+}
 
 /// 应用状态：会话与 agent。
 pub struct Sessions {
@@ -23,6 +34,12 @@ pub struct Sessions {
     pub fallback_panel: acp_ui::AgentPanel,
     /// 当前打开的会话。
     pub current: Option<String>,
+    /// 每个会话的 UI 状态（由 ACP 事件推导，对齐 t3code）。
+    pub statuses: HashMap<String, ThreadStatus>,
+    /// 状态开始时间，用来画 working / waiting 的持续时间。
+    pub since: HashMap<String, SystemTime>,
+    /// 等用户决策的请求：有值就显示 Approval / Input，处理完才发回 server。
+    pub pending: HashMap<String, PendingRequest>,
 }
 
 impl Default for Sessions {
@@ -35,6 +52,9 @@ impl Default for Sessions {
             panels: HashMap::new(),
             fallback_panel: acp_ui::AgentPanel::new("none"),
             current: None,
+            statuses: HashMap::new(),
+            since: HashMap::new(),
+            pending: HashMap::new(),
         }
     }
 }
@@ -61,6 +81,16 @@ pub enum Message {
     ToggleFollow,
     ToggleModelMenu,
     SelectModel(String),
+    /// 用户对权限请求做出选择（option_id=None = 拒绝）。
+    PermissionDecision {
+        session_id: String,
+        option_id: Option<String>,
+    },
+    /// 用户取消/拒绝 elicitation。
+    ElicitationDecision {
+        session_id: String,
+        cancel: bool,
+    },
 }
 
 impl App {
@@ -233,7 +263,52 @@ impl App {
                     .update(acp_ui::Message::SelectModel(name));
                 Task::none()
             }
+            Message::PermissionDecision {
+                session_id,
+                option_id,
+            } => {
+                self.sessions.pending.remove(&session_id);
+                self.set_thread_status(session_id.clone(), ThreadStatus::Working);
+                if let Some(server) = &self.connection.server {
+                    let _ =
+                        server
+                            .outgoing
+                            .send(aacode_protocol::ClientMessage::PermissionDecision {
+                                session_id,
+                                decision: acp_client::PermissionDecision { option_id },
+                            });
+                }
+                Task::none()
+            }
+            Message::ElicitationDecision { session_id, cancel } => {
+                self.sessions.pending.remove(&session_id);
+                self.set_thread_status(session_id.clone(), ThreadStatus::Working);
+                let decision = if cancel {
+                    acp_client::ElicitationDecision::Cancel
+                } else {
+                    acp_client::ElicitationDecision::Decline
+                };
+                if let Some(server) = &self.connection.server {
+                    let _ =
+                        server
+                            .outgoing
+                            .send(aacode_protocol::ClientMessage::ElicitationDecision {
+                                session_id,
+                                decision,
+                            });
+                }
+                Task::none()
+            }
         }
+    }
+
+    /// 更新一条会话的 UI 状态（同时刷新持续时间起点）。
+    pub(crate) fn set_thread_status(&mut self, session_id: String, status: ThreadStatus) {
+        self.sessions
+            .since
+            .insert(session_id.clone(), SystemTime::now());
+        self.sessions.statuses.insert(session_id, status);
+        self.rebuild_thread_groups();
     }
 }
 

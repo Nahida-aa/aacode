@@ -63,6 +63,8 @@ pub enum Message {
     SettingsWindowOpened(window::Id),
     SystemThemeChanged(iced::theme::Mode),
     FontsLoaded,
+    /// 周期刷新：侧边栏的 working / waiting 持续时间。
+    Tick,
 }
 
 impl App {
@@ -140,6 +142,8 @@ impl App {
                     expected_server_id,
                     server: None,
                     my_client_id: None,
+                    environment_label: None,
+                    environment_platform: None,
                     status: initial_status,
                     catalog,
                 },
@@ -177,6 +181,11 @@ impl App {
                 iced::widget::operation::focus::<Message>(settings_ui::search_input_id())
             }
             Message::FontsLoaded => Task::none(),
+            Message::Tick => {
+                // 只重算左栏的持续时间文案，不动任何业务状态。
+                self.rebuild_thread_groups();
+                Task::none()
+            }
             Message::SystemThemeChanged(mode) => {
                 self.theme.set_system_mode(mode);
                 if self.theme.mode == "system" && self.theme.selection != "static" {
@@ -290,10 +299,93 @@ impl App {
         }
     }
 
+    /// 当前会话（或任意一个会话）在等 ACP 请求时，主区顶部显示决策条。
+    fn view_pending_request(&self) -> Option<Element<'_, Message>> {
+        let session_id = self
+            .sessions
+            .current
+            .as_ref()
+            .filter(|id| self.sessions.pending.contains_key(*id))
+            .cloned()
+            .or_else(|| self.sessions.pending.keys().next().cloned())?;
+        let pending = self.sessions.pending.get(&session_id)?;
+        let colors = self.theme_palette.colors();
+
+        let mut line = iced::widget::row![]
+            .spacing(8)
+            .align_y(iced::Alignment::Center)
+            .padding([6, 10]);
+        match pending {
+            sessions::PendingRequest::Approval(prompt) => {
+                line =
+                    line.push(iced::widget::text(format!("需要批准: {}", prompt.title)).size(13));
+                for option in &prompt.options {
+                    let id = option.id.clone();
+                    line = line.push(
+                        iced::widget::button(iced::widget::text(option.name.clone()).size(12))
+                            .on_press(Message::Sessions(sessions::Message::PermissionDecision {
+                                session_id: session_id.clone(),
+                                option_id: Some(id),
+                            })),
+                    );
+                }
+                line = line.push(
+                    iced::widget::button(iced::widget::text("拒绝").size(12)).on_press(
+                        Message::Sessions(sessions::Message::PermissionDecision {
+                            session_id: session_id.clone(),
+                            option_id: None,
+                        }),
+                    ),
+                );
+            }
+            sessions::PendingRequest::Input(prompt) => {
+                use acp_client::ElicitationMode;
+                let message = match &prompt.mode {
+                    ElicitationMode::Form { message, .. }
+                    | ElicitationMode::Url { message, .. } => message.as_str(),
+                };
+                line = line.push(iced::widget::text(format!("需要输入: {message}")).size(13));
+                line = line
+                    .push(
+                        iced::widget::button(iced::widget::text("取消").size(12)).on_press(
+                            Message::Sessions(sessions::Message::ElicitationDecision {
+                                session_id: session_id.clone(),
+                                cancel: true,
+                            }),
+                        ),
+                    )
+                    .push(
+                        iced::widget::button(iced::widget::text("拒绝").size(12)).on_press(
+                            Message::Sessions(sessions::Message::ElicitationDecision {
+                                session_id,
+                                cancel: false,
+                            }),
+                        ),
+                    );
+            }
+        }
+
+        Some(
+            iced::widget::container(line)
+                .width(Length::Fill)
+                .style(move |_| iced::widget::container::Style {
+                    background: Some(colors.elevated_surface_background.into()),
+                    border: iced::Border {
+                        color: colors.border_variant,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .into(),
+        )
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             iced::event::listen_with(crate::events::on_event),
             iced::system::theme_changes().map(Message::SystemThemeChanged),
+            iced::time::every(std::time::Duration::from_secs(30)).map(|_| Message::Tick),
         ];
         if let Some((host, code)) = &self.connection.active {
             subs.push(
@@ -326,7 +418,12 @@ impl App {
             .map(Message::AgentPanel);
 
         let title_bar = self.view_title_bar(window_id);
-        let main = iced::widget::column![title_bar, main_content]
+        let mut main_column = iced::widget::column![title_bar];
+        if let Some(pending) = self.view_pending_request() {
+            main_column = main_column.push(pending);
+        }
+        let main = main_column
+            .push(main_content)
             .width(Length::Fill)
             .height(Length::Fill);
 
@@ -539,5 +636,122 @@ mod tests {
             crate::right_sidebar::Message::ProjectPanel,
         ));
         assert!(app.workspace.right().unwrap().is_showing_project());
+    }
+
+    /// 权限请求不再被自动批准：状态停在 Approval，用户点按钮后才回传决策。
+    #[test]
+    fn permission_request_waits_for_user_decision() {
+        use aacode_protocol::HostMessage;
+        use acp_client::{PermissionOptionInfo, PermissionPrompt};
+
+        let (mut app, mut outgoing) = connect_test_server();
+        let prompt = PermissionPrompt {
+            title: "Run command?".into(),
+            description: None,
+            options: vec![PermissionOptionInfo {
+                id: "allow".into(),
+                name: "Allow".into(),
+                kind: "allow_once".into(),
+            }],
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::PermissionRequest {
+                session_id: "s1".into(),
+                prompt,
+            }),
+        )));
+        assert!(matches!(
+            app.sessions.pending.get("s1"),
+            Some(sessions::PendingRequest::Approval(_))
+        ));
+        assert_eq!(
+            app.sessions.statuses.get("s1"),
+            Some(&crate::thread_status::ThreadStatus::Approval)
+        );
+        {
+            let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+            assert!(ui.find("需要批准: Run command?").is_ok());
+        }
+
+        let _ = app.update(Message::Sessions(sessions::Message::PermissionDecision {
+            session_id: "s1".into(),
+            option_id: Some("allow".into()),
+        }));
+        assert!(app.sessions.pending.is_empty());
+        assert_eq!(
+            app.sessions.statuses.get("s1"),
+            Some(&crate::thread_status::ThreadStatus::Working)
+        );
+        assert!(matches!(
+            outgoing.try_recv(),
+            Ok(aacode_protocol::ClientMessage::PermissionDecision { .. })
+        ));
+    }
+
+    /// ACP 的 state update / TurnEnd 驱动侧边栏状态。
+    #[test]
+    fn acp_state_updates_thread_status() {
+        use aacode_protocol::HostMessage;
+        use acp_client::{ThreadEntry, ThreadState};
+
+        let (mut app, _) = connect_test_server();
+        let send = |app: &mut App, entry: ThreadEntry| {
+            let _ = app.update(Message::Connection(connection::Message::Event(
+                crate::server_client::Event::Host(HostMessage::Entry {
+                    session_id: "s1".into(),
+                    entry,
+                }),
+            )));
+        };
+        send(&mut app, ThreadEntry::State(ThreadState::Running));
+        assert_eq!(
+            app.sessions.statuses.get("s1"),
+            Some(&crate::thread_status::ThreadStatus::Working)
+        );
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::TurnEnd {
+                session_id: "s1".into(),
+                stop_reason: None,
+            }),
+        )));
+        assert_eq!(
+            app.sessions.statuses.get("s1"),
+            Some(&crate::thread_status::ThreadStatus::Waiting)
+        );
+    }
+
+    fn connect_test_server() -> (
+        App,
+        tokio::sync::mpsc::UnboundedReceiver<aacode_protocol::ClientMessage>,
+    ) {
+        use aacode_protocol::{ServerCapabilities, ServerDescriptor};
+
+        let (mut app, _) = App::boot();
+        let (outgoing, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let descriptor = ServerDescriptor {
+            server_id: "test".into(),
+            label: "My Machine".into(),
+            platform: "linux".into(),
+            version: "0.1".into(),
+            protocol_version: 1,
+            capabilities: ServerCapabilities {
+                agents: true,
+                session_import: false,
+                session_fork: false,
+                steering: true,
+            },
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Connected {
+                descriptor,
+                client_id: "c".into(),
+                access_token: "t".into(),
+                outgoing,
+            },
+        )));
+        // 用第二个通道接决策消息，替换掉握手时建的那个。
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        app.connection.server.as_mut().unwrap().outgoing = tx;
+        (app, rx)
     }
 }

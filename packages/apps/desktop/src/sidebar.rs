@@ -6,23 +6,31 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{
-    AgentThreadStatus, Divider, IconButton, IconSize, ThreadItem, WindowButtonLayout, WindowControl,
-};
-use iced::widget::{column, container, row, text};
-use iced::{Element, Length};
+use aa_ui_iced::{Divider, IconButton, IconSize, ThreadItem, WindowButtonLayout, WindowControl};
+use iced::widget::{Space, column, container, row, text};
+use iced::{Alignment, Element, Length};
 use workspace::{Sidebar, SidebarSide};
+
+use crate::thread_status::{self, ThreadStatus};
 
 /// 一行线程的数据（对应 Zed `ThreadMetadata` 的显示部分）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadInfo {
     pub id: String,
     pub title: String,
-    pub status: AgentThreadStatus,
-    /// 已格式化的时间显示（Zed 也是传格式化好的字符串）。
-    pub timestamp: Option<String>,
+    /// 右侧状态（语义对齐 t3code）。
+    pub status: ThreadStatus,
+    /// ACP agent 名（只显示图标）。
+    pub agent: String,
+    /// server 环境名（第二行左侧的「设备」）。
+    pub environment_label: Option<String>,
+    /// server 平台，用来选环境图标。
+    pub environment_platform: Option<String>,
+    /// 状态开始时间，用来算 working / waiting 的持续时间。
+    pub since: SystemTime,
 }
 
 impl ThreadInfo {
@@ -30,8 +38,11 @@ impl ThreadInfo {
         Self {
             id: id.into(),
             title: title.into(),
-            status: AgentThreadStatus::Completed,
-            timestamp: None,
+            status: ThreadStatus::Ready,
+            agent: String::new(),
+            environment_label: None,
+            environment_platform: None,
+            since: SystemTime::now(),
         }
     }
 }
@@ -249,14 +260,45 @@ pub fn view<'a, Message: Clone + 'a>(
             let selected = state.active.as_deref() == Some(thread.id.as_str());
             let id = thread.id.clone();
             let on_click = Rc::clone(&on_message);
-            let mut item = ThreadItem::new(theme, "✦")
+
+            // 第二行：左边「环境图标 + 名字 / agent 图标」，右边状态 + 持续时间。
+            // 对齐 t3code 的 metaLine，但 status 放在右侧（t3code 放标题行）。
+            let mut meta = row![].spacing(4).align_y(Alignment::Center).push(
+                text(thread_status::environment_glyph(
+                    thread.environment_platform.as_deref(),
+                ))
+                .size(11)
+                .color(colors.icon_muted),
+            );
+            if let Some(label) = &thread.environment_label {
+                meta = meta.push(text(label.clone()).size(11).color(colors.text_muted));
+            }
+            meta = meta
+                .push(text("/").size(11).color(colors.icon_placeholder))
+                .push(
+                    text(thread_status::agent_glyph(&thread.agent))
+                        .size(11)
+                        .color(colors.text_accent),
+                )
+                .push(Space::new().width(Length::Fill));
+            let status_color = thread.status.color(theme);
+            meta = meta
+                .push(text(thread.status.glyph()).size(11).color(status_color))
+                .push(text(thread.status.label()).size(11).color(status_color));
+            if thread.status.shows_duration() {
+                meta = meta.push(
+                    text(thread_status::format_duration_since(thread.since))
+                        .size(11)
+                        .color(colors.text_muted),
+                );
+            }
+            let meta: Element<'_, Message> = meta.into();
+
+            let item = ThreadItem::new(theme, "✦")
                 .title(format!("  {}", thread.title))
-                .status(thread.status)
+                .meta(meta)
                 .selected(selected)
                 .on_click(move || on_click(self::Message::ActivateThread(id.clone())));
-            if let Some(timestamp) = &thread.timestamp {
-                item = item.timestamp(timestamp.clone());
-            }
             list = list.push(container(item.into_element()).padding(iced::Padding {
                 top: 0.0,
                 right: 4.0,

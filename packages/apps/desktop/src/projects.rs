@@ -161,6 +161,7 @@ impl App {
                     .iter()
                     .filter(|session| session.project_id.as_deref() == Some(project.id.as_str()))
                     .map(|session| {
+                        let id = session.session_id.as_str();
                         let mut info = ThreadInfo::new(
                             session.session_id.clone(),
                             session
@@ -168,10 +169,27 @@ impl App {
                                 .clone()
                                 .unwrap_or_else(|| session.session_id.clone()),
                         );
-                        info.timestamp = session
-                            .updated_at
-                            .as_deref()
-                            .and_then(crate::events::format_relative_time);
+                        info.agent = session.agent.clone();
+                        info.environment_label = self.connection.environment_label.clone();
+                        info.environment_platform = self.connection.environment_platform.clone();
+                        // 待处理的 ACP 请求优先于普通状态（对齐 t3code 的派生顺序）。
+                        info.status = match self.sessions.pending.get(id) {
+                            Some(crate::sessions::PendingRequest::Approval(_)) => {
+                                crate::thread_status::ThreadStatus::Approval
+                            }
+                            Some(crate::sessions::PendingRequest::Input(_)) => {
+                                crate::thread_status::ThreadStatus::Input
+                            }
+                            None => self
+                                .sessions
+                                .statuses
+                                .get(id)
+                                .copied()
+                                .unwrap_or(crate::thread_status::ThreadStatus::Ready),
+                        };
+                        if let Some(since) = self.sessions.since.get(id) {
+                            info.since = *since;
+                        }
                         info
                     })
                     .collect();
