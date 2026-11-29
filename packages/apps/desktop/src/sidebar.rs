@@ -132,6 +132,10 @@ pub enum SidebarMessage {
     ActivateThread(String),
     /// 选中/折叠一个项目分组（会话归在对应项目下）。
     ActivateProject(String),
+    /// 项目头的 `+`：在该项目下新建会话。
+    NewThreadInProject(String),
+    /// 项目头的 `···`：项目菜单（暂未实现）。
+    ProjectMore(String),
     /// 窗口按钮（标题栏让位、由 sidebar header 画）。
     WindowControl(WindowControl),
     /// 在 header 空白处按下拖拽窗口（等价于标题栏拖拽）。
@@ -258,10 +262,16 @@ pub fn view<'a, Message: Clone + 'a>(
             let collapsed = state.collapsed.contains(&group.id);
             let on_group = Rc::clone(&on_message);
             let gid = group.id.clone();
+            let on_new = Rc::clone(&on_message);
+            let on_more = Rc::clone(&on_message);
+            let new_id = group.id.clone();
+            let more_id = group.id.clone();
             let header = aa_ui_iced::ListHeader::new(theme, group.title.clone())
                 .expanded(!collapsed)
                 .selected(group.active)
                 .on_press(move || on_group(SidebarMessage::ActivateProject(gid.clone())))
+                .on_new(on_new(SidebarMessage::NewThreadInProject(new_id)))
+                .on_more(on_more(SidebarMessage::ProjectMore(more_id)))
                 .into_element();
             list = list.push(header);
             if collapsed {

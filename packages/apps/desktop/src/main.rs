@@ -323,6 +323,23 @@ impl App {
                             left.activate(id);
                         }
                     }
+                    SidebarMessage::NewThreadInProject(id) if side == SidebarSide::Left => {
+                        self.current_project = Some(id.clone());
+                        match (self.selected_agent.clone(), &self.server) {
+                            (Some(agent), Some(session)) => {
+                                let _ = session.outgoing.send(
+                                    aacode_protocol::ClientMessage::SessionNew { agent, project_id: id },
+                                );
+                            }
+                            _ => {
+                                self.server_status =
+                                    "需要先连接 server 才能新建会话".to_owned();
+                            }
+                        }
+                    }
+                    SidebarMessage::ProjectMore(id) if side == SidebarSide::Left => {
+                        self.server_status = format!("项目菜单尚未接入: {id}");
+                    }
                     SidebarMessage::ActivateProject(id) if side == SidebarSide::Left => {
                         self.current_project = Some(id.clone());
                         if let Some(left) = self.workspace.left_mut() {
@@ -446,7 +463,11 @@ impl App {
                     }
                 }
                 SettingsMessage::SelectCategory(category) => {
-                    self.settings.category = category;
+                    self.settings.select_root(category);
+                    Task::none()
+                }
+                SettingsMessage::SelectSection(category) => {
+                    self.settings.select_section(category);
                     Task::none()
                 }
                 SettingsMessage::ToggleCategory(category) => {
