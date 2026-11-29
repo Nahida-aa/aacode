@@ -307,6 +307,7 @@ impl App {
             .hide_right_controls(self.workspace.is_open(SidebarSide::Right))
             .button_layout(self.button_layout)
             .on_drag(Message::DragWindow)
+            .on_double_click(Message::WindowControl(WindowControl::Maximize))
             .on_window_control(Message::WindowControl)
             .into_element();
 

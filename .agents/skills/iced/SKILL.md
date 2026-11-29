@@ -307,6 +307,8 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 
 侧边栏 header 顶部用 `mouse_area(...).on_press(SidebarMessage::DragWindow)` 包起来，
 和标题栏一样可拖窗口；里面的按钮会自己吃掉按下事件，不会误触发拖拽。
+双击标题栏/header 空白处切换最大化（Zed Linux `zoom_window()`）：TitleBar 加
+`.on_double_click(...)`，sidebar header 复用 `SidebarMessage::WindowControl(Maximize)`。
 
 右侧栏 header 切换按钮左侧依次是 Project Panel（`IconName::FileTree`，Zed
 `project_panel.rs:8302` 同款）和 Changes Panel（`IconName::Diff` = 上加号/下减号），
@@ -359,3 +361,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 只有窗口按钮那一侧容器 padding 归 0（另一侧保持 4），使按钮到窗口边缘恒为 12px | Zed `apply_title_bar_insets`；aacode 本次 |
 | 2026-11-29 | 侧边栏 header 可拖窗口；右侧栏切换按钮左侧加 Project Panel（FileTree）图标按钮 | Zed `project_panel.rs:8302`；aacode 本次 |
 | 2026-11-29 | Changes Panel（Diff 正负号图标）按钮放在 Project Panel 左边；Diff 已内嵌 | aacode 本次 |
+| 2026-11-29 | 标题栏/sidebar header 双击空白处切换最大化（Zed Linux zoom_window） | Zed `platform_title_bar.rs:283`；aacode 本次 |

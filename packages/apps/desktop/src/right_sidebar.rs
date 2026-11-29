@@ -124,7 +124,10 @@ pub fn view<'a, Message: Clone + 'a>(
 
     // header 空白处拖拽窗口（与标题栏同款；按钮自己吃掉按下事件）。
     let drag = Rc::clone(&on_message);
-    let header = iced::widget::mouse_area(header).on_press(drag(SidebarMessage::DragWindow));
+    let zoom = Rc::clone(&on_message);
+    let header = iced::widget::mouse_area(header)
+        .on_press(drag(SidebarMessage::DragWindow))
+        .on_double_click(zoom(SidebarMessage::WindowControl(WindowControl::Maximize)));
 
     let header_rule = rule::horizontal(1.0).style(move |_| rule::Style {
         color: colors.border,

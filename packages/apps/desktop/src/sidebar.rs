@@ -179,7 +179,10 @@ pub fn view<'a, Message: Clone + 'a>(
         );
     // header 空白处也能拖窗口（和标题栏同款 mouse_area；里面的按钮会自己吃掉按下）。
     let drag = Rc::clone(&on_message);
-    let header = iced::widget::mouse_area(header).on_press(drag(SidebarMessage::DragWindow));
+    let zoom = Rc::clone(&on_message);
+    let header = iced::widget::mouse_area(header)
+        .on_press(drag(SidebarMessage::DragWindow))
+        .on_double_click(zoom(SidebarMessage::WindowControl(WindowControl::Maximize)));
 
     // Zed `sidebar.rs:7653`：header 底部 1px border_b_1（有项目时），
     // 分隔 header 与下面线程列表。
