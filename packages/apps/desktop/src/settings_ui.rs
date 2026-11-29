@@ -5,8 +5,8 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, ContextMenuEntry, Icon, IconButton, IconSize, TitleBar, TreeViewItem,
-    WindowButtonLayout, WindowControl,
+    Button, ContextMenu, ContextMenuEntry, Dropdown, Icon, IconButton, IconSize, TitleBar,
+    TreeViewItem, WindowButtonLayout, WindowControl,
 };
 use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
@@ -327,11 +327,8 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
                 _ => "System",
             };
             column = column.push(
-                Button::new(
-                    format!("Theme Mode: {label}"),
-                    Some(Message::OpenThemeMenu),
-                )
-                .into_element(theme),
+                Dropdown::new(format!("Theme Mode: {label}"), Message::OpenThemeMenu)
+                    .into_element(theme),
             );
             // Zed Theme Name 字段；内置主题只有两套，按模式推导显示。
             let theme_name = match state.theme_mode.as_str() {

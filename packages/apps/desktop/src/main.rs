@@ -532,15 +532,21 @@ impl App {
                     let position = self.settings_cursor.unwrap_or(iced::Point::new(300.0, 180.0));
                     self.settings.theme_menu = Some(
                         ContextMenu::new(position)
-                            .entry(ContextMenuEntry::new("Dark").on_press(
-                                SettingsMessage::ThemeMode("dark".into()),
-                            ))
-                            .entry(ContextMenuEntry::new("Light").on_press(
-                                SettingsMessage::ThemeMode("light".into()),
-                            ))
-                            .entry(ContextMenuEntry::new("System").on_press(
-                                SettingsMessage::ThemeMode("system".into()),
-                            )),
+                            .entry(
+                                ContextMenuEntry::new("Dark")
+                                    .selected(self.theme_mode == "dark")
+                                    .on_press(SettingsMessage::ThemeMode("dark".into())),
+                            )
+                            .entry(
+                                ContextMenuEntry::new("Light")
+                                    .selected(self.theme_mode == "light")
+                                    .on_press(SettingsMessage::ThemeMode("light".into())),
+                            )
+                            .entry(
+                                ContextMenuEntry::new("System")
+                                    .selected(self.theme_mode == "system")
+                                    .on_press(SettingsMessage::ThemeMode("system".into())),
+                            ),
                     );
                     Task::none()
                 }
