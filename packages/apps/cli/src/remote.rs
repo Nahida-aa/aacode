@@ -59,8 +59,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut my_client_id: Option<String> = None;
     /// 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
     let mut select_next_created = false;
-    /// `/new` 没给 agent 时，下一行输入 agent 名；不替用户猜默认 agent。
+    /// `/new` 交互流程：先 cwd 后 agent；不替用户猜默认值（回车才用 server 默认目录）。
+    let mut awaiting_new_cwd = false;
     let mut awaiting_new_agent = false;
+    let mut pending_cwd: Option<String> = None;
+    let mut default_cwd = String::new();
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
     let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
@@ -73,9 +76,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 let Some(Ok(Message::Text(text))) = incoming else { break };
                 let Some(message) = HostMessage::from_json(&text) else { continue };
                 match message {
-                    HostMessage::AuthResult { ok, reason, client_id } => {
+                    HostMessage::AuthResult { ok, reason, client_id, default_cwd: cwd } => {
                         if ok {
                             my_client_id = client_id;
+                            default_cwd = cwd;
                             eprintln!("连接成功。 (/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
                             authenticated = true;
                             writer.send(Message::Text(
@@ -185,37 +189,76 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }
-                        if awaiting_new_agent {
-                            awaiting_new_agent = false;
+                        if awaiting_new_cwd || awaiting_new_agent {
                             let requested = line.trim();
-                            if requested != "/cancel" && !requested.is_empty() {
-                                match pick_agent(&agents, Some(requested)) {
-                                    Ok(agent) => {
-                                        select_next_created = true;
-                                        writer.send(Message::Text(
-                                            ClientMessage::SessionNew { agent }.to_json().into()
-                                        )).await.map_err(|error| error.to_string())?;
-                                    }
-                                    Err(error) => eprintln!("{error}"),
+                            if requested == "/cancel" {
+                                awaiting_new_cwd = false;
+                                awaiting_new_agent = false;
+                                pending_cwd = None;
+                                eprintln!("已取消");
+                                continue;
+                            }
+                            if awaiting_new_cwd {
+                                awaiting_new_cwd = false;
+                                let cwd = if requested.is_empty() {
+                                    default_cwd.clone()
+                                } else {
+                                    requested.to_owned()
+                                };
+                                pending_cwd = Some(cwd);
+                                eprintln!("选择 agent:");
+                                for agent in &agents {
+                                    eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);
                                 }
+                                eprintln!("输入 agent 名（/cancel 取消）：");
+                                awaiting_new_agent = true;
+                                continue;
+                            }
+                            awaiting_new_agent = false;
+                            if requested == "/cancel" {
+                                pending_cwd = None;
+                                continue;
+                            }
+                            let cwd = pending_cwd.take().unwrap_or_else(|| default_cwd.clone());
+                            match pick_agent(&agents, Some(requested)) {
+                                Ok(agent) => {
+                                    select_next_created = true;
+                                    writer.send(Message::Text(
+                                        ClientMessage::SessionNew { agent, cwd }
+                                            .to_json().into()
+                                    )).await.map_err(|error| error.to_string())?;
+                                }
+                                Err(error) => eprintln!("{error}"),
                             }
                             continue;
                         }
                         if line == "/new" {
-                            eprintln!("选择 agent:");
-                            for agent in &agents {
-                                eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);
-                            }
-                            eprintln!("输入 agent 名（/cancel 取消）：");
-                            awaiting_new_agent = true;
+                            eprintln!("输入工作目录（回车 = server 默认 {default_cwd}，/cancel 取消）：");
+                            awaiting_new_cwd = true;
                             continue;
                         }
-                        if let Some(requested) = line.strip_prefix("/new ") {
-                            match pick_agent(&agents, Some(requested.trim())) {
+                        if let Some(rest) = line.strip_prefix("/new ") {
+                            // 一次性传两个：`/new <agent> <cwd>`
+                            let rest = rest.trim();
+                            let (agent, cwd) = match rest.split_once(char::is_whitespace) {
+                                Some((agent, cwd)) => (agent, cwd.trim()),
+                                None => {
+                                    eprintln!("用法: /new <agent> <cwd>；或直接 /new 交互选择");
+                                    continue;
+                                }
+                            };
+                            if cwd.is_empty() {
+                                eprintln!("用法: /new <agent> <cwd>；或直接 /new 交互选择");
+                                continue;
+                            }
+                            match pick_agent(&agents, Some(agent)) {
                                 Ok(agent) => {
                                     select_next_created = true;
                                     writer.send(Message::Text(
-                                        ClientMessage::SessionNew { agent }.to_json().into()
+                                        ClientMessage::SessionNew {
+                                            agent,
+                                            cwd: cwd.to_owned(),
+                                        }.to_json().into()
                                     )).await.map_err(|error| error.to_string())?;
                                 }
                                 Err(error) => eprintln!("{error}"),
@@ -249,7 +292,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/new [agent] 新建（不给则交互选择）；/capabilities [agent] 查能力；/fork <agent> <parent_id>；",
+                                "/new 交互选 cwd→agent，或 /new <agent> <cwd>；/capabilities [agent] 查能力；/fork <agent> <parent_id>；",
                                 "/sessions /close /exit"
                             ));
                             continue;

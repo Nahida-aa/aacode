@@ -26,8 +26,8 @@ pub enum ClientMessage {
     /// 批量导入：每个 selection 是「agent + 若干会话 id」；
     /// session_ids 为空 = 该 agent 的全部会话；selections 为空 = 所有 agent 的全部会话。
     SessionImport { selections: Vec<ImportSelection> },
-    /// 用某个 agent 新建会话。
-    SessionNew { agent: String },
+    /// 用某个 agent 在工作目录新建会话。
+    SessionNew { agent: String, cwd: String },
     /// 发一条 prompt（默认 steer：插入当前回合）。
     Prompt { session_id: String, text: String, steer: bool },
     /// 权限选择。
@@ -50,7 +50,7 @@ pub enum ClientMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
     /// 配对结果。
-    AuthResult { ok: bool, reason: Option<String>, client_id: Option<String> },
+    AuthResult { ok: bool, reason: Option<String>, client_id: Option<String>, default_cwd: String },
     /// 会话列表。
     SessionListed { sessions: Vec<String> },
     /// server 配置的 agent 列表。

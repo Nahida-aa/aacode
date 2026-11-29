@@ -65,10 +65,16 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 - 远端输入短码建立 WebSocket 连接，换一个 token
 - 后续消息带 token
 - 最小版不做设备审批 / 撤销
+- 客户端身份随 `AuthResult.client_id` 下发；`SessionCreated.origin` 让客户端只把
+  自己发起的 `/new` `/fork` 设为当前会话（导入只登记，不自动进入）
 
 **安全边界**：LAN/Tailscale 是私有网络；配对码是第二道门。不暴露公网。
 
 ### 3.3 client↔host 协议（不用 ACP）
+
+会话的 cwd 是一等参数：`SessionNew { agent, cwd }`，交互流程是**先选工作目录、再选
+agent**；也可 `/new <agent> <cwd>` 一次传入。server 校验 cwd 必须是绝对路径且真实存在，
+不静默回退到启动目录。导入的会话用 `SessionInfo.cwd`（该会话自己的工作目录）登记。
 
 ACP 是 client↔agent 协议，这里需要 client↔host 的「UI 同步协议」：
 

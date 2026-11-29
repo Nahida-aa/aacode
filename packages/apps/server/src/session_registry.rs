@@ -1,7 +1,7 @@
 //! 多会话注册表：每个 session 独立 agent 进程 + 独立通道。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use acp_client::{
@@ -36,7 +36,6 @@ enum SessionEntry {
 }
 
 pub struct SessionRegistry {
-    cwd: PathBuf,
     broadcast_tx: broadcast::Sender<HostMessage>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
     /// 已导入的 agent 会话：`agent/session_id` → 我们内部的 session id。
@@ -45,18 +44,13 @@ pub struct SessionRegistry {
 }
 
 impl SessionRegistry {
-    pub fn new(cwd: PathBuf, broadcast_tx: broadcast::Sender<HostMessage>) -> Self {
+    pub fn new(broadcast_tx: broadcast::Sender<HostMessage>) -> Self {
         Self {
-            cwd,
             broadcast_tx,
             sessions: Mutex::new(HashMap::new()),
             imported: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
         }
-    }
-
-    pub fn cwd(&self) -> &Path {
-        &self.cwd
     }
 
     pub async fn list(&self) -> Vec<String> {
@@ -69,19 +63,21 @@ impl SessionRegistry {
         format!("s{}", *next)
     }
 
-    pub async fn create(self: &Arc<Self>, spec: AcpAgentSpec) -> String {
+    pub async fn create(self: &Arc<Self>, spec: AcpAgentSpec, cwd: PathBuf) -> String {
         let id = self.next_id().await;
         let handle = self.spawn(
-            id.clone(), spec, None, None, self.cwd.clone(), None,
+            id.clone(), spec, None, None, cwd, None,
         ).await;
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
         id
     }
 
-    pub async fn create_fork(self: &Arc<Self>, spec: AcpAgentSpec, parent_id: String) -> String {
+    pub async fn create_fork(
+        self: &Arc<Self>, spec: AcpAgentSpec, parent_id: String, cwd: PathBuf,
+    ) -> String {
         let id = self.next_id().await;
         let handle = self.spawn(
-            id.clone(), spec, Some(parent_id), None, self.cwd.clone(), None,
+            id.clone(), spec, Some(parent_id), None, cwd, None,
         ).await;
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
         id

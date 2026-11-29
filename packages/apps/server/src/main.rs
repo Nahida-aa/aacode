@@ -83,7 +83,7 @@ async fn run() -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let state = Arc::new(ServerState {
         code,
-        registry: Arc::new(SessionRegistry::new(cwd.clone(), broadcast_tx.clone())),
+        registry: Arc::new(SessionRegistry::new(broadcast_tx.clone())),
         agents: Arc::new(agents),
         broadcast_tx,
         cwd,
@@ -140,6 +140,7 @@ async fn handle_client(
                                 ok,
                                 reason: if ok { None } else { Some("配对码错误".into()) },
                                 client_id: if ok { Some(client_id.clone()) } else { None },
+                                default_cwd: state.cwd.to_string_lossy().into_owned(),
                             }.to_json().into()
                         )).await?;
                         authenticated = ok;
@@ -196,7 +197,10 @@ async fn handle_client(
                                 continue;
                             }
                         };
-                        let id = state.registry.create_fork(spec, parent_session_id).await;
+                        // fork 继承 server 默认目录；会话自己的 cwd 在导入时单独记录。
+                        let id = state.registry.create_fork(
+                            spec, parent_session_id, state.cwd.clone(),
+                        ).await;
                         // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,
@@ -258,7 +262,7 @@ async fn handle_client(
                             HostMessage::SessionListed { sessions }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::SessionNew { agent } => {
+                    ClientMessage::SessionNew { agent, cwd } => {
                         let spec = match state.agents.spec(&agent) {
                             Ok(spec) => spec,
                             Err(error) => {
@@ -268,7 +272,17 @@ async fn handle_client(
                                 continue;
                             }
                         };
-                        let id = state.registry.create(spec).await;
+                        // cwd 是会话一等参数：绝对路径且真实存在，不静默回退。
+                        let cwd = PathBuf::from(&cwd);
+                        if !cwd.is_absolute() || !cwd.is_dir() {
+                            writer.send(WsMessage::Text(
+                                HostMessage::Error {
+                                    message: format!("非法工作目录 {}: 需要绝对路径且目录存在", cwd.display()),
+                                }.to_json().into()
+                            )).await?;
+                            continue;
+                        }
+                        let id = state.registry.create(spec, cwd).await;
                         // 广播让所有客户端知道有新会话
                         // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
