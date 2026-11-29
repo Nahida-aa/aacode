@@ -287,6 +287,16 @@ iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用�
 5. 两个按钮——`ButtonLike` 默认样式：透明底、文字左对齐、宽度撑满、hover 才显
    `ghost_element_hover`，**不是**实心按钮
 
+## 打开本地项目（暂不持久化）
+
+Zed 点 `Open Local Folders` **不直接写库**：`open_local_project` 只弹系统目录框，
+项目加载成功后 `project::Event::WorktreeAdded` → `serialize_workspace()`（200ms 节流）
+→ `db.save_workspace()` 才写入并刷新 `timestamp`。取消选择不会改当前项目。
+
+aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑），
+选中目录存 `App::project_path`（**仅内存，不持久化**），取消则保持不变。
+主区显示当前项目路径等到接了项目系统再替换。
+
 ## 更新记录
 
 | 日期 | 改动 | 依据 |
@@ -303,3 +313,4 @@ iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用�
 | 2026-11-29 | **纠正**手柄用 Stack overlay 透明命中区，不占布局不画背景；色块模拟方案废弃 | gpui `multi_workspace.rs:2210`；aacode `8ee9c69` |
 | 2026-11-29 | 补 PopoverMenu 组件；Add Project 三段结构 + 两条分隔线；纠正「搜索框下无线」 | Zed `picker/render.rs:96/124`、`sidebar_recent_projects.rs:393`；aacode `e22aa2b` |
 | 2026-11-29 | PopoverMenu 改为锚点+角定位，对齐 Zed Add Project 落点；不是光标左上角 | Zed `sidebar.rs:6986`、`popover_menu.rs:246/376`；aacode 本次 |
+| 2026-11-29 | Open Local Folders 接 rfd 原生目录框，选中路径仅存内存、不持久化；取消不改当前项目 | Zed `recent_projects.rs:1999`、`workspace.rs:1843/7980`；aacode 本次 |

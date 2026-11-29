@@ -32,6 +32,7 @@ acp_client = { path = "packages/acp_client" }
 tokio-tungstenite = "0.29"
 axum = { version = "0.8", features = ["ws"] }
 rand = "0.9"
+rfd = "0.16"
 tracing = "0.1"
 
 dirs = "6"

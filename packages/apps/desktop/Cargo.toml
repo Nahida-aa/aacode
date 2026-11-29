@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 aacode_settings.workspace = true
+rfd.workspace = true
 aa_theme_iced.workspace = true
 aa_ui_iced.workspace = true
 aa_icons.workspace = true

@@ -7,6 +7,7 @@ use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl};
 use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
+use std::path::PathBuf;
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
 
 mod sidebar;
@@ -26,6 +27,8 @@ struct App {
     /// Add Project popover 的位置与搜索文本（内容在 view 里构造）。
     project_menu: Option<iced::Point>,
     project_search: String,
+    /// 当前打开项目目录（只在内存里，暂不持久化）。
+    project_path: Option<PathBuf>,
 }
 
 /// 所有状态变更都经这里。
@@ -37,7 +40,10 @@ enum Message {
     /// Add Project 菜单：用最后指针位置弹出 / 关闭。
     OpenProjectMenu,
     DismissProjectMenu,
-    AddFolder,
+    /// 弹原生目录选择框（Zed `Open Local Folders`）。
+    OpenLocalFolder,
+    /// 目录选择结果（取消为 None）。
+    FolderPicked(Option<PathBuf>),
     OpenRemoteFolder,
     ProjectSearch(String),
     WindowControl(WindowControl),
@@ -101,6 +107,7 @@ impl App {
                 viewport: iced::Size::new(1280.0, 800.0),
                 project_menu: None,
                 project_search: String::new(),
+                project_path: None,
                 button_layout: button_layout_from_setting(
                     &aacode_settings::Settings::load(
                         &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
@@ -166,9 +173,27 @@ impl App {
                 self.project_menu = None;
                 Task::none()
             }
-            Message::AddFolder => {
+            Message::OpenLocalFolder => {
                 self.project_menu = None;
-                eprintln!("Open Local Folder: 项目系统尚未接入");
+                // Zed 点按钮只是弹系统目录框；真正写库要等项目加载成功后由
+                // workspace 序列化触发（见 workspace.rs:1843 WorktreeAdded）。
+                // 我们暂时只把选中的目录放进内存，不做持久化。
+                Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Open Folder")
+                            .pick_folder()
+                            .await
+                            .map(|handle| handle.path().to_path_buf())
+                    },
+                    Message::FolderPicked,
+                )
+            }
+            Message::FolderPicked(path) => {
+                // 取消选择（None）保持当前项目不变，与 Zed 一致。
+                if path.is_some() {
+                    self.project_path = path;
+                }
                 Task::none()
             }
             Message::OpenRemoteFolder => {
@@ -226,7 +251,11 @@ impl App {
         // 最顶部左侧那一段是 sidebar 自己的 header（等高、sidebar 背景），
         // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
         let main_background = colors.background;
-        let main_content = container(text("ACP 会话区（待接入）"))
+        let main_label = match &self.project_path {
+            Some(path) => format!("项目：{}\nACP 会话区（待接入）", path.display()),
+            None => "ACP 会话区（待接入）".to_owned(),
+        };
+        let main_content = container(text(main_label))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
@@ -446,7 +475,7 @@ fn project_popover_content<'a>(
         })
     };
     let buttons = iced::widget::column![
-        footer_button("Open Local Folders", Message::AddFolder),
+        footer_button("Open Local Folders", Message::OpenLocalFolder),
         footer_button("Open Remote Folder", Message::OpenRemoteFolder),
     ]
     .spacing(2);
@@ -546,6 +575,17 @@ mod tests {
         assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
+    }
+
+    #[test]
+    fn folder_picked_sets_project_path() {
+        let (mut app, _) = App::boot();
+        assert!(app.project_path.is_none());
+        let _ = app.update(Message::FolderPicked(Some(PathBuf::from("/tmp/proj"))));
+        assert_eq!(app.project_path.as_deref(), Some(std::path::Path::new("/tmp/proj")));
+        // 取消选择不覆盖已有项目。
+        let _ = app.update(Message::FolderPicked(None));
+        assert_eq!(app.project_path.as_deref(), Some(std::path::Path::new("/tmp/proj")));
     }
 
     #[test]
