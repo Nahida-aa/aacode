@@ -343,6 +343,9 @@ root 项要 `.expanded(true)` 才会画左侧 chevron——Zed 只给 root 项�
 + muted 色，不是裸 Icon（会让 label 左移 8px）。子项缩进线也是 **22px 盒子居中 1px**。
 label 用 `TextSize::Default` = **14px**（`typography.rs:96`），不是 13px。
 取整：label 起点 = pl_0p5(2) + 22 + gap_2(8) = 32px。
+导航列表（`uniform_list`）行间**没有 gap**，不要用 `column.spacing(2)`。
+Disclosure 的 hover 反馈来自它自己的 `IconButton` 样式（`ghost_element_hover`），
+不能只套 `mouse_area` 而没有底色。
 导航底部还有 32px 快捷键提示栏（`settings_ui.rs:3290`），上边框 1px `border_variant`。
 
 导航子项 = 各页的 **SectionHeader**（Zed `build_navbar`，`settings_ui.rs:2140-2151`），
@@ -527,5 +530,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 错误 toast 带 CopyButton + copy_text；断连/HostError 走错误通知 | Zed `notifications.rs:1056`；aa-stack/aacode 本次 |
 | 2026-11-29 | TreeViewItem 对齐：箭头 22px（IconButton padding）、缩进线 22px 盒、label 14px | Zed `tree_view_item.rs:134/187`、`typography.rs:96`；aacode 本次 |
 | 2026-11-29 | 焦点按窗口 id 分开跟踪；设置窗口 TitleBar 也传 focused | Zed `platform_title_bar.rs:113`；aacode 本次 |
+| 2026-11-29 | TreeViewItem：导航行无竖直 gap；Disclosure 箭头有自身 hover 底色 | Zed `tree_view_item.rs`、`settings_ui.rs:3233`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
