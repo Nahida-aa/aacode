@@ -113,6 +113,8 @@ pub enum SidebarMessage {
     ProjectPanel,
     /// Changes Panel 图标按钮（右侧栏 header，用 Diff 的正负号图标）。
     ChangesPanel,
+    /// 展开/收起文件树条目。
+    ToggleEntry(std::path::PathBuf),
 }
 
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。

@@ -95,6 +95,10 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         self.left.as_mut()
     }
 
+    pub fn right_mut(&mut self) -> Option<&mut R> {
+        self.right.as_mut()
+    }
+
     /// 侧边栏宽度（未开或不存在时 0）。供宿主画贯穿标题栏的竖线用。
     /// 设置侧边栏宽度（组件自己 clamp 到 min/max）。
     pub fn set_sidebar_width(&mut self, side: SidebarSide, width: Option<f32>) {

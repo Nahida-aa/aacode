@@ -287,6 +287,14 @@ iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用�
 5. 两个按钮——`ButtonLike` 默认样式：透明底、文字左对齐、宽度撑满、hover 才显
    `ghost_element_hover`，**不是**实心按钮
 
+## 项目文件树面板
+
+Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右侧栏，
+然后 `tokio::task::spawn_blocking` 里 `load_entries()` 读目录（深度上限 3、目录在前、
+名字不区分大小写排序）→ `ProjectEntriesLoaded` 注入 `RightSidebar::set_project`。
+对应 Zed `starts_open()`：有 worktree 就自动展开面板、不等完整扫描。
+点击文件树行发 `SidebarMessage::ToggleEntry(path)` 展开/收起。
+
 ## 打开本地项目（暂不持久化）
 
 Zed 点 `Open Local Folders` **不直接写库**：`open_local_project` 只弹系统目录框，
@@ -374,3 +382,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 标题栏/sidebar header 双击空白处切换最大化（Zed Linux zoom_window） | Zed `platform_title_bar.rs:283`；aacode 本次 |
 | 2026-11-29 | 修双击只「变大」：拖窗口改成按下标记、首次移动才 drag（Zed should_move） | Zed `platform_title_bar.rs:250-270`；aacode 本次 |
 | 2026-11-29 | 跟踪窗口焦点，失焦标题栏换 inactive 背景并收掉浮层 | aa-term `main.rs:829/1257/1735`；aacode 本次 |
+| 2026-11-29 | Add Project 后自动打开右侧栏并异步加载项目文件树（可展开/收起） | Zed `starts_open()`；aacode 本次 |

@@ -7,12 +7,12 @@ use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl};
 use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use workspace::{MultiWorkspace, SidebarSide};
 
 mod sidebar;
 mod right_sidebar;
-use right_sidebar::RightSidebar;
+use right_sidebar::{Entry, RightSidebar, load_entries};
 use sidebar::{SidebarMessage, ThreadInfo, ThreadSidebar};
 
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
@@ -50,6 +50,8 @@ enum Message {
     OpenLocalFolder,
     /// 目录选择结果（取消为 None）。
     FolderPicked(Option<PathBuf>),
+    /// 异步读完项目目录的文件树。
+    ProjectEntriesLoaded(Vec<Entry>),
     OpenRemoteFolder,
     ProjectSearch(String),
     WindowControl(WindowControl),
@@ -155,6 +157,16 @@ impl App {
                     SidebarMessage::ChangesPanel => {
                         eprintln!("Changes Panel: 尚未接入");
                     }
+                    SidebarMessage::ProjectPanel => {
+                        if let Some(right) = self.workspace.right_mut() {
+                            right.show_project();
+                        }
+                    }
+                    SidebarMessage::ToggleEntry(path) => {
+                        if let Some(right) = self.workspace.right_mut() {
+                            right.toggle_entry(&path);
+                        }
+                    }
                     SidebarMessage::Search if side == SidebarSide::Left => {
                         return self.update(Message::Search);
                     }
@@ -211,8 +223,26 @@ impl App {
             }
             Message::FolderPicked(path) => {
                 // 取消选择（None）保持当前项目不变，与 Zed 一致。
-                if path.is_some() {
-                    self.project_path = path;
+                let Some(path) = path else {
+                    return Task::none();
+                };
+                self.project_path = Some(path.clone());
+                // Zed `starts_open()`：有 worktree 就自动展开项目面板。
+                if !self.workspace.is_open(SidebarSide::Right) {
+                    self.workspace.toggle(SidebarSide::Right);
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || load_entries(&path))
+                            .await
+                            .unwrap_or_default()
+                    },
+                    Message::ProjectEntriesLoaded,
+                )
+            }
+            Message::ProjectEntriesLoaded(entries) => {
+                if let Some(right) = self.workspace.right_mut() {
+                    right.set_project(self.project_path.as_deref().unwrap_or(Path::new("")), entries);
                 }
                 Task::none()
             }
