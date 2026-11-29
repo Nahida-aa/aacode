@@ -444,6 +444,13 @@ Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 气泡内部对称留白（上下 8 / 左右 12），文字不贴边框；标题 14px；
 meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(6) 小空隙。
 发送按钮有内容时图标 `Color::Accent`（`render_send_button`），空时 muted。
+aa-stack 随附字体在 `assets/fonts`：Lilex（等宽，Zed Mono 同源）/ IBM Plex Sans。
+iced 要 `font::load(include_bytes!)` 按 family name 注册；aa_ui_iced::load_fonts() 封装，
+aacode 在 boot 里 batch 加载。编辑器用 `Font::with_name("Lilex")`。
+
+关于「展开按钮撑高编辑器行」：我说错了——编辑器最少 4 行(80px) >> 按钮 22px，
+按钮不会撑高行。Zed 确实有 `pt_1`(4px)。行间距 8→4 是按你视觉观察的经验调整。
+
 真正的 message editor 是 `crates/agent_ui/src/message_editor.rs:2122`（**不是**
 `inline_prompt_editor`，那是内联补全）：用 `agent_buffer_font_size`(12px) +
 `buffer_line_height` comfortable(1.618) → 20px/行 + 等宽 buffer font；
@@ -670,3 +677,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 行高显式 Relative(1.618)；编辑器行↔动作行 gap_2=8px | Zed `default.json:54`、`thread_view.rs:5681`；aa-stack/aacode 本次 |
 | 2026-11-29 | 首行到顶部 12px（strip 8 + 编辑器行 pt_1 4），去掉编辑器上下 padding | Zed `thread_view.rs:5687`；aa-stack/aacode 本次 |
 | 2026-11-29 | 最后行到 + 按钮视觉间距收至 4px（Zed 行间 8 + 我们的额外高度） | 用户观察；aacode 本次 |
+| 2026-11-29 | 加载 aa-stack 的 Lilex/IBM Plex Sans；编辑器用 Lilex | `assets/fonts`；aa-stack/aacode 本次 |

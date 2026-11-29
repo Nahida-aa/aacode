@@ -62,6 +62,7 @@ pub enum Message {
     AgentPanel(acp_ui::Message),
     SettingsWindowOpened(window::Id),
     SystemThemeChanged(iced::theme::Mode),
+    FontsLoaded,
 }
 
 impl App {
@@ -145,6 +146,7 @@ impl App {
                 toast: ToastState::default(),
             },
             Task::batch([
+                aa_ui_iced::load_fonts().map(|_| Message::FontsLoaded),
                 iced::system::theme().map(Message::SystemThemeChanged),
                 Task::perform(crate::local_server::ensure_local_server(), |result| {
                     Message::Connection(connection::Message::LocalServerStarted(result))
@@ -174,6 +176,7 @@ impl App {
                 // Zed 打开设置窗口时把焦点放进搜索框。
                 iced::widget::operation::focus::<Message>(settings_ui::search_input_id())
             }
+            Message::FontsLoaded => Task::none(),
             Message::SystemThemeChanged(mode) => {
                 self.theme.set_system_mode(mode);
                 if self.theme.mode == "system" && self.theme.selection != "static" {
