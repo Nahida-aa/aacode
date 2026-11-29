@@ -235,7 +235,8 @@ fn nav_footer(theme: &AppTheme) -> Element<'_, Message> {
 /// （`settings_ui.rs:2140-2151`），根项展开或搜索有内容时才显示。
 fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Message> {
     let query = state.search.to_lowercase();
-    let mut items = iced::widget::column![].spacing(2);
+    // Zed uniform_list 行与行紧挨着，没有 gap。
+    let mut items = iced::widget::column![].spacing(0);
     for (category, label, section) in [
         (Category::General, "General", "General Settings"),
         (Category::Appearance, "Appearance", "Theme"),
