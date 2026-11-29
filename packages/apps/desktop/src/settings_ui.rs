@@ -4,9 +4,9 @@
 //! 右侧设置项，改动即时生效并写回 settings.jsonc。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::Button;
+use aa_ui_iced::{Button, Icon, IconButton, IconSize};
 use iced::widget::{button, container, text, text_input};
-use iced::{Element, Fill};
+use iced::{Alignment, Element, Fill};
 
 /// 设置界面的分类（左侧列表）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -55,13 +55,8 @@ pub fn window_view<'a>(
     let colors = theme.colors();
 
     let nav = container(
-        iced::widget::column![
-            text_input("Search settings…", &state.search)
-                .on_input(Message::SearchInput)
-                .padding([6, 8]),
-            category_list(state),
-        ]
-        .spacing(10),
+        iced::widget::column![search_box(state, theme), category_list(state)]
+            .spacing(12), // Zed mb_3
     )
     .width(226.0) // Zed SIDEBAR_WIDTH
     .height(Fill)
@@ -88,6 +83,59 @@ pub fn window_view<'a>(
     iced::widget::row![nav, page]
         .width(Fill)
         .height(Fill)
+        .into()
+}
+
+/// 搜索框：Zed `render_search` 是手搓的 h_flex（放大镜 + editor + 清除按钮），
+/// 没有专门的组件；这里按它的尺寸/底色/边框复刻。
+fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Message> {
+    let colors = theme.colors();
+    let mut content = iced::widget::row![
+        Icon::new(aa_icons::IconName::MagnifyingGlass)
+            .size(IconSize::Small)
+            .color(colors.text_muted)
+            .into_element(theme),
+        text_input("Search settings…", &state.search)
+            .on_input(Message::SearchInput)
+            .padding(0)
+            .style(move |_, _| iced::widget::text_input::Style {
+                background: iced::Background::Color(iced::Color::TRANSPARENT),
+                border: iced::Border::default(),
+                icon: colors.text_muted,
+                placeholder: colors.text_muted,
+                value: colors.text,
+                selection: colors.text_accent,
+            }),
+    ]
+    .spacing(6) // Zed gap_1p5
+    .align_y(Alignment::Center);
+    if !state.search.is_empty() {
+        content = content.push(
+            IconButton::new(
+                aa_icons::IconName::GenericClose,
+                Some(Message::SearchInput(String::new())),
+            )
+            .icon_size(IconSize::Small)
+            .into_element(theme),
+        );
+    }
+    container(content)
+        .height(28.0) // Zed h_7
+        .padding(iced::Padding {
+            top: 4.0,   // py_1
+            right: 2.0, // pr_0p5
+            bottom: 4.0,
+            left: 6.0,  // pl_1p5
+        })
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(colors.background)),
+            border: iced::Border {
+                color: colors.border,
+                width: 1.0,
+                radius: 4.0.into(), // rounded_sm
+            },
+            ..container::Style::default()
+        })
         .into()
 }
 
