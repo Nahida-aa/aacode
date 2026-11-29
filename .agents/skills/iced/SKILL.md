@@ -303,6 +303,13 @@ Zed 设置搜索框**没有专门组件**：`render_search` 手搓 `h_flex`—�
 gap_1p5=6px、rounded_sm=4px、`editor_background` 底 + 1px `border`，
 下边距 mb_3=12px。我们复刻时用 `Icon::color()`（新加的，对应 Zed `Icon::color`）染 muted。
 
+占位符用主题的 `text_placeholder` 令牌，不要用普通 text 色。
+左侧导航 Zed 用 `TreeViewItem`（`settings_ui.rs:3241`），已移植到 aa_ui_iced
+（28px、箭头/缩进线、选中 `element_active`、hover `element_hover`）。
+Zed 设置窗口（非 macOS）用自绘 `PlatformTitleBar`；我们也把设置窗口改成
+`decorations: false` + `TitleBar.center("aacode — Settings")`，aa_ui_iced 为此
+新增了 `TitleBar::center()`。
+
 Zed 重复打开设置窗口时会 `activate_window()` 提到前台；iced 侧对应
 `window::gain_focus`（winit `Window::focus_window`，X11/Windows/macOS 有效）。
 Wayland 下 `focus_window` 是空实现（协议禁止客户端直接抢焦点），改用
@@ -433,4 +440,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 纠正：设置改成独立原生窗口；多窗口需自实现 Program + iced_winit::run | Zed `settings_ui.rs:850`；iced `application.rs:623`；aacode 本次 |
 | 2026-11-29 | 设置窗口 UI 对齐 Zed：226px nav + 搜索框 + panel_background，内容区 background | Zed `settings_ui.rs:75/3212`；aacode 本次 |
 | 2026-11-29 | 搜索框按 Zed render_search 手搓复刻；aa_ui_iced Icon 加 color() | Zed `settings_ui.rs:3026`；aacode 本次 |
+| 2026-11-29 | 设置窗口改自绘标题栏；左侧导航用 TreeViewItem；占位符用 text_placeholder | Zed `settings_ui.rs:1984/3241`；aa-stack `e4a4fc9` |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
