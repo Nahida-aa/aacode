@@ -301,15 +301,35 @@ impl AgentPanel {
             Message::PromptEdit,
             theme,
         ));
+        let send_message = if self.draft.is_empty() {
+            None
+        } else {
+            Some(Message::SendPrompt)
+        };
         let action_row = iced::widget::row![
-            IconButton::new(aa_icons::IconName::AtSign, Some(Message::PromptEdit(
-                text_editor::Action::Edit(text_editor::Edit::Insert('@'))
-            )))
-            .icon_size(IconSize::Small)
+            Tooltip::new(
+                IconButton::new(
+                    aa_icons::IconName::Plus,
+                    Some(Message::PromptEdit(text_editor::Action::Edit(
+                        text_editor::Edit::Insert('@')
+                    ))),
+                )
+                .icon_size(IconSize::Small)
+                .icon_color(colors.text_muted)
+                .into_element(theme),
+                "Add Context",
+            )
             .into_element(theme),
             iced::widget::Space::new().width(Length::Fill),
             Tooltip::new(
-                iced::widget::button("发送").on_press(Message::SendPrompt),
+                IconButton::new(aa_icons::IconName::Send, send_message)
+                    .style(aa_ui_iced::IconButtonStyle::Filled)
+                    .icon_color(if self.draft.is_empty() {
+                        colors.text_muted
+                    } else {
+                        colors.background
+                    })
+                    .into_element(theme),
                 "Send Message",
             )
             .meta("Enter")
