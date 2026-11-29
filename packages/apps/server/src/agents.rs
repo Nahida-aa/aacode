@@ -27,18 +27,50 @@ impl AgentRegistry {
         Self::validate(agents)
     }
 
-    /// 单个 agent 的命令行形式（向后方便测试）：`opencode acp` → name = "opencode"。
+    /// 命令行形式；没给命令时从 PATH 探测常见 ACP agent（agents.json 是可选覆盖）。
     pub fn from_command_args(args: Vec<String>) -> Result<Self, String> {
-        let command = args.first().ok_or("没有配置 agent")?.clone();
+        if args.is_empty() {
+            let discovered = Self::discover_local();
+            if discovered.is_empty() {
+                return Err("没有找到本机 ACP agent：请安装一个 ACP agent，或用 --agents / 命令行指定".into());
+            }
+            return Self::validate(discovered);
+        }
+        let command = args.first().cloned().unwrap_or_default();
         let name = Path::new(&command)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| command.clone());
-        Ok(Self::validate(vec![AgentDescriptor {
+        Self::validate(vec![AgentDescriptor {
             name,
             command,
             args: args.into_iter().skip(1).collect(),
-        }])?)
+        }])
+    }
+
+    /// 从 PATH 探测本机可用的 ACP agent。只登记启动命令，不按名字写任何协议分支。
+    fn discover_local() -> Vec<AgentDescriptor> {
+        // (可执行文件名, 启动 ACP 需要的子命令)。这只是启动配置，不是能力特判。
+        const CANDIDATES: &[(&str, &[&str])] = &[
+            ("opencode", &["acp"]),
+            ("glm-acp-agent", &[]),
+            ("codex-acp", &[]),
+            ("claude-acp", &[]),
+            ("gemini-acp", &[]),
+            ("auggie", &["acp"]),
+            ("pi-acp", &[]),
+        ];
+        let mut found = Vec::new();
+        for (command, args) in CANDIDATES {
+            if let Some(path) = find_in_path(command) {
+                found.push(AgentDescriptor {
+                    name: (*command).to_owned(),
+                    command: path.to_string_lossy().into_owned(),
+                    args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                });
+            }
+        }
+        found
     }
 
     fn validate(agents: Vec<AgentDescriptor>) -> Result<Self, String> {
@@ -160,4 +192,28 @@ impl AgentRegistry {
         Ok(resolved)
     }
 
+}
+
+fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&paths) {
+        let candidate = dir.join(name);
+        if candidate.is_file() && is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|meta| meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &std::path::Path) -> bool {
+    path.extension().is_some()
 }

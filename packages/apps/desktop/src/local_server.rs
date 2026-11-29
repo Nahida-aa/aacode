@@ -50,10 +50,10 @@ fn agents_args() -> Result<Vec<String>, String> {
             return Ok(args);
         }
     }
-    Err(format!(
-        "没有配置 ACP agent：请在 {} 写 agents.json，或设置 AACODE_AGENT / AACODE_AGENTS",
-        default.display()
-    ))
+    // 没有显式配置也 OK：server 会从 PATH 探测常见 ACP agent。
+    // 这里保留 default 变量只为上面的默认路径判断。
+    let _ = default;
+    Ok(Vec::new())
 }
 
 /// 若本机 server 已在跑（引导文件有效），直接返回；否则拉起并等它写出引导文件。
@@ -109,7 +109,7 @@ mod tests {
     use super::agents_args;
 
     #[test]
-    fn missing_agent_config_is_explicit() {
+    fn missing_agent_config_falls_back_to_discovery() {
         // 测试环境不应设置这些变量；若设置了就跳过，避免误判。
         if std::env::var_os("AACODE_AGENTS").is_some()
             || std::env::var_os("AACODE_AGENT").is_some()
@@ -122,7 +122,7 @@ mod tests {
         if default.exists() {
             return;
         }
-        assert!(agents_args().is_err());
+        assert!(agents_args().unwrap().is_empty());
     }
 }
 

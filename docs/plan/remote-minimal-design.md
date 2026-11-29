@@ -278,3 +278,14 @@ t3code 的做法：`registry.start` 启动时把 catalog 中所有已启用 envi
 - **只支持 ACP**：不会猜用哪个 agent，必须显式配置
   `~/.config/aacode/agents.json`、`AACODE_AGENTS` 或 `AACODE_AGENT`；缺失就明确报错
 - 一台设备只起一个 server：引导文件按这个假设设计
+
+### agent 配置与自动探测
+
+对齐 t3code 的调研结论：它**没有通用本机自动发现**——ACP Registry 是远端目录供用户选，
+本地 command 要手填；内置 provider 只是预置 slot + PATH 被动探测。我们的简化版：
+
+- `agents.json` / `AACODE_AGENTS` / `AACODE_AGENT` 是可选覆盖
+- 没有显式配置时，server 从 PATH 探测常见 ACP 命令（opencode / glm-acp-agent /
+  codex-acp / claude-acp 等），只登记启动命令，**不按 agent 名写任何协议分支**
+- 一个都没找到时明确报错，不让 GUI 假连接
+- 实测：无配置启动 server 自动发现 opencode + glm-acp-agent；GUI 无 env 也能自启并连接

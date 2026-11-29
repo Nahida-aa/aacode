@@ -43,6 +43,7 @@ pub struct ConnectionCatalog {
 impl ConnectionCatalog {
     pub fn load() -> Result<Self, String> {
         let path = catalog_path()?;
+        restrict_permissions(&path);
         let entries = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text)
                 .map_err(|error| format!("解析 {} 失败: {error}", path.display()))?,
@@ -93,9 +94,19 @@ impl ConnectionCatalog {
             .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
         std::fs::rename(&temp, &self.path)
             .map_err(|error| format!("重命名 {} 失败: {error}", self.path.display()))?;
+        restrict_permissions(&self.path);
         Ok(())
     }
 }
+
+#[cfg(unix)]
+fn restrict_permissions(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn restrict_permissions(_path: &std::path::Path) {}
 
 /// 配对前读 server 描述；协议版本不兼容时明确报错，不猜。
 pub async fn fetch_descriptor(host: &str) -> Result<ServerDescriptor, String> {
