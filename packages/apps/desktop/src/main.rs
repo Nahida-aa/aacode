@@ -30,6 +30,28 @@ struct ServerSession {
     outgoing: tokio::sync::mpsc::UnboundedSender<aacode_protocol::ClientMessage>,
 }
 
+/// 项目头 `+` 弹出的 "New Thread In…" 菜单状态。
+///
+/// 对应 Zed `sidebar.rs` 的 `project-header-new-thread`：`PopoverMenu` 挂在按钮上，
+/// 内容是一条 header、该 project group 下的 workspace 行，以及 worktree 子菜单。
+/// aacode 一个项目就是一个 workspace，所以菜单里只有一行。
+#[derive(Debug, Clone, PartialEq)]
+struct NewThreadMenu {
+    /// 触发按钮右下角（窗口坐标）：菜单以 TopRight 贴在这里。
+    anchor: iced::Point,
+    /// 菜单所属项目（Zed 只列该 project group 下的 workspace）。
+    project_id: String,
+    /// `Create New Worktree…` 子菜单左上角；None = 未展开。
+    worktree_menu: Option<iced::Point>,
+}
+
+/// 菜单宽度（Zed `CONTEXT_MENU_MIN_WIDTH`）。
+const NEW_THREAD_MENU_WIDTH: f32 = 200.0;
+/// 菜单条目行高：Zed 14px 字号 × Comfortable 行高 1.618 ≈ 23px。
+const NEW_THREAD_MENU_ITEM_HEIGHT: f32 = 23.0;
+/// 菜单/子菜单贴窗口边缘时的最小留白（Zed `snap_to_window_with_margin(8)`）。
+const NEW_THREAD_MENU_MARGIN: f32 = 8.0;
+
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
 struct App {
     theme: AppTheme,
@@ -63,6 +85,8 @@ struct App {
     settings_focused: bool,
     /// Add Project popover 的位置与搜索文本（内容在 view 里构造）。
     project_menu: Option<iced::Point>,
+    /// 项目头 `+` 的 "New Thread In…" 菜单（Zed `Start New Agent Thread`）。
+    new_thread_menu: Option<NewThreadMenu>,
     project_search: String,
     /// 当前打开项目目录（只在内存里，暂不持久化）。
     project_path: Option<PathBuf>,
@@ -130,6 +154,13 @@ enum Message {
     /// Add Project 菜单：用最后指针位置弹出 / 关闭。
     OpenProjectMenu,
     DismissProjectMenu,
+    /// "New Thread In…" 菜单：选中项目行 = 用当前 agent 新建会话。
+    NewThreadMenuCreate,
+    /// "New Thread In…" 菜单：悬停/点击 `Create New Worktree…` 展开子菜单。
+    NewThreadMenuWorktreeHover,
+    /// 子菜单占位项 `Based on main`（worktree 尚未接入）。
+    NewThreadMenuWorktree,
+    DismissNewThreadMenu,
     /// 弹原生目录选择框（Zed `Open Local Folders`）。
     OpenLocalFolder,
     /// 目录选择结果（取消为 None）。
@@ -426,6 +457,7 @@ impl App {
                 main_focused: true,
                 settings_focused: true,
                 project_menu: None,
+                new_thread_menu: None,
                 project_search: String::new(),
                 project_path: None,
                 settings: SettingsUi::new(layout_value, theme_selection.clone(), theme_mode.clone()),
@@ -529,18 +561,9 @@ impl App {
                         }
                     }
                     SidebarMessage::NewThreadInProject(id) if side == SidebarSide::Left => {
-                        self.current_project = Some(id.clone());
-                        match (self.selected_agent.clone(), &self.server) {
-                            (Some(agent), Some(session)) => {
-                                let _ = session.outgoing.send(
-                                    aacode_protocol::ClientMessage::SessionNew { agent, project_id: id },
-                                );
-                            }
-                            _ => {
-                                self.server_status =
-                                    "需要先连接 server 才能新建会话".to_owned();
-                            }
-                        }
+                        // Zed：`+` 先弹 "New Thread In…"（单 workspace 也弹），
+                        // 选中菜单里的 workspace 行才真正新建会话。
+                        self.open_new_thread_menu(id);
                     }
                     SidebarMessage::ProjectHovered(id, entered) if side == SidebarSide::Left => {
                         if let Some(left) = self.workspace.left_mut() {
@@ -587,6 +610,25 @@ impl App {
             }
             Message::DismissProjectMenu => {
                 self.project_menu = None;
+                Task::none()
+            }
+            Message::NewThreadMenuCreate => match self.new_thread_menu.take() {
+                Some(menu) => self.start_new_thread(menu.project_id),
+                None => Task::none(),
+            },
+            Message::NewThreadMenuWorktreeHover => {
+                self.show_new_thread_worktree_menu();
+                Task::none()
+            }
+            Message::NewThreadMenuWorktree => {
+                // 占位项：Zed 会在这里建 worktree；aacode 还没有仓库/worktree 模型。
+                self.new_thread_menu = None;
+                self.update(Message::ShowToast(Box::new(Toast::new(
+                    "Create New Worktree: 尚未接入",
+                ))))
+            }
+            Message::DismissNewThreadMenu => {
+                self.new_thread_menu = None;
                 Task::none()
             }
             Message::OpenLocalFolder => {
@@ -1157,6 +1199,55 @@ impl App {
         }
     }
 
+    /// 打开项目头 `+` 的 "New Thread In…" 菜单（Zed `project-header-new-thread`）。
+    fn open_new_thread_menu(&mut self, project_id: String) {
+        // 与 Add Project 同款：last_cursor ≈ 按钮中心，IconButton Small 是 22×22，
+        // +11 得到按钮右下角；菜单用 TopRight 贴在按钮右下 + 1px（Zed offset(0,1)）。
+        let center = self.last_cursor.unwrap_or(iced::Point::new(80.0, 40.0));
+        self.new_thread_menu = Some(NewThreadMenu {
+            anchor: iced::Point::new(center.x + 11.0, center.y + 11.0),
+            project_id,
+            worktree_menu: None,
+        });
+    }
+
+    /// 展开 `Create New Worktree…` 子菜单：贴主菜单右侧、与悬停行顶部对齐。
+    fn show_new_thread_worktree_menu(&mut self) {
+        let Some(menu) = self.new_thread_menu.as_mut() else {
+            return;
+        };
+        if menu.worktree_menu.is_some() {
+            return;
+        }
+        let cursor = self.last_cursor.unwrap_or(menu.anchor);
+        let top = (cursor.y - NEW_THREAD_MENU_ITEM_HEIGHT / 2.0).max(NEW_THREAD_MENU_MARGIN);
+        // 右侧放不下时翻到主菜单左边（Zed 子菜单同样会翻转）。
+        let x = if menu.anchor.x + 1.0 + NEW_THREAD_MENU_WIDTH
+            > self.viewport.width - NEW_THREAD_MENU_MARGIN
+        {
+            (menu.anchor.x - NEW_THREAD_MENU_WIDTH - 1.0).max(NEW_THREAD_MENU_MARGIN)
+        } else {
+            menu.anchor.x + 1.0
+        };
+        menu.worktree_menu = Some(iced::Point::new(x, top));
+    }
+
+    /// 用当前 agent 在指定项目下新建会话（原 `+` 的直接行为，现在由菜单行触发）。
+    fn start_new_thread(&mut self, project_id: String) -> Task<Message> {
+        self.current_project = Some(project_id.clone());
+        match (self.selected_agent.clone(), &self.server) {
+            (Some(agent), Some(session)) => {
+                let _ = session
+                    .outgoing
+                    .send(aacode_protocol::ClientMessage::SessionNew { agent, project_id });
+            }
+            _ => {
+                self.server_status = "需要先连接 server 才能新建会话".to_owned();
+            }
+        }
+        Task::none()
+    }
+
     /// 把 server 推送翻译成 GUI 状态与侧边栏内容。
     fn handle_host_message(&mut self, message: aacode_protocol::HostMessage) -> Task<Message> {
         use aacode_protocol::HostMessage;
@@ -1314,6 +1405,7 @@ impl App {
             self.project_path.as_deref(),
             self.message_editor_min_lines,
             self.max_content_width,
+            self.viewport.width,
         ).map(Message::AgentPanel);
 
         // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。
@@ -1481,6 +1573,22 @@ impl App {
                 Message::DismissProjectMenu,
             ));
         }
+        if let Some(menu) = &self.new_thread_menu {
+            let project_title = self
+                .projects
+                .iter()
+                .find(|project| project.id == menu.project_id)
+                .map(|project| project.title.as_str())
+                .unwrap_or_default();
+            let is_active = self.current_project.as_deref() == Some(menu.project_id.as_str());
+            stack = stack.push(new_thread_menu_overlay(
+                &self.theme,
+                self.viewport,
+                menu,
+                project_title,
+                is_active,
+            ));
+        }
         stack = stack.push(toast_overlay(
             &self.theme,
             self.toast.as_ref(),
@@ -1589,6 +1697,235 @@ fn project_popover_content<'a>(
     iced::widget::column![search_box, divider, recent, rule, buttons]
         .spacing(0)
         .into()
+}
+
+/// "New Thread In…" 菜单的覆盖层：主菜单 +（展开时）worktree 子菜单。
+///
+/// 和 [`PopoverMenu`] 一样，底下垫一层整屏「点空白关闭」。区别是主菜单与子菜单
+/// 共用这一层：子菜单若自己再盖一层，点主菜单条目会被那层吞掉。
+fn new_thread_menu_overlay<'a>(
+    theme: &'a AppTheme,
+    viewport: iced::Size,
+    menu: &'a NewThreadMenu,
+    project_title: &'a str,
+    is_active: bool,
+) -> Element<'a, Message> {
+    let margin = NEW_THREAD_MENU_MARGIN;
+    let x = menu
+        .anchor
+        .x
+        .clamp(margin, (viewport.width - margin).max(margin));
+    let y = (menu.anchor.y + 1.0).clamp(margin, (viewport.height - margin).max(margin));
+
+    // 主菜单：TopRight 贴按钮右下角 + 1px（Zed `anchor(TopRight).offset(0,1)`）。
+    let main = positioned_new_thread_menu(
+        new_thread_menu_surface(theme, new_thread_menu_content(theme, project_title, is_active)),
+        Alignment::End,
+        iced::Padding {
+            top: y,
+            right: viewport.width - x,
+            left: margin,
+            bottom: margin,
+        },
+    );
+
+    let mut stack = iced::widget::stack![
+        iced::widget::container(iced::widget::Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill),
+        iced::widget::mouse_area(
+            iced::widget::container(iced::widget::Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Message::DismissNewThreadMenu),
+        main,
+    ];
+
+    if let Some(point) = menu.worktree_menu {
+        let sx = point.x.clamp(margin, (viewport.width - margin).max(margin));
+        let sy = point.y.clamp(margin, (viewport.height - margin).max(margin));
+        stack = stack.push(positioned_new_thread_menu(
+            new_thread_menu_surface(theme, new_thread_worktree_content(theme)),
+            Alignment::Start,
+            iced::Padding {
+                top: sy,
+                left: sx,
+                right: margin,
+                bottom: margin,
+            },
+        ));
+    }
+
+    stack.into()
+}
+
+/// 菜单主体 —— Zed `sidebar.rs:2825` 的 `ContextMenu::build`：
+/// `header("New Thread In…")` + workspace 行（带 Check）+ 分隔线 + worktree 子菜单触发器。
+fn new_thread_menu_content<'a>(
+    theme: &'a AppTheme,
+    project_title: &'a str,
+    is_active: bool,
+) -> Element<'a, Message> {
+    let colors = theme.colors();
+
+    // header：Zed `ListSubHeader`（Small=12px、text_muted、h_5=20px、pb_1=4px）。
+    let header = iced::widget::container(
+        iced::widget::text("New Thread In…")
+            .size(12.0)
+            .color(colors.text_muted),
+    )
+    .width(Length::Fill)
+    .padding(iced::Padding {
+        top: 2.0,
+        right: 6.0,
+        bottom: 4.0,
+        left: 6.0,
+    });
+
+    // workspace 行：Zed 用 Check 标出当前激活的 workspace；普通项目（非 worktree）
+    // 没有 worktree 图标，和 `workspace_menu_worktree_labels` 一致。
+    // iced 侧只内嵌了窗口控制那几枚 SVG（见 `aa_icons::IconName::svg_bytes`），
+    // 所以勾选态和 `aa_ui_iced::ContextMenu` 一样用文本 ✓。
+    let check: Option<Element<'_, Message>> = is_active.then(|| {
+        iced::widget::text("✓")
+            .size(13.0)
+            .color(colors.text_accent)
+            .into()
+    });
+    let workspace = new_thread_menu_entry(theme, project_title, check, Message::NewThreadMenuCreate);
+
+    // 分隔线：Zed `ListSeparator`（border_variant、上下各 6px）。
+    let separator = iced::widget::container(
+        iced::widget::rule::horizontal(1.0).style(move |_| iced::widget::rule::Style {
+            color: colors.border_variant,
+            radius: 0.0.into(),
+            fill_mode: iced::widget::rule::FillMode::Full,
+            snap: true,
+        }),
+    )
+    .width(Length::Fill)
+    .padding(iced::Padding {
+        top: 6.0,
+        bottom: 6.0,
+        ..iced::Padding::ZERO
+    });
+
+    // 子菜单触发器：Zed `menu.submenu(...)` —— 左侧文字、右侧 chevron，悬停即展开。
+    let chevron: Element<'_, Message> = iced::widget::text("›")
+        .size(14.0)
+        .color(colors.text_muted)
+        .into();
+    let worktree = new_thread_menu_entry(
+        theme,
+        "Create New Worktree…",
+        Some(chevron),
+        Message::NewThreadMenuWorktreeHover,
+    );
+    let worktree: Element<'_, Message> = iced::widget::mouse_area(worktree)
+        .on_enter(Message::NewThreadMenuWorktreeHover)
+        .into();
+
+    iced::widget::column![header, workspace, separator, worktree]
+        .spacing(0)
+        .into()
+}
+
+/// `Create New Worktree…` 的占位子菜单。Zed 按 `worktree_create_targets` 列
+/// `Based on {branch}`；aacode 还没有仓库快照，先用默认分支名占位。
+fn new_thread_worktree_content<'a>(theme: &'a AppTheme) -> Element<'a, Message> {
+    new_thread_menu_entry(theme, "Based on main", None, Message::NewThreadMenuWorktree)
+}
+
+/// 菜单条目 —— Zed `ContextMenu` 的 `ListItem`（14px 字、行高 23px、圆角 4px、
+/// 悬停 `ghost_element_hover`、左右 6px；加上菜单本体 4px 内边距后文字距边缘 10px）。
+fn new_thread_menu_entry<'a>(
+    theme: &'a AppTheme,
+    label: &str,
+    end: Option<Element<'a, Message>>,
+    on_press: Message,
+) -> Element<'a, Message> {
+    let colors = theme.colors();
+    let mut content = iced::widget::row![
+        iced::widget::text(label.to_owned())
+            .size(14.0)
+            .color(colors.text),
+        iced::widget::Space::new().width(Length::Fill),
+    ]
+    .align_y(Alignment::Center);
+    if let Some(end) = end {
+        content = content.push(end);
+    }
+
+    button(
+        iced::widget::container(content)
+            .clip(true)
+            .padding([0.0, 6.0])
+            .height(NEW_THREAD_MENU_ITEM_HEIGHT)
+            .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .width(Length::Fill)
+    .style(move |_theme, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: hovered.then(|| iced::Background::Color(colors.ghost_element_hover)),
+            text_color: colors.text,
+            border: iced::Border {
+                radius: 4.0.into(),
+                ..iced::Border::default()
+            },
+            shadow: iced::Shadow::default(),
+            snap: false,
+        }
+    })
+    .on_press(on_press)
+    .into()
+}
+
+/// 菜单浮层本体：Zed `elevation_2`（elevated 底色 + border_variant 1px + 圆角 + 阴影）
+/// 加 4px 内边距，和 [`PopoverMenu`] 的浮层一致。
+fn new_thread_menu_surface<'a>(
+    theme: &'a AppTheme,
+    content: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let colors = theme.colors();
+    iced::widget::container(content)
+        .padding(4.0)
+        .width(Length::Fixed(NEW_THREAD_MENU_WIDTH))
+        .style(move |_| iced::widget::container::Style {
+            background: Some(iced::Background::Color(colors.elevated_surface_background)),
+            border: iced::Border {
+                color: colors.border_variant,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: iced::Shadow {
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+                color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+            },
+            ..iced::widget::container::Style::default()
+        })
+        .into()
+}
+
+/// 把菜单推到 (x, y)：外层 Fill + 对齐 + 单侧 padding（iced 没有绝对定位）。
+/// 只有菜单本体包 `mouse_area`（占住命中区），其余空白让底层关闭层接收点击。
+fn positioned_new_thread_menu<'a>(
+    body: Element<'a, Message>,
+    align_x: Alignment,
+    padding: iced::Padding,
+) -> Element<'a, Message> {
+    iced::widget::container(
+        iced::widget::mouse_area(body).interaction(iced::mouse::Interaction::Idle),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(align_x)
+    .align_y(Alignment::Start)
+    .padding(padding)
+    .into()
 }
 
 /// 缩放热区 id（测试用来确认四边/四角都在）。
@@ -1869,11 +2206,29 @@ mod tests {
             assert!(ui.find("No threads yet").is_ok(), "空项目应显示 Zed 式空态");
         }
 
-        // 项目头的 + 按钮最终发出的消息：用当前 agent 在该项目下新建会话。
+        // 项目头的 + 先弹 "New Thread In…" 菜单（Zed 单 workspace 也弹）。
+        app.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(Message::SidebarMessage(
-            window::Id::unique(), SidebarSide::Left,
+            window::Id::unique(),
+            SidebarSide::Left,
             SidebarMessage::NewThreadInProject("p1".into()),
         ));
+        {
+            let menu = app.new_thread_menu.as_ref().expect("+ 应弹出菜单");
+            assert_eq!(menu.project_id, "p1");
+            // 锚点 = 按钮右下角（光标 ≈ 按钮中心 + 半尺寸 11）。
+            assert_eq!(menu.anchor, iced::Point::new(111.0, 71.0));
+            let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+            assert!(ui.find("New Thread In…").is_ok(), "菜单应有 Zed 同款 header");
+            assert!(
+                ui.find("Create New Worktree…").is_ok(),
+                "菜单应有 worktree 子菜单触发器"
+            );
+        }
+
+        // 选中菜单里的 workspace 行后，用当前 agent 在该项目下新建会话。
+        let _ = app.update(Message::NewThreadMenuCreate);
+        assert!(app.new_thread_menu.is_none(), "选择后菜单应关闭");
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
             if let aacode_protocol::ClientMessage::SessionNew { agent, project_id } = message {
@@ -1884,6 +2239,46 @@ mod tests {
             }
         }
         assert!(found, "应发出 SessionNew");
+    }
+
+    /// `Create New Worktree…` 子菜单是占位：悬停展开、点击只给提示，不新建会话。
+    #[test]
+    fn new_thread_menu_worktree_submenu_is_a_placeholder() {
+        use aacode_protocol::Project;
+
+        let (mut app, _) = App::boot();
+        app.projects.push(Project {
+            id: "p1".into(),
+            path: "/tmp".into(),
+            title: "tmp-project".into(),
+            created_at: "0".into(),
+        });
+        app.current_project = Some("p1".into());
+        app.last_cursor = Some(iced::Point::new(100.0, 60.0));
+        let _ = app.update(Message::SidebarMessage(
+            window::Id::unique(),
+            SidebarSide::Left,
+            SidebarMessage::NewThreadInProject("p1".into()),
+        ));
+
+        // 悬停 `Create New Worktree…`：子菜单贴在主菜单右侧、与悬停行顶部对齐。
+        app.last_cursor = Some(iced::Point::new(120.0, 120.0));
+        let _ = app.update(Message::NewThreadMenuWorktreeHover);
+        let menu = app.new_thread_menu.as_ref().expect("菜单应打开");
+        let submenu = menu.worktree_menu.expect("子菜单应展开");
+        assert_eq!(submenu.x, menu.anchor.x + 1.0);
+        assert_eq!(submenu.y, 120.0 - NEW_THREAD_MENU_ITEM_HEIGHT / 2.0);
+
+        {
+            let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+            assert!(ui.find("tmp-project").is_ok(), "菜单行应显示项目名");
+            assert!(ui.find("Based on main").is_ok(), "应画出占位子菜单");
+        }
+
+        // 占位项点击：关菜单 + toast，不新建会话。
+        let _ = app.update(Message::NewThreadMenuWorktree);
+        assert!(app.new_thread_menu.is_none());
+        assert!(app.toast.is_some());
     }
 
     #[test]

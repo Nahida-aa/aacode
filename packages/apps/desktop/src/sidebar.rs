@@ -139,7 +139,7 @@ pub enum SidebarMessage {
     ActivateThread(String),
     /// 选中/折叠一个项目分组（会话归在对应项目下）。
     ActivateProject(String),
-    /// 项目头的 `+`：在该项目下新建会话。
+    /// 项目头的 `+`：弹出 "New Thread In…" 菜单（Zed `Start New Agent Thread`）。
     NewThreadInProject(String),
     /// 项目头的 `···`：项目菜单（暂未实现）。
     ProjectMore(String),
