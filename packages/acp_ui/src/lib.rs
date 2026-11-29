@@ -92,6 +92,20 @@ pub fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<
     menu
 }
 
+/// 按可用宽度估算折行后的行数（12px 等宽字符约 7.2px/字）。
+/// Zed 的 Editor 自己处理 wrap 和 min/max lines；iced 需要宿主算高度。
+fn wrapped_lines(text: &str, max_content_width: usize) -> usize {
+    let available = (max_content_width as f32 - 24.0).max(80.0);
+    let per_line = (available / 7.2).max(1.0) as usize;
+    text.lines()
+        .map(|line| {
+            let chars = line.chars().count().max(1);
+            chars.div_ceil(per_line).max(1)
+        })
+        .sum::<usize>()
+        .max(1)
+}
+
 /// 一个会话的 agent 面板（Zed `ConversationView` 同款：每会话一份状态）。
 pub struct AgentPanel {
     pub chat_lines: Vec<String>,
@@ -212,6 +226,7 @@ impl AgentPanel {
         project_path: Option<&'a std::path::Path>,
         min_lines: usize,
         max_content_width: usize,
+        viewport_width: f32,
     ) -> Element<'a, Message> {
         let colors = theme.colors();
 
@@ -311,13 +326,12 @@ impl AgentPanel {
             &self.draft,
             "",
             Message::PromptEdit,
-            self.draft.text().lines().count().max(1),
+            wrapped_lines(&self.draft.text(), max_content_width),
             min_lines,
             theme,
         ));
         let editor_row = iced::widget::row![
-            editor_lines,
-            iced::widget::Space::new().width(Length::Fill),
+            editor_lines, // 已经是 Fill；再加 Space(Fill) 会把宽度平分，编辑器只剩一半
             Tooltip::new(
                 IconButton::new(
                     if self.expanded {
@@ -378,7 +392,8 @@ impl AgentPanel {
                 // 两者之间是上下间距（这里比之前拉大）。
                 iced::widget::column![editor_row, action_row].spacing(14),
             )
-            .width(max_content_width as f32)
+            // 窗口比 max_content_width 窄时跟着收，否则右侧字符会被窗口裁掉。
+            .width((max_content_width as f32).min(viewport_width - 16.0).max(200.0))
             .padding(iced::Padding {
                 top: 8.0,
                 right: 8.0,

@@ -447,7 +447,8 @@ meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(
 编辑器字号走 Zed `agent_buffer_font_size`（默认 12px，不是 `buffer_font_size` 15px）。
 编辑器行数从设置读 `agent.message_editor_min_lines`（默认 4，max = min×2），
 高度 = clamp(草稿行数, min, max) × 18px——超过 min 就长高、到 max 封顶。
-编辑器所在列必须 `width(Fill)`，否则长行会被裁掉、后半截字符看不见。
+编辑器所在列必须 `width(Fill)`；**同一行里不能再有第二个 `Space(Fill)`**——
+iced 会把 Fill 宽度平分给多个子节点，编辑器只剩一半，右侧字符就像被覆盖。
 输入区限宽也从设置读 `agent.max_content_width`（Zed 默认 850，居中 + 左右 8px）；
 之前写死 720 会让左边距多约 65px（1280 窗口下 288 vs Zed 223）。
 aacode settings 里加了该字段，settings.example.jsonc 有示例。
@@ -653,3 +654,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 行数改从 agent.message_editor_min_lines 读，max=min×2，动态长高 | Zed `agent_settings.rs:293`；aacode 本次 |
 | 2026-11-29 | 编辑器列 width(Fill)，修复长行后半截被裁 | 用户观察；aacode 本次 |
 | 2026-11-29 | 输入区限宽从 agent.max_content_width 读（默认 850，对齐 Zed 左边距） | Zed `default.json:1218`；aacode 本次 |
+| 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
