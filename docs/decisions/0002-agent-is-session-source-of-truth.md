@@ -44,6 +44,14 @@
 - Zed 外部 ACP agent：`crates/acp_thread/src` 里**没有** `save_thread` / `ThreadsDatabase`
   调用——不缓存消息，只靠 `session/load` 回放；侧栏只存元信息
   (`crates/agent_ui/src/thread_metadata_store.rs:1413-1509`)；
+- **能力在 agent 侧存在，T3 专用 provider 是"没接"而非"不能"**：
+  OpenCode 自己的 CLI `session list` 直接调 `client.session.list(...)`
+  （`opencode/packages/cli/src/commands/handlers/session/list.ts:10-31`），
+  T3 的 OpenCode 集成用了 SDK 的 create/get/messages/children/status/abort/fork/summarize/update
+  等大量方法（`packages/provider-opencode/src/server/adapter.ts`），**唯独没调 `session.list`**；
+  会话管理接口 `acpSessionManagement`（`provider-core/src/server/driver.ts:69-91`）
+  只有 acpRegistry driver 实现（`provider-acp-registry/src/server/driver.ts:1259`），
+  OpenCode driver 返回值里没有该字段（`provider-opencode/src/server/driver.ts:738`）；
 - T3 Code：只存 `nativeThreadRef` 引用（`orchestrationV2.ts:1264`），不存消息正文；
 - 端到端：`b42b1a9` 验证 opencode 跨进程恢复后记得之前存的 999，
   本地 JSON 只有指针、历史来自 agent。

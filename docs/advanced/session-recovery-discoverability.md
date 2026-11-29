@@ -69,10 +69,29 @@ UI 入口都藏得很深：
   "Native sessions / List sessions / Import / resume existing sessions" 章节；
   `docs/user/welcome-page.md:85-91` 的首次导入也只覆盖 Claude / Codex / Pi，不含 OpenCode。
 
-这把问题从"入口藏得深"升级为"**入口对主流 provider 根本不存在**"：
-用户甚至没有"导入"这个选项，连理解概念模型的机会都没有。而且 OpenCode 本身作为 ACP
-agent 完整支持 `session/list` + `session/load`（见 session-recovery.md §6.0）——
-能力在 agent 侧，只是 T3 Code 的专用集成没接。
+这把问题从"入口藏得深"升级为"**入口对 OpenCode 根本不存在**"：
+用户甚至没有"导入"这个选项，连理解概念模型的机会都没有。
+
+**但要准确表述**：不是"专用 provider 都不能导入会话"——事实恰恰相反：
+
+- T3 Code 的**欢迎页导入**覆盖 Claude / Codex / **Pi**（都是专用 provider），
+  从它们的本地会话目录扫描导入（`docs/user/welcome-page.md:85-91`，
+  Pi 用 `PI_CODING_AGENT_SESSION_DIR`）；
+- Settings 里的 **Native sessions** 只覆盖 acpRegistry provider；
+- **OpenCode 两条路径都不覆盖**——既不在欢迎页导入列表里，也不是 acpRegistry，
+  所以它成了被两个导入机制同时漏掉的主流 agent。
+
+而且能力确实在 agent 侧：OpenCode 自己的 CLI `session list` 直接调
+`client.session.list(...)`（`opencode/packages/cli/src/commands/handlers/session/list.ts:10-31`），
+作为 ACP agent 也完整支持 `session/list` + `session/load`（见 session-recovery.md §6.0）。
+T3 的 OpenCode 集成用了 SDK 大量 session 方法（create/get/messages/children/status/abort/fork...），
+**唯独没调 `session.list`**（`packages/provider-opencode/src/server/adapter.ts`）；
+会话管理接口 `acpSessionManagement`（`provider-core/src/server/driver.ts:69-91`）
+也只由 acpRegistry driver 实现（`provider-acp-registry/src/server/driver.ts:1259`）。
+
+所以这是 **T3 Code 的集成遗漏，不是 agent 能力缺失**。这恰好说明：如果客户端把
+"会话管理"绑定在某一个集成路径（ACP 或欢迎页扫描）上，就会有 agent 被漏掉；
+而 aacode 只用 ACP 单一路径 + 能力探测，就不会出现这种不对称（见 ADR 0001）。
 
 （注意：`client.ts:9` 的 `acpRegistryAgentIds: ["opencode", "opencode-v2"]` 表示同一 agent
 也可以通过 Registry 方式接入，此时才有 Native sessions 区块。但用户默认的专用 provider
