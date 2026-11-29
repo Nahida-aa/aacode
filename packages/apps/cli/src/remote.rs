@@ -14,7 +14,7 @@ enum RemoteInput {
 }
 
 pub async fn run(host: &str, code: &str) -> Result<(), String> {
-    let url = format!("ws://{host}");
+    let url = format!("ws://{}/ws", host.trim_end_matches('/'));
     let (ws, _) = connect_async(&url)
         .await
         .map_err(|error| format!("连接 {url} 失败: {error}"))?;
@@ -56,6 +56,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     });
 
     let mut authenticated = false;
+    let mut my_client_id: Option<String> = None;
+    /// 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
+    let mut select_next_created = false;
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
     let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
@@ -68,8 +71,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 let Some(Ok(Message::Text(text))) = incoming else { break };
                 let Some(message) = HostMessage::from_json(&text) else { continue };
                 match message {
-                    HostMessage::AuthResult { ok, reason } => {
+                    HostMessage::AuthResult { ok, reason, client_id } => {
                         if ok {
+                            my_client_id = client_id;
                             eprintln!("连接成功。 (/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
                             authenticated = true;
                             writer.send(Message::Text(
@@ -91,14 +95,18 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             eprintln!("当前: {:?}", current_session);
                         }
                     }
-                    HostMessage::SessionCreated { session_id } => {
+                    HostMessage::SessionCreated { session_id, origin } => {
                         eprintln!("已创建会话 {session_id}");
-                        current_session = Some(session_id.clone());
-                        for prompt in pending_prompts.drain(..) {
-                            writer.send(Message::Text(
-                                ClientMessage::Prompt { session_id: session_id.clone(), text: prompt, steer: true }
-                                    .to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                        let mine = origin.is_some() && origin == my_client_id;
+                        if mine && select_next_created {
+                            select_next_created = false;
+                            current_session = Some(session_id.clone());
+                            for prompt in pending_prompts.drain(..) {
+                                writer.send(Message::Text(
+                                    ClientMessage::Prompt { session_id: session_id.clone(), text: prompt, steer: true }
+                                        .to_json().into()
+                                )).await.map_err(|error| error.to_string())?;
+                            }
                         }
                     }
                     HostMessage::Entry { entry, .. } => println!("{}", render_entry(entry)),
@@ -136,9 +144,6 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             eprintln!("  {} / {} -> {} ({})", item.agent,
                                 item.title.as_deref().unwrap_or("(无标题)"),
                                 item.session_id, item.cwd);
-                        }
-                        if let Some(first) = sessions.first() {
-                            current_session = Some(first.session_id.clone());
                         }
                     }
                     HostMessage::CapabilitiesResult { agent, capabilities } => {
@@ -183,6 +188,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let agent = pick_agent(&agents, requested);
                             match agent {
                                 Ok(agent) => {
+                                    select_next_created = true;
                                     writer.send(Message::Text(
                                         ClientMessage::SessionNew { agent }.to_json().into()
                                     )).await.map_err(|error| error.to_string())?;
@@ -246,6 +252,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             };
                             match pick_agent(&agents, agent) {
                                 Ok(agent) => {
+                                    select_next_created = true;
                                     writer.send(Message::Text(
                                         ClientMessage::SessionFork { agent, parent_session_id: parent }
                                             .to_json().into()

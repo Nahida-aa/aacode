@@ -30,6 +30,7 @@ aa_theme_iced = { path = "../../lib_ls/aa-stack/packages/theme/aa_theme_iced" }
 iced = { version = "0.14.0", features = ["tokio"] }
 acp_client = { path = "packages/acp_client" }
 tokio-tungstenite = "0.29"
+axum = { version = "0.8", features = ["ws"] }
 rand = "0.9"
 tracing = "0.1"
 

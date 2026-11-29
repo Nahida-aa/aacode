@@ -11,14 +11,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acp_client::SessionInput;
+use agents::AgentRegistry;
+use axum::{
+    Router,
+    extract::{
+        State, WebSocketUpgrade,
+        ws::{Message as WsMessage, WebSocket},
+    },
+    response::Response,
+    routing::get,
+};
 use futures::{SinkExt, StreamExt};
 use protocol::{ClientMessage, HostMessage};
 use rand::Rng;
-use agents::AgentRegistry;
 use session_registry::SessionRegistry;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::broadcast;
-use tokio_tungstenite::tungstenite::Message;
 
 const DEFAULT_PORT: u16 = 3773;
 
@@ -81,19 +89,24 @@ async fn run() -> Result<(), String> {
         cwd,
     });
 
-    loop {
-        let (stream, address) = listener
-            .accept()
-            .await
-            .map_err(|error| format!("accept 失败: {error}"))?;
-        eprintln!("连接: {address}");
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            if let Err(error) = handle_client(stream, state).await {
-                eprintln!("客户端处理错误: {error}");
-            }
-        });
-    }
+    // axum 统一承载 HTTP + WebSocket：后续 REST 端点、静态资源、健康检查都挂在
+    // 同一台 server 上，不再手搓 TcpStream/WebSocket 升级。
+    let app = Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/ws", get(ws_upgrade))
+        .with_state(state);
+
+    axum::serve(listener, app)
+        .await
+        .map_err(|error| format!("server 运行失败: {error}"))
+}
+
+async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<ServerState>>) -> Response {
+    ws.on_upgrade(move |socket| async move {
+        if let Err(error) = handle_client(socket, state).await {
+            eprintln!("客户端处理错误: {error}");
+        }
+    })
 }
 
 struct ServerState {
@@ -105,50 +118,52 @@ struct ServerState {
 }
 
 async fn handle_client(
-    stream: TcpStream,
+    websocket: WebSocket,
     state: Arc<ServerState>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let ws = tokio_tungstenite::accept_async(stream).await?;
-    let (mut writer, mut reader) = ws.split();
+    let (mut writer, mut reader) = websocket.split();
+    // 每个连接的身份：广播里带 origin，客户端只把「自己发起的」新会话设为当前。
+    let client_id = format!("c{:x}", rand::random::<u64>());
     let mut authenticated = false;
     let mut rx = state.broadcast_tx.subscribe();
 
     loop {
         tokio::select! {
             incoming = reader.next() => {
-                let Some(Ok(Message::Text(text))) = incoming else { break };
+                let Some(Ok(WsMessage::Text(text))) = incoming else { break };
                 let Some(message) = ClientMessage::from_json(&text) else { continue };
                 match message {
                     ClientMessage::Auth { code } => {
                         let ok = code == state.code;
-                        writer.send(Message::Text(
+                        writer.send(WsMessage::Text(
                             HostMessage::AuthResult {
                                 ok,
                                 reason: if ok { None } else { Some("配对码错误".into()) },
+                                client_id: if ok { Some(client_id.clone()) } else { None },
                             }.to_json().into()
                         )).await?;
                         authenticated = ok;
                     }
                     message if !authenticated => {
-                        let _ = writer.send(Message::Text(
+                        let _ = writer.send(WsMessage::Text(
                             HostMessage::Error { message: "未认证".into() }.to_json().into()
                         )).await;
                     }
                     ClientMessage::AgentList => {
-                        writer.send(Message::Text(
+                        writer.send(WsMessage::Text(
                             HostMessage::Agents { agents: state.agents.list() }.to_json().into()
                         )).await?;
                     }
                     ClientMessage::Capabilities { agent } => {
                         match state.agents.capabilities(&agent).await {
                             Ok(capabilities) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::CapabilitiesResult { agent, capabilities }
                                         .to_json().into()
                                 )).await?;
                             }
                             Err(error) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::Error { message: error }.to_json().into()
                                 )).await?;
                             }
@@ -158,14 +173,14 @@ async fn handle_client(
                         let capabilities = match state.agents.capabilities(&agent).await {
                             Ok(capabilities) => capabilities,
                             Err(error) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::Error { message: error }.to_json().into()
                                 )).await?;
                                 continue;
                             }
                         };
                         if !capabilities.fork {
-                            writer.send(Message::Text(
+                            writer.send(WsMessage::Text(
                                 HostMessage::Error {
                                     message: format!("agent {agent} 不支持 session/fork"),
                                 }.to_json().into()
@@ -175,7 +190,7 @@ async fn handle_client(
                         let spec = match state.agents.spec(&agent) {
                             Ok(spec) => spec,
                             Err(error) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::Error { message: error }.to_json().into()
                                 )).await?;
                                 continue;
@@ -185,17 +200,18 @@ async fn handle_client(
                         // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,
+                            origin: Some(client_id.clone()),
                         });
                     }
                     ClientMessage::AgentListSessions { agents } => {
                         match state.agents.list_sessions(&agents).await {
                             Ok(sessions) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::AgentSessions { sessions }.to_json().into()
                                 )).await?;
                             }
                             Err(error) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::Error { message: error }.to_json().into()
                                 )).await?;
                             }
@@ -205,7 +221,7 @@ async fn handle_client(
                         let resolved = match state.agents.resolve_import(&selections).await {
                             Ok(resolved) => resolved,
                             Err(error) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::Error { message: error }.to_json().into()
                                 )).await?;
                                 continue;
@@ -222,6 +238,7 @@ async fn handle_client(
                             ).await;
                             let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                                 session_id: id.clone(),
+                                origin: Some(client_id.clone()),
                             });
                             imported.push(acp_client::ImportedSession {
                                 agent: item.agent,
@@ -231,13 +248,13 @@ async fn handle_client(
                                 title: item.session.title,
                             });
                         }
-                        writer.send(Message::Text(
+                        writer.send(WsMessage::Text(
                             HostMessage::SessionsImported { sessions: imported }.to_json().into()
                         )).await?;
                     }
                     ClientMessage::SessionList => {
                         let sessions = state.registry.list().await;
-                        writer.send(Message::Text(
+                        writer.send(WsMessage::Text(
                             HostMessage::SessionListed { sessions }.to_json().into()
                         )).await?;
                     }
@@ -245,7 +262,7 @@ async fn handle_client(
                         let spec = match state.agents.spec(&agent) {
                             Ok(spec) => spec,
                             Err(error) => {
-                                writer.send(Message::Text(
+                                writer.send(WsMessage::Text(
                                     HostMessage::Error { message: error }.to_json().into()
                                 )).await?;
                                 continue;
@@ -256,6 +273,7 @@ async fn handle_client(
                         // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,
+                            origin: Some(client_id.clone()),
                         });
                     }
                     ClientMessage::Prompt { session_id, text, steer } => {
@@ -292,7 +310,7 @@ async fn handle_client(
             }
             outgoing = rx.recv() => {
                 if let Ok(message) = outgoing {
-                    writer.send(Message::Text(message.to_json().into())).await?;
+                    writer.send(WsMessage::Text(message.to_json().into())).await?;
                 }
             }
         }

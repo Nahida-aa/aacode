@@ -50,7 +50,7 @@ pub enum ClientMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
     /// 配对结果。
-    AuthResult { ok: bool, reason: Option<String> },
+    AuthResult { ok: bool, reason: Option<String>, client_id: Option<String> },
     /// 会话列表。
     SessionListed { sessions: Vec<String> },
     /// server 配置的 agent 列表。
@@ -62,7 +62,7 @@ pub enum HostMessage {
     /// 批量导入结果。
     SessionsImported { sessions: Vec<ImportedSession> },
     /// 新会话已创建。
-    SessionCreated { session_id: String },
+    SessionCreated { session_id: String, origin: Option<String> },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。
     SessionEnded { session_id: String, reason: Option<String> },
     /// 新条目（流式渲染）。

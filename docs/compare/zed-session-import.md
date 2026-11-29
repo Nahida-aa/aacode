@@ -38,3 +38,16 @@ Zed 确实有「从 agent 查询会话列表并导入」：`crates/agent_ui/src/
   这是按需求选择的交互差异，不是能力缺失。
 - Zed 的 `ThreadMetadataStore` 是本地 DB，我们刻意不存会话内容，只存连接元信息。
 - Zed 有 `created_at` / `meta`；我们的 `DiscoveredSession` 暂不带这两个字段（当前 UI 用不到）。
+
+## 子 agent 会话（补充核实）
+
+Zed **会**把子 agent 会话一起导入：`thread_import.rs:855-889` 只按 session_id 去重、
+要求有 work_dirs，标题原样保存、全部 `archived: true`；`thread_import.rs` 全文无
+`subagent` / `parent` / `@explore` 检查。ACP v2 `SessionInfo`（schema `v2/agent.rs:3493`）
+没有 parent 字段，只有 `_meta`（协议禁止赋予未识别 key 含义）。opencode ACP
+`session/list`（`packages/cli/src/acp/service.ts:181-208`）不过滤 parentID，title 原样带
+`(@explore subagent)`；Zed 不解析该后缀。
+
+Zed 自己的 `agent::ThreadStore` 有 `parent_session_id` 过滤
+（`crates/agent/src/thread_store.rs:118-120`），但导入路径写的是 `ThreadMetadataStore`，
+绕开了它。

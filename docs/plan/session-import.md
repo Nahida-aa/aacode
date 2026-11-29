@@ -108,3 +108,17 @@ elicitation）才经 `handle()` 连回 agent，走 `session/load`。这与 Zed �
 `cwd + additional_directories` 一起保存、按 `session_id` 跨 agent 去重、用导入时的
 cwd 恢复（不是当前工作目录）。有意不同：Zed 选 agent 后批量导入并标记 archived，
 我们逐条选会话并立即连回 agent（按需求）。
+
+## 子 agent 会话
+
+`session/list` 会把子 agent 会话一起返回——ACP `SessionInfo` **没有 parent/subagent 字段**，
+opencode 也不在 ACP 层过滤，只在 title 里带 `(@explore subagent)` 后缀。
+
+核实 Zed：它的导入路径不会过滤这些会话。`collect_importable_threads` 只按
+`session_id` 去重、要求有 `work_dirs`，然后把标题原样存进 `ThreadMetadata` 并
+`archived: true`。Zed 自己的 `agent::ThreadStore` 虽有 `parent_session_id` 过滤，
+但导入路径绕开了它。所以 **Zed 也会把子 agent 会话导入 archive**。
+
+我们同样原样保留（标题里的标记也原样显示），不给某个 agent 的标题后缀写过滤分支——
+那是 agent 特有的约定，不是 ACP 能力。用户可以在选择时用序号挑，也可以 `opencode:*`
+一次全导入。

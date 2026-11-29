@@ -51,7 +51,11 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 
 - 内部用 `acp_client` 跑一个或多个 ACP 会话（最小版一个）
 - 监听地址：`127.0.0.1` 默认；`--lan` 时监听 LAN/Tailscale 地址
-- 传输：WebSocket（双向流式，需要推送 entry）
+- 传输：**axum** 统一承载 HTTP + WebSocket（`/ws` 双向流式推 entry，`/healthz` 健康检查）
+  - 不用裸 `TcpStream` 手搓升级：后续 REST 端点、静态资源、CORS、graceful shutdown
+    都挂在同一个 Router 上。对照 t3code：Node http + Effect `HttpRouter`/`HttpApi`
+    + Effect RPC，同样是「HTTP 框架 + WebSocket 升级」而非裸 socket
+  - TLS 交给反代/Tailscale Serve，server 本身不终止 TLS
 - 生命周期：独立进程，关掉桌面端/远端不影响它（这是相对「桌面端当 host」的优势）
 - 不依赖 iced
 
