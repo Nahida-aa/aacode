@@ -25,6 +25,7 @@ pub fn load_or_create_server_id() -> Result<String, String> {
             .map_err(|error| format!("读取 {} 失败: {error}", path.display()))?;
         let id = text.trim().to_owned();
         if !id.is_empty() {
+            restrict_permissions(&path); // 旧版本写出的 644 文件在这里纠正
             return Ok(id);
         }
     }
@@ -104,6 +105,7 @@ pub fn load_or_create_access_token() -> Result<String, String> {
             .map_err(|error| format!("读取 {} 失败: {error}", path.display()))?;
         let token = text.trim().to_owned();
         if !token.is_empty() {
+            restrict_permissions(&path);
             return Ok(token);
         }
     }
