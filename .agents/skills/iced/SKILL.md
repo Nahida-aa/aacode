@@ -313,6 +313,11 @@ root 项要 `.expanded(true)` 才会画左侧 chevron——Zed 只给 root 项�
 没有每页单独的图标。chevron 是 `Disclosure`（`tree_view_item.rs:92`）——
 `IconButton` + `IconSize::Small`(14px) + muted 色，不是 XSmall。
 导航底部还有 32px 快捷键提示栏（`settings_ui.rs:3290`），上边框 1px `border_variant`。
+
+导航子项 = 各页的 **SectionHeader**（Zed `build_navbar`，`settings_ui.rs:2140-2151`），
+不是单独的页图标：General → `General Settings`，Appearance → `Theme`。
+根项 `expanded` 或搜索有内容时才显示子项（`visible_navbar_entries`）；
+子项用 `TreeViewItem::indent(1)` 画缩进竖线。
 Zed 设置窗口（非 macOS）用自绘 `PlatformTitleBar`：标题栏**除了窗口按钮没有别的**
 （无菜单/标题文本），按钮布局走全局 `cx.button_layout()`。我们对应：
 `decorations: false` + `TitleBar.button_layout(app.button_layout)`，不画标题文本。
@@ -454,4 +459,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 第二个页签改 Appearance；root 导航项 expanded 显示 chevron；TreeViewItem 补 hover/选中边框 | Zed `page_data.rs:1686`、`settings_ui.rs:3241`；aacode `e8e6458` |
 | 2026-11-29 | 设置窗口按钮布局走全局设置、标题栏不加多余内容；尺寸 900×750 / 最小 626×240 | Zed `window.rs:93`、`platform_title_bar.rs:136`；aacode 本次 |
 | 2026-11-29 | 导航 chevron 改 Small+muted；补底部 32px 快捷键提示栏 | Zed `tree_view_item.rs:92`、`settings_ui.rs:3290`；aacode 本次 |
+| 2026-11-29 | 导航子项 = 各页 SectionHeader，根项展开/搜索时显示（TreeViewItem indent(1)） | Zed `settings_ui.rs:2140`；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |

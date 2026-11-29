@@ -23,6 +23,8 @@ pub enum Category {
 #[derive(Debug)]
 pub struct SettingsUi {
     pub category: Category,
+    /// 根分类的展开态（子项 = 该页的 SectionHeader）。
+    pub expanded: [bool; 2],
     /// 导航栏搜索框（Zed 设置窗口顶部同款）。
     pub search: String,
     /// 当前按钮布局字符串（platform_default / standard / 自定义 GNOME 字符串）。
@@ -30,9 +32,19 @@ pub struct SettingsUi {
 }
 
 impl SettingsUi {
+    /// 该分类是否展开（搜索时 Zed 强制展开所有）。
+    pub fn is_expanded(&self, category: Category) -> bool {
+        !self.search.is_empty() || self.expanded[category as usize]
+    }
+
+    pub fn toggle_expanded(&mut self, category: Category) {
+        self.expanded[category as usize] = !self.expanded[category as usize];
+    }
+
     pub fn new(button_layout_value: String) -> Self {
         Self {
             category: Category::General,
+            expanded: [false, false],
             search: String::new(),
             button_layout_value,
         }
@@ -45,6 +57,7 @@ pub enum Message {
     Open,
     Close,
     SelectCategory(Category),
+    ToggleCategory(Category),
     SearchInput(String),
     ButtonLayoutInput(String),
     /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
@@ -184,28 +197,37 @@ fn nav_footer(theme: &AppTheme) -> Element<'_, Message> {
         .into()
 }
 
-/// 左侧分类列表：Zed 用 `TreeViewItem`，我们复用 iced 侧同款组件。
+/// 左侧分类列表：Zed 用 `TreeViewItem`，子项就是各页的 SectionHeader
+/// （`settings_ui.rs:2140-2151`），根项展开或搜索有内容时才显示。
 fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Message> {
     let query = state.search.to_lowercase();
-    let show = |label: &str| query.is_empty() || label.to_lowercase().contains(&query);
     let mut items = iced::widget::column![].spacing(2);
-    if show("General") {
+    for (category, label, section) in [
+        (Category::General, "General", "General Settings"),
+        (Category::Appearance, "Appearance", "Theme"),
+    ] {
+        if !query.is_empty() && !label.to_lowercase().contains(&query)
+            && !section.to_lowercase().contains(&query)
+        {
+            continue;
+        }
         items = items.push(
-            TreeViewItem::new("General")
-                .expanded(true)
-                .selected(state.category == Category::General)
-                .on_press(Message::SelectCategory(Category::General))
+            TreeViewItem::new(label)
+                .expanded(state.is_expanded(category))
+                .selected(state.category == category)
+                .on_toggle(Message::ToggleCategory(category))
+                .on_press(Message::SelectCategory(category))
                 .into_element(theme),
         );
-    }
-    if show("Appearance") {
-        items = items.push(
-            TreeViewItem::new("Appearance")
-                .expanded(true) // Zed root 项带展开箭头
-                .selected(state.category == Category::Appearance)
-                .on_press(Message::SelectCategory(Category::Appearance))
-                .into_element(theme),
-        );
+        if state.is_expanded(category) {
+            items = items.push(
+                TreeViewItem::new(section)
+                    .indent(1)
+                    .selected(state.category == category)
+                    .on_press(Message::SelectCategory(category))
+                    .into_element(theme),
+            );
+        }
     }
     container(items).width(Fill).into()
 }
@@ -267,4 +289,21 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
         .height(Fill)
         .padding([16, 20])
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_category_expands_and_search_forces_expanded() {
+        let mut ui = SettingsUi::new("standard".into());
+        assert!(!ui.is_expanded(Category::General));
+        ui.toggle_expanded(Category::General);
+        assert!(ui.is_expanded(Category::General));
+        ui.toggle_expanded(Category::General);
+        assert!(!ui.is_expanded(Category::General));
+        ui.search = "Theme".into();
+        assert!(ui.is_expanded(Category::Appearance));
+    }
 }
