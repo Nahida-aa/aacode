@@ -305,6 +305,13 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 右侧栏竖线在**左边缘**（`border_l_1`），所以拖拽手柄定位在 `viewport.width - right_width`
 处而不是窗口最右边；左右两侧消息都走 `SidebarMessage`，Toggle/WindowControl 通用处理。
 
+侧边栏 header 顶部用 `mouse_area(...).on_press(SidebarMessage::DragWindow)` 包起来，
+和标题栏一样可拖窗口；里面的按钮会自己吃掉按下事件，不会误触发拖拽。
+
+右侧栏 header 的切换按钮左侧有 Project Panel 图标按钮，用 `IconName::FileTree`
+（Zed `project_panel.rs:8302` 同款，tooltip "Project Panel"）。iced 侧图标必须加进
+`aa_icons::svg_bytes()` 内嵌列表，否则运行时 panic。
+
 **布局必须同源**：`button_layout` 只能在 `App::boot` 里从设置解析一次，再注入两侧 sidebar。
 sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮组、sidebar 却没画」——
 表现为右侧栏只剩切换按钮（设置 `standard` 时踩过）。
@@ -349,3 +356,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | header 按「底部栏搬到顶部」处理：左右 padding 各 4px（p_1），废弃 3.5px/6px 算法 | Zed `sidebar.rs:7769`；aacode 本次 |
 | 2026-11-29 | 窗口按钮↔图标按钮改回 Zed 两段式 12+4=16px；header 统一 spacing(4) | Zed `platform_linux.rs:49`、`sidebar.rs:7647`；aacode 本次 |
 | 2026-11-29 | 只有窗口按钮那一侧容器 padding 归 0（另一侧保持 4），使按钮到窗口边缘恒为 12px | Zed `apply_title_bar_insets`；aacode 本次 |
+| 2026-11-29 | 侧边栏 header 可拖窗口；右侧栏切换按钮左侧加 Project Panel（FileTree）图标按钮 | Zed `project_panel.rs:8302`；aacode 本次 |

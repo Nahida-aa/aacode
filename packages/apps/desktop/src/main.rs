@@ -139,6 +139,12 @@ impl App {
                     SidebarMessage::WindowControl(control) => {
                         return self.update(Message::WindowControl(control));
                     }
+                    SidebarMessage::DragWindow => {
+                        return window_task(window::drag);
+                    }
+                    SidebarMessage::ProjectPanel => {
+                        eprintln!("Project Panel: 尚未接入");
+                    }
                     SidebarMessage::Search if side == SidebarSide::Left => {
                         return self.update(Message::Search);
                     }

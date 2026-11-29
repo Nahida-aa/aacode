@@ -107,6 +107,10 @@ pub enum SidebarMessage {
     ActivateThread(String),
     /// 窗口按钮（标题栏让位、由 sidebar header 画）。
     WindowControl(WindowControl),
+    /// 在 header 空白处按下拖拽窗口（等价于标题栏拖拽）。
+    DragWindow,
+    /// Project Panel 图标按钮（右侧栏 header，对应 Zed FileTree 图标）。
+    ProjectPanel,
 }
 
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。
@@ -171,6 +175,10 @@ pub fn view<'a, Message: Clone + 'a>(
             .icon_size(IconSize::Small)
             .into_element(theme),
         );
+    // header 空白处也能拖窗口（和标题栏同款 mouse_area；里面的按钮会自己吃掉按下）。
+    let drag = Rc::clone(&on_message);
+    let header = iced::widget::mouse_area(header).on_press(drag(SidebarMessage::DragWindow));
+
     // Zed `sidebar.rs:7653`：header 底部 1px border_b_1（有项目时），
     // 分隔 header 与下面线程列表。
     let header_rule = rule::horizontal(1.0).style(move |_| rule::Style {

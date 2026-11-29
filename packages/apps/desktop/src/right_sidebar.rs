@@ -75,6 +75,17 @@ pub fn view<'a, Message: Clone + 'a>(
         })
         .push(iced::widget::Space::new().width(Length::Fill));
 
+    // Project Panel 按钮（Zed project_panel.rs:8302 用 FileTree 图标 + "Project Panel" tooltip）。
+    // 放在切换按钮左侧；只在右侧栏打开时可见（本组件只在打开时渲染）。
+    let project_panel = Rc::clone(&on_message);
+    header = header.push(
+        IconButton::new(
+            aa_icons::IconName::FileTree,
+            Some(project_panel(SidebarMessage::ProjectPanel)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+    );
     let toggle = Rc::clone(&on_message);
     header = header.push(
         IconButton::new(
@@ -100,6 +111,10 @@ pub fn view<'a, Message: Clone + 'a>(
             header = header.push(controls);
         }
     }
+
+    // header 空白处拖拽窗口（与标题栏同款；按钮自己吃掉按下事件）。
+    let drag = Rc::clone(&on_message);
+    let header = iced::widget::mouse_area(header).on_press(drag(SidebarMessage::DragWindow));
 
     let header_rule = rule::horizontal(1.0).style(move |_| rule::Style {
         color: colors.border,
