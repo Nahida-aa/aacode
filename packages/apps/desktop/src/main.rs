@@ -104,6 +104,8 @@ struct App {
     settings_pending_drag: bool,
     /// 设置窗口内最后的指针位置（给 Theme Mode 菜单定位）。
     settings_cursor: Option<iced::Point>,
+    /// 编辑器按钮的提示（鼠标进入时记录，按 last_cursor 定位）。
+    hover_tip: Option<acp_ui::TipKind>,
     /// 底部 toast（Zed ToastLayer）。
     toast: Option<Toast<Message>>,
     /// toast 计时代次：避免旧计时器清掉新 toast。
@@ -443,6 +445,7 @@ impl App {
                 catalog,
                 settings_pending_drag: false,
                 settings_cursor: None,
+                hover_tip: None,
                 toast: None,
                 toast_epoch: 0,
                 toast_hovered: false,
@@ -466,6 +469,10 @@ impl App {
                 acp_ui::Message::OpenFileMention => self.update(Message::OpenFileMention),
                 acp_ui::Message::InsertMention(text) => self.update(Message::InsertMention(text)),
                 acp_ui::Message::DismissMention => self.update(Message::DismissMention),
+                acp_ui::Message::HoverTip(tip) => {
+                    self.hover_tip = tip;
+                    Task::none()
+                }
                 acp_ui::Message::ToggleExpand => {
                     self.active_panel_mut().update(acp_ui::Message::ToggleExpand);
                     Task::none()
@@ -1477,6 +1484,61 @@ impl App {
         ));
         // 最上层：自绘窗口的边/角缩放热区，保证任何浮层都不会挡住边框。
         stack = stack.push(resize_handles(window_id));
+        if let Some(tip) = self.hover_tip {
+            let cursor = self.last_cursor.unwrap_or(iced::Point::new(200.0, 400.0));
+            let width = 170.0;
+            let left = if tip.on_left() {
+                (cursor.x - width - 8.0).max(0.0)
+            } else {
+                cursor.x + 8.0
+            };
+            let top = (cursor.y - 34.0).max(0.0);
+            let tip_text = if tip == acp_ui::TipKind::SendMessage {
+                iced::widget::row![
+                    iced::widget::text(tip.label()).size(12.).color(self.theme.colors().text),
+                    aa_ui_iced::KeybindingHint::new("Enter").into_element(&self.theme),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center)
+            } else {
+                iced::widget::row![iced::widget::text(tip.label()).size(12.).color(self.theme.colors().text)]
+            };
+            let bubble = iced::widget::container(tip_text)
+                .width(width)
+                .padding(iced::Padding {
+                    top: 6.0,
+                    right: 8.0,
+                    bottom: 6.0,
+                    left: 8.0,
+                })
+                .style(move |_| iced::widget::container::Style {
+                    background: Some(iced::Background::Color(
+                        self.theme.colors().elevated_surface_background,
+                    )),
+                    border: iced::Border {
+                        color: self.theme.colors().border_variant,
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    shadow: iced::Shadow {
+                        offset: iced::Vector::new(0.0, 4.0),
+                        blur_radius: 12.0,
+                        color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.3),
+                    },
+                    ..iced::widget::container::Style::default()
+                });
+            stack = stack.push(
+                iced::widget::container(bubble)
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill)
+                    .padding(iced::Padding {
+                        top,
+                        right: 0.0,
+                        bottom: 0.0,
+                        left,
+                    }),
+            );
+        }
         stack.into()
     }
 }

@@ -6,7 +6,7 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, prompt_editor,
+    ContextMenu, ContextMenuEntry, IconButton, IconSize, prompt_editor,
 };
 use iced::widget::text_editor;
 use iced::{Element, Length};
@@ -29,6 +29,30 @@ pub enum Message {
     DismissMention,
     /// 展开/收起编辑器。
     ToggleExpand,
+    /// 鼠标进入/离开按钮（宿主按光标坐标画提示）。
+    HoverTip(Option<TipKind>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipKind {
+    AddContext,
+    SendMessage,
+    Expand,
+}
+
+impl TipKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AddContext => "Add Context",
+            Self::SendMessage => "Send Message",
+            Self::Expand => "Expand Message Editor",
+        }
+    }
+
+    /// 是否在光标左侧（右侧按钮用）。
+    pub fn on_left(self) -> bool {
+        matches!(self, Self::SendMessage | Self::Expand)
+    }
 }
 
 /// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
@@ -190,6 +214,8 @@ impl AgentPanel {
                 self.expanded = !self.expanded;
                 None
             }
+            // 提示由宿主按光标坐标画，面板不处理。
+            Message::HoverTip(_) => None,
         }
     }
 
@@ -312,7 +338,7 @@ impl AgentPanel {
         let editor_row = iced::widget::row![
             editor_lines,
             iced::widget::Space::new().width(Length::Fill),
-            Tooltip::new(
+            iced::widget::mouse_area(
                 IconButton::new(
                     if self.expanded {
                         aa_icons::IconName::Minimize
@@ -324,11 +350,9 @@ impl AgentPanel {
                 .icon_size(IconSize::Small)
                 .icon_color(colors.text_muted)
                 .into_element(theme),
-                "Expand Message Editor",
             )
-            .trailing()
-            .position(iced::widget::tooltip::Position::Top)
-            .into_element(theme),
+            .on_enter(Message::HoverTip(Some(TipKind::Expand)))
+            .on_exit(Message::HoverTip(None)),
         ]
         .align_y(iced::Alignment::Start);
 
@@ -338,7 +362,7 @@ impl AgentPanel {
             Some(Message::SendPrompt)
         };
         let action_row = iced::widget::row![
-            Tooltip::new(
+            iced::widget::mouse_area(
                 IconButton::new(
                     aa_icons::IconName::Plus,
                     Some(Message::PromptEdit(text_editor::Action::Edit(
@@ -348,13 +372,11 @@ impl AgentPanel {
                 .icon_size(IconSize::Small)
                 .icon_color(colors.text_muted)
                 .into_element(theme),
-                "Add Context",
             )
-            .follow_cursor()
-            .position(iced::widget::tooltip::Position::Top)
-            .into_element(theme),
+            .on_enter(Message::HoverTip(Some(TipKind::AddContext)))
+            .on_exit(Message::HoverTip(None)),
             iced::widget::Space::new().width(Length::Fill),
-            Tooltip::new(
+            iced::widget::mouse_area(
                 IconButton::new(aa_icons::IconName::Send, send_message)
                     .style(aa_ui_iced::IconButtonStyle::Filled)
                     .icon_color(if self.draft.is_empty() {
@@ -363,12 +385,9 @@ impl AgentPanel {
                         colors.text
                     })
                     .into_element(theme),
-                "Send Message",
             )
-            .meta("Enter")
-            .trailing()
-            .position(iced::widget::tooltip::Position::Top)
-            .into_element(theme),
+            .on_enter(Message::HoverTip(Some(TipKind::SendMessage)))
+            .on_exit(Message::HoverTip(None)),
         ]
         .spacing(8);
         let composer_strip = iced::widget::container(
