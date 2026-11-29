@@ -1717,7 +1717,8 @@ fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window:
             modifiers,
             ..
         }) => Some(Message::PromptEnter(
-            modifiers.control() || modifiers.command(),
+            // Zed: Enter 发送；Shift/Ctrl/Cmd+Enter 换行。
+            modifiers.shift() || modifiers.control() || modifiers.command(),
             window_id,
         )),
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
