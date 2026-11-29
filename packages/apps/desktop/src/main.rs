@@ -4,7 +4,7 @@
 //! 不连 ACP、不读设置。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{WindowButtonLayout, WindowControl};
+use aa_ui_iced::{ContextMenu, ContextMenuEntry, WindowButtonLayout, WindowControl};
 use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
@@ -23,6 +23,8 @@ struct App {
     /// 最后指针位置（ButtonPressed 不带坐标）。
     last_cursor: Option<iced::Point>,
     viewport: iced::Size,
+    /// Add Project 菜单（存在 state 里，供 view 借用构造 overlay）。
+    project_menu: Option<ContextMenu<Message>>,
 }
 
 /// 所有状态变更都经这里。
@@ -31,6 +33,10 @@ enum Message {
     ToggleSidebar(SidebarSide),
     /// 侧边栏自己抛出的消息（新线程 / 打开线程 / 关闭）。
     SidebarMessage(SidebarSide, SidebarMessage),
+    /// Add Project 菜单：用最后指针位置弹出 / 关闭。
+    OpenProjectMenu,
+    DismissProjectMenu,
+    AddFolder,
     WindowControl(WindowControl),
     /// 点搜索按钮（占位，还没设计搜索行为）。
     Search,
@@ -90,6 +96,7 @@ impl App {
                 resizing_sidebar: None,
                 last_cursor: None,
                 viewport: iced::Size::new(1280.0, 800.0),
+                project_menu: None,
                 button_layout: button_layout_from_setting(
                     &aacode_settings::Settings::load(
                         &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
@@ -117,7 +124,9 @@ impl App {
                         SidebarMessage::Search => {
                             return self.update(Message::Search);
                         }
-                        SidebarMessage::AddProject => {}
+                        SidebarMessage::AddProject => {
+                            return self.update(Message::OpenProjectMenu);
+                        }
                         SidebarMessage::ActivateThread(id) => {
                             if let Some(left) = self.workspace.left_mut() {
                                 left.activate(id);
@@ -137,6 +146,25 @@ impl App {
                 WindowControl::Close => window::close(id),
             }),
             Message::Search => Task::none(),
+            Message::OpenProjectMenu => {
+                let position = self.last_cursor.unwrap_or(iced::Point::new(80.0, 40.0));
+                self.project_menu = Some(
+                    ContextMenu::new(position)
+                        .entry(ContextMenuEntry::new("Add Folder...").on_press(Message::AddFolder))
+                        .separator()
+                        .entry(ContextMenuEntry::new("No recent projects").disabled()),
+                );
+                Task::none()
+            }
+            Message::DismissProjectMenu => {
+                self.project_menu = None;
+                Task::none()
+            }
+            Message::AddFolder => {
+                self.project_menu = None;
+                eprintln!("Add Folder: 项目系统尚未接入");
+                Task::none()
+            }
             Message::DragWindow => window_task(window::drag),
             Message::SidebarResizeStart(side) => {
                 self.resizing_sidebar = Some(side);
@@ -301,6 +329,9 @@ impl App {
                 .height(Length::Fill),
             );
         }
+        if let Some(menu) = &self.project_menu {
+            stack = stack.push(menu.overlay(&self.theme, Message::DismissProjectMenu));
+        }
         stack.into()
     }
 }
@@ -383,6 +414,16 @@ mod tests {
         );
         let _ = app.update(Message::MouseUp);
         assert!(app.resizing_sidebar.is_none());
+    }
+
+    #[test]
+    fn add_project_menu_opens_and_dismisses() {
+        let (mut app, _) = App::boot();
+        assert!(app.project_menu.is_none());
+        let _ = app.update(Message::OpenProjectMenu);
+        assert!(app.project_menu.is_some());
+        let _ = app.update(Message::DismissProjectMenu);
+        assert!(app.project_menu.is_none());
     }
 
     #[test]
