@@ -29,14 +29,45 @@
 
 agent 不支持 `session/list` 时明确报错，不伪造列表（严格 ACP + 能力降级原则）。
 
+## cwd 是什么
+
+ACP 的 `SessionInfo.cwd` 是**会话的工作目录**（「The working directory for this session.
+Must be an absolute path」），不是「会话存储在哪个路径」。它是 agent 解析相对路径的基准，
+也是 `session/new` / `session/load` / `session/resume` 必须传的参数。
+
+有些 agent（如 opencode）把会话存在全局数据库里，用 cwd 做作用域，所以列表里同一个
+id 的会话只在其 cwd 下可加载。我们导入时把 `SessionInfo.cwd` 原样交给 server，
+server 用它启动会话——这是「会话所在的工作目录」，不是元信息文件路径。
+
+## 多 agent
+
+server 可以同时配置多个 agent（`--agents agents.json`，格式见 `agents.example.json`）：
+
+```json
+[
+  { "name": "opencode", "command": "opencode", "args": ["acp"] },
+  { "name": "glm", "command": "glm-acp-agent", "args": [] }
+]
+```
+
+用户先 `/agents` 看有哪些 agent，再 `/import opencode,glm` 选要查哪些 agent 的会话
+（不给参数 = 全部）。列表里每条带 agent 名，选序号后 server 自动生成元数据并用
+对应 agent 的 spec 连接。`/new [agent]` / `/capabilities [agent]` / `/fork [agent] <id>`
+同理，不给名字用第一个 agent。
+
+能力（`probe_capabilities`）也是连上 agent 只做 initialize 读声明，不给任何 agent 写分支。
+
 ## 实现
 
 - `acp_client/src/discovery.rs`：独立 API，连上 agent → initialize → `session/list` → 断开；
   先试 v1，v2-only agent 重启后走 v2
-- 协议：`AgentListSessions` / `AgentSessions` / `SessionImport`
-- server：`SessionRegistry::import(agent_session_id, cwd)`，用会话自己的 cwd（ACP
+- `acp_client/src/agent_info.rs`：`AgentDescriptor` / `DiscoveredAgentSession` / 能力探测
+- server `agents.rs`：`AgentRegistry`，配置、选 agent、查列表、探能力
+- 协议：`AgentList` / `Agents` / `AgentListSessions { agents }` / `AgentSessions` /
+  `Capabilities { agent }` / `SessionImport { agent, ... }`
+- server：`SessionRegistry::import(spec, agent_session_id, cwd)`，用会话自己的 cwd（ACP
   `session/load` 要求匹配原工作目录）
-- CLI：`/import` → 编号列表 → 输入序号导入
+- CLI：`/agents`、`/import [agent1,agent2]` → 编号列表 → 输入序号导入
 
 ## 实测发现（2026-11-29）
 

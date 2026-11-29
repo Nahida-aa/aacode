@@ -58,7 +58,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut authenticated = false;
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
-    let mut agent_sessions: Vec<acp_client::DiscoveredSession> = Vec::new();
+    let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
+    let mut agent_sessions: Vec<acp_client::DiscoveredAgentSession> = Vec::new();
     let mut importing = false;
     let mut pending_prompts: Vec<String> = Vec::new();
     loop {
@@ -69,8 +70,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 match message {
                     HostMessage::AuthResult { ok, reason } => {
                         if ok {
-                            eprintln!("连接成功。正在列出会话… (/sessions 列表，/new 新建，/exit 退出)");
+                            eprintln!("连接成功。 (/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
                             authenticated = true;
+                            writer.send(Message::Text(
+                                ClientMessage::AgentList.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
                             writer.send(Message::Text(
                                 ClientMessage::SessionList.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
@@ -103,18 +107,28 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
                     }
+                    HostMessage::Agents { agents: listed } => {
+                        eprintln!("可用 agent：");
+                        for agent in &listed {
+                            eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);
+                        }
+                        agents = listed;
+                    }
                     HostMessage::AgentSessions { sessions } => {
                         eprintln!("agent 上的会话：");
-                        for (i, session) in sessions.iter().enumerate() {
-                            eprintln!("  [{}] {} — {} ({})", i + 1,
-                                session.title.as_deref().unwrap_or("(无标题)"),
-                                session.id, session.cwd);
+                        for (i, item) in sessions.iter().enumerate() {
+                            eprintln!("  [{}] {} / {} — {} ({})", i + 1,
+                                item.agent,
+                                item.session.title.as_deref().unwrap_or("(无标题)"),
+                                item.session.id, item.session.cwd);
                         }
                         agent_sessions = sessions;
                         eprintln!("输入序号导入，其它输入取消：");
                     }
-                    HostMessage::CapabilitiesResult { fork } => {
-                        eprintln!("能力: fork={}", if fork { "支持" } else { "不支持" });
+                    HostMessage::CapabilitiesResult { agent, capabilities } => {
+                        eprintln!("{agent} 能力: protocol={} fork={}",
+                            capabilities.protocol,
+                            if capabilities.fork { "支持" } else { "不支持" });
                     }
                     HostMessage::SessionEnded { session_id, reason } => {
                         eprintln!("会话 {session_id} 已结束: {}", reason.unwrap_or_else(|| "正常".into()));
@@ -142,10 +156,23 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteInput::Line(line) => {
                         if !authenticated { continue; }
                         if line == "/exit" { break; }
-                        if line == "/new" {
+                        if line == "/agents" {
                             writer.send(Message::Text(
-                                ClientMessage::SessionNew.to_json().into()
+                                ClientMessage::AgentList.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if line == "/new" || line.starts_with("/new ") {
+                            let requested = line.strip_prefix("/new ").map(str::trim);
+                            let agent = pick_agent(&agents, requested);
+                            match agent {
+                                Ok(agent) => {
+                                    writer.send(Message::Text(
+                                        ClientMessage::SessionNew { agent }.to_json().into()
+                                    )).await.map_err(|error| error.to_string())?;
+                                }
+                                Err(error) => eprintln!("{error}"),
+                            }
                             continue;
                         }
                         if importing {
@@ -155,31 +182,65 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     let session = agent_sessions[i - 1].clone();
                                     writer.send(Message::Text(
                                         ClientMessage::SessionImport {
-                                            agent_session_id: session.id,
-                                            cwd: session.cwd,
+                                            agent: session.agent,
+                                            agent_session_id: session.session.id,
+                                            cwd: session.session.cwd,
                                         }.to_json().into()
                                     )).await.map_err(|error| error.to_string())?;
                                 }
                             }
                             continue;
                         }
-                        if line == "/import" {
+                        if line == "/import" || line.starts_with("/import ") {
+                            // `/import opencode,glm` 只查指定 agent；`/import` 查全部。
+                            let selected = line.strip_prefix("/import ")
+                                .map(|rest| rest.split(',').map(|name| name.trim().to_owned())
+                                    .filter(|name| !name.is_empty()).collect::<Vec<_>>())
+                                .unwrap_or_default();
                             importing = true;
                             writer.send(Message::Text(
-                                ClientMessage::AgentListSessions.to_json().into()
+                                ClientMessage::AgentListSessions { agents: selected }.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }
-                        if line == "/capabilities" {
-                            writer.send(Message::Text(
-                                ClientMessage::Capabilities.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                        if line == "/help" {
+                            eprintln!("{}", concat!(
+                                "/agents 列 agent；/new [agent] 新建；/import [agent1,agent2] 查会话并导入；",
+                                "/capabilities [agent] 查能力；/fork [agent] <parent_id>；",
+                                "/sessions /close /exit"
+                            ));
                             continue;
                         }
-                        if let Some(parent) = line.strip_prefix("/fork ") {
-                            writer.send(Message::Text(
-                                ClientMessage::SessionFork { parent_session_id: parent.trim().to_owned() }.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                        if line == "/capabilities" || line.starts_with("/capabilities ") {
+                            let requested = line.strip_prefix("/capabilities ").map(str::trim);
+                            match pick_agent(&agents, requested) {
+                                Ok(agent) => {
+                                    writer.send(Message::Text(
+                                        ClientMessage::Capabilities { agent }.to_json().into()
+                                    )).await.map_err(|error| error.to_string())?;
+                                }
+                                Err(error) => eprintln!("{error}"),
+                            }
+                            continue;
+                        }
+                        if let Some(rest) = line.strip_prefix("/fork ") {
+                            // `/fork [agent] <parent_id>`
+                            let mut parts = rest.split_whitespace();
+                            let first = parts.next().unwrap_or("");
+                            let (agent, parent) = if agents.iter().any(|item| item.name == first) {
+                                (Some(first), parts.collect::<Vec<_>>().join(" "))
+                            } else {
+                                (None, rest.trim().to_owned())
+                            };
+                            match pick_agent(&agents, agent) {
+                                Ok(agent) => {
+                                    writer.send(Message::Text(
+                                        ClientMessage::SessionFork { agent, parent_session_id: parent }
+                                            .to_json().into()
+                                    )).await.map_err(|error| error.to_string())?;
+                                }
+                                Err(error) => eprintln!("{error}"),
+                            }
                             continue;
                         }
                         if line == "/close" {
@@ -221,4 +282,19 @@ fn render_entry(entry: acp_client::ThreadEntry) -> String {
         }
         other => format!("{other:?}"),
     }
+}
+
+/// 没指定 agent 时用第一个；agent 列表还没到就明确报错，不猜。
+fn pick_agent(agents: &[acp_client::AgentDescriptor], requested: Option<&str>) -> Result<String, String> {
+    if let Some(name) = requested {
+        return agents
+            .iter()
+            .find(|agent| agent.name == name)
+            .map(|agent| agent.name.clone())
+            .ok_or_else(|| format!("未知 agent: {name}"));
+    }
+    agents
+        .first()
+        .map(|agent| agent.name.clone())
+        .ok_or_else(|| "agent 列表还没到，稍后再试".into())
 }

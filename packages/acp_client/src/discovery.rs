@@ -2,8 +2,6 @@
 //!
 //! 只查询元信息，不启动回合、不读会话内容。会话内容始终归 agent 所有。
 
-use std::path::Path;
-
 use agent_client_protocol::v1::schema as acp_v1;
 use agent_client_protocol::v2::schema as acp_v2;
 use agent_client_protocol::v1::ConnectionTo;
@@ -44,13 +42,10 @@ impl From<acp_v1::SessionInfo> for DiscoveredSession {
 /// 连上 agent，列出它的会话，然后断开。
 ///
 /// 先试 v1；agent 只支持 v2 时重启走 v2。两者都不支持时返回明确错误——不伪造列表。
-pub async fn list_agent_sessions(
-    spec: &AcpAgentSpec,
-    cwd: &Path,
-) -> Result<Vec<DiscoveredSession>, SessionError> {
+pub async fn list_agent_sessions(spec: &AcpAgentSpec) -> Result<Vec<DiscoveredSession>, SessionError> {
     match list_v1(spec).await {
         Ok(sessions) => Ok(sessions),
-        Err(error) if is_v1_only(&error) => list_v2(spec, cwd).await,
+        Err(error) if is_v1_only(&error) => list_v2(spec).await,
         Err(error) => Err(error),
     }
 }
@@ -73,9 +68,8 @@ async fn list_v1(spec: &AcpAgentSpec) -> Result<Vec<DiscoveredSession>, SessionE
         .map_err(SessionError::from)
 }
 
-async fn list_v2(spec: &AcpAgentSpec, cwd: &Path) -> Result<Vec<DiscoveredSession>, SessionError> {
+async fn list_v2(spec: &AcpAgentSpec) -> Result<Vec<DiscoveredSession>, SessionError> {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let cwd = cwd.to_path_buf();
 
     Client
         .v2()
@@ -85,8 +79,8 @@ async fn list_v2(spec: &AcpAgentSpec, cwd: &Path) -> Result<Vec<DiscoveredSessio
                 schema::ProtocolVersion::V2,
                 acp_v2::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
             )).block_task().await?;
-            let response = connection.send_request(acp_v2::ListSessionsRequest::new()
-                .cwd(acp_v2::AbsolutePath::new(cwd.to_string_lossy().into_owned())))
+            // 不按 cwd 过滤：导入场景要看到 agent 上所有项目的会话。
+            let response = connection.send_request(acp_v2::ListSessionsRequest::new())
                 .block_task().await?;
             Ok(response.sessions.into_iter().map(DiscoveredSession::from).collect())
         })

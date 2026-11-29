@@ -1,0 +1,92 @@
+//! 多 agent 的共享领域类型：协议层直接复用，不给每个 agent 写分支。
+
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
+use agent_client_protocol::{Client, schema};
+
+use crate::discovery::DiscoveredSession;
+use crate::session::{SessionError, is_v1_only};
+use crate::spawn::{AcpAgentSpec, SpawnedAgent};
+
+/// server 配置的一个 agent。name 是给用户选的稳定标识。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentDescriptor {
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+impl AgentDescriptor {
+    pub fn spec(&self) -> AcpAgentSpec {
+        let mut spec = AcpAgentSpec::from_command(&self.command);
+        spec.args = self.args.clone();
+        spec
+    }
+}
+
+/// 某 agent 的一个已有会话。agent 名字一起带给客户端，选择时才知道连哪个。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiscoveredAgentSession {
+    pub agent: String,
+    #[serde(flatten)]
+    pub session: DiscoveredSession,
+}
+
+/// agent 声明的能力摘要。只透传，不推断、不伪造。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentCapabilitiesSummary {
+    pub protocol: String,
+    pub fork: bool,
+}
+
+/// 连上 agent 只做 initialize，读出它声明的能力后断开。
+pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
+    match probe_v2(spec).await {
+        Ok(summary) => Ok(summary),
+        Err(error) if is_v1_only(&error) => Ok(AgentCapabilitiesSummary {
+            protocol: "v1".into(),
+            fork: false,
+        }),
+        Err(error) => Err(error),
+    }
+}
+
+async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
+    use agent_client_protocol::v2::schema as acp_v2;
+
+    let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
+    Client
+        .v2()
+        .name("aacode-acp-client")
+        .connect_with(agent.transport, async move |connection: V2ConnectionTo<agent_client_protocol::Agent>| {
+            let init = connection.send_request(acp_v2::InitializeRequest::new(
+                schema::ProtocolVersion::V2,
+                acp_v2::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
+            )).block_task().await?;
+            let fork = init.capabilities.session.as_ref()
+                .and_then(|session| session.fork.as_ref())
+                .is_some();
+            Ok(AgentCapabilitiesSummary { protocol: "v2".into(), fork })
+        })
+        .await
+        .map_err(SessionError::from)
+}
+
+/// 只为确认 v1 agent 能正常 initialize（能力全按不支持处理）。
+#[allow(dead_code)]
+async fn probe_v1(spec: &AcpAgentSpec) -> Result<(), SessionError> {
+    use agent_client_protocol::v1::schema as acp_v1;
+
+    let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
+    Client
+        .v1()
+        .name("aacode-acp-client")
+        .connect_with(agent.transport, async move |connection: ConnectionTo<agent_client_protocol::Agent>| {
+            connection.send_request(acp_v1::InitializeRequest::new(
+                schema::ProtocolVersion::V1,
+            )).block_task().await?;
+            Ok(())
+        })
+        .await
+        .map_err(SessionError::from)
+}

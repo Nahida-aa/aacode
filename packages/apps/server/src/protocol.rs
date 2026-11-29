@@ -2,6 +2,7 @@
 //! 载荷直接复用 acp_client 领域类型（最小版有意的技术债，见 remote-minimal-design.md）。
 
 use acp_client::{
+    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession,
     ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt, ThreadEntry,
 };
 use serde::{Deserialize, Serialize};
@@ -13,16 +14,18 @@ pub enum ClientMessage {
     Auth { code: String },
     /// 列出会话。
     SessionList,
-    /// 查询能力（agent 声明的 ACP 能力）。
-    Capabilities,
+    /// 列出 server 配置的 agent。
+    AgentList,
+    /// 查询某个 agent 声明的 ACP 能力。
+    Capabilities { agent: String },
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
-    SessionFork { parent_session_id: String },
-    /// 查询 agent 设备上的会话列表（用于导入）。
-    AgentListSessions,
+    SessionFork { agent: String, parent_session_id: String },
+    /// 查询一个或多个 agent 设备上的会话列表（names 为空 = 全部）。
+    AgentListSessions { agents: Vec<String> },
     /// 导入一个 agent 已有的会话（server 自动生成元数据并连接）。
-    SessionImport { agent_session_id: String, cwd: String },
-    /// 新建会话。
-    SessionNew,
+    SessionImport { agent: String, agent_session_id: String, cwd: String },
+    /// 用某个 agent 新建会话。
+    SessionNew { agent: String },
     /// 发一条 prompt（默认 steer：插入当前回合）。
     Prompt { session_id: String, text: String, steer: bool },
     /// 权限选择。
@@ -48,10 +51,12 @@ pub enum HostMessage {
     AuthResult { ok: bool, reason: Option<String> },
     /// 会话列表。
     SessionListed { sessions: Vec<String> },
-    /// agent 能力。
-    CapabilitiesResult { fork: bool },
-    /// agent 设备上的会话列表。
-    AgentSessions { sessions: Vec<acp_client::DiscoveredSession> },
+    /// server 配置的 agent 列表。
+    Agents { agents: Vec<AgentDescriptor> },
+    /// agent 声明的能力。
+    CapabilitiesResult { agent: String, capabilities: AgentCapabilitiesSummary },
+    /// 一个或多个 agent 设备上的会话列表。
+    AgentSessions { sessions: Vec<DiscoveredAgentSession> },
     /// 新会话已创建。
     SessionCreated { session_id: String },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。

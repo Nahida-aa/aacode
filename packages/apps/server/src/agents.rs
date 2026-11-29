@@ -1,0 +1,113 @@
+//! server 配置的多个 ACP agent。
+//!
+//! 每个 agent 是独立进程；会话可以选任意 agent 启动。
+//! 严格 ACP：不按 agent 名写能力分支，能力只从 initialize 声明读。
+
+use std::path::Path;
+
+use acp_client::{
+    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, list_agent_sessions,
+    probe_capabilities,
+};
+
+pub struct AgentRegistry {
+    agents: Vec<AgentDescriptor>,
+}
+
+impl AgentRegistry {
+    /// `--agents FILE`：JSON 数组 `[{"name":"...","command":"...","args":[]}]`
+    pub fn from_config_file(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("读取 agent 配置 {} 失败: {error}", path.display()))?;
+        let agents: Vec<AgentDescriptor> = serde_json::from_str(&text)
+            .map_err(|error| format!("解析 agent 配置失败: {error}"))?;
+        if agents.is_empty() {
+            return Err("agent 配置为空".into());
+        }
+        Self::validate(agents)
+    }
+
+    /// 单个 agent 的命令行形式（向后方便测试）：`opencode acp` → name = "opencode"。
+    pub fn from_command_args(args: Vec<String>) -> Result<Self, String> {
+        let command = args.first().ok_or("没有配置 agent")?.clone();
+        let name = Path::new(&command)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| command.clone());
+        Ok(Self::validate(vec![AgentDescriptor {
+            name,
+            command,
+            args: args.into_iter().skip(1).collect(),
+        }])?)
+    }
+
+    fn validate(agents: Vec<AgentDescriptor>) -> Result<Self, String> {
+        let mut seen = std::collections::HashSet::new();
+        for agent in &agents {
+            if agent.name.is_empty() {
+                return Err("agent name 不能为空".into());
+            }
+            if agent.command.is_empty() {
+                return Err(format!("agent {} 的 command 不能为空", agent.name));
+            }
+            if !seen.insert(&agent.name) {
+                return Err(format!("重复的 agent name: {}", agent.name));
+            }
+        }
+        Ok(Self { agents })
+    }
+
+    pub fn list(&self) -> Vec<AgentDescriptor> {
+        self.agents.clone()
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.agents.iter().map(|agent| agent.name.clone()).collect()
+    }
+
+    pub fn spec(&self, name: &str) -> Result<acp_client::AcpAgentSpec, String> {
+        self.agents
+            .iter()
+            .find(|agent| agent.name == name)
+            .map(AgentDescriptor::spec)
+            .ok_or_else(|| format!("未知 agent: {name}"))
+    }
+
+    /// 查询能力：连上 agent 只做 initialize，不启动回合。
+    pub async fn capabilities(&self, name: &str) -> Result<AgentCapabilitiesSummary, String> {
+        let spec = self.spec(name)?;
+        probe_capabilities(&spec).await.map_err(|error| error.to_string())
+    }
+
+    /// 查一个或多个 agent 的会话列表。names 为空表示全部。
+    pub async fn list_sessions(
+        &self,
+        names: &[String],
+    ) -> Result<Vec<DiscoveredAgentSession>, String> {
+        let selected: Vec<&AgentDescriptor> = if names.is_empty() {
+            self.agents.iter().collect()
+        } else {
+            names
+                .iter()
+                .map(|name| {
+                    self.agents
+                        .iter()
+                        .find(|agent| &agent.name == name)
+                        .ok_or_else(|| format!("未知 agent: {name}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+
+        let mut all = Vec::new();
+        for agent in selected {
+            let sessions = list_agent_sessions(&agent.spec())
+                .await
+                .map_err(|error| format!("{}: {error}", agent.name))?;
+            all.extend(sessions.into_iter().map(|session| DiscoveredAgentSession {
+                agent: agent.name.clone(),
+                session,
+            }));
+        }
+        Ok(all)
+    }
+}

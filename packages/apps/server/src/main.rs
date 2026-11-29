@@ -3,16 +3,18 @@
 //! 内部跑多个 acp_client 会话；对外 WebSocket + 配对码。
 //! 最小版：LAN/Tailscale 直连、不做公网/后台服务。
 
+mod agents;
 mod protocol;
 mod session_registry;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use acp_client::{AcpAgentSpec, SessionInput};
+use acp_client::SessionInput;
 use futures::{SinkExt, StreamExt};
 use protocol::{ClientMessage, HostMessage};
 use rand::Rng;
+use agents::AgentRegistry;
 use session_registry::SessionRegistry;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
@@ -31,8 +33,10 @@ async fn main() {
 async fn run() -> Result<(), String> {
     let all: Vec<String> = std::env::args().skip(1).collect();
     let mut port = DEFAULT_PORT;
+    let mut agents_file: Option<String> = None;
     let mut agent_args: Vec<String> = Vec::new();
-    for arg in all {
+    let mut iter = all.into_iter();
+    while let Some(arg) = iter.next() {
         if arg == "--lan" {
             continue;
         }
@@ -40,14 +44,20 @@ async fn run() -> Result<(), String> {
             port = value.parse().map_err(|_| format!("非法端口 {value}"))?;
             continue;
         }
+        if let Some(value) = arg.strip_prefix("--agents=") {
+            agents_file = Some(value.to_owned());
+            continue;
+        }
+        if arg == "--agents" {
+            agents_file = Some(iter.next().ok_or("--agents 缺少文件路径")?);
+            continue;
+        }
         agent_args.push(arg);
     }
-    let command = agent_args
-        .first()
-        .ok_or("用法: aacode-server [--port=N] [--lan] <agent 命令> [参数...]")?
-        .clone();
-    let mut spec = AcpAgentSpec::from_command(&command);
-    spec.args.extend(agent_args.into_iter().skip(1));
+    let agents = match agents_file {
+        Some(path) => AgentRegistry::from_config_file(Path::new(&path))?,
+        None => AgentRegistry::from_command_args(agent_args)?,
+    };
 
     let code = generate_code();
     let listener = TcpListener::bind(format!("0.0.0.0:{port}"))
@@ -57,13 +67,16 @@ async fn run() -> Result<(), String> {
     eprintln!("aacode-server 已启动");
     eprintln!("配对码: {code}");
     eprintln!("监听: 0.0.0.0:{port}");
-    eprintln!("agent: {} {:?}", spec.command, spec.args);
+    for agent in agents.list() {
+        eprintln!("agent: {} -> {} {:?}", agent.name, agent.command, agent.args);
+    }
 
     let (broadcast_tx, _) = broadcast::channel::<HostMessage>(256);
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let state = Arc::new(ServerState {
         code,
-        registry: Arc::new(SessionRegistry::new(spec, cwd.clone(), broadcast_tx.clone())),
+        registry: Arc::new(SessionRegistry::new(cwd.clone(), broadcast_tx.clone())),
+        agents: Arc::new(agents),
         broadcast_tx,
         cwd,
     });
@@ -86,6 +99,7 @@ async fn run() -> Result<(), String> {
 struct ServerState {
     code: String,
     registry: Arc<SessionRegistry>,
+    agents: Arc<AgentRegistry>,
     broadcast_tx: broadcast::Sender<HostMessage>,
     cwd: std::path::PathBuf,
 }
@@ -120,23 +134,54 @@ async fn handle_client(
                             HostMessage::Error { message: "未认证".into() }.to_json().into()
                         )).await;
                     }
-                    ClientMessage::Capabilities => {
+                    ClientMessage::AgentList => {
                         writer.send(Message::Text(
-                            HostMessage::CapabilitiesResult {
-                                fork: state.registry.supports_fork(),
-                            }.to_json().into()
+                            HostMessage::Agents { agents: state.agents.list() }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::SessionFork { parent_session_id } => {
-                        if !state.registry.supports_fork() {
+                    ClientMessage::Capabilities { agent } => {
+                        match state.agents.capabilities(&agent).await {
+                            Ok(capabilities) => {
+                                writer.send(Message::Text(
+                                    HostMessage::CapabilitiesResult { agent, capabilities }
+                                        .to_json().into()
+                                )).await?;
+                            }
+                            Err(error) => {
+                                writer.send(Message::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::SessionFork { agent, parent_session_id } => {
+                        let capabilities = match state.agents.capabilities(&agent).await {
+                            Ok(capabilities) => capabilities,
+                            Err(error) => {
+                                writer.send(Message::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        if !capabilities.fork {
                             writer.send(Message::Text(
                                 HostMessage::Error {
-                                    message: "agent 不支持 session/fork".into(),
+                                    message: format!("agent {agent} 不支持 session/fork"),
                                 }.to_json().into()
                             )).await?;
                             continue;
                         }
-                        let id = state.registry.create_fork(parent_session_id).await;
+                        let spec = match state.agents.spec(&agent) {
+                            Ok(spec) => spec,
+                            Err(error) => {
+                                writer.send(Message::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        let id = state.registry.create_fork(spec, parent_session_id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id.clone(),
                         });
@@ -144,8 +189,8 @@ async fn handle_client(
                             HostMessage::SessionCreated { session_id: id }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::AgentListSessions => {
-                        match acp_client::list_agent_sessions(&state.registry.spec(), &state.cwd).await {
+                    ClientMessage::AgentListSessions { agents } => {
+                        match state.agents.list_sessions(&agents).await {
                             Ok(sessions) => {
                                 writer.send(Message::Text(
                                     HostMessage::AgentSessions { sessions }.to_json().into()
@@ -153,13 +198,22 @@ async fn handle_client(
                             }
                             Err(error) => {
                                 writer.send(Message::Text(
-                                    HostMessage::Error { message: error.to_string() }.to_json().into()
+                                    HostMessage::Error { message: error }.to_json().into()
                                 )).await?;
                             }
                         }
                     }
-                    ClientMessage::SessionImport { agent_session_id, cwd } => {
-                        let id = state.registry.import(agent_session_id, PathBuf::from(cwd)).await;
+                    ClientMessage::SessionImport { agent, agent_session_id, cwd } => {
+                        let spec = match state.agents.spec(&agent) {
+                            Ok(spec) => spec,
+                            Err(error) => {
+                                writer.send(Message::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        let id = state.registry.import(spec, agent_session_id, PathBuf::from(cwd)).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated { session_id: id.clone() });
                         writer.send(Message::Text(
                             HostMessage::SessionCreated { session_id: id }.to_json().into()
@@ -171,8 +225,17 @@ async fn handle_client(
                             HostMessage::SessionListed { sessions }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::SessionNew => {
-                        let id = state.registry.create().await;
+                    ClientMessage::SessionNew { agent } => {
+                        let spec = match state.agents.spec(&agent) {
+                            Ok(spec) => spec,
+                            Err(error) => {
+                                writer.send(Message::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        let id = state.registry.create(spec).await;
                         // 广播让所有客户端知道有新会话
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id.clone(),

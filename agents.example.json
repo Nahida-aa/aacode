@@ -1,0 +1,4 @@
+[
+  { "name": "opencode", "command": "opencode", "args": ["acp"] },
+  { "name": "glm", "command": "glm-acp-agent", "args": [] }
+]

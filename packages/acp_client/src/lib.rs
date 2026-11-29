@@ -2,6 +2,7 @@
 //!
 //! 不依赖 iced、不依赖 LLM provider。aacode-cli 与桌面端共用这一层。
 
+pub mod agent_info;
 pub mod compat;
 pub mod discovery;
 pub mod elicitation;
@@ -18,6 +19,7 @@ pub mod session_v1;
 pub mod session_loop;
 pub mod session;
 
+pub use agent_info::{AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, probe_capabilities};
 pub use discovery::{DiscoveredSession, list_agent_sessions};
 pub use elicitation::{ElicitationChannels, ElicitationClient, ElicitationDecision, ElicitationMode, ElicitationPrompt, Field as ElicitationField, FieldKind as ElicitationFieldKind, elicitation_channels};
 pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
