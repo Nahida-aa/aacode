@@ -434,8 +434,10 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 `element_background`，助手左对齐透明带 1px 边框。
 底部**消息编辑器**不是圆角盒子（Zed `render_message_editor:5655`）：整条 strip
 背景 `editor_background` + 上方 1px 边框，内部 [编辑器行, 动作行]；编辑器本身
-透明无边框、**没有 placeholder 文字**；strip 内容居中并限宽 ~720px（`max_content_width`），
-编辑器行右上角有展开按钮（`IconName::Maximize`）。Tooltip 出现在元素**上方**
+透明无边框、**没有 placeholder 文字**；**不设最大宽度**（用户明确不要给 Markdown
+限宽，删掉 `agent.max_content_width`），strip 铺满主区、内层左右 padding 8px，
+折行行数用视口宽度估算。编辑器行右上角有展开按钮（`IconName::Maximize`）。
+Tooltip 出现在元素**上方**
 （Zed 默认；iced 默认是下方，已改）。动作行**左下角是 `+` 号 Add Context 按钮**
 （Zed `render_add_context_button:6944`，IconName::Plus、Small、muted），
 右下是**发送图标按钮**（IconName::Send、Filled；空草稿禁用变灰），
@@ -482,10 +484,9 @@ message_editor 自身没有上下 padding（左右 4/8），别从 `inline_promp
 会导致「在最后一行按换行」后高度不长、要等输入字符才长。
 编辑器所在列必须 `width(Fill)`；**同一行里不能再有第二个 `Space(Fill)`**——
 iced 会把 Fill 宽度平分给多个子节点，编辑器只剩一半，右侧字符就像被覆盖。
-输入区限宽从 `agent.max_content_width`（默认 850）读：外层居中、**没有水平 padding**，
-内层 `.px_2()`=8。所以宽窗口左边距 = (W−850)/2+8（1024→95），窄窗口 = 8。
-之前外层多缩了 8px（写 `viewport−16`），窄窗口变成 16px，已去掉。
-aacode settings 里加了该字段，settings.example.jsonc 有示例。
+输入区**不限宽**：外层 strip 铺满（`width(Fill)`），内层 `.px_2()`=8，
+所以编辑器到主区左边缘恒为 8px（无论窗口宽窄）。settings 里不再有
+`agent.max_content_width`。折行行数按 `viewport_width` 估算。
 **Enter 发送，Shift/Ctrl/Cmd+Enter 换行**。
 展开按钮 `IconSize::Small`(14px)，发送按钮默认 `Medium`(16px)——**两者大小不同**。
 Zed `+` 右边还有 **Follow agent** 按钮（`IconName::Crosshair`、Small、muted、
@@ -560,9 +561,12 @@ App 持有 `pane: pane::Pane`，`view()` 在 `base.push(main)` 之后、`sidebar
 右侧栏和左侧栏对称：打开时切换按钮画在 sidebar header（标题栏等高处），
 关闭时由标题栏右端画。图标左右不同：开=`ThreadsSidebarRightOpen`、关=`ThreadsSidebarRightClosed`。
 **Changes / Project 两个面板按钮**：侧边栏打开时必须至少有一个高亮——默认 `Project`
-（不再有 Placeholder 空态），点另一个切换；`IconButton::toggle_state` 画选中底色。
-**空目录也要渲染**：项目根目录本身是一条可折叠树节点（默认展开），不是「（空目录）」
-占位文本；Zed 也保留空目录的 chevron（`project_panel.rs:4751` `empty_dir_ids`）。
+（不再有 Placeholder 空态），点另一个切换；`IconButton::toggle_state` + `selected_icon_color(colors.text_accent)`
+——高亮是**强调色**（用户纠正，不是普通底色）。
+**空目录也要渲染**：项目根目录本身是一条树节点，不是「（空目录）」占位文本；
+Zed 有文件夹图标时空目录**隐藏 chevron**（`project_panel.rs:7159` `empty_dir_ids`），
+所以我们的树行 = [chevron(仅非空目录)] + [文件夹图标] + [名字]，空目录显示文件夹图标无箭头。
+iced_test 截图 + `Id("aacode-project-root")` 的 `visible_bounds()` 验证根节点确实有布局。
 窗口按钮让位时由 header 画 `button_layout.right` 那一组，标题栏隐藏之。
 右侧栏竖线在**左边缘**（`border_l_1`），所以拖拽手柄定位在 `viewport.width - right_width`
 处而不是窗口最右边；左右两侧消息都走 `SidebarMessage`，Toggle/WindowControl 通用处理。
@@ -708,6 +712,8 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 行数改从 agent.message_editor_min_lines 读，max=min×2，动态长高 | Zed `agent_settings.rs:293`；aacode 本次 |
 | 2026-11-29 | 编辑器列 width(Fill)，修复长行后半截被裁 | 用户观察；aacode 本次 |
 | 2026-11-29 | 输入区限宽从 agent.max_content_width 读（默认 850，对齐 Zed 左边距） | Zed `default.json:1218`；aacode 本次 |
+| 2026-11-30 | 去掉 max_content_width：编辑器铺满主区，折行按视口宽估算；设置字段删除 | 用户要求；aacode 本次 |
+| 2026-11-30 | 面板按钮高亮用 text_accent；空目录显示文件夹图标且隐藏 chevron | Zed `project_panel.rs:7159`；iced_test 截图验证；aacode 本次 |
 | 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
 | 2026-11-29 | 长行不换行：显式 WordOrGlyph wrapping + iced advanced feature | iced Wrapping 默认值；aa-stack 本次 |
 | 2026-11-29 | 纠正字号：message_editor.rs:2122 用 agent_buffer_font_size(12)+等宽 | 用户指出引错文件；aa-stack 本次 |

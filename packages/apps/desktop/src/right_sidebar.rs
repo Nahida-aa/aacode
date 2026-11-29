@@ -199,19 +199,44 @@ fn render_entries<'a, Message: Clone + 'a>(
     let colors = theme.colors();
     let mut rows = Vec::new();
     for entry in entries {
-        let label = if entry.is_dir {
-            format!("{} {}", if entry.expanded { "▾" } else { "▸" }, entry.name)
-        } else {
-            format!("  {}", entry.name)
-        };
         let label_color = if entry.is_dir {
             colors.text
         } else {
             colors.text_muted
         };
+        // Zed `project_panel.rs:7159`：有文件夹图标时，空目录隐藏 chevron
+        // （否则「有箭头却点不出东西」会被误读成未加载）。非空目录才画箭头。
+        let mut line = iced::widget::row![]
+            .spacing(4)
+            .align_y(iced::Alignment::Center);
+        if entry.is_dir {
+            if entry.children.is_empty() {
+                line = line.push(iced::widget::Space::new().width(12.0));
+            } else {
+                line = line.push(
+                    aa_ui_iced::Icon::new(if entry.expanded {
+                        aa_icons::IconName::ChevronDown
+                    } else {
+                        aa_icons::IconName::ChevronRight
+                    })
+                    .size(IconSize::XSmall)
+                    .color(colors.icon_muted)
+                    .into_element(theme),
+                );
+            }
+            line = line.push(
+                aa_ui_iced::Icon::new(aa_icons::IconName::Folder)
+                    .size(IconSize::XSmall)
+                    .color(colors.text)
+                    .into_element(theme),
+            );
+        } else {
+            line = line.push(iced::widget::Space::new().width(12.0));
+        }
+        line = line.push(text(&entry.name).size(13.).color(label_color));
         let message = on_message(self::Message::ToggleEntry(entry.path.clone()));
         rows.push(
-            button(text(label).size(13.).color(label_color))
+            button(line)
                 .on_press(message)
                 .width(Length::Fill)
                 .padding(iced::Padding {
@@ -268,6 +293,7 @@ pub fn view<'a, Message: Clone + 'a>(
         )
         .icon_size(IconSize::Small)
         .toggle_state(state.content == PanelContent::Changes)
+        .selected_icon_color(colors.text_accent)
         .into_element(theme),
         // Project Panel 按钮（Zed project_panel.rs:8302 用 FileTree 图标 + "Project Panel" tooltip）。
         IconButton::new(
@@ -276,6 +302,7 @@ pub fn view<'a, Message: Clone + 'a>(
         )
         .icon_size(IconSize::Small)
         .toggle_state(state.content == PanelContent::Project)
+        .selected_icon_color(colors.text_accent)
         .into_element(theme),
         IconButton::new(
             aa_icons::IconName::ThreadsSidebarRightOpen,
@@ -314,7 +341,13 @@ pub fn view<'a, Message: Clone + 'a>(
             .map(|root| render_entries(std::slice::from_ref(root), 0, theme, &on_message))
             .unwrap_or_default();
         let mut column = iced::widget::column![];
-        for row in rows {
+        for (index, row) in rows.into_iter().enumerate() {
+            // 根节点挂 Id：iced_test 可以断言空目录也真的有一行布局。
+            let row = if index == 0 {
+                container(row).id("aacode-project-root").into()
+            } else {
+                row
+            };
             column = column.push(row);
         }
         container(column)
@@ -477,6 +510,33 @@ mod tests {
         assert_eq!(row_count, 1);
         sidebar.toggle_entry(&dir);
         assert!(!sidebar.root.as_ref().unwrap().expanded);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// iced_test 实测：空项目目录的项目面板里，根节点确实占一行布局。
+    #[test]
+    fn empty_root_has_real_layout_bounds() {
+        let dir = std::env::temp_dir().join(format!("aacode-empty-bounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sidebar = RightSidebar::new();
+        sidebar.set_project(&dir, load_entries(&dir));
+
+        let theme = AppTheme::dark();
+        let element = view(
+            &sidebar,
+            &theme,
+            |message| message,
+            None,
+            &aa_ui_iced::WindowButtonLayout::linux_default(),
+        );
+        let mut simulator = iced_test::simulator(element);
+        let target = simulator
+            .find(iced_test::selector::id("aacode-project-root"))
+            .expect("空目录根节点应被渲染");
+        let bounds = target.visible_bounds().expect("根节点应有可见边界");
+        assert!(bounds.height > 0.0, "根节点高度 {height}", height = bounds.height);
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

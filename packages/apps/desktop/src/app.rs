@@ -27,8 +27,6 @@ pub struct App {
     pub theme_palette: AppTheme,
     /// agent.message_editor_min_lines（Zed 默认 4，max = min*2）。
     pub message_editor_min_lines: usize,
-    /// agent.max_content_width（默认 850）。
-    pub max_content_width: usize,
     pub workspace: MultiWorkspace<ThreadSidebar, RightSidebar>,
     /// 主区与右侧边栏之间的 Pane（默认空；项目面板在右侧边栏，不在这里）。
     pub pane: pane::Pane,
@@ -82,7 +80,6 @@ impl App {
         let theme = ThemeSettings::from_settings(settings.theme.clone());
         let theme_palette = theme.palette();
         let message_editor_min_lines = settings.agent.message_editor_min_lines;
-        let max_content_width = settings.agent.max_content_width;
 
         let catalog = aacode_remote_client::ConnectionCatalog::load()
             .unwrap_or_else(|_| unreachable!("连接目录读取失败"));
@@ -132,7 +129,6 @@ impl App {
                 theme,
                 theme_palette,
                 message_editor_min_lines,
-                max_content_width,
                 workspace: MultiWorkspace::new(ThreadSidebar::new(), RightSidebar::new()),
                 pane: pane::Pane::new(),
                 chrome: chrome::Chrome::new(button_layout),
@@ -425,7 +421,6 @@ impl App {
                 &self.theme_palette,
                 self.projects.path.as_deref(),
                 self.message_editor_min_lines,
-                self.max_content_width,
                 self.chrome.viewport.width,
             )
             .map(Message::AgentPanel);
@@ -533,9 +528,10 @@ mod tests {
                 agents: vec![agent],
             }),
         )));
+        let project_dir = crate::overlays::temp_git_repo("new-thread-menu");
         let project = Project {
             id: "p1".into(),
-            path: "/tmp".into(),
+            path: project_dir.to_string_lossy().into_owned(),
             title: "tmp-project".into(),
             created_at: "0".into(),
         };
