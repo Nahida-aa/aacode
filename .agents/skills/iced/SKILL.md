@@ -444,9 +444,8 @@ Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 **左侧按钮提示在右上方，右侧按钮提示在左上方**（不是单纯左右）。
 iced / iced-kit 都**没有「右上/左上」组合方向**（iced-kit 也只是包
 `iced::widget::tooltip` 的 Top/Bottom/Left/Right + gap 6 + delay 400ms）。
-所以最终方案：不用 iced tooltip，按钮用 `mouse_area` 发 `TipKind`，
-App 按 `last_cursor` 用 Stack 叠自定义气泡——左侧 `+` 放光标右上
-（left = x+8, top = y-34），发送/展开放左上（left = x-width-8）。
+用户决定先只用单方向：三个按钮都用 aa_ui_iced `Tooltip`（默认 `Top`），
+去掉自定义 Stack 坐标气泡（TipKind / hover_tip）。组合方向以后需要再补。
 `@` 菜单外观对齐 Zed AddContextMenu 的分类列表
 （Files & Directories / Symbols / Threads / Image / Selection / Branch Diff，各带图标）。
 
@@ -626,6 +625,7 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | Filled 底色 element_background；展开按钮可点 Subtle | Zed `button_like.rs:199`；aa-stack/aacode 本次 |
 | 2026-11-29 | 纠正 tooltip：在鼠标右下方（mouse+1,1），pl_2/pt_2p5 只是容器内部 padding | Zed `gpui/window.rs:4253`、`tooltip.rs:215`；aa-stack 本次 |
 | 2026-11-29 | 编辑器按钮提示改为自定义 Stack 气泡（iced/iced-kit 无组合方向） | iced-kit `overlay/tooltip.rs`；aacode 本次 |
+| 2026-11-29 | 回退：先用单方向 Tooltip（Top），去掉自定义坐标气泡 | 用户决定；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
 | 2026-11-29 | `decorations: false` 的窗口没有系统边框，必须自绘四边/四角热区并调 `window::drag_resize(id, Direction)`（Wayland 走 xdg_toplevel.resize） | iced_runtime `window.rs` + winit；aacode 本次 |
