@@ -58,6 +58,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut authenticated = false;
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
+    let mut agent_sessions: Vec<acp_client::DiscoveredSession> = Vec::new();
+    let mut importing = false;
     let mut pending_prompts: Vec<String> = Vec::new();
     loop {
         tokio::select! {
@@ -101,6 +103,16 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
                     }
+                    HostMessage::AgentSessions { sessions } => {
+                        eprintln!("agent 上的会话：");
+                        for (i, session) in sessions.iter().enumerate() {
+                            eprintln!("  [{}] {} — {} ({})", i + 1,
+                                session.title.as_deref().unwrap_or("(无标题)"),
+                                session.id, session.cwd);
+                        }
+                        agent_sessions = sessions;
+                        eprintln!("输入序号导入，其它输入取消：");
+                    }
                     HostMessage::CapabilitiesResult { fork } => {
                         eprintln!("能力: fork={}", if fork { "支持" } else { "不支持" });
                     }
@@ -133,6 +145,28 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/new" {
                             writer.send(Message::Text(
                                 ClientMessage::SessionNew.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if importing {
+                            importing = false;
+                            if let Ok(i) = line.parse::<usize>() {
+                                if i >= 1 && i <= agent_sessions.len() {
+                                    let session = agent_sessions[i - 1].clone();
+                                    writer.send(Message::Text(
+                                        ClientMessage::SessionImport {
+                                            agent_session_id: session.id,
+                                            cwd: session.cwd,
+                                        }.to_json().into()
+                                    )).await.map_err(|error| error.to_string())?;
+                                }
+                            }
+                            continue;
+                        }
+                        if line == "/import" {
+                            importing = true;
+                            writer.send(Message::Text(
+                                ClientMessage::AgentListSessions.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }

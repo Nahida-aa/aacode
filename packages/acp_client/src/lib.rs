@@ -3,6 +3,7 @@
 //! 不依赖 iced、不依赖 LLM provider。aacode-cli 与桌面端共用这一层。
 
 pub mod compat;
+pub mod discovery;
 pub mod elicitation;
 pub mod v2_content_value { pub use agent_client_protocol::v2::schema::ElicitationContentValue; }
 /// 给 server 用：v2 session update 通知类型（subagent 路由）
@@ -17,6 +18,7 @@ pub mod session_v1;
 pub mod session_loop;
 pub mod session;
 
+pub use discovery::{DiscoveredSession, list_agent_sessions};
 pub use elicitation::{ElicitationChannels, ElicitationClient, ElicitationDecision, ElicitationMode, ElicitationPrompt, Field as ElicitationField, FieldKind as ElicitationFieldKind, elicitation_channels};
 pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
 pub use session_loop::{Input as SessionInput, run_session_auto, run_session_v1, run_session_v2};

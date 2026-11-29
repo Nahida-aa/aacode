@@ -1,0 +1,59 @@
+# 会话导入（从 agent 查询，server 生成元数据）
+
+## 定义
+
+**会话内容始终归 agent 所有；我们只持有「如何连接」的元信息。**
+
+「导入会话」不是导入文件或转换历史，而是：
+
+```text
+用户: /import
+  → server 连上某个 agent，发 session/list
+  → 列出该 agent 设备上的会话（id + cwd + title）
+  → 用户选择其中一个
+  → server 自动生成元数据（我们内部的 session id + agent 命令 + agent 的 session id）
+  → 用 session/load（v1）或 session/resume（v2）连接回去继续聊
+```
+
+所以元信息是 server 自动生成的结果，不是输入。这同时覆盖两个场景：
+
+1. 在别处聊过的会话，想在我们软件里继续；
+2. 我们自己的元信息丢了，重新从 agent 那边发现并登记。
+
+## ACP 依据
+
+- `session/list`：v1/v2 都有，返回 `SessionInfo { session_id, cwd, title, ... }`
+- `session/load`（v1）：client 请求 agent 把它存的一个会话加载进内存
+- `session/resume`（v2）：等价语义，带 history replay
+- 方向：**client → agent「请加载你的会话 X」**，不是把我们的会话塞给 agent
+
+agent 不支持 `session/list` 时明确报错，不伪造列表（严格 ACP + 能力降级原则）。
+
+## 实现
+
+- `acp_client/src/discovery.rs`：独立 API，连上 agent → initialize → `session/list` → 断开；
+  先试 v1，v2-only agent 重启后走 v2
+- 协议：`AgentListSessions` / `AgentSessions` / `SessionImport`
+- server：`SessionRegistry::import(agent_session_id, cwd)`，用会话自己的 cwd（ACP
+  `session/load` 要求匹配原工作目录）
+- CLI：`/import` → 编号列表 → 输入序号导入
+
+## 实测发现（2026-11-29）
+
+用 opencode ACP 实测：
+
+- `session/list` 正常返回 37+ 个会话（真实 id / cwd / title），导入后 server 能创建 session
+  并继续收发 prompt ✓
+- **opencode 的 `session/load` 不重放历史上下文**：导入「记住数字 42」会话后问「我说过数字几」，
+  agent 回答「你没说过数字——这是对话里的第一条消息」。直接用 `aacode-cli acp --session <id>`
+  复现同样结果，所以是 agent 侧行为，不是我们的导入代码问题
+- opencode 只支持 ACP v1；v2-only 路径（subagent 路由、fork、session/resume）需要其它 agent 实测
+
+结论：导入机制正确，但「继续聊时是否带原上下文」取决于 agent 对 `session/load` /
+`session/resume` 的实现质量。我们如实使用标准 ACP 方法，不伪造上下文。
+
+## 可用 agent
+
+- `opencode acp`：v1，已实测
+- `glm-acp-agent`（`/home/aa/.bun/bin/glm-acp-agent`，v1.13.0）：待用于 v2 路径实测
+- `codebaddy` / `codebaddy-acp`：GitHub / npm 均搜不到，名字可能有误，待确认

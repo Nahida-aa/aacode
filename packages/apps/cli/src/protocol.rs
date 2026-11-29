@@ -17,6 +17,10 @@ pub enum ClientMessage {
     Capabilities,
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
     SessionFork { parent_session_id: String },
+    /// 查询 agent 设备上的会话列表（用于导入）。
+    AgentListSessions,
+    /// 导入一个 agent 已有的会话（server 自动生成元数据并连接）。
+    SessionImport { agent_session_id: String, cwd: String },
     /// 新建会话。
     SessionNew,
     /// 发一条 prompt（默认 steer：插入当前回合）。
@@ -46,6 +50,8 @@ pub enum HostMessage {
     SessionListed { sessions: Vec<String> },
     /// agent 能力。
     CapabilitiesResult { fork: bool },
+    /// agent 设备上的会话列表。
+    AgentSessions { sessions: Vec<acp_client::DiscoveredSession> },
     /// 新会话已创建。
     SessionCreated { session_id: String },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。

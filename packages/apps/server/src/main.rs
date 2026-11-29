@@ -6,6 +6,7 @@
 mod protocol;
 mod session_registry;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use acp_client::{AcpAgentSpec, SessionInput};
@@ -62,8 +63,9 @@ async fn run() -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let state = Arc::new(ServerState {
         code,
-        registry: Arc::new(SessionRegistry::new(spec, cwd, broadcast_tx.clone())),
+        registry: Arc::new(SessionRegistry::new(spec, cwd.clone(), broadcast_tx.clone())),
         broadcast_tx,
+        cwd,
     });
 
     loop {
@@ -85,6 +87,7 @@ struct ServerState {
     code: String,
     registry: Arc<SessionRegistry>,
     broadcast_tx: broadcast::Sender<HostMessage>,
+    cwd: std::path::PathBuf,
 }
 
 async fn handle_client(
@@ -137,6 +140,27 @@ async fn handle_client(
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id.clone(),
                         });
+                        writer.send(Message::Text(
+                            HostMessage::SessionCreated { session_id: id }.to_json().into()
+                        )).await?;
+                    }
+                    ClientMessage::AgentListSessions => {
+                        match acp_client::list_agent_sessions(&state.registry.spec(), &state.cwd).await {
+                            Ok(sessions) => {
+                                writer.send(Message::Text(
+                                    HostMessage::AgentSessions { sessions }.to_json().into()
+                                )).await?;
+                            }
+                            Err(error) => {
+                                writer.send(Message::Text(
+                                    HostMessage::Error { message: error.to_string() }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::SessionImport { agent_session_id, cwd } => {
+                        let id = state.registry.import(agent_session_id, PathBuf::from(cwd)).await;
+                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated { session_id: id.clone() });
                         writer.send(Message::Text(
                             HostMessage::SessionCreated { session_id: id }.to_json().into()
                         )).await?;

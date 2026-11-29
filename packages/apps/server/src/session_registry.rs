@@ -1,7 +1,7 @@
 //! 多会话注册表：每个 session 独立 agent 进程 + 独立通道。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acp_client::{
@@ -43,6 +43,14 @@ impl SessionRegistry {
         }
     }
 
+    pub fn spec(&self) -> &AcpAgentSpec {
+        &self.spec
+    }
+
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
     pub fn supports_fork(&self) -> bool {
         self.supports_fork.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -52,14 +60,27 @@ impl SessionRegistry {
     }
 
     pub async fn create(self: &Arc<Self>) -> String {
-        self.create_with(None).await
+        self.create_with(None, None, self.cwd.clone()).await
     }
 
     pub async fn create_fork(self: &Arc<Self>, parent_id: String) -> String {
-        self.create_with(Some(parent_id)).await
+        self.create_with(Some(parent_id), None, self.cwd.clone()).await
     }
 
-    async fn create_with(self: &Arc<Self>, fork_from: Option<String>) -> String {
+    /// 导入 agent 已有的会话：用它的 id 走 session/load 连接。
+    ///
+    /// cwd 必须用会话自己的（agent 的 session/load 要求匹配原工作目录），
+    /// 不是 server 的默认 cwd。
+    pub async fn import(self: &Arc<Self>, agent_session_id: String, cwd: PathBuf) -> String {
+        self.create_with(None, Some(agent_session_id), cwd).await
+    }
+
+    async fn create_with(
+        self: &Arc<Self>,
+        fork_from: Option<String>,
+        resume_id: Option<String>,
+        cwd: PathBuf,
+    ) -> String {
         let mut next = self.next_id.lock().await;
         *next += 1;
         let id = format!("s{}", *next);
@@ -143,7 +164,6 @@ impl SessionRegistry {
                 });
             });
         let spec = self.spec.clone();
-        let cwd = self.cwd.clone();
         tokio::spawn(async move {
             let result = acp_client::run_session_auto(
                 &spec,
