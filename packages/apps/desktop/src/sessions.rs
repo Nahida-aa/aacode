@@ -250,16 +250,18 @@ mod tests {
             .insert("b".into(), acp_ui::AgentPanel::new("b"));
 
         // 只给 b 的面板写草稿，用来区分当前显示的是哪一个。
-        let insert_b = iced::widget::text_editor::Action::Edit(
-            iced::widget::text_editor::Edit::Insert('B'),
-        );
+        let insert_b =
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('B'));
         app.sessions
             .panels
             .get_mut("b")
             .unwrap()
             .update(acp_ui::Message::PromptEdit(insert_b));
 
-        assert!(app.active_panel().draft_text().is_empty(), "初始是 fallback 面板");
+        assert!(
+            app.active_panel().draft_text().is_empty(),
+            "初始是 fallback 面板"
+        );
         let _ = app.update(AppMessage::Sessions(Message::ActivateThread("b".into())));
 
         assert_eq!(app.sessions.current.as_deref(), Some("b"));
