@@ -141,13 +141,14 @@ pub fn view<'a, Message: Clone + 'a>(
 - **`on_message` 可能要 `Clone`**：每个按钮都要一份闭包，而 `Fn` 不一定 `Clone`；aa-term 用 `Rc<dyn Fn(SidebarMessage) -> Message>` 共享一份（`sidebar/src/lib.rs:323`）。
 - **契约用 trait 时带关联 Message 类型**：`workspace::Sidebar { type Message; fn view(&self, theme) -> Element<Self::Message>; fn width/set_width/side() }`（`multi_workspace/mod.rs:86`）。宿主用 `MultiWorkspace<S: Sidebar>` 泛型，**不是** `Box<dyn Sidebar>`——iced 没有 Entity 那层间接，且宿主需要在 trait 之外驱动组件自己的操作（如新建线程）。
 - 无绝对定位，所以组件不能自己贴边/浮层；位置由父布局决定。
-- **拖拽手柄**：6px 手柄作为真实布局空间（Zed `SIDEBAR_RESIZE_HANDLE_SIZE`），
-  竖线画在手柄**正中**（6px = 2.5px + 1px rule + 2.5px），sidebar 不再自己画线——
-  否则手柄在 sidebar 右侧相邻、线不在命中区中心。
-  **两侧不能透明**：分割线两侧背景本就不同（sidebar `surface_background`、主区 `background`），
-  手柄两半必须分别画相邻区域的底色，否则露出窗口底色像被覆盖。左侧栏手柄左半 sidebar 色、
-  右半主区色；右侧栏反过来。主区也要显式设 `background` 色与手柄一致。
-  `mouse_area::interaction(mouse::Interaction::ResizingHorizontally)` 让悬停时光标变左右箭头。
+- **拖拽手柄：用 `Stack` overlay，不占布局空间、不画背景**（gpui 是 sidebar 的
+  `absolute().right(-3px)` child）。iced 没有 absolute，`Stack` 是等价物：
+  底层放 `[sidebar, main, right]`，上层叠一个**透明** `mouse_area(width=6px)` 到
+  sidebar 边缘，只捕获鼠标 + `interaction(ResizingHorizontally)` 光标。
+  竖线由 sidebar 自己画（`border_r_1` 等价的 1px `rule`），手柄盖在上面但不挡视线。
+  **不要**把手柄当真实布局空间再用色块模拟两侧背景——分割线两侧背景本就不同
+  （sidebar `surface_background`、主区 `background`、主区顶部 `title_bar_background`），
+  同一侧不同高度还不同，色块模拟永远对不齐。透明 overlay 让下面的真实背景直接透出来。
   按下只发消息，之后由全局指针事件（`event::listen_with`）驱动——iced 手柄控件只在
   指针位于命中区时收事件，拖快会丢。双击复位宽度。宽度在组件 `set_width` 里 clamp
   到 `THREADS_LIST_MIN/MAX_WIDTH`（200/800，Zed 同值）。
@@ -278,3 +279,4 @@ aacode 的侧边栏顶部**还没设计**——不要编造 "Threads" 标题、�
 | 2026-11-29 | 侧边栏顶部留空、搜索按钮条件显示；切换按钮必须可点 | aacode `f60e198` |
 | 2026-11-29 | 图标必须内嵌才能用，否则运行时 panic；MagnifyingGlass 已补 | aa-stack `c813ee6`；aa-ui-iced `icon.rs:112` |
 | 2026-11-29 | 侧边栏拖拽手柄：全局指针事件驱动 + clamp + 双击复位 | aacode `ad38656`；aa-term 同款做法 |
+| 2026-11-29 | **纠正**手柄用 Stack overlay 透明命中区，不占布局不画背景；色块模拟方案废弃 | gpui `multi_workspace.rs:2210`；aacode `8ee9c69` |
