@@ -333,7 +333,7 @@ pub fn view<'a, Message: Clone + 'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(colors.surface_background.into()),
+            background: Some(colors.panel_background.into()),
             ..container::Style::default()
         });
 

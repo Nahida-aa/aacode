@@ -500,8 +500,21 @@ impl AgentPanel {
             }
         });
 
-        let content: Element<'a, Message> =
-            iced::widget::column![chat, top_rule, composer_strip].into();
+        // Zed AgentPanel / ConversationView 根都用 panel_background（侧边栏同色）；
+        // 只有输入区 strip 用 editor_background。这里显式给根上色，
+        // 否则半透明主题下窗口底色会露出来。
+        let content: Element<'a, Message> = iced::widget::container(
+            iced::widget::column![chat, top_rule, composer_strip]
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| iced::widget::container::Style {
+            background: Some(iced::Background::Color(colors.panel_background)),
+            ..iced::widget::container::Style::default()
+        })
+        .into();
 
         let mut layers: Vec<Element<'a, Message>> = vec![content];
         if let Some(menu) = &self.model_menu {
