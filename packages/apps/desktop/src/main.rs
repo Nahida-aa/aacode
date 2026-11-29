@@ -23,6 +23,8 @@ struct App {
     button_layout: WindowButtonLayout,
     /// 正在拖侧边栏宽度手柄（全局指针事件驱动）。
     resizing_sidebar: Option<SidebarSide>,
+    /// 标题栏按下后等待第一次移动才真正拖窗口（Zed 同款，避免和双击最大化冲突）。
+    pending_window_drag: bool,
     /// 最后指针位置（ButtonPressed 不带坐标）。
     last_cursor: Option<iced::Point>,
     viewport: iced::Size,
@@ -113,6 +115,7 @@ impl App {
                 theme: AppTheme::dark(),
                 workspace: MultiWorkspace::new(left, right),
                 resizing_sidebar: None,
+                pending_window_drag: false,
                 last_cursor: None,
                 viewport: iced::Size::new(1280.0, 800.0),
                 project_menu: None,
@@ -218,7 +221,12 @@ impl App {
                 self.project_search = text;
                 Task::none()
             }
-            Message::DragWindow => window_task(window::drag),
+            Message::DragWindow => {
+                // Zed：按下只标记，第一次移动才 start_window_move()。
+                // 直接在这里 drag 会和双击 maximize 冲突（第二次按下先抢了 pointer grab）。
+                self.pending_window_drag = true;
+                Task::none()
+            }
             Message::SidebarResizeStart(side) => {
                 self.resizing_sidebar = Some(side);
                 Task::none()
@@ -230,6 +238,10 @@ impl App {
             }
             Message::CursorMoved(position) => {
                 self.last_cursor = Some(position);
+                if self.pending_window_drag {
+                    self.pending_window_drag = false;
+                    return window_task(window::drag);
+                }
                 if let Some(side) = self.resizing_sidebar {
                     let width = match side {
                         SidebarSide::Left => position.x,
@@ -241,6 +253,7 @@ impl App {
             }
             Message::MouseUp => {
                 self.resizing_sidebar = None;
+                self.pending_window_drag = false;
                 Task::none()
             }
             Message::Resized(size) => {
@@ -596,6 +609,15 @@ mod tests {
         assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
+    }
+
+    #[test]
+    fn window_drag_waits_for_movement() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::DragWindow);
+        assert!(app.pending_window_drag);
+        let _ = app.update(Message::MouseUp);
+        assert!(!app.pending_window_drag);
     }
 
     #[test]

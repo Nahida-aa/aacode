@@ -310,6 +310,11 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 双击标题栏/header 空白处切换最大化（Zed Linux `zoom_window()`）：TitleBar 加
 `.on_double_click(...)`，sidebar header 复用 `SidebarMessage::WindowControl(Maximize)`。
 
+**拖拽不能在 `on_press` 里直接 `window::drag`**：双击第二次按下会先启动 pointer grab，
+再处理 maximize，结果只是「变大」。Zed 的做法（`platform_title_bar.rs:250-270`）是
+按下只标记 `should_move`，**第一次 `CursorMoved` 才** `start_window_move()`，
+`MouseUp` 清标记。我们对应 `pending_window_drag` 状态。
+
 右侧栏 header 切换按钮左侧依次是 Project Panel（`IconName::FileTree`，Zed
 `project_panel.rs:8302` 同款）和 Changes Panel（`IconName::Diff` = 上加号/下减号），
 Changes 在 Project 左边。iced 侧图标必须加进 `aa_icons::svg_bytes()` 内嵌列表，
@@ -362,3 +367,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 侧边栏 header 可拖窗口；右侧栏切换按钮左侧加 Project Panel（FileTree）图标按钮 | Zed `project_panel.rs:8302`；aacode 本次 |
 | 2026-11-29 | Changes Panel（Diff 正负号图标）按钮放在 Project Panel 左边；Diff 已内嵌 | aacode 本次 |
 | 2026-11-29 | 标题栏/sidebar header 双击空白处切换最大化（Zed Linux zoom_window） | Zed `platform_title_bar.rs:283`；aacode 本次 |
+| 2026-11-29 | 修双击只「变大」：拖窗口改成按下标记、首次移动才 drag（Zed should_move） | Zed `platform_title_bar.rs:250-270`；aacode 本次 |
