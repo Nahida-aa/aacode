@@ -305,7 +305,10 @@ gap_1p5=6px、rounded_sm=4px、`editor_background` 底 + 1px `border`，
 
 占位符用主题的 `text_placeholder` 令牌，不要用普通 text 色。
 左侧导航 Zed 用 `TreeViewItem`（`settings_ui.rs:3241`），已移植到 aa_ui_iced
-（28px、箭头/缩进线、选中 `element_active`、hover `element_hover`）。
+（28px、箭头/缩进线、选中 `element_active`@0.5 + `border`@0.4、hover `element_hover`）。
+页签标题按 Zed `page_data.rs:1686`：General / **Appearance**（不是 Title Bar）。
+root 项要 `.expanded(true)` 才会画左侧 chevron——Zed 只给 root 项画展开箭头，
+没有每页单独的图标。
 Zed 设置窗口（非 macOS）用自绘 `PlatformTitleBar`；我们也把设置窗口改成
 `decorations: false` + `TitleBar.center("aacode — Settings")`，aa_ui_iced 为此
 新增了 `TitleBar::center()`。
@@ -441,4 +444,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 设置窗口 UI 对齐 Zed：226px nav + 搜索框 + panel_background，内容区 background | Zed `settings_ui.rs:75/3212`；aacode 本次 |
 | 2026-11-29 | 搜索框按 Zed render_search 手搓复刻；aa_ui_iced Icon 加 color() | Zed `settings_ui.rs:3026`；aacode 本次 |
 | 2026-11-29 | 设置窗口改自绘标题栏；左侧导航用 TreeViewItem；占位符用 text_placeholder | Zed `settings_ui.rs:1984/3241`；aa-stack `e4a4fc9` |
+| 2026-11-29 | 第二个页签改 Appearance；root 导航项 expanded 显示 chevron；TreeViewItem 补 hover/选中边框 | Zed `page_data.rs:1686`、`settings_ui.rs:3241`；aacode `e8e6458` |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
