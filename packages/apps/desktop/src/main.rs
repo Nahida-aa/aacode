@@ -350,6 +350,9 @@ impl App {
 
 /// Add Project popover 的三段内容：搜索框 / Recent Projects / 两个按钮。
 /// 对应 Zed `SidebarRecentProjects::render`（`sidebar_recent_projects.rs:106`）。
+/// 对应 Zed `SidebarRecentProjects::popover`：每次点击按钮才构造并异步查询
+/// `recent_project_workspaces`（`sidebar_recent_projects.rs:72`），不是启动时缓存。
+/// 我们暂时没有项目存储，所以内容是空列表占位；接了存储后在这里发异步查询。
 fn project_popover_content<'a>(
     theme: &'a aa_theme_iced::Theme,
     search: &'a str,
@@ -365,7 +368,8 @@ fn project_popover_content<'a>(
 
     // 2. Recent Projects（暂无项目系统，显示为禁用态占位）
     let recent = iced::widget::container(
-        iced::widget::text("暂无最近项目").color(colors.text_muted),
+        // Zed `no_matches_text`（sidebar_recent_projects.rs:286）：空列表原文。
+        iced::widget::text("Recently opened projects will show up here").color(colors.text_muted),
     )
     .padding([16, 8])
     .width(iced::Length::Fill);
