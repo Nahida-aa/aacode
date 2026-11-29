@@ -438,7 +438,9 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 右下是**发送图标按钮**（IconName::Send、Filled；空草稿禁用变灰），
 不是文字按钮也不是 `@` 图标。Zed Filled 底色是 `element_background`（不是 accent），
 图标用默认文字色。展开按钮是 Subtle/默认样式 + muted 图标，可点切换 Maximize/Minimize。
-Tooltip 相对锚点上移 10px、右移 8px（`tooltip_container` 的 pt_2p5/pl_2）。
+Tooltip 位置纠正：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
+（`gpui/window.rs:4253`），不是上方；`pl_2/pt_2p5` 只是 tooltip 容器内部
+避开指针的 padding（左 8 / 上 10）。iced 用 `Position::Bottom` + gap 1 + 内部 padding。
 `@` 菜单外观对齐 Zed AddContextMenu 的分类列表
 （Files & Directories / Symbols / Threads / Image / Selection / Branch Diff，各带图标）。
 
@@ -615,6 +617,7 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 消息编辑器改成 Zed 式 strip（editor_background + 顶边框 + 透明编辑器） | Zed `render_message_editor:5655`；aa-stack/aacode 本次 |
 | 2026-11-29 | 左下角改 `+` Add Context，右侧发送改图标按钮（Filled）；IconButton 补 icon_color | Zed `render_add_context_button:6944`/`render_send_button:6848`；aa-stack/aacode 本次 |
 | 2026-11-29 | 编辑器整体对齐：无 placeholder、限宽居中、右上角展开按钮、tooltip 在上方 | Zed `render_message_editor:5606`；aa-stack/aacode 本次 |
-| 2026-11-29 | Filled 底色 element_background；展开按钮可点 Subtle；tooltip 上 10 右 8 | Zed `button_like.rs:199`、`tooltip.rs:215`；aa-stack/aacode 本次 |
+| 2026-11-29 | Filled 底色 element_background；展开按钮可点 Subtle | Zed `button_like.rs:199`；aa-stack/aacode 本次 |
+| 2026-11-29 | 纠正 tooltip：在鼠标右下方（mouse+1,1），pl_2/pt_2p5 只是容器内部 padding | Zed `gpui/window.rs:4253`、`tooltip.rs:215`；aa-stack 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
