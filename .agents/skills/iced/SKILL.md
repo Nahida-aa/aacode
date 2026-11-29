@@ -445,7 +445,8 @@ Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(6) 小空隙。
 `+` 按钮是正常 muted；**发送与展开默认要比 `+` 暗**：
 发送空草稿是 disabled + Muted（Zed `render_send_button:6889`），用 text_muted@0.5；
-展开按钮外层有 `.opacity(0.5)`（`render_message_editor:5698`），用 text_muted@0.5；
+展开按钮外层有 `.opacity(0.5).hover(|s| s.opacity(1.0))`（`render_message_editor:5698`），
+默认 text_muted@0.5，hover 时恢复 a=1.0（mouse_area on_enter/on_exit 切状态）；
 发送有内容时才 `Color::Accent`。
 
 **坑（别绕路）**：aa_ui_iced 的 `image_handle` 以前把 icon color 的 alpha 丢掉，
@@ -704,3 +705,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 发送/展开默认图标比 + 暗（alpha 0.5） | Zed `render_send_button:6889`、`render_message_editor:5698`；aacode 本次 |
 | 2026-11-29 | 直接修 image_handle 保留 alpha，废弃混色 workaround | aa-ui-iced `icon.rs`；aa-stack 本次 |
 | 2026-11-29 | pt_1 移到编辑器列自身，展开按钮贴行顶（Zed absolute top_0） | bounds 实测；aacode 本次 |
+| 2026-11-29 | 展开按钮 hover 恢复不透明度（opacity 0.5→1.0） | Zed `render_message_editor:5698`；aacode `fe9d8a8` |
