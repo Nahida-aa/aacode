@@ -348,7 +348,14 @@ impl AgentPanel {
             )
             .into_element(theme),
         ]
-        .align_y(iced::Alignment::Start);
+        .align_y(iced::Alignment::Start)
+        // Zed 编辑器行 .pt_1() = 4px（第一行到 strip 顶 = 8 + 4 = 12px）。
+        .padding(iced::Padding {
+            top: 4.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        });
 
         let send_message = if self.draft.is_empty() {
             None
