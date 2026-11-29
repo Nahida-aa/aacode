@@ -323,10 +323,10 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 按下只标记 `should_move`，**第一次 `CursorMoved` 才** `start_window_move()`，
 `MouseUp` 清标记。我们对应 `pending_window_drag` 状态。
 
-右侧栏 header 切换按钮左侧依次是 Project Panel（`IconName::FileTree`，Zed
-`project_panel.rs:8302` 同款）和 Changes Panel（`IconName::Diff` = 上加号/下减号），
-Changes 在 Project 左边。iced 侧图标必须加进 `aa_icons::svg_bytes()` 内嵌列表，
-否则运行时 panic。
+右侧栏 header 从左到右：Changes Panel（`IconName::Diff` 上加号/下减号）→
+Project Panel（`IconName::FileTree`，Zed `project_panel.rs:8302` 同款）→
+切换按钮 → Settings（`IconName::Settings`）。iced 侧图标必须加进
+`aa_icons::svg_bytes()` 内嵌列表，否则运行时 panic。
 
 窗口焦点要跟踪：`on_event` 把 `window::Event::Focused/Unfocused` 映射成
 `Message::FocusChanged(bool)`，存到 App 并传给 `TitleBar::focused()`——
@@ -383,3 +383,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 修双击只「变大」：拖窗口改成按下标记、首次移动才 drag（Zed should_move） | Zed `platform_title_bar.rs:250-270`；aacode 本次 |
 | 2026-11-29 | 跟踪窗口焦点，失焦标题栏换 inactive 背景并收掉浮层 | aa-term `main.rs:829/1257/1735`；aacode 本次 |
 | 2026-11-29 | Add Project 后自动打开右侧栏并异步加载项目文件树（可展开/收起） | Zed `starts_open()`；aacode 本次 |
+| 2026-11-29 | 右侧栏切换按钮右侧加 Settings 图标按钮；Settings 图标已内嵌 | aacode 本次 |

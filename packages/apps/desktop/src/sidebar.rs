@@ -115,6 +115,8 @@ pub enum SidebarMessage {
     ChangesPanel,
     /// 展开/收起文件树条目。
     ToggleEntry(std::path::PathBuf),
+    /// 右侧栏切换按钮右侧的设置图标按钮。
+    Settings,
 }
 
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。

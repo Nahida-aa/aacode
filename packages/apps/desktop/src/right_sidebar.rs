@@ -252,6 +252,16 @@ pub fn view<'a, Message: Clone + 'a>(
         .icon_size(IconSize::Small)
         .into_element(theme),
     );
+    // Settings 放切换按钮右侧（Zed 底部栏同款位置）。
+    let settings = Rc::clone(&on_message);
+    header = header.push(
+        IconButton::new(
+            aa_icons::IconName::Settings,
+            Some(settings(SidebarMessage::Settings)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+    );
     if let Some(map) = map_window_control {
         if let Some(controls) = controls_group_with_padding(
             theme,

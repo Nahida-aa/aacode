@@ -167,6 +167,9 @@ impl App {
                             right.toggle_entry(&path);
                         }
                     }
+                    SidebarMessage::Settings => {
+                        eprintln!("Settings: 尚未接入");
+                    }
                     SidebarMessage::Search if side == SidebarSide::Left => {
                         return self.update(Message::Search);
                     }
