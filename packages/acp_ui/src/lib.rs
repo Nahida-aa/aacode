@@ -328,7 +328,14 @@ impl AgentPanel {
             )
             .into_element(theme),
         ]
-        .align_y(iced::Alignment::Start);
+        .align_y(iced::Alignment::Start)
+        // Zed 编辑器行 .pr_2p5()：展开按钮比右下发送按钮左移 10px。
+        .padding(iced::Padding {
+            top: 0.0,
+            right: 10.0,
+            bottom: 0.0,
+            left: 0.0,
+        });
 
         let send_message = if self.draft.is_empty() {
             None
