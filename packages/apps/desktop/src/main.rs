@@ -35,6 +35,8 @@ struct App {
     theme: AppTheme,
     /// agent.message_editor_min_lines（Zed 默认 4，max = min*2）。
     message_editor_min_lines: usize,
+    /// agent.max_content_width（默认 850）。
+    max_content_width: usize,
     /// 主题选择方式（static / dynamic），对应设置 theme.selection。
     theme_selection: String,
     /// static 主题名 / dynamic 的明暗主题名。
@@ -351,9 +353,11 @@ impl App {
             .map(|settings| settings.title_bar.button_layout.clone())
             .unwrap_or_else(|_| "platform_default".to_owned());
         let button_layout = button_layout_from_setting(&layout_value);
-        let message_editor_min_lines = aacode_settings::Settings::load(&settings_file_path())
-            .map(|settings| settings.agent.message_editor_min_lines)
-            .unwrap_or(4);
+        let agent_settings = aacode_settings::Settings::load(&settings_file_path())
+            .map(|settings| settings.agent)
+            .unwrap_or_default();
+        let message_editor_min_lines = agent_settings.message_editor_min_lines;
+        let max_content_width = agent_settings.max_content_width;
         let theme = aacode_settings::Settings::load(&settings_file_path())
             .map(|settings| settings.theme.clone())
             .unwrap_or_default();
@@ -407,6 +411,7 @@ impl App {
                     iced::theme::Mode::Dark,
                 ),
                 message_editor_min_lines,
+                max_content_width,
                 theme_selection: theme_selection.clone(),
                 theme_name: theme_name.clone(),
                 theme_light: theme_light.clone(),
@@ -1308,6 +1313,7 @@ impl App {
             session_label,
             self.project_path.as_deref(),
             self.message_editor_min_lines,
+            self.max_content_width,
         ).map(Message::AgentPanel);
 
         // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。

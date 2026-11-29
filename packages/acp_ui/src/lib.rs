@@ -211,6 +211,7 @@ impl AgentPanel {
         session_label: &'a str,
         project_path: Option<&'a std::path::Path>,
         min_lines: usize,
+        max_content_width: usize,
     ) -> Element<'a, Message> {
         let colors = theme.colors();
 
@@ -377,7 +378,7 @@ impl AgentPanel {
                 // 两者之间是上下间距（这里比之前拉大）。
                 iced::widget::column![editor_row, action_row].spacing(14),
             )
-            .width(720.0)
+            .width(max_content_width as f32)
             .padding(iced::Padding {
                 top: 8.0,
                 right: 8.0,
