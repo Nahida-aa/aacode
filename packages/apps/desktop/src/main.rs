@@ -39,7 +39,7 @@ struct App {
     /// 正在拖侧边栏宽度手柄（全局指针事件驱动）。
     resizing_sidebar: Option<SidebarSide>,
     /// 标题栏按下后等待第一次移动才真正拖窗口（Zed 同款，避免和双击最大化冲突）。
-    pending_window_drag: bool,
+    pending_window_drag: Option<window::Id>,
     /// 最后指针位置（ButtonPressed 不带坐标）。
     last_cursor: Option<iced::Point>,
     viewport: iced::Size,
@@ -88,7 +88,7 @@ struct App {
 enum Message {
     ToggleSidebar(SidebarSide),
     /// 侧边栏自己抛出的消息（新线程 / 打开线程 / 关闭）。
-    SidebarMessage(SidebarSide, SidebarMessage),
+    SidebarMessage(window::Id, SidebarSide, SidebarMessage),
     /// Add Project 菜单：用最后指针位置弹出 / 关闭。
     OpenProjectMenu,
     DismissProjectMenu,
@@ -114,10 +114,10 @@ enum Message {
     ServerEvent(server_client::Event),
     PromptChanged(String),
     SendPrompt,
-    WindowControl(WindowControl),
+    WindowControl(window::Id, WindowControl),
     /// 点搜索按钮（占位，还没设计搜索行为）。
     Search,
-    DragWindow,
+    DragWindow(window::Id),
     SidebarResizeStart(SidebarSide),
     SidebarResetWidth(SidebarSide),
     CursorMoved(iced::Point, window::Id),
@@ -166,7 +166,7 @@ impl iced::Program for AacodeProgram {
             settings_ui::window_view(&state.settings, &state.theme, state.button_layout)
                 .map(Message::SettingsMessage)
         } else {
-            App::view(state)
+            App::view(state, window_id)
         }
     }
 
@@ -263,7 +263,7 @@ impl App {
                 system_mode: iced::theme::Mode::Dark,
                 workspace: MultiWorkspace::new(left, right),
                 resizing_sidebar: None,
-                pending_window_drag: false,
+                pending_window_drag: None,
                 last_cursor: None,
                 viewport: iced::Size::new(1280.0, 800.0),
                 focused: true,
@@ -304,17 +304,17 @@ impl App {
                 self.workspace.toggle(side);
                 Task::none()
             }
-            Message::SidebarMessage(side, sidebar_message) => {
+            Message::SidebarMessage(window_id, side, sidebar_message) => {
                 // 两侧的 Toggle / WindowControl 同款处理；其余只有左侧栏会发。
                 match sidebar_message {
                     SidebarMessage::Toggle => {
                         return self.update(Message::ToggleSidebar(side));
                     }
                     SidebarMessage::WindowControl(control) => {
-                        return self.update(Message::WindowControl(control));
+                        return self.update(Message::WindowControl(window_id, control));
                     }
                     SidebarMessage::DragWindow => {
-                        return window_task(window::drag);
+                        return self.update(Message::DragWindow(window_id));
                     }
                     SidebarMessage::ProjectPanel => {
                         eprintln!("Project Panel: 尚未接入");
@@ -385,11 +385,11 @@ impl App {
                 }
                 Task::none()
             }
-            Message::WindowControl(control) => window_task(move |id| match control {
+            Message::WindowControl(id, control) => match control {
                 WindowControl::Minimize => window::minimize(id, true),
                 WindowControl::Maximize => window::toggle_maximize(id),
                 WindowControl::Close => window::close(id),
-            }),
+            },
             Message::Search => Task::none(),
             Message::OpenProjectMenu => {
                 // Zed 把 popover 锚在触发按钮的右下角，不是光标左上角。
@@ -508,11 +508,7 @@ impl App {
                 }
                 SettingsMessage::WindowControl(control) => {
                     if let Some(id) = self.settings_window {
-                        window_task(move |_| match control {
-                            aa_ui_iced::WindowControl::Minimize => window::minimize(id, true),
-                            aa_ui_iced::WindowControl::Maximize => window::toggle_maximize(id),
-                            aa_ui_iced::WindowControl::Close => window::close(id),
-                        })
+                        self.update(Message::WindowControl(id, control))
                     } else {
                         Task::none()
                     }
@@ -593,10 +589,10 @@ impl App {
                 self.project_search = text;
                 Task::none()
             }
-            Message::DragWindow => {
+            Message::DragWindow(id) => {
                 // Zed：按下只标记，第一次移动才 start_window_move()。
                 // 直接在这里 drag 会和双击 maximize 冲突（第二次按下先抢了 pointer grab）。
-                self.pending_window_drag = true;
+                self.pending_window_drag = Some(id);
                 Task::none()
             }
             Message::SidebarResizeStart(side) => {
@@ -617,9 +613,8 @@ impl App {
                     self.settings_pending_drag = false;
                     return window::drag(id);
                 }
-                if self.pending_window_drag {
-                    self.pending_window_drag = false;
-                    return window_task(window::drag);
+                if let Some(drag_window) = self.pending_window_drag.take() {
+                    return window::drag(drag_window);
                 }
                 if let Some(side) = self.resizing_sidebar {
                     let width = match side {
@@ -632,7 +627,7 @@ impl App {
             }
             Message::MouseUp => {
                 self.resizing_sidebar = None;
-                self.pending_window_drag = false;
+                self.pending_window_drag = None;
                 self.settings_pending_drag = false;
                 Task::none()
             }
@@ -907,7 +902,7 @@ impl App {
         iced::Subscription::batch(subs)
     }
 
-    fn view(&self) -> Element<'_, Message> {
+    fn view(&self, window_id: window::Id) -> Element<'_, Message> {
         let colors = self.theme.colors();
 
         // Zed 的真实结构：MultiWorkspace 的 h_flex() = [sidebar(全高), workspace 列]。
@@ -974,6 +969,7 @@ impl App {
                 aa_ui_iced::IconButton::new(
                     aa_icons::IconName::Settings,
                     Some(Message::SidebarMessage(
+                        window_id,
                         SidebarSide::Right,
                         SidebarMessage::Settings,
                     )),
@@ -990,9 +986,9 @@ impl App {
             .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
             .hide_right_controls(self.workspace.is_open(SidebarSide::Right))
             .button_layout(self.button_layout)
-            .on_drag(Message::DragWindow)
-            .on_double_click(Message::WindowControl(WindowControl::Maximize))
-            .on_window_control(Message::WindowControl);
+            .on_drag(Message::DragWindow(window_id))
+            .on_double_click(Message::WindowControl(window_id, WindowControl::Maximize))
+            .on_window_control(move |control| Message::WindowControl(window_id, control));
         for element in right_slot {
             title_bar = title_bar.right(element);
         }
@@ -1006,8 +1002,8 @@ impl App {
         // 标题栏隐藏那一侧 —— 两边同款同 padding，像素位置不变。
         let sidebars = self.workspace.sidebar_views(
             &self.theme,
-            |message| Message::SidebarMessage(SidebarSide::Left, message),
-            |message| Message::SidebarMessage(SidebarSide::Right, message),
+            move |message| Message::SidebarMessage(window_id, SidebarSide::Left, message),
+            move |message| Message::SidebarMessage(window_id, SidebarSide::Right, message),
             self.workspace.sidebar_width(SidebarSide::Left),
             self.workspace.sidebar_width(SidebarSide::Right),
             {
@@ -1271,18 +1267,6 @@ fn window_settings() -> window::Settings {
     }
 }
 
-/// 取最新窗口 id 再执行动作（抄 aa-term 的同名函数）。
-fn window_task<F, T>(action: F) -> Task<T>
-where
-    F: Fn(window::Id) -> Task<T> + Send + 'static,
-    T: Send + 'static,
-{
-    window::latest().then(move |id| match id {
-        Some(id) => action(id),
-        None => Task::none(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1361,10 +1345,38 @@ mod tests {
     #[test]
     fn window_drag_waits_for_movement() {
         let (mut app, _) = App::boot();
-        let _ = app.update(Message::DragWindow);
-        assert!(app.pending_window_drag);
+        let window_id = window::Id::unique();
+        let _ = app.update(Message::DragWindow(window_id));
+        assert_eq!(app.pending_window_drag, Some(window_id));
         let _ = app.update(Message::MouseUp);
-        assert!(!app.pending_window_drag);
+        assert_eq!(app.pending_window_drag, None);
+    }
+
+    /// 设置窗口开着时，主窗口标题栏的拖拽 / 双击必须仍指向主窗口，
+    /// 不能像以前那样落到 `window::latest()`（最新窗口 = 设置窗口）上。
+    #[test]
+    fn main_title_bar_actions_target_the_main_window_with_settings_open() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::SettingsMessage(SettingsMessage::Open));
+        let settings_window = app.settings_window.expect("设置窗口已打开");
+        let main_window = window::Id::unique();
+        assert_ne!(main_window, settings_window);
+
+        let _ = app.update(Message::DragWindow(main_window));
+        assert_eq!(
+            app.pending_window_drag,
+            Some(main_window),
+            "拖拽目标是按下的标题栏所在窗口"
+        );
+        let drag = app.update(Message::CursorMoved(iced::Point::new(1.0, 1.0), main_window));
+        assert!(drag.units() > 0, "移动后应真正开始拖拽");
+        assert_eq!(app.pending_window_drag, None);
+
+        let control = app.update(Message::WindowControl(
+            main_window,
+            WindowControl::Maximize,
+        ));
+        assert!(control.units() > 0, "双击 maximize 也应作用于主窗口");
     }
 
     #[test]
@@ -1393,6 +1405,7 @@ mod tests {
         assert!(app.workspace.is_open(SidebarSide::Right));
         // sidebar header 里的切换按钮关闭。
         let _ = app.update(Message::SidebarMessage(
+            window::Id::unique(),
             SidebarSide::Right,
             SidebarMessage::Toggle,
         ));
