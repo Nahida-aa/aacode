@@ -110,6 +110,8 @@ pub async fn fetch_descriptor(host: &str) -> Result<ServerDescriptor, String> {
 /// 已建立的连接：往 `outgoing` 发命令，从 `incoming` 收事件。
 pub struct RemoteConnection {
     pub descriptor: ServerDescriptor,
+    /// server 给本次连接的身份，用于判断广播消息是不是自己发起的。
+    pub client_id: String,
     pub outgoing: mpsc::UnboundedSender<ClientMessage>,
     pub incoming: mpsc::UnboundedReceiver<HostMessage>,
 }
@@ -138,15 +140,17 @@ pub async fn connect(host: &str, code: &str) -> Result<RemoteConnection, String>
 
     // 等认证结果；其它消息先缓存，连接建立后按协议顺序回放。
     let mut pending = Vec::new();
+    let mut client_id = String::new();
     loop {
         let Some(Ok(Message::Text(text))) = reader.next().await else {
             return Err("认证期间连接断开".into());
         };
         let Some(message) = HostMessage::from_json(&text) else { continue };
-        if let HostMessage::AuthResult { ok, reason, .. } = &message {
+        if let HostMessage::AuthResult { ok, reason, client_id: id, .. } = &message {
             if !ok {
                 return Err(format!("认证失败: {}", reason.clone().unwrap_or_default()));
             }
+            client_id = id.clone().unwrap_or_default();
             break;
         }
         pending.push(message);
@@ -174,7 +178,7 @@ pub async fn connect(host: &str, code: &str) -> Result<RemoteConnection, String>
         }
     });
 
-    Ok(RemoteConnection { descriptor, outgoing: outgoing_tx, incoming: incoming_rx })
+    Ok(RemoteConnection { descriptor, client_id, outgoing: outgoing_tx, incoming: incoming_rx })
 }
 
 fn now() -> String {

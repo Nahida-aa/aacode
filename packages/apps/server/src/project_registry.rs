@@ -97,12 +97,12 @@ impl ProjectRegistry {
     }
 
     /// 导入会话时按 cwd 找项目；没有就自动建一个（t3code onboarding 的简化版）。
-    pub fn ensure(&self, path: &str) -> Result<Project, String> {
+    pub fn ensure(&self, path: &str) -> Result<(Project, bool), String> {
         let normalized = PathBuf::from(path).to_string_lossy().trim_end_matches('/').to_owned();
         if let Some(project) = self.list().into_iter().find(|project| project.path == normalized) {
-            return Ok(project);
+            return Ok((project, false));
         }
-        self.add(&normalized, None)
+        Ok((self.add(&normalized, None)?, true))
     }
 
     /// 浏览 server 所在设备的目录。

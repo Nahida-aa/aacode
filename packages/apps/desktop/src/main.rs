@@ -56,6 +56,8 @@ struct App {
     active_connection: Option<(String, String)>,
     /// 已连接的会话：descriptor + 命令通道。
     server: Option<ServerSession>,
+    /// server 分配给本次连接的 id（判断广播是不是自己发起的）。
+    my_client_id: Option<String>,
     server_status: String,
     prompt_text: String,
     current_session: Option<String>,
@@ -63,6 +65,7 @@ struct App {
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
     server_sessions: Vec<acp_client::SessionSummary>,
     projects: Vec<aacode_protocol::Project>,
+    recent_projects: Vec<String>,
     current_project: Option<String>,
     selected_agent: Option<String>,
     catalog: aacode_remote_client::ConnectionCatalog,
@@ -258,12 +261,14 @@ impl App {
                 remote_code: String::new(),
                 active_connection: None,
                 server: None,
+                my_client_id: None,
                 server_status: "未连接".to_owned(),
                 prompt_text: String::new(),
                 current_session: None,
                 chat_lines: Vec::new(),
                 server_sessions: Vec::new(),
                 projects: Vec::new(),
+                recent_projects: Vec::new(),
                 current_project: None,
                 selected_agent: None,
                 catalog: aacode_remote_client::ConnectionCatalog::load()
@@ -615,7 +620,8 @@ impl App {
                 Task::none()
             }
             Message::ServerEvent(event) => match event {
-                server_client::Event::Connected { descriptor, outgoing } => {
+                server_client::Event::Connected { descriptor, client_id, outgoing } => {
+                    self.my_client_id = Some(client_id);
                     self.server_status = format!("已连接 {} ({})", descriptor.label, descriptor.server_id);
                     if let Err(error) = self.catalog.remember(&descriptor, &self.remote_host) {
                         eprintln!("记录连接失败: {error}");
@@ -721,9 +727,14 @@ impl App {
                 self.server_status = format!("当前 agent: {}",
                     self.selected_agent.as_deref().unwrap_or("无"));
             }
-            HostMessage::ProjectAdded { project } => {
-                self.current_project = Some(project.id.clone());
-                if !self.projects.iter().any(|item| item.id == project.id) {
+            HostMessage::ProjectAdded { project, origin } => {
+                if origin.is_some() && origin == self.my_client_id {
+                    self.current_project = Some(project.id.clone());
+                }
+                let duplicate = self.projects.iter().any(|item| {
+                    item.id == project.id || item.path == project.path
+                });
+                if !duplicate {
                     self.projects.push(project);
                 }
                 self.rebuild_thread_groups();
@@ -732,9 +743,21 @@ impl App {
                 self.chat_lines.push(render_entry(&entry));
             }
             HostMessage::Projects { projects, recent } => {
-                self.projects = projects;
+                // 快照要合并，不能直接替换：ProjectAdded 可能先于/晚于快照到达，
+                // 直接替换会把刚追加的项目覆盖掉（Zed 的 Add Project 是追加语义）。
+                for project in projects {
+                    let duplicate = self.projects.iter().any(|item| {
+                        item.id == project.id || item.path == project.path
+                    });
+                    if !duplicate {
+                        self.projects.push(project);
+                    }
+                }
+                self.recent_projects = recent;
                 self.rebuild_thread_groups();
-                self.server_status = format!("项目 {} 个（最近 {}）", self.projects.len(), recent.len());
+                self.server_status = format!(
+                    "项目 {} 个（最近 {}）", self.projects.len(), self.recent_projects.len()
+                );
             }
             HostMessage::AgentSessions { sessions } => {
                 self.server_status = format!("agent 会话 {} 个", sessions.len());

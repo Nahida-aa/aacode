@@ -14,6 +14,7 @@ pub enum Event {
     /// 握手完成：descriptor + 命令通道（App 用它发 ClientMessage）。
     Connected {
         descriptor: ServerDescriptor,
+        client_id: String,
         outgoing: mpsc::UnboundedSender<ClientMessage>,
     },
     Host(HostMessage),
@@ -31,8 +32,8 @@ fn build(data: &(String, String)) -> BoxStream<'static, Event> {
     stream::channel(64, |mut output: iced::futures::channel::mpsc::Sender<Event>| async move {
         match aacode_remote_client::connect(&host, &code).await {
             Ok(connection) => {
-                let RemoteConnection { descriptor, outgoing, mut incoming } = connection;
-                let _ = output.send(Event::Connected { descriptor, outgoing }).await;
+                let RemoteConnection { descriptor, client_id, outgoing, mut incoming } = connection;
+                let _ = output.send(Event::Connected { descriptor, client_id, outgoing }).await;
                 while let Some(message) = incoming.recv().await {
                     if output.send(Event::Host(message)).await.is_err() {
                         break;

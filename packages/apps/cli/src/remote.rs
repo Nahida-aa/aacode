@@ -167,7 +167,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         recent_projects = recent;
                         print_projects(&projects, &recent_projects);
                     }
-                    HostMessage::ProjectAdded { project } => {
+                    HostMessage::ProjectAdded { project, origin: _ } => {
                         eprintln!("已添加项目 {} — {} ({})", project.id, project.title, project.path);
                         if !projects.iter().any(|item| item.id == project.id) {
                             projects.push(project);

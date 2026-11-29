@@ -86,8 +86,8 @@ pub enum HostMessage {
     SessionsImported { sessions: Vec<ImportedSession> },
     /// 项目列表；recent 是按会话活跃度排序的 project id。
     Projects { projects: Vec<Project>, recent: Vec<String> },
-    /// 项目已添加。
-    ProjectAdded { project: Project },
+    /// 项目已添加。origin 是发起连接的 client_id；其它客户端只追加不切当前项目。
+    ProjectAdded { project: Project, origin: Option<String> },
     /// 目录浏览结果。
     ProjectEntries { entries: Vec<ProjectEntry>, truncated: bool },
     /// 新会话已创建。

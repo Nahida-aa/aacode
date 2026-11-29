@@ -285,8 +285,8 @@ async fn handle_client(
                         let mut imported = Vec::new();
                         for item in resolved {
                             let spec = state.agents.spec(&item.agent)?;
-                            let project = match state.projects.ensure(&item.session.cwd) {
-                                Ok(project) => project,
+                            let (project, created) = match state.projects.ensure(&item.session.cwd) {
+                                Ok(result) => result,
                                 Err(error) => {
                                     writer.send(WsMessage::Text(
                                         HostMessage::Error { message: error }.to_json().into()
@@ -294,6 +294,12 @@ async fn handle_client(
                                     continue;
                                 }
                             };
+                            if created {
+                                let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
+                                    project: project.clone(),
+                                    origin: Some(client_id.clone()),
+                                });
+                            }
                             let id = state.registry.import(
                                 spec,
                                 &item.agent,
@@ -353,9 +359,11 @@ async fn handle_client(
                     ClientMessage::ProjectAdd { path, title } => {
                         match state.projects.add(&path, title) {
                             Ok(project) => {
-                                writer.send(WsMessage::Text(
-                                    HostMessage::ProjectAdded { project }.to_json().into()
-                                )).await?;
+                                // 广播让所有客户端追加；origin 只有发起方切当前项目。
+                                let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
+                                    project,
+                                    origin: Some(client_id.clone()),
+                                });
                             }
                             Err(error) => {
                                 writer.send(WsMessage::Text(
