@@ -309,7 +309,10 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮组、sidebar 却没画」——
 表现为右侧栏只剩切换按钮（设置 `standard` 时踩过）。
 
-间距：图标按钮之间统一用 **Zed 状态栏工具组的 `gap_1` = 4px**（`status_bar.rs:195/214`）。
+**设计：sidebar header = Zed 底部栏搬到顶部**，所以间距全部按底部栏算：
+左右各 `p_1` = 4px（`sidebar.rs:7769`），图标按钮之间 `gap_1` = 4px，
+上边 1px border（我们的 `header_rule`）。**不要**套 Zed 顶部 header 的
+`pl/pr_1p5` = 6px，那是另一个位置。（之前按 6px 算出 3.5px 单边 padding，已废弃。）
 左侧栏 toggle→搜索 `Space::width(4.0)`；右侧栏 toggle→窗口按钮组用
 `controls_group_with_padding` 把左 padding 设为 4.0，右侧仍 12px 贴窗口边缘。
 Zed 的 `gap_0p5`=2px 只用于「侧边栏切换按钮 + 分隔线」那组（`status_bar.rs:280`），
@@ -336,3 +339,4 @@ Zed 的 `gap_0p5`=2px 只用于「侧边栏切换按钮 + 分隔线」那组（`
 | 2026-11-29 | 右侧栏组件：header 内切换按钮与标题栏等高；修右手柄定位到 sidebar 左边缘 | Zed `sidebar.rs:7715/8331`；aacode 本次 |
 | 2026-11-29 | 修 sidebar 各自读系统布局导致标题栏让位后按钮消失；改为 boot 解析一次注入两侧 | aacode 本次 |
 | 2026-11-29 | 图标按钮间距统一为 Zed 状态栏 gap_1=4px（左 toggle↔搜索、右 toggle↔窗口按钮） | Zed `status_bar.rs:195/214/280`；aacode 本次 |
+| 2026-11-29 | header 按「底部栏搬到顶部」处理：左右 padding 各 4px（p_1），废弃 3.5px/6px 算法 | Zed `sidebar.rs:7769`；aacode 本次 |

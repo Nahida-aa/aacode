@@ -62,12 +62,13 @@ pub fn view<'a, Message: Clone + 'a>(
 
     // 右侧栏 header 是左侧栏的镜像：Fill 推开 → 切换按钮 → 右窗口按钮组，
     // 这样关闭/打开两种状态下切换按钮和窗口按钮的横向位置不变。
-    // 左 padding 3.5px + 手柄半命中区 2.5px = Zed 的 6px 间隙。
+    // 设计上是 Zed 底部栏搬到顶部，左右各留 `p_1` = 4px（不是 header 的 6px）。
     let mut header = row![]
         .align_y(Alignment::Center)
         .height(aa_ui_iced::platform_title_bar_height(16.0))
         .padding(iced::Padding {
-            left: 3.5,
+            left: 4.0,
+            right: 4.0,
             ..Default::default()
         })
         .push(iced::widget::Space::new().width(Length::Fill));
