@@ -446,7 +446,9 @@ meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(
 发送按钮有内容时图标 `Color::Accent`（`render_send_button`），空时 muted。
 真正的 message editor 是 `crates/agent_ui/src/message_editor.rs:2122`（**不是**
 `inline_prompt_editor`，那是内联补全）：用 `agent_buffer_font_size`(12px) +
-`buffer_line_height` comfortable(1.618) → 20px/行 + 等宽 buffer font。
+`buffer_line_height` comfortable(1.618) → 20px/行 + 等宽 buffer font；
+iced 要显式 `.line_height(Relative(1.618))`，否则默认行距更紧。
+编辑器行与动作行（+ 按钮那行）之间是 Zed `.gap_2()` = **8px**。
 初始 4 行 ≈ 80px + strip 上下 8px ≈ 96px。引错文件导致中间改成 15/13px 是错的。
 编辑器折行要显式 `.wrapping(Wrapping::WordOrGlyph)`（默认 Word 不拆超长词/URL，
 表现为「长行不换行、继续单行」）；需要 iced 的 `advanced` feature。
@@ -662,3 +664,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
 | 2026-11-29 | 长行不换行：显式 WordOrGlyph wrapping + iced advanced feature | iced Wrapping 默认值；aa-stack 本次 |
 | 2026-11-29 | 纠正字号：message_editor.rs:2122 用 agent_buffer_font_size(12)+等宽 | 用户指出引错文件；aa-stack 本次 |
+| 2026-11-29 | 行高显式 Relative(1.618)；编辑器行↔动作行 gap_2=8px | Zed `default.json:54`、`thread_view.rs:5681`；aa-stack/aacode 本次 |

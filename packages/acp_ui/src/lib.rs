@@ -390,7 +390,7 @@ impl AgentPanel {
             iced::widget::container(
                 // 展开按钮在编辑器行右上，发送在动作行右下——同一右边缘；
                 // 两者之间是上下间距（这里比之前拉大）。
-                iced::widget::column![editor_row, action_row].spacing(14),
+                iced::widget::column![editor_row, action_row].spacing(8), // Zed gap_2
             )
             // 窗口比 max_content_width 窄时跟着收，否则右侧字符会被窗口裁掉。
             .width((max_content_width as f32).min(viewport_width - 16.0).max(200.0))
