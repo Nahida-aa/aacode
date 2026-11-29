@@ -4,7 +4,7 @@
 //! 不连 ACP、不读设置。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{ContextMenu, ContextMenuEntry, WindowButtonLayout, WindowControl};
+use aa_ui_iced::{PopoverMenu, WindowButtonLayout, WindowControl};
 use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
@@ -23,8 +23,9 @@ struct App {
     /// 最后指针位置（ButtonPressed 不带坐标）。
     last_cursor: Option<iced::Point>,
     viewport: iced::Size,
-    /// Add Project 菜单（存在 state 里，供 view 借用构造 overlay）。
-    project_menu: Option<ContextMenu<Message>>,
+    /// Add Project popover 的位置与搜索文本（内容在 view 里构造）。
+    project_menu: Option<iced::Point>,
+    project_search: String,
 }
 
 /// 所有状态变更都经这里。
@@ -37,6 +38,8 @@ enum Message {
     OpenProjectMenu,
     DismissProjectMenu,
     AddFolder,
+    OpenRemoteFolder,
+    ProjectSearch(String),
     WindowControl(WindowControl),
     /// 点搜索按钮（占位，还没设计搜索行为）。
     Search,
@@ -97,6 +100,7 @@ impl App {
                 last_cursor: None,
                 viewport: iced::Size::new(1280.0, 800.0),
                 project_menu: None,
+                project_search: String::new(),
                 button_layout: button_layout_from_setting(
                     &aacode_settings::Settings::load(
                         &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
@@ -147,13 +151,8 @@ impl App {
             }),
             Message::Search => Task::none(),
             Message::OpenProjectMenu => {
-                let position = self.last_cursor.unwrap_or(iced::Point::new(80.0, 40.0));
-                self.project_menu = Some(
-                    ContextMenu::new(position)
-                        .entry(ContextMenuEntry::new("Add Folder...").on_press(Message::AddFolder))
-                        .separator()
-                        .entry(ContextMenuEntry::new("No recent projects").disabled()),
-                );
+                self.project_menu =
+                    Some(self.last_cursor.unwrap_or(iced::Point::new(80.0, 40.0)));
                 Task::none()
             }
             Message::DismissProjectMenu => {
@@ -162,7 +161,16 @@ impl App {
             }
             Message::AddFolder => {
                 self.project_menu = None;
-                eprintln!("Add Folder: 项目系统尚未接入");
+                eprintln!("Open Local Folder: 项目系统尚未接入");
+                Task::none()
+            }
+            Message::OpenRemoteFolder => {
+                self.project_menu = None;
+                eprintln!("Open Remote Folder: 项目系统尚未接入");
+                Task::none()
+            }
+            Message::ProjectSearch(text) => {
+                self.project_search = text;
                 Task::none()
             }
             Message::DragWindow => window_task(window::drag),
@@ -329,11 +337,51 @@ impl App {
                 .height(Length::Fill),
             );
         }
-        if let Some(menu) = &self.project_menu {
-            stack = stack.push(menu.overlay(&self.theme, Message::DismissProjectMenu));
+        if let Some(position) = self.project_menu {
+            let content = project_popover_content(&self.theme, &self.project_search);
+            let popover = PopoverMenu::new(position)
+                .content(content)
+                .min_width(288.0);
+            stack = stack.push(popover.overlay(&self.theme, Message::DismissProjectMenu));
         }
         stack.into()
     }
+}
+
+/// Add Project popover 的三段内容：搜索框 / Recent Projects / 两个按钮。
+/// 对应 Zed `SidebarRecentProjects::render`（`sidebar_recent_projects.rs:106`）。
+fn project_popover_content<'a>(
+    theme: &'a aa_theme_iced::Theme,
+    search: &'a str,
+) -> iced::Element<'a, Message> {
+    use aa_ui_iced::Button;
+
+    let colors = theme.colors();
+
+    // 1. 搜索框（Zed 的 picker 输入部分）
+    let search_box = iced::widget::text_input("搜索项目…", search)
+        .on_input(Message::ProjectSearch)
+        .padding(8);
+
+    // 2. Recent Projects（暂无项目系统，显示为禁用态占位）
+    let recent = iced::widget::container(
+        iced::widget::text("暂无最近项目").color(colors.text_muted),
+    )
+    .padding([16, 8])
+    .width(iced::Length::Fill);
+
+    // 3. 两个按钮（Zed: Open Local Folders / Open Remote Folder）
+    let local = Button::new("Open Local Folder", Some(Message::AddFolder));
+    let remote = Button::new("Open Remote Folder", Some(Message::OpenRemoteFolder));
+    let buttons = iced::widget::column![
+        local.into_element(theme),
+        remote.into_element(theme),
+    ]
+    .spacing(4);
+
+    iced::widget::column![search_box, recent, buttons]
+        .spacing(8)
+        .into()
 }
 
 /// Option<Element> 转成 TitleBar 插槽需要的 Element（None 用空占位）。
