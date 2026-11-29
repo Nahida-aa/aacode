@@ -546,6 +546,15 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 选中目录存 `App::project_path`（**仅内存，不持久化**），取消则保持不变。
 主区显示当前项目路径等到接了项目系统再替换。
 
+## Pane（对话与右侧边栏之间的独立区域）
+
+布局是 `[左侧栏] [Agent 主区] [Pane] [右侧边栏]`——**Pane 和右侧边栏是两个区域**：
+右侧边栏默认显示**项目面板**；Pane 默认**没有内容**（`is_empty()`、`width()==0`、不渲染），
+位置在主区和右侧边栏之间。概念来自 Delta 的 "pane"：文件、diff、子会话是"在对话旁边
+打开的标签页"，可 split；第一版只提供区域与打开/关闭状态（`Tab::Files` / `Tab::Changes`），
+不要往里塞未经确认的 UI 内容。实现在 `packages/apps/desktop/src/pane.rs`，
+App 持有 `pane: pane::Pane`，`view()` 在 `base.push(main)` 之后、`sidebars.right` 之前插入。
+
 ## 右侧边栏
 
 右侧栏和左侧栏对称：打开时切换按钮画在 sidebar header（标题栏等高处），
@@ -713,4 +722,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 展开按钮 hover 恢复不透明度（opacity 0.5→1.0） | Zed `render_message_editor:5698`；aacode `fe9d8a8` |
 | 2026-11-29 | 标题改当前会话 id，左对齐放标题栏（不再居中、不再固定 "Agent"） | 用户要求；aacode 本次 |
 | 2026-11-29 | 删除面板 header 的会话名/连接状态行（s1、会话 N 个） | 用户要求；aacode 本次 |
+| 2026-11-29 | 新增 Pane 区域（主区与右侧边栏之间，默认空；项目面板仍在右侧边栏） | Delta "pane" 概念；aacode `pane.rs` |
 | 2026-11-29 | 行数用 split('\n') 而非 lines()，末尾换行立即长高 | 用户观察；aacode 本次 |

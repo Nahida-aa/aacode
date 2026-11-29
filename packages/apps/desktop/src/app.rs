@@ -10,6 +10,7 @@ use workspace::{MultiWorkspace, SidebarSide};
 
 use crate::connection::{self, Connection};
 use crate::overlays::{self, Overlays};
+use crate::pane;
 use crate::projects::{self, Projects};
 use crate::right_sidebar::RightSidebar;
 use crate::sessions::{self, Sessions};
@@ -29,6 +30,8 @@ pub struct App {
     /// agent.max_content_width（默认 850）。
     pub max_content_width: usize,
     pub workspace: MultiWorkspace<ThreadSidebar, RightSidebar>,
+    /// 主区与右侧边栏之间的 Pane（默认空；项目面板在右侧边栏，不在这里）。
+    pub pane: pane::Pane,
     pub chrome: chrome::Chrome,
     pub overlays: Overlays,
     pub settings: SettingsState,
@@ -51,6 +54,8 @@ pub enum Message {
     Overlays(overlays::Message),
     Settings(settings_ui::Message),
     Projects(projects::Message),
+    /// Pane（Agent 主区与右侧边栏之间的区域）。
+    Pane(pane::Message),
     Sessions(sessions::Message),
     Connection(connection::Message),
     Toast(toast::Message),
@@ -129,6 +134,7 @@ impl App {
                 message_editor_min_lines,
                 max_content_width,
                 workspace: MultiWorkspace::new(ThreadSidebar::new(), RightSidebar::new()),
+                pane: pane::Pane::new(),
                 chrome: chrome::Chrome::new(button_layout),
                 overlays: Overlays::default(),
                 settings: SettingsState::new(layout_value),
@@ -165,6 +171,10 @@ impl App {
             Message::Overlays(message) => self.update_overlays(message),
             Message::Settings(message) => self.update_settings(message),
             Message::Projects(message) => self.update_projects(message),
+            Message::Pane(message) => {
+                self.pane.update(message);
+                Task::none()
+            }
             Message::Sessions(message) => self.update_sessions(message),
             Message::Connection(message) => self.update_connection(message),
             Message::Toast(message) => self.update_toast(message),
@@ -449,6 +459,11 @@ impl App {
             base = base.push(left);
         }
         base = base.push(main);
+        // Pane 在主区与右侧边栏之间；默认空（宽度 0、不渲染）。
+        // 右侧边栏仍显示项目面板，两者互不替代。
+        if let Some(pane) = self.pane.view(&self.theme_palette).map(|e| e.map(Message::Pane)) {
+            base = base.push(pane);
+        }
         if let Some(right) = sidebars.right {
             base = base.push(right);
         }

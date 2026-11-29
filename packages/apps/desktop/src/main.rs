@@ -11,6 +11,7 @@ mod connection;
 mod events;
 mod local_server;
 mod overlays;
+mod pane;
 mod projects;
 mod right_sidebar;
 mod server_client;
