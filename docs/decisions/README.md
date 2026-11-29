@@ -68,6 +68,7 @@ docs/decisions/
 | [0001](0001-pure-acp-client.md) | aacode 只做 ACP 客户端：不内嵌 agent、不特判任何 agent、协议边界只用 ACP schema | accepted | 2026-11-29 |
 | [0002](0002-agent-is-session-source-of-truth.md) | 会话状态以 agent 为唯一真相源：本地只存指针，运行时加载，不缓存消息 | accepted | 2026-11-29 |
 | [0003](0003-session-recovery-discoverability.md) | 会话恢复双入口：管理入口 + 异常恢复入口，用用户心智词汇 | accepted | 2026-11-29 |
+| [0004](0004-ws-serde-over-fnrpc.md) | client↔server 保持 WebSocket + serde enum，传输层用 axum；不迁 fnrpc | accepted | 2026-11-29 |
 
 ## 相关文档
 
