@@ -384,6 +384,14 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 对应 Zed `starts_open()`：有 worktree 就自动展开面板、不等完整扫描。
 点击文件树行发 `SidebarMessage::ToggleEntry(path)` 展开/收起。
 
+## 底部 toast（ToastLayer）
+
+Zed `ToastLayer`（`workspace/src/toast_layer.rs`）：底部居中的临时通知，
+自动消失、hover 暂停、中键关闭。iced 侧浮层在 aa_ui_iced `toast.rs`
+（`Toast` 数据 + `toast_overlay`），叠在 Stack 最上层。
+计时/epoch 在 App：`ShowToast` 起 4s 计时，`ToastHovered(true)` 暂停、
+`false` 后 2s 重排；epoch 防止旧计时器清掉新 toast。
+
 ## 打开本地项目（暂不持久化）
 
 Zed 点 `Open Local Folders` **不直接写库**：`open_local_project` 只弹系统目录框，
@@ -502,5 +510,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 组件审计：补 Label/Divider/SettingItem/KeybindingHint；当前页面所需组件已同款 | Zed settings_ui imports；aa-stack `90a2991` |
 | 2026-11-29 | 剩余组件全补齐：Tooltip/Switch/Scrollable/Banner/NumberField/SettingsInputField/Picker 系列 | Zed settings_ui imports；aacode 本次 |
 | 2026-11-29 | nav 边框改成单侧竖线（Zed border_r_1），一级 item 左右间距对齐 | Zed `settings_ui.rs:3219`；aacode 本次 |
+| 2026-11-29 | 补 ToastLayer 底部 toast 浮层（计时/epoch/hover 暂停/中键关闭） | Zed `toast_layer.rs`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

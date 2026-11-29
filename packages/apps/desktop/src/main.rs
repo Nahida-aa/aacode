@@ -5,7 +5,8 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl,
+    ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenu, Toast, WindowButtonLayout,
+    WindowControl, toast_overlay,
 };
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task, window};
@@ -85,6 +86,11 @@ struct App {
     settings_pending_drag: bool,
     /// 设置窗口内最后的指针位置（给 Theme Mode 菜单定位）。
     settings_cursor: Option<iced::Point>,
+    /// 底部 toast（Zed ToastLayer）。
+    toast: Option<Toast<Message>>,
+    /// toast 计时代次：避免旧计时器清掉新 toast。
+    toast_epoch: u64,
+    toast_hovered: bool,
 }
 
 /// 所有状态变更都经这里。
@@ -106,6 +112,9 @@ enum Message {
     SettingsMessage(SettingsMessage),
     SettingsWindowOpened(window::Id),
     SystemThemeChanged(iced::theme::Mode),
+    ShowToast(String),
+    DismissToast(u64),
+    ToastHovered(bool),
     /// 某个窗口被关掉（系统 X 按钮）。
     WindowClosed(window::Id),
     OpenRemoteFolder,
@@ -327,6 +336,9 @@ impl App {
                 catalog,
                 settings_pending_drag: false,
                 settings_cursor: None,
+                toast: None,
+                toast_epoch: 0,
+                toast_hovered: false,
                 button_layout,
             },
             iced::system::theme().map(Message::SystemThemeChanged),
@@ -355,7 +367,7 @@ impl App {
                         eprintln!("Project Panel: 尚未接入");
                     }
                     SidebarMessage::ChangesPanel => {
-                        eprintln!("Changes Panel: 尚未接入");
+                        return self.update(Message::ShowToast("Changes Panel: 尚未接入".into()));
                     }
                     SidebarMessage::ProjectPanel => {
                         if let Some(right) = self.workspace.right_mut() {
@@ -680,6 +692,37 @@ impl App {
             }
             Message::SettingsWindowOpened(id) => {
                 self.settings_window = Some(id);
+                Task::none()
+            }
+            Message::ShowToast(message) => {
+                self.toast_epoch = self.toast_epoch.wrapping_add(1);
+                self.toast_hovered = false;
+                self.toast = Some(Toast::new(message));
+                let epoch = self.toast_epoch;
+                Task::perform(
+                    async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    },
+                    move |_| Message::DismissToast(epoch),
+                )
+            }
+            Message::DismissToast(epoch) => {
+                if epoch == self.toast_epoch && !self.toast_hovered {
+                    self.toast = None;
+                }
+                Task::none()
+            }
+            Message::ToastHovered(hovered) => {
+                self.toast_hovered = hovered;
+                if !hovered && self.toast.is_some() {
+                    let epoch = self.toast_epoch;
+                    return Task::perform(
+                        async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        },
+                        move |_| Message::DismissToast(epoch),
+                    );
+                }
                 Task::none()
             }
             Message::SystemThemeChanged(mode) => {
@@ -1143,6 +1186,12 @@ impl App {
                 Message::DismissProjectMenu,
             ));
         }
+        stack = stack.push(toast_overlay(
+            &self.theme,
+            self.toast.as_ref(),
+            Message::DismissToast(self.toast_epoch),
+            Message::ToastHovered,
+        ));
         stack.into()
     }
 }
@@ -1345,6 +1394,31 @@ mod tests {
         assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
+    }
+
+    #[test]
+    fn toast_show_and_dismiss() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::ShowToast("hello".into()));
+        assert!(app.toast.is_some());
+        let epoch = app.toast_epoch;
+        let _ = app.update(Message::DismissToast(epoch.wrapping_sub(1)));
+        assert!(app.toast.is_some());
+        let _ = app.update(Message::DismissToast(epoch));
+        assert!(app.toast.is_none());
+    }
+
+    #[test]
+    fn toast_hover_pauses_dismissal() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::ShowToast("hello".into()));
+        let epoch = app.toast_epoch;
+        let _ = app.update(Message::ToastHovered(true));
+        let _ = app.update(Message::DismissToast(epoch));
+        assert!(app.toast.is_some());
+        let _ = app.update(Message::ToastHovered(false));
+        let _ = app.update(Message::DismissToast(epoch));
+        assert!(app.toast.is_none());
     }
 
     #[test]
