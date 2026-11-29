@@ -465,7 +465,9 @@ aacode 在 boot 里 batch 加载。编辑器用 `Font::with_name("Lilex")`。
 iced 要显式 `.line_height(Relative(1.618))`，否则默认行距更紧。
 编辑器行与动作行（+ 按钮那行）Zed 是 `.gap_2()` = 8px，但我们的编辑器行还含
 `pt_1`(4) 与展开按钮撑出的高度，叠加后视觉间距偏大；按用户观察收到 **4px**。
-第一行到 strip 顶部 = strip `py_2`(8) + 编辑器行 `.pt_1()`(4) = **12px**；
+第一行到 strip 顶部 = strip `py_2`(8) + 编辑器 `.pt_1()`(4) = **12px**。
+展开按钮是 `absolute().top_0()`，贴在编辑器行顶部（y=650），**不受 pt_1 影响**；
+所以 pt_1 要加在编辑器列自身，不能加在整行（否则展开按钮会低 4px）。
 message_editor 自身没有上下 padding（左右 4/8），别从 `inline_prompt_editor` 抄 p_2。
 初始 4 行 ≈ 80px + strip 上下 8px ≈ 96px。引错文件导致中间改成 15/13px 是错的。
 编辑器折行要显式 `.wrapping(Wrapping::WordOrGlyph)`（默认 Word 不拆超长词/URL，
@@ -701,3 +703,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 模型按钮 tooltip "Change Model"，未选显示 "Select a Model" | 用户纠正；aacode 本次 |
 | 2026-11-29 | 发送/展开默认图标比 + 暗（alpha 0.5） | Zed `render_send_button:6889`、`render_message_editor:5698`；aacode 本次 |
 | 2026-11-29 | 直接修 image_handle 保留 alpha，废弃混色 workaround | aa-ui-iced `icon.rs`；aa-stack 本次 |
+| 2026-11-29 | pt_1 移到编辑器列自身，展开按钮贴行顶（Zed absolute top_0） | bounds 实测；aacode 本次 |

@@ -338,6 +338,14 @@ impl AgentPanel {
         // 编辑器本身透明无边框，右上角有展开按钮；动作行 + / 发送。
         let mut editor_lines = iced::widget::column![]
             .width(Length::Fill) // 编辑器要占满可用宽度，否则长行会被裁掉
+            // Zed .pt_1()：只下移编辑器文字（第一行到 strip 顶 = 8 + 4），
+            // 展开按钮是 absolute top_0，不受它影响。
+            .padding(iced::Padding {
+                top: 4.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            })
             .spacing(4);
         if let Some(path) = project_path {
             let name = path
@@ -381,14 +389,7 @@ impl AgentPanel {
             )
             .into_element(theme)).id("aacode-expand"),
         ]
-        .align_y(iced::Alignment::Start)
-        // Zed 编辑器行 .pt_1() = 4px（第一行到 strip 顶 = 8 + 4 = 12px）。
-        .padding(iced::Padding {
-            top: 4.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: 0.0,
-        });
+        .align_y(iced::Alignment::Start);
 
         let send_message = if self.draft.is_empty() {
             None
