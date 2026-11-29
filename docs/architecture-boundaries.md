@@ -1,0 +1,39 @@
+# 架构边界：参照物 ≠ 实现
+
+## 定位
+
+**Zed 和 t3code 都只是参照物，不是要复刻的产品。**
+
+- **Zed** 参照 UI 细节：`ThreadItem` 两行结构、sidebar/project panel 的层级、Divider/Popover/Tooltip 的尺寸与取色、主题语义令牌。
+- **t3code** 参照**架构形态**：独立 server 进程持有 environment / projects / sessions；客户端通过 WS 同步状态并消费广播；多个客户端可连同一个 server。
+
+## 我们是什么
+
+一个**通用 ACP 客户端**：
+
+- agent 是外部 ACP 进程（如 zed agent、opencode 等），由 server 按配置 spawn/discover。
+- server 只做命令路由、会话/项目注册表、ACP agent 的生命周期，以及 `HostMessage` 广播。
+- desktop 是纯 GUI 客户端，只发 `ClientMessage`、消费 `HostMessage`。
+
+## 明确不做
+
+- **不自研 agent**：不写 agent loop、上下文压缩、工具实现；这些属于外部 ACP agent。
+- **不写专用 provider / adapter**：不做 t3code 那种 `provider-acp` + Claude/Codex/Antigravity 钩子，不为某家 agent 写分支。
+- **不搬 t3code 内部模型**：它的 `orchestrationV2` run status、`ProviderRequestKind`、`pendingRuntimeRequest` 等是内部编排产物，我们没有对应物，不要照搬。
+
+## 可操作规则
+
+1. **协议层复用 `acp_client` 领域类型**（`SessionSummary` / `ThreadEntry` / `PermissionPrompt` / `ElicitationPrompt`），不另造第二套 DTO。
+2. **状态只从 ACP 事件推导**：`ThreadState`、`TurnEnd`、`PermissionRequest`、`ElicitationRequest`、`SessionEnded`。可以借 t3code 的状态名字和优先级，但没有 ACP 数据源的状态只保留枚举，不造字段、不伪造事件。
+3. **交互基于 ACP 通用结构**：权限 UI 遍历 `PermissionPrompt.options`；elicitation 读 `ElicitationPrompt` 的 Form/Url。不针对具体 agent 名做定制。
+4. **环境信息目前来自 `ServerDescriptor.label / platform`**：我们只连一个 server，所以没有 t3code 的 environment 表；将来做多 environment 再扩协议。
+5. **UI 组件复用 `aa_ui_iced` / `aa_icons`**：没有内嵌的 agent/设备图标资源时，用字形近似；不为了对齐 t3code 引入图标字体或新的资产管线。
+6. **参照代码不要复制实现**：看 t3code/Zed 是为了确认语义和尺寸，落地时用 iced + Elm 架构（`App` 按状态所有权分模块、组件只发意图）表达。
+
+## 判断一个改动是否越界
+
+问三个问题：
+
+- 它是否要求 server 理解某家 agent 的私有语义？→ 越界。
+- 它是否引入一个 ACP 里没有的状态/字段，只为对齐参照物？→ 越界（除非是明确预留的枚举）。
+- 去掉某家 agent 的名字后逻辑是否仍成立？→ 不成立就是越界。
