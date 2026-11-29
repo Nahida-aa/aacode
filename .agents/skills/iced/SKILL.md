@@ -315,6 +315,13 @@ Theme 页对齐 Zed `theme_section()`（`page_data.rs:557`）：`Theme Mode`（S
 `Dropdown`（outlined 触发器）并给 `ContextMenuEntry` 加 `.selected(bool)`，
 所以下拉现在是同款组件组合，不是拿 ContextMenu 硬凑。
 另有 `Theme Name`（只读显示当前内置主题名）。
+**组件对照审计**（Zed settings_ui 用到的 → aa_ui_iced）：
+`ContextMenu` ✅、`Divider` ✅、`DropdownMenu/EnumVariantDropdown` → `Dropdown` ✅、
+`IconButton` / `Icon` ✅、`KeybindingHint` ✅、`PopoverMenu` ✅、`TreeViewItem` ✅、
+`Label` ✅、`SettingsSectionHeader` ✅、`SettingItem`（`render_settings_item_layout`）✅。
+仍缺（当前页面没用到，等有对应设置项再补）：`Tooltip`、`Switch`、`Scrollbars/WithScrollbar`、
+`Banner`、`NumberField`、`SettingsInputField`、`font_picker`/`theme_picker`/`icon_theme_picker`。
+
 分组标题不是裸 `text`：Zed 用 `SettingsSectionHeader`（`section_items.rs`）——
 muted 小字 + 1px 横线（`DividerColor::BorderFaded`，iced 侧用 `border_variant`），
 已移植到 aa_ui_iced。设置格式对齐 Zed：`theme.mode = dark|light|system`，
@@ -486,4 +493,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | Theme 设置页：Theme Mode 下拉 + Theme Name；theme.mode 持久化 + 系统明暗跟随 | Zed `page_data.rs:557`、`settings/default.json:9`；aacode 本次 |
 | 2026-11-29 | 下拉改用同款组件：aa_ui_iced Dropdown + ContextMenuEntry.selected（Zed EnumVariantDropdown） | Zed `settings_ui/components/dropdown.rs`；aa-stack 本次 |
 | 2026-11-29 | 分组标题改用 SettingsSectionHeader（muted 小字 + 横线），不是裸 text | Zed `section_items.rs`；aa-stack/aacode 本次 |
+| 2026-11-29 | 组件审计：补 Label/Divider/SettingItem/KeybindingHint；当前页面所需组件已同款 | Zed settings_ui imports；aa-stack `90a2991` |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
