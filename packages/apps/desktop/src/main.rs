@@ -348,27 +348,47 @@ impl App {
             .icon_size(aa_ui_iced::IconSize::Small)
             .into_element(&self.theme)
         });
-        let right_toggle = (!self.workspace.is_open(SidebarSide::Right)).then(|| {
-            aa_ui_iced::IconButton::new(
-                aa_icons::IconName::ThreadsSidebarRightClosed,
-                Some(Message::ToggleSidebar(SidebarSide::Right)),
-            )
-            .icon_size(aa_ui_iced::IconSize::Small)
-            .into_element(&self.theme)
-        });
+        // Settings 在右侧切换按钮的右边，必须和切换按钮作为一个整体：
+        // 侧边栏关闭时也要在标题栏画出来，否则开关侧边栏时切换按钮会跳一个图标宽度。
+        // Changes / Project 在切换按钮左边、由 Fill 推着，不影响切换按钮位置，
+        // 所以只留在 sidebar header。
+        let mut right_slot: Vec<Element<'_, Message>> = Vec::new();
+        if !self.workspace.is_open(SidebarSide::Right) {
+            right_slot.push(
+                aa_ui_iced::IconButton::new(
+                    aa_icons::IconName::ThreadsSidebarRightClosed,
+                    Some(Message::ToggleSidebar(SidebarSide::Right)),
+                )
+                .icon_size(aa_ui_iced::IconSize::Small)
+                .into_element(&self.theme),
+            );
+            right_slot.push(
+                aa_ui_iced::IconButton::new(
+                    aa_icons::IconName::Settings,
+                    Some(Message::SidebarMessage(
+                        SidebarSide::Right,
+                        SidebarMessage::Settings,
+                    )),
+                )
+                .icon_size(aa_ui_iced::IconSize::Small)
+                .into_element(&self.theme),
+            );
+        }
 
-        let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
+        let mut title_bar = aa_ui_iced::TitleBar::new(&self.theme)
             .focused(self.focused)
             .left(maybe_element(left_toggle))
-            .right(maybe_element(right_toggle))
             .window_controls(true)
             .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
             .hide_right_controls(self.workspace.is_open(SidebarSide::Right))
             .button_layout(self.button_layout)
             .on_drag(Message::DragWindow)
             .on_double_click(Message::WindowControl(WindowControl::Maximize))
-            .on_window_control(Message::WindowControl)
-            .into_element();
+            .on_window_control(Message::WindowControl);
+        for element in right_slot {
+            title_bar = title_bar.right(element);
+        }
+        let title_bar = title_bar.into_element();
 
         let main = iced::widget::column![title_bar, main_content]
             .width(Length::Fill)

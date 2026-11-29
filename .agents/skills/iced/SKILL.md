@@ -328,6 +328,11 @@ Project Panel（`IconName::FileTree`，Zed `project_panel.rs:8302` 同款）→
 切换按钮 → Settings（`IconName::Settings`）。iced 侧图标必须加进
 `aa_icons::svg_bytes()` 内嵌列表，否则运行时 panic。
 
+**按钮相对切换按钮的位置决定要不要两侧都画**：Settings 在切换按钮**右侧**，
+必须和切换按钮作为整体——侧边栏关闭时标题栏右槽也要画 [切换按钮, Settings]，
+否则开关侧边栏时切换按钮会横跳一个图标宽度。Changes / Project 在切换按钮**左侧**、
+由 Fill 推着，不影响切换按钮位置，可以只留在 sidebar header。
+
 窗口焦点要跟踪：`on_event` 把 `window::Event::Focused/Unfocused` 映射成
 `Message::FocusChanged(bool)`，存到 App 并传给 `TitleBar::focused()`——
 失焦时标题栏用 `title_bar_inactive_background`（aa-term `main.rs:829/1257/1735` 同款）。
@@ -384,3 +389,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 跟踪窗口焦点，失焦标题栏换 inactive 背景并收掉浮层 | aa-term `main.rs:829/1257/1735`；aacode 本次 |
 | 2026-11-29 | Add Project 后自动打开右侧栏并异步加载项目文件树（可展开/收起） | Zed `starts_open()`；aacode 本次 |
 | 2026-11-29 | 右侧栏切换按钮右侧加 Settings 图标按钮；Settings 图标已内嵌 | aacode 本次 |
+| 2026-11-29 | Settings 作为切换按钮整体：侧边栏关闭时标题栏右槽也画，避免切换按钮跳位 | aacode 本次 |
