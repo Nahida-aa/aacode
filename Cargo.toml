@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["packages/acp_client", "packages/apps/aa-agent-cli", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/protocol", "packages/remote_client", "packages/apps/server", "packages/settings", "packages/workspace"]
+members = ["packages/acp_ui", "packages/acp_client", "packages/apps/aa-agent-cli", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/protocol", "packages/remote_client", "packages/apps/server", "packages/settings", "packages/workspace", "packages/acp_ui"]
 # `cargo run` 在 workspace 根默认跑桌面端；要跑别的用 `cargo run -p aacode-cli`。
 default-members = ["packages/apps/desktop"]
 
@@ -21,6 +21,7 @@ aa_http_client = { path = "../../lib_ls/aa-stack/packages/util/aa_http_client" }
 aa_reqwest_client = { path = "../../lib_ls/aa-stack/packages/util/aa_reqwest_client" }
 
 aacode_settings = { path = "packages/settings" }
+acp_ui = { path = "packages/acp_ui" }
 workspace = { path = "packages/workspace" }
 
 # aa-stack 的 iced UI / 主题 / 图标（与 gpui 侧同源）。

@@ -1,0 +1,345 @@
+//! ACP 客户端的 agent 面板 UI。
+//!
+//! 一个会话一个 [`AgentPanel`] 实例（Zed `ConversationView` 同款）：
+//! 自己持有聊天记录、草稿、编辑器 id 和补全菜单；把用户意图作为 [`Message`]
+//! 抛给宿主。外观对齐 Zed 的 agent panel：细 header + 消息气泡 + 底部输入容器。
+
+use aa_theme_iced::Theme as AppTheme;
+use aa_ui_iced::{
+    ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, prompt_editor,
+};
+use iced::widget::text_editor;
+use iced::{Element, Length};
+
+/// agent 面板抛给宿主的消息。
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// 编辑器里的任意动作（Enter 由面板自己处理）。
+    PromptEdit(text_editor::Action),
+    /// Enter：true = 换行，false = 发送。
+    PromptEnter(bool),
+    /// 点发送按钮。
+    SendPrompt,
+    /// 移除上下文芯片（宿主决定移除什么上下文）。
+    ClearProjectContext,
+    /// 选中 `@` → Files & Directories 后请宿主列文件。
+    OpenFileMention,
+    /// 把补全项插回当前草稿。
+    InsertMention(String),
+    DismissMention,
+}
+
+/// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
+pub fn context_category_menu(position: iced::Point) -> ContextMenu<Message> {
+    let entries: [(&str, aa_icons::IconName, Option<&str>); 6] = [
+        ("Files & Directories", aa_icons::IconName::File, Some("@file")),
+        ("Symbols", aa_icons::IconName::Code, Some("@symbol")),
+        ("Threads", aa_icons::IconName::Thread, Some("@thread")),
+        ("Image", aa_icons::IconName::Image, Some("@image")),
+        (
+            "Selection",
+            aa_icons::IconName::CursorIBeam,
+            Some("@selection"),
+        ),
+        ("Branch Diff", aa_icons::IconName::GitBranch, Some("@diff")),
+    ];
+    let mut menu = ContextMenu::new(position);
+    for (label, icon, insert) in entries {
+        let message = if label == "Files & Directories" {
+            Message::OpenFileMention
+        } else {
+            Message::InsertMention(insert.unwrap().to_owned())
+        };
+        menu = menu.entry(ContextMenuEntry::new(label).icon(icon).on_press(message));
+    }
+    menu
+}
+
+/// `/` 斜杠命令菜单（静态项）。
+pub fn slash_menu(position: iced::Point) -> ContextMenu<Message> {
+    let mut menu = ContextMenu::new(position);
+    for (label, icon, text) in [
+        ("Project Context", aa_icons::IconName::Folder, "@project"),
+        ("Terminal", aa_icons::IconName::Terminal, "@terminal"),
+        ("Current File", aa_icons::IconName::File, "@file"),
+    ] {
+        menu = menu.entry(
+            ContextMenuEntry::new(label)
+                .icon(icon)
+                .on_press(Message::InsertMention(text.to_owned())),
+        );
+    }
+    menu
+}
+
+/// 项目目录条目补全菜单。
+pub fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<Message> {
+    let mut menu = ContextMenu::new(position);
+    for option in options {
+        let icon = if option.ends_with('/') {
+            aa_icons::IconName::Folder
+        } else {
+            aa_icons::IconName::File
+        };
+        menu = menu.entry(
+            ContextMenuEntry::new(option.clone())
+                .icon(icon)
+                .on_press(Message::InsertMention(option)),
+        );
+    }
+    menu
+}
+
+/// 一个会话的 agent 面板（Zed `ConversationView` 同款：每会话一份状态）。
+pub struct AgentPanel {
+    pub chat_lines: Vec<String>,
+    draft: text_editor::Content,
+    /// 每个会话独立的 editor id，焦点/光标互不干扰。
+    editor_id: iced::widget::Id,
+    mention_menu: Option<ContextMenu<Message>>,
+}
+
+impl AgentPanel {
+    pub fn new(session_id: &str) -> Self {
+        Self {
+            chat_lines: Vec::new(),
+            draft: text_editor::Content::new(),
+            editor_id: iced::widget::Id::from(format!("agent-prompt-{session_id}")),
+            mention_menu: None,
+        }
+    }
+
+    pub fn push_line(&mut self, line: String) {
+        self.chat_lines.push(line);
+    }
+
+    pub fn clear_chat(&mut self) {
+        self.chat_lines.clear();
+    }
+
+    pub fn draft_text(&self) -> String {
+        self.draft.text()
+    }
+
+    pub fn has_mention_menu(&self) -> bool {
+        self.mention_menu.is_some()
+    }
+
+    /// 宿主异步列出文件后把补全菜单交给面板。
+    pub fn set_mention_menu(&mut self, menu: ContextMenu<Message>) {
+        self.mention_menu = Some(menu);
+    }
+
+    /// 处理面板消息；`Some(text)` 表示宿主应发送这条草稿。
+    pub fn update(&mut self, message: Message) -> Option<String> {
+        match message {
+            Message::PromptEdit(action) => {
+                // Enter 由宿主全局键盘事件转成 PromptEnter，编辑器自己的 Enter 忽略。
+                if matches!(action, text_editor::Action::Edit(text_editor::Edit::Enter)) {
+                    return None;
+                }
+                let trigger = match &action {
+                    text_editor::Action::Edit(text_editor::Edit::Insert('@')) => Some(true),
+                    text_editor::Action::Edit(text_editor::Edit::Insert('/')) => Some(false),
+                    _ => None,
+                };
+                self.draft.perform(action);
+                match trigger {
+                    Some(true) => {
+                        self.mention_menu = Some(context_category_menu(iced::Point::new(400.0, 600.0)));
+                    }
+                    Some(false) => {
+                        self.mention_menu = Some(slash_menu(iced::Point::new(400.0, 600.0)));
+                    }
+                    None => self.mention_menu = None,
+                }
+                None
+            }
+            Message::PromptEnter(newline) => {
+                if newline {
+                    self.draft.perform(text_editor::Action::Edit(
+                        text_editor::Edit::Insert('\n'),
+                    ));
+                    None
+                } else {
+                    self.take_draft()
+                }
+            }
+            Message::SendPrompt => self.take_draft(),
+            Message::ClearProjectContext => None,
+            Message::OpenFileMention => {
+                self.mention_menu = None;
+                None
+            }
+            Message::InsertMention(text) => {
+                self.draft.perform(text_editor::Action::Edit(
+                    text_editor::Edit::Paste(std::sync::Arc::new(text)),
+                ));
+                self.mention_menu = None;
+                None
+            }
+            Message::DismissMention => {
+                self.mention_menu = None;
+                None
+            }
+        }
+    }
+
+    fn take_draft(&mut self) -> Option<String> {
+        let text = self.draft.text();
+        self.draft = text_editor::Content::new();
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
+    /// 渲染这个会话的面板。
+    pub fn view<'a>(
+        &'a self,
+        theme: &'a AppTheme,
+        server_status: &'a str,
+        session_label: &'a str,
+        project_path: Option<&'a std::path::Path>,
+    ) -> Element<'a, Message> {
+        let colors = theme.colors();
+
+        // 顶部细 header：标题 + 会话 + 状态，1px 下边框。
+        let panel_header = iced::widget::container(
+            iced::widget::column![
+                iced::widget::text("Agent").size(15.).color(colors.text),
+                iced::widget::row![
+                    iced::widget::text(session_label)
+                        .size(12.)
+                        .color(colors.text_muted),
+                    iced::widget::Space::new().width(Length::Fill),
+                    iced::widget::text(server_status)
+                        .size(12.)
+                        .color(colors.text_muted),
+                ]
+                .spacing(8),
+            ]
+            .spacing(4),
+        )
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(move |_| iced::widget::container::Style {
+            border: iced::Border {
+                color: colors.border_variant,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..iced::widget::container::Style::default()
+        });
+
+        // 消息气泡：用户右对齐带底色，助手左对齐透明。
+        let chat = iced::widget::scrollable(
+            iced::widget::column(self.chat_lines.iter().map(|line| {
+                let is_user = line.starts_with("you>");
+                let bubble = iced::widget::container(
+                    iced::widget::text(line.clone()).size(13.).color(colors.text),
+                )
+                .padding(iced::Padding {
+                    top: 8.0,
+                    right: 12.0,
+                    bottom: 8.0,
+                    left: 12.0,
+                })
+                .style(move |_| iced::widget::container::Style {
+                    background: if is_user {
+                        Some(iced::Background::Color(colors.element_background))
+                    } else {
+                        None
+                    },
+                    border: iced::Border {
+                        color: colors.border_variant,
+                        width: if is_user { 0.0 } else { 1.0 },
+                        radius: 8.0.into(),
+                    },
+                    ..iced::widget::container::Style::default()
+                });
+                iced::widget::container(bubble)
+                    .width(Length::Fill)
+                    .align_x(if is_user {
+                        iced::alignment::Horizontal::Right
+                    } else {
+                        iced::alignment::Horizontal::Left
+                    })
+                    .padding(iced::Padding {
+                        top: 0.0,
+                        right: if is_user { 16.0 } else { 0.0 },
+                        bottom: 0.0,
+                        left: if is_user { 0.0 } else { 16.0 },
+                    })
+                    .into()
+            }))
+            .spacing(12)
+            .padding([16, 20]),
+        )
+        .height(Length::Fill);
+
+        // 底部输入容器：上下文芯片 + 多行编辑器 + 动作行。
+        let mut composer_lines = iced::widget::column![].spacing(8);
+        if let Some(path) = project_path {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            composer_lines = composer_lines.push(
+                aa_ui_iced::ContextChip::new(name)
+                    .on_remove(Message::ClearProjectContext)
+                    .into_element(theme),
+            );
+        }
+        composer_lines = composer_lines.push(prompt_editor(
+            self.editor_id.clone(),
+            &self.draft,
+            "输入消息…（Enter 发送，Ctrl/Cmd+Enter 换行）",
+            Message::PromptEdit,
+            theme,
+        ));
+        composer_lines = composer_lines.push(
+            iced::widget::row![
+                IconButton::new(aa_icons::IconName::AtSign, Some(Message::PromptEdit(
+                    text_editor::Action::Edit(text_editor::Edit::Insert('@'))
+                )))
+                .icon_size(IconSize::Small)
+                .into_element(theme),
+                iced::widget::Space::new().width(Length::Fill),
+                Tooltip::new(
+                    iced::widget::button("发送").on_press(Message::SendPrompt),
+                    "Send Message",
+                )
+                .meta("Enter")
+                .into_element(theme),
+            ]
+            .spacing(8),
+        );
+        let composer = iced::widget::container(composer_lines)
+            .width(Length::Fill)
+            .padding(12)
+            .style(move |_| iced::widget::container::Style {
+                background: Some(iced::Background::Color(colors.editor_background)),
+                border: iced::Border {
+                    color: colors.border,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..iced::widget::container::Style::default()
+            });
+
+        let content: Element<'a, Message> =
+            iced::widget::column![panel_header, chat, iced::widget::container(composer).padding([12, 16])]
+                .into();
+
+        if let Some(menu) = &self.mention_menu {
+            iced::widget::Stack::new()
+                .push(content)
+                .push(menu.overlay(theme, Message::DismissMention))
+                .into()
+        } else {
+            content
+        }
+    }
+}

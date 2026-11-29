@@ -420,6 +420,12 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 输入框用 `editor_background`。Zed `agent_panel.rs:6737` 的那处 `panel_background`
 是面板里某个覆盖层，别按它改根背景。
 
+**agent 面板架构**（Zed `ConversationView` 同款）：`acp_ui::AgentPanel` 是
+**每会话一个实例**（聊天记录、草稿 `text_editor::Content`、editor `Id`、补全菜单
+都在实例里），App 只持有 `HashMap<session_id, AgentPanel>` + 一个 fallback 实例；
+切会话就是切实例，不是切换同一个编辑器的 Content。`AgentPanel::update()` 返回
+`Some(text)` 表示宿主应发送，`view()` 只画当前实例。
+
 **agent 面板整体外观**（Zed 风格）：根背景 surface_background（同侧边栏）；
 顶部细 header（标题 + 会话 + 状态 + 下边框）；消息气泡——用户右对齐带
 `element_background`，助手左对齐透明带 1px 边框；底部输入容器用
@@ -596,5 +602,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 多行编辑器第一版（text_editor）；Enter 发送 / Ctrl+Cmd+Enter 换行 | iced-kit composer；Zed prompt editor；aa-stack/aacode 本次 |
 | 2026-11-29 | @ mention 补全（项目目录条目）+ / 斜杠命令菜单 | Zed inline_prompt_editor；aacode 本次 |
 | 2026-11-29 | agent 面板整体 UI：header + 气泡 + 底部输入容器；@ 菜单分类外观 | Zed agent panel / AddContextMenu；aa-stack/aacode 本次 |
+| 2026-11-29 | 抽到 acp_ui crate，按 Zed ConversationView 做成每会话一个 AgentPanel 实例 | Zed draft_prompt_store / ConversationView；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

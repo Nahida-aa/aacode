@@ -82,12 +82,12 @@ struct App {
     my_client_id: Option<String>,
     server_status: String,
     prompt_text: String,
-    /// agent 输入区的多行草稿。
-    prompt_content: text_editor::Content,
+    /// 每个会话一个 AgentPanel 实例（Zed ConversationView 同款）。
+    panels: std::collections::HashMap<String, acp_ui::AgentPanel>,
+    /// 无选中会话时用的面板实例。
+    fallback_panel: acp_ui::AgentPanel,
     /// 输入 @ / / 时弹出的补全菜单。
-    mention_menu: Option<ContextMenu<Message>>,
     current_session: Option<String>,
-    chat_lines: Vec<String>,
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
     server_sessions: Vec<acp_client::SessionSummary>,
     /// 每个 session 的 config options（agent 上报，整体替换）。
@@ -142,6 +142,7 @@ enum Message {
     /// 复制 toast 原文到剪贴板。
     CopyText(String),
     /// 移除当前项目上下文芯片。
+    AgentPanel(acp_ui::Message),
     ClearProjectContext,
     /// 某个窗口被关掉（系统 X 按钮）。
     WindowClosed(window::Id),
@@ -299,6 +300,41 @@ fn parse_user_data_dir(args: Vec<String>) -> Option<std::path::PathBuf> {
 static SETTINGS_PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
 
 impl App {
+    /// 当前会话的面板实例（每会话一份状态，Zed ConversationView 同款）。
+    fn active_panel(&self) -> &acp_ui::AgentPanel {
+        self.current_session
+            .as_ref()
+            .and_then(|id| self.panels.get(id))
+            .unwrap_or(&self.fallback_panel)
+    }
+
+    fn active_panel_mut(&mut self) -> &mut acp_ui::AgentPanel {
+        if let Some(id) = self.current_session.clone() {
+            if !self.panels.contains_key(&id) {
+                self.panels.insert(id.clone(), acp_ui::AgentPanel::new(&id));
+            }
+            self.panels.get_mut(&id).unwrap()
+        } else {
+            &mut self.fallback_panel
+        }
+    }
+
+    fn send_prompt_text(&mut self, text: String) -> Task<Message> {
+        if self.server.is_some() && self.current_session.is_some() {
+            self.active_panel_mut().push_line(format!("you> {text}"));
+            let session = self.server.as_ref().unwrap();
+            let id = self.current_session.clone().unwrap();
+            let _ = session.outgoing.send(aacode_protocol::ClientMessage::Prompt {
+                session_id: id,
+                text,
+                steer: true,
+            });
+        } else {
+            self.server_status = "没有当前会话：先在左侧选择一个会话".to_owned();
+        }
+        Task::none()
+    }
+
     fn boot() -> (Self, Task<Message>) {
         // 窗口按钮布局只在这里从设置解析一次，标题栏和两侧 sidebar 共用同一份。
         // 之前 sidebar 自己 read_from_system()，导致标题栏隐藏右按钮组后 sidebar
@@ -387,10 +423,9 @@ impl App {
                 my_client_id: None,
                 server_status: initial_status,
                 prompt_text: String::new(),
-                prompt_content: text_editor::Content::new(),
-                mention_menu: None,
+                panels: std::collections::HashMap::new(),
+                fallback_panel: acp_ui::AgentPanel::new("none"),
                 current_session: None,
-                chat_lines: Vec::new(),
                 server_sessions: Vec::new(),
                 config_options: std::collections::HashMap::new(),
                 projects: Vec::new(),
@@ -416,6 +451,16 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::AgentPanel(message) => match message {
+                acp_ui::Message::PromptEdit(action) => self.update(Message::PromptEdit(action)),
+                // Enter 由全局键盘事件处理，这里不会收到。
+                acp_ui::Message::PromptEnter(_) => Task::none(),
+                acp_ui::Message::SendPrompt => self.update(Message::SendPrompt),
+                acp_ui::Message::ClearProjectContext => self.update(Message::ClearProjectContext),
+                acp_ui::Message::OpenFileMention => self.update(Message::OpenFileMention),
+                acp_ui::Message::InsertMention(text) => self.update(Message::InsertMention(text)),
+                acp_ui::Message::DismissMention => self.update(Message::DismissMention),
+            },
             Message::ToggleSidebar(side) => {
                 self.workspace.toggle(side);
                 Task::none()
@@ -925,7 +970,7 @@ impl App {
                 // 手动连接走配对码/目录令牌，不能再拿同机引导的 server_id 校验远端。
                 self.expected_server_id = None;
                 self.server_status = format!("连接 {host}…");
-                self.chat_lines.clear();
+                self.active_panel_mut().clear_chat();
                 Task::none()
             }
             Message::ServerEvent(event) => match event {
@@ -986,37 +1031,12 @@ impl App {
                 Task::none()
             }
             Message::PromptEdit(action) => {
-                // Enter 走全局键盘事件（发送 / Ctrl+Enter 换行），编辑器自带 Enter 忽略。
-                if matches!(action, text_editor::Action::Edit(text_editor::Edit::Enter)) {
-                    return Task::none();
-                }
-                let trigger = match &action {
-                    text_editor::Action::Edit(text_editor::Edit::Insert('@')) => Some(true),
-                    text_editor::Action::Edit(text_editor::Edit::Insert('/')) => Some(false),
-                    _ => None,
-                };
-                self.prompt_content.perform(action);
-                match trigger {
-                    Some(true) => {
-                        // Zed 的 @ 菜单是分类列表（Files & Directories / Symbols / …）。
-                        let position =
-                            self.last_cursor.unwrap_or(iced::Point::new(400.0, 600.0));
-                        self.mention_menu = Some(context_category_menu(position));
-                    }
-                    Some(false) => {
-                        let position =
-                            self.last_cursor.unwrap_or(iced::Point::new(400.0, 600.0));
-                        self.mention_menu = Some(slash_menu(position));
-                    }
-                    None => {
-                        self.mention_menu = None;
-                    }
-                }
+                self.active_panel_mut()
+                    .update(acp_ui::Message::PromptEdit(action));
                 Task::none()
             }
             Message::OpenFileMention => {
                 let root = self.project_path.clone();
-                self.mention_menu = None;
                 return Task::perform(
                     async move {
                         let Some(root) = root else {
@@ -1044,50 +1064,34 @@ impl App {
             }
             Message::MentionOptions(options) => {
                 let position = self.last_cursor.unwrap_or(iced::Point::new(400.0, 600.0));
-                self.mention_menu = Some(mention_menu(position, options));
+                self.active_panel_mut()
+                    .set_mention_menu(acp_ui::mention_menu(position, options));
                 Task::none()
             }
             Message::InsertMention(text) => {
-                self.prompt_content.perform(text_editor::Action::Edit(
-                    text_editor::Edit::Paste(std::sync::Arc::new(text)),
-                ));
-                self.mention_menu = None;
+                self.active_panel_mut()
+                    .update(acp_ui::Message::InsertMention(text));
                 Task::none()
             }
             Message::DismissMention => {
-                self.mention_menu = None;
+                self.active_panel_mut().update(acp_ui::Message::DismissMention);
                 Task::none()
             }
             Message::PromptEnter(newline, window_id) => {
-                // 设置窗口里的 Enter 不能触发主窗口发送。
                 if self.settings_window == Some(window_id) {
                     return Task::none();
                 }
-                if newline {
-                    self.prompt_content.perform(text_editor::Action::Edit(
-                        text_editor::Edit::Insert('\n'),
-                    ));
-                    Task::none()
-                } else {
-                    self.update(Message::SendPrompt)
+                if let Some(text) = self
+                    .active_panel_mut()
+                    .update(acp_ui::Message::PromptEnter(newline))
+                {
+                    return self.send_prompt_text(text);
                 }
+                Task::none()
             }
             Message::SendPrompt => {
-                let text = self.prompt_content.text();
-                self.prompt_content = text_editor::Content::new();
-                if let (Some(session), Some(id)) = (&self.server, &self.current_session) {
-                    if !text.trim().is_empty() {
-                        self.chat_lines.push(format!("you> {text}"));
-                        let _ = session.outgoing.send(
-                            aacode_protocol::ClientMessage::Prompt {
-                                session_id: id.clone(),
-                                text,
-                                steer: true,
-                            },
-                        );
-                    }
-                } else {
-                    self.server_status = "没有当前会话：先在左侧选择一个会话".to_owned();
+                if let Some(text) = self.active_panel_mut().update(acp_ui::Message::SendPrompt) {
+                    return self.send_prompt_text(text);
                 }
                 Task::none()
             }
@@ -1176,7 +1180,7 @@ impl App {
                 self.rebuild_thread_groups();
             }
             HostMessage::Entry { entry, .. } => {
-                self.chat_lines.push(render_entry(&entry));
+                self.active_panel_mut().push_line(render_entry(&entry));
             }
             HostMessage::Projects { projects, recent, sequence } => {
                 if self.project_sequence.is_some_and(|known| known >= sequence) {
@@ -1243,7 +1247,7 @@ impl App {
                 }
             }
             HostMessage::SubagentUpdate { child_session_id, title, .. } => {
-                self.chat_lines.push(format!(
+                self.active_panel_mut().push_line(format!(
                     "[subagent {child_session_id}] {}",
                     title.unwrap_or_default()
                 ));
@@ -1277,141 +1281,14 @@ impl App {
         // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
         // Zed agent 面板根背景和侧边栏同色（surface/panel background）；
         // 只有输入框、编辑器、终端才是 editor_background。
-        // Zed agent 面板整体外观：细 header + 消息气泡 + 底部输入容器。
-        // 根背景和侧边栏同色；输入框/编辑器才是 editor_background。
-        let main_background = colors.surface_background;
-
-        // 顶部：会话标题 + 状态，1px 下边框。
-        let panel_header = container(
-            iced::widget::column![
-                text("Agent").size(15.).color(colors.text),
-                iced::widget::row![
-                    text(self.current_session.as_deref().unwrap_or("未选择会话"))
-                        .size(12.)
-                        .color(colors.text_muted),
-                    iced::widget::Space::new().width(Length::Fill),
-                    text(&self.server_status).size(12.).color(colors.text_muted),
-                ]
-                .spacing(8),
-            ]
-            .spacing(4),
-        )
-        .width(Length::Fill)
-        .padding([10, 16])
-        .style(move |_| container::Style {
-            border: iced::Border {
-                color: colors.border_variant,
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        });
-
-        // 消息气泡：用户右对齐带底色，助手左对齐透明。
-        let chat = scrollable(
-            iced::widget::column(self.chat_lines.iter().map(|line| {
-                let is_user = line.starts_with("you>");
-                let bubble = container(text(line.clone()).size(13.).color(colors.text))
-                    .padding(iced::Padding {
-                        top: 8.0,
-                        right: 12.0,
-                        bottom: 8.0,
-                        left: 12.0,
-                    })
-                    .style(move |_| container::Style {
-                        background: if is_user {
-                            Some(iced::Background::Color(colors.element_background))
-                        } else {
-                            None
-                        },
-                        border: iced::Border {
-                            color: colors.border_variant,
-                            width: if is_user { 0.0 } else { 1.0 },
-                            radius: 8.0.into(),
-                        },
-                        ..container::Style::default()
-                    });
-                container(bubble)
-                    .width(Length::Fill)
-                    .align_x(if is_user {
-                        iced::alignment::Horizontal::Right
-                    } else {
-                        iced::alignment::Horizontal::Left
-                    })
-                    .padding(iced::Padding {
-                        top: 0.0,
-                        right: if is_user { 16.0 } else { 0.0 },
-                        bottom: 0.0,
-                        left: if is_user { 0.0 } else { 16.0 },
-                    })
-                    .into()
-            }))
-            .spacing(12)
-            .padding([16, 20]),
-        )
-        .height(Length::Fill);
-
-        // 底部输入容器：上下文芯片 + 多行编辑器 + 动作行。
-        let mut composer_lines = iced::widget::column![].spacing(8);
-        if let Some(path) = &self.project_path {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            composer_lines = composer_lines.push(
-                ContextChip::new(name)
-                    .on_remove(Message::ClearProjectContext)
-                    .into_element(&self.theme),
-            );
-        }
-        composer_lines = composer_lines.push(aa_ui_iced::prompt_editor(
-            &self.prompt_content,
-            "输入消息…（Enter 发送，Ctrl/Cmd+Enter 换行）",
-            Message::PromptEdit,
+        // agent 面板 UI 在 acp_ui crate；这里只传会话标签和转发消息。
+        let session_label = self.current_session.as_deref().unwrap_or("未选择会话");
+        let main_content = self.active_panel().view(
             &self.theme,
-        ));
-        composer_lines = composer_lines.push(
-            iced::widget::row![
-                aa_ui_iced::IconButton::new(
-                    aa_icons::IconName::AtSign,
-                    Some(Message::PromptEdit(text_editor::Action::Edit(
-                        text_editor::Edit::Insert('@')
-                    ))),
-                )
-                    .icon_size(aa_ui_iced::IconSize::Small)
-                    .into_element(&self.theme),
-                iced::widget::Space::new().width(Length::Fill),
-                Tooltip::new(
-                    button("发送").on_press(Message::SendPrompt),
-                    "Send Message",
-                )
-                .meta("Enter")
-                .into_element(&self.theme),
-            ]
-            .spacing(8),
-        );
-        let composer = container(composer_lines)
-            .width(Length::Fill)
-            .padding(12)
-            .style(move |_| container::Style {
-                background: Some(iced::Background::Color(colors.editor_background)),
-                border: iced::Border {
-                    color: colors.border,
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-                ..container::Style::default()
-            });
-
-        let main_content = container(
-            iced::widget::column![panel_header, chat, container(composer).padding([12, 16])],
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(main_background.into()),
-            ..Default::default()
-        });
+            &self.server_status,
+            session_label,
+            self.project_path.as_deref(),
+        ).map(Message::AgentPanel);
 
         // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。
         // 切换按钮在标题栏两端：位置天然固定（标题栏的宽度变化是主区那一列的事，
@@ -1578,9 +1455,6 @@ impl App {
                 Message::DismissProjectMenu,
             ));
         }
-        if let Some(menu) = &self.mention_menu {
-            stack = stack.push(menu.overlay(&self.theme, Message::DismissMention));
-        }
         stack = stack.push(toast_overlay(
             &self.theme,
             self.toast.as_ref(),
@@ -1720,64 +1594,6 @@ fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window:
         iced::Event::Window(iced::window::Event::Closed) => Some(Message::WindowClosed(window_id)),
         _ => None,
     }
-}
-
-/// Zed AddContextMenu 的分类外观（thread_view.rs:7005）。
-fn context_category_menu(position: iced::Point) -> ContextMenu<Message> {
-    let entries: [(&str, aa_icons::IconName, Option<&str>); 6] = [
-        (
-            "Files & Directories",
-            aa_icons::IconName::File,
-            Some("@file"),
-        ),
-        ("Symbols", aa_icons::IconName::Code, Some("@symbol")),
-        ("Threads", aa_icons::IconName::Thread, Some("@thread")),
-        ("Image", aa_icons::IconName::Image, Some("@image")),
-        (
-            "Selection",
-            aa_icons::IconName::CursorIBeam,
-            Some("@selection"),
-        ),
-        ("Branch Diff", aa_icons::IconName::GitBranch, Some("@diff")),
-    ];
-    let mut menu = ContextMenu::new(position);
-    for (label, icon, insert) in entries {
-        let message = if label == "Files & Directories" {
-            Message::OpenFileMention
-        } else {
-            Message::InsertMention(insert.unwrap().to_owned())
-        };
-        menu = menu.entry(ContextMenuEntry::new(label).icon(icon).on_press(message));
-    }
-    menu
-}
-
-/// 输入 `@` 后的上下文补全菜单（当前项目目录条目）。
-fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<Message> {
-    let mut menu = ContextMenu::new(position);
-    for option in options {
-        menu = menu.entry(
-            ContextMenuEntry::new(option.clone()).on_press(Message::InsertMention(option)),
-        );
-    }
-    menu
-}
-
-/// 输入 `/` 后的斜杠命令菜单（第一版先放静态项）。
-fn slash_menu(position: iced::Point) -> ContextMenu<Message> {
-    let mut menu = ContextMenu::new(position);
-    for (label, icon, text) in [
-        ("Project Context", aa_icons::IconName::Folder, "@project"),
-        ("Terminal", aa_icons::IconName::Terminal, "@terminal"),
-        ("Current File", aa_icons::IconName::File, "@file"),
-    ] {
-        menu = menu.entry(
-            ContextMenuEntry::new(label)
-                .icon(icon)
-                .on_press(Message::InsertMention(text.to_owned())),
-        );
-    }
-    menu
 }
 
 /// 按设置里的 mode 选主题；system 跟随系统明暗。
@@ -1968,13 +1784,13 @@ mod tests {
     #[test]
     fn slash_opens_menu_and_inserts_mention() {
         let (mut app, _) = App::boot();
-        assert!(app.mention_menu.is_none());
+        assert!(app.active_panel().has_mention_menu() == false);
         let slash = text_editor::Action::Edit(text_editor::Edit::Insert('/'));
         let _ = app.update(Message::PromptEdit(slash));
-        assert!(app.mention_menu.is_some());
+        assert!(app.active_panel().has_mention_menu());
         let _ = app.update(Message::InsertMention("@project".into()));
-        assert!(app.mention_menu.is_none());
-        assert!(app.prompt_content.text().contains("@project"));
+        assert!(app.active_panel().has_mention_menu() == false);
+        assert!(app.active_panel().draft_text().contains("@project"));
     }
 
     #[test]
@@ -1982,16 +1798,16 @@ mod tests {
         let (mut app, _) = App::boot();
         let action = text_editor::Action::Edit(text_editor::Edit::Insert('a'));
         let _ = app.update(Message::PromptEdit(action));
-        assert_eq!(app.prompt_content.text(), "a");
+        assert_eq!(app.active_panel().draft_text(), "a");
 
         // Ctrl/Cmd+Enter 插入换行
         let id = window::Id::unique();
         let _ = app.update(Message::PromptEnter(true, id));
-        assert_eq!(app.prompt_content.text(), "a\n");
+        assert_eq!(app.active_panel().draft_text(), "a\n");
 
         // 普通 Enter 发送并清空草稿
         let _ = app.update(Message::PromptEnter(false, id));
-        assert!(app.prompt_content.text().is_empty());
+        assert!(app.active_panel().draft_text().is_empty());
     }
 
     #[test]
