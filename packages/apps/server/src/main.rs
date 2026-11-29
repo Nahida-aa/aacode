@@ -5,6 +5,7 @@
 
 mod agents;
 mod environment;
+mod project_registry;
 mod protocol;
 mod session_registry;
 
@@ -24,6 +25,7 @@ use axum::{
     routing::get,
 };
 use futures::{SinkExt, StreamExt};
+use project_registry::ProjectRegistry;
 use protocol::{ClientMessage, HostMessage};
 use rand::Rng;
 use session_registry::SessionRegistry;
@@ -75,6 +77,7 @@ async fn run() -> Result<(), String> {
         .map_err(|error| format!("监听 0.0.0.0:{port} 失败: {error}"))?;
 
     let descriptor = descriptor()?;
+    let projects = Arc::new(ProjectRegistry::load()?);
     eprintln!("aacode-server 已启动");
     eprintln!("server_id: {}", descriptor.server_id);
     eprintln!("配对码: {code}");
@@ -88,6 +91,7 @@ async fn run() -> Result<(), String> {
     let state = Arc::new(ServerState {
         code,
         descriptor,
+        projects,
         registry: Arc::new(SessionRegistry::new(broadcast_tx.clone())),
         agents: Arc::new(agents),
         broadcast_tx,
@@ -124,6 +128,7 @@ async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<ServerState>>)
 struct ServerState {
     code: String,
     descriptor: ServerDescriptor,
+    projects: Arc<ProjectRegistry>,
     registry: Arc<SessionRegistry>,
     agents: Arc<AgentRegistry>,
     broadcast_tx: broadcast::Sender<HostMessage>,
@@ -243,7 +248,8 @@ async fn handle_client(
                         };
                         // fork 继承父会话的工作目录。
                         let id = state.registry.create_fork(
-                            spec, &agent, parent_agent_id, PathBuf::from(&parent.cwd),
+                            spec, &agent, parent_agent_id, parent.project_id.clone(),
+                            PathBuf::from(&parent.cwd),
                         ).await;
                         let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
@@ -279,12 +285,22 @@ async fn handle_client(
                         let mut imported = Vec::new();
                         for item in resolved {
                             let spec = state.agents.spec(&item.agent)?;
+                            let project = match state.projects.ensure(&item.session.cwd) {
+                                Ok(project) => project,
+                                Err(error) => {
+                                    writer.send(WsMessage::Text(
+                                        HostMessage::Error { message: error }.to_json().into()
+                                    )).await?;
+                                    continue;
+                                }
+                            };
                             let id = state.registry.import(
                                 spec,
                                 &item.agent,
                                 item.session.id.clone(),
                                 PathBuf::from(&item.session.cwd),
                                 item.session.title.clone(),
+                                &project.id,
                             ).await;
                             let summary = state.registry.summary(&id).await
                                 .ok_or("缺失会话元信息")?;
@@ -311,7 +327,58 @@ async fn handle_client(
                             HostMessage::SessionListed { sessions }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::SessionNew { agent, cwd } => {
+                    ClientMessage::ProjectList => {
+                        let projects = state.projects.list();
+                        // recent 由会话活跃度推导（对齐 t3code），不另存字段。
+                        let sessions = state.registry.list().await;
+                        let mut recent: Vec<(u64, String)> = Vec::new();
+                        for session in sessions {
+                            if let (Some(id), Ok(activity)) = (
+                                session.project_id.clone(),
+                                session.session_id.trim_start_matches('s').parse::<u64>(),
+                            ) {
+                                recent.push((activity, id));
+                            }
+                        }
+                        recent.sort_by(|a, b| b.0.cmp(&a.0));
+                        let mut seen = std::collections::HashSet::new();
+                        let recent: Vec<String> = recent.into_iter()
+                            .filter_map(|(_, id)| seen.insert(id.clone()).then_some(id))
+                            .collect();
+                        writer.send(WsMessage::Text(
+                            HostMessage::Projects { projects, recent }.to_json().into()
+                        )).await?;
+                    }
+                    ClientMessage::ProjectAdd { path, title } => {
+                        match state.projects.add(&path, title) {
+                            Ok(project) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::ProjectAdded { project }.to_json().into()
+                                )).await?;
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::ProjectBrowse { path } => {
+                        match state.projects.browse(&path) {
+                            Ok((entries, truncated)) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::ProjectEntries { entries, truncated }
+                                        .to_json().into()
+                                )).await?;
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::SessionNew { agent, project_id } => {
                         let spec = match state.agents.spec(&agent) {
                             Ok(spec) => spec,
                             Err(error) => {
@@ -321,17 +388,20 @@ async fn handle_client(
                                 continue;
                             }
                         };
-                        // cwd 是会话一等参数：绝对路径且真实存在，不静默回退。
-                        let cwd = PathBuf::from(&cwd);
-                        if !cwd.is_absolute() || !cwd.is_dir() {
-                            writer.send(WsMessage::Text(
-                                HostMessage::Error {
-                                    message: format!("非法工作目录 {}: 需要绝对路径且目录存在", cwd.display()),
-                                }.to_json().into()
-                            )).await?;
-                            continue;
-                        }
-                        let id = state.registry.create(spec, &agent, cwd).await;
+                        // cwd 从项目取，客户端不给裸路径。
+                        let project = match state.projects.get(&project_id) {
+                            Some(project) => project,
+                            None => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error {
+                                        message: format!("未知项目: {project_id}"),
+                                    }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        let cwd = PathBuf::from(&project.path);
+                        let id = state.registry.create(spec, &agent, &project.id, cwd).await;
                         let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,

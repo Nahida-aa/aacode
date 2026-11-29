@@ -8,6 +8,23 @@ use acp_client::{
 };
 use serde::{Deserialize, Serialize};
 
+/// 项目 = 命名后的工作目录，server 端持有并持久化。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub path: String,
+    pub title: String,
+    pub created_at: String,
+}
+
+/// 目录条目（供远程 GUI 选路径）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
@@ -26,8 +43,14 @@ pub enum ClientMessage {
     /// 批量导入：每个 selection 是「agent + 若干会话 id」；
     /// session_ids 为空 = 该 agent 的全部会话；selections 为空 = 所有 agent 的全部会话。
     SessionImport { selections: Vec<ImportSelection> },
-    /// 用某个 agent 在工作目录新建会话。
-    SessionNew { agent: String, cwd: String },
+    /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
+    SessionNew { agent: String, project_id: String },
+    /// 列出项目。
+    ProjectList,
+    /// 添加项目（path 在 server 所在设备上校验）。
+    ProjectAdd { path: String, title: Option<String> },
+    /// 浏览 server 所在设备的目录（远程 GUI 选路径用）。
+    ProjectBrowse { path: String },
     /// 发一条 prompt（默认 steer：插入当前回合）。
     Prompt { session_id: String, text: String, steer: bool },
     /// 权限选择。
@@ -61,6 +84,12 @@ pub enum HostMessage {
     AgentSessions { sessions: Vec<DiscoveredAgentSession> },
     /// 批量导入结果。
     SessionsImported { sessions: Vec<ImportedSession> },
+    /// 项目列表；recent 是按会话活跃度排序的 project id。
+    Projects { projects: Vec<Project>, recent: Vec<String> },
+    /// 项目已添加。
+    ProjectAdded { project: Project },
+    /// 目录浏览结果。
+    ProjectEntries { entries: Vec<ProjectEntry>, truncated: bool },
     /// 新会话已创建。
     SessionCreated { session_id: String, origin: Option<String>, summary: SessionSummary },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。

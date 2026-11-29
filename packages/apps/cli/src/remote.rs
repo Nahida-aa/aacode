@@ -63,15 +63,16 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut my_client_id: Option<String> = None;
     /// 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
     let mut select_next_created = false;
-    /// `/new` 交互流程：先 cwd 后 agent；不替用户猜默认值（回车才用 server 默认目录）。
-    let mut awaiting_new_cwd = false;
+    /// `/new` 交互流程：先选项目，再选 agent。
+    let mut awaiting_project = false;
     let mut awaiting_new_agent = false;
-    let mut pending_cwd: Option<String> = None;
-    let mut default_cwd = String::new();
+    let mut pending_project: Option<String> = None;
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
     let mut known_sessions: Vec<acp_client::SessionSummary> = Vec::new();
     let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
+    let mut projects: Vec<crate::protocol::Project> = Vec::new();
+    let mut recent_projects: Vec<String> = Vec::new();
     let mut agent_sessions: Vec<acp_client::DiscoveredAgentSession> = Vec::new();
     let mut importing = false;
     let mut pending_prompts: Vec<String> = Vec::new();
@@ -84,11 +85,14 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::AuthResult { ok, reason, client_id, default_cwd: cwd } => {
                         if ok {
                             my_client_id = client_id;
-                            default_cwd = cwd;
+                            let _ = cwd; // 旧字段：现在 cwd 从项目取
                             eprintln!("连接成功。 (/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
                             authenticated = true;
                             writer.send(Message::Text(
                                 ClientMessage::AgentList.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            writer.send(Message::Text(
+                                ClientMessage::ProjectList.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
                             writer.send(Message::Text(
                                 ClientMessage::SessionList.to_json().into()
@@ -157,6 +161,25 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     }
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
+                    }
+                    HostMessage::Projects { projects: listed, recent } => {
+                        projects = listed;
+                        recent_projects = recent;
+                        print_projects(&projects, &recent_projects);
+                    }
+                    HostMessage::ProjectAdded { project } => {
+                        eprintln!("已添加项目 {} — {} ({})", project.id, project.title, project.path);
+                        if !projects.iter().any(|item| item.id == project.id) {
+                            projects.push(project);
+                        }
+                    }
+                    HostMessage::ProjectEntries { entries, truncated } => {
+                        for entry in &entries {
+                            eprintln!("  [{}] {}", entry.kind, entry.path);
+                        }
+                        if truncated {
+                            eprintln!("  ... 结果已截断");
+                        }
                     }
                     HostMessage::Agents { agents: listed } => {
                         eprintln!("可用 agent：");
@@ -227,23 +250,28 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             )).await.map_err(|error| error.to_string())?;
                             continue;
                         }
-                        if awaiting_new_cwd || awaiting_new_agent {
+                        if awaiting_project || awaiting_new_agent {
                             let requested = line.trim();
                             if requested == "/cancel" {
-                                awaiting_new_cwd = false;
+                                awaiting_project = false;
                                 awaiting_new_agent = false;
-                                pending_cwd = None;
+                                pending_project = None;
                                 eprintln!("已取消");
                                 continue;
                             }
-                            if awaiting_new_cwd {
-                                awaiting_new_cwd = false;
-                                let cwd = if requested.is_empty() {
-                                    default_cwd.clone()
-                                } else {
-                                    requested.to_owned()
+                            if awaiting_project {
+                                awaiting_project = false;
+                                let project = projects.iter()
+                                    .find(|item| item.id == requested || item.title == requested)
+                                    .cloned();
+                                let project = match project {
+                                    Some(project) => project,
+                                    None => {
+                                        eprintln!("未知项目: {requested}（先用 /projects 查看）");
+                                        continue;
+                                    }
                                 };
-                                pending_cwd = Some(cwd);
+                                pending_project = Some(project.id);
                                 eprintln!("选择 agent:");
                                 for agent in &agents {
                                     eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);
@@ -253,16 +281,12 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 continue;
                             }
                             awaiting_new_agent = false;
-                            if requested == "/cancel" {
-                                pending_cwd = None;
-                                continue;
-                            }
-                            let cwd = pending_cwd.take().unwrap_or_else(|| default_cwd.clone());
+                            let project_id = pending_project.take().unwrap_or_default();
                             match pick_agent(&agents, Some(requested)) {
                                 Ok(agent) => {
                                     select_next_created = true;
                                     writer.send(Message::Text(
-                                        ClientMessage::SessionNew { agent, cwd }
+                                        ClientMessage::SessionNew { agent, project_id }
                                             .to_json().into()
                                     )).await.map_err(|error| error.to_string())?;
                                 }
@@ -271,31 +295,63 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if line == "/new" {
-                            eprintln!("输入工作目录（回车 = server 默认 {default_cwd}，/cancel 取消）：");
-                            awaiting_new_cwd = true;
+                            if projects.is_empty() {
+                                eprintln!("还没有项目：先 /project add <path> 添加");
+                                continue;
+                            }
+                            print_projects(&projects, &recent_projects);
+                            eprintln!("输入项目 id 或标题（/cancel 取消）：");
+                            awaiting_project = true;
                             continue;
                         }
                         if let Some(rest) = line.strip_prefix("/new ") {
-                            // 一次性传两个：`/new <agent> <cwd>`
+                            // 一次性传两个：`/new <agent> <project_id>`
                             let rest = rest.trim();
-                            let (agent, cwd) = match rest.split_once(char::is_whitespace) {
-                                Some((agent, cwd)) => (agent, Some(cwd.trim())),
-                                None => (rest, None), // 只用默认 cwd（同设备时即 CLI 当前目录）
+                            let (agent, project_id) = match rest.split_once(char::is_whitespace) {
+                                Some((agent, id)) => (agent, id.trim()),
+                                None => {
+                                    eprintln!("用法: /new <agent> <project_id>；或直接 /new 交互选择");
+                                    continue;
+                                }
                             };
-                            if cwd == Some("") {
-                                eprintln!("用法: /new <agent> [cwd]；或直接 /new 交互选择");
+                            if !projects.iter().any(|item| item.id == project_id) {
+                                eprintln!("未知项目: {project_id}（先用 /projects 查看）");
                                 continue;
                             }
-                            let cwd = cwd.unwrap_or(&default_cwd).to_owned();
                             match pick_agent(&agents, Some(agent)) {
                                 Ok(agent) => {
                                     select_next_created = true;
                                     writer.send(Message::Text(
-                                        ClientMessage::SessionNew { agent, cwd }.to_json().into()
+                                        ClientMessage::SessionNew {
+                                            agent,
+                                            project_id: project_id.to_owned(),
+                                        }.to_json().into()
                                     )).await.map_err(|error| error.to_string())?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
+                            continue;
+                        }
+                        if line == "/projects" {
+                            writer.send(Message::Text(
+                                ClientMessage::ProjectList.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if let Some(path) = line.strip_prefix("/project add ") {
+                            writer.send(Message::Text(
+                                ClientMessage::ProjectAdd {
+                                    path: path.trim().to_owned(),
+                                    title: None,
+                                }.to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if let Some(path) = line.strip_prefix("/project browse ") {
+                            writer.send(Message::Text(
+                                ClientMessage::ProjectBrowse { path: path.trim().to_owned() }
+                                    .to_json().into()
+                            )).await.map_err(|error| error.to_string())?;
                             continue;
                         }
                         if importing {
@@ -325,7 +381,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/new 交互选 cwd→agent，或 /new <agent> [cwd]（省略用默认目录）；/capabilities [agent] 查能力；/fork <agent> <parent_id>；",
+                                "/projects /project add <path> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
                                 "/sessions /archive /use <id> /close /exit"
                             ));
                             continue;
@@ -525,5 +581,17 @@ fn print_sessions(sessions: &[acp_client::SessionSummary]) {
         if archived.len() > 20 {
             eprintln!("  ... 还有 {} 个（/archive 看全部）", archived.len() - 20);
         }
+    }
+}
+
+fn print_projects(projects: &[crate::protocol::Project], recent: &[String]) {
+    if projects.is_empty() {
+        eprintln!("还没有项目。输入 /project add <path> 添加（server 所在设备上的绝对路径）。");
+        return;
+    }
+    eprintln!("项目 ({}):", projects.len());
+    for project in projects {
+        let mark = if recent.first().map(String::as_str) == Some(project.id.as_str()) { " *" } else { "" };
+        eprintln!("  {} — {} ({}){}", project.id, project.title, project.path, mark);
     }
 }

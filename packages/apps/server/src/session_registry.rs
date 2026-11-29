@@ -87,7 +87,7 @@ impl SessionRegistry {
     }
 
     pub async fn create(
-        self: &Arc<Self>, spec: AcpAgentSpec, agent: &str, cwd: PathBuf,
+        self: &Arc<Self>, spec: AcpAgentSpec, agent: &str, project_id: &str, cwd: PathBuf,
     ) -> String {
         let id = self.next_id().await;
         let handle = self.spawn(
@@ -96,6 +96,7 @@ impl SessionRegistry {
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
         self.meta.lock().await.insert(id.clone(), SessionSummary {
             session_id: id.clone(),
+            project_id: Some(project_id.to_owned()),
             agent_session_id: None,
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
@@ -106,7 +107,8 @@ impl SessionRegistry {
     }
 
     pub async fn create_fork(
-        self: &Arc<Self>, spec: AcpAgentSpec, agent: &str, parent_id: String, cwd: PathBuf,
+        self: &Arc<Self>, spec: AcpAgentSpec, agent: &str, parent_id: String,
+        project_id: Option<String>, cwd: PathBuf,
     ) -> String {
         let id = self.next_id().await;
         let handle = self.spawn(
@@ -115,6 +117,7 @@ impl SessionRegistry {
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
         self.meta.lock().await.insert(id.clone(), SessionSummary {
             session_id: id.clone(),
+            project_id,
             agent_session_id: None,
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
@@ -135,6 +138,7 @@ impl SessionRegistry {
         agent_session_id: String,
         cwd: PathBuf,
         title: Option<String>,
+        project_id: &str,
     ) -> String {
         let key = format!("{agent}/{agent_session_id}");
         let mut sessions = self.sessions.lock().await;
@@ -152,6 +156,7 @@ impl SessionRegistry {
         self.agent_session_ids.lock().expect("agent session id 锁被污染").insert(id.clone(), agent_session_id.clone());
         self.meta.lock().await.insert(id.clone(), SessionSummary {
             session_id: id.clone(),
+            project_id: Some(project_id.to_owned()),
             agent_session_id: None,
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),

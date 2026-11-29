@@ -73,6 +73,18 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 用途：客户端连接目录的 key、多 route 重连时确认还是同一台 server、协议版本不兼容时
 明确报错、server 级能力降级。server 自身不知道其它 server 的存在。
 
+### 3.1.2 项目（命名后的工作目录）
+
+项目是 server 端实体，路径只在 server 所在设备上解释（对齐 t3code 的 environment 模型）。
+客户端 Add Project 时必须指定目标 server；单 server 时 UI 跳过选择。
+
+- 存储：`{config_dir}/aacode/projects.json`（`AACODE_PROJECTS` 可覆盖），原子写
+- 协议：`ProjectList` / `ProjectAdd { path, title }` / `ProjectBrowse { path }`
+- `SessionNew { agent, project_id }` —— cwd 从项目取，客户端不再裸传路径
+- `recent` 不存字段：从会话活跃度（内部 session id）推导，对齐 t3code
+- 导入会话时按 cwd 匹配项目，没有就自动建（t3code onboarding 扫描的简化版）
+- `ProjectBrowse` 是远程 GUI 选路径的必要端点；同机 GUI 也可用原生目录选择器
+
 ### 3.2 配对与认证
 
 - host 启动生成配对码（6 位短码）

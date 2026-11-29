@@ -37,6 +37,8 @@ pub struct DiscoveredAgentSession {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SessionSummary {
     pub session_id: String,
+    /// 所属项目（命名后的工作目录）。
+    pub project_id: Option<String>,
     /// agent 自己的 session id（ACP 的 id），fork / resume 时需要。
     pub agent_session_id: Option<String>,
     pub agent: String,

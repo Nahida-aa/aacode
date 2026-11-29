@@ -131,3 +131,6 @@ opencode 也不在 ACP 层过滤，只在 title 里带 `(@explore subagent)` 后
 `/sessions` 重新查询，`/archive` 只看归档。
 
 互操作实测见 `docs/plan/v2-interop-testing.md`。
+
+导入的会话按 cwd 自动归入已有项目；没有对应项目时 server 自动创建（见
+`remote-minimal-design.md` 的项目章节）。
