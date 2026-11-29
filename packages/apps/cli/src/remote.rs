@@ -167,6 +167,12 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         recent_projects = recent;
                         print_projects(&projects, &recent_projects);
                     }
+                    HostMessage::AgentAdded { agent } => {
+                        eprintln!("已添加 agent {} — {} {:?}", agent.name, agent.command, agent.args);
+                        if !agents.iter().any(|item| item.name == agent.name) {
+                            agents.push(agent);
+                        }
+                    }
                     HostMessage::ProjectAdded { project, origin: _, sequence: _ } => {
                         eprintln!("已添加项目 {} — {} ({})", project.id, project.title, project.path);
                         if !projects.iter().any(|item| item.id == project.id) {
@@ -335,6 +341,20 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             }
                             continue;
                         }
+                        if let Some(rest) = line.strip_prefix("/agent add ") {
+                            let parts: Vec<String> = rest.split_whitespace()
+                                .map(str::to_owned).collect();
+                            if let Some((command, args)) = parts.split_first() {
+                                writer.send(Message::Text(
+                                    ClientMessage::AgentAdd {
+                                        command: command.clone(),
+                                        args: args.to_vec(),
+                                        name: None,
+                                    }.to_json().into()
+                                )).await.map_err(|error| error.to_string())?;
+                            }
+                            continue;
+                        }
                         if line == "/projects" {
                             writer.send(Message::Text(
                                 ClientMessage::ProjectList { after_sequence: None }.to_json().into()
@@ -402,7 +422,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/projects /project add <path> /project rename <id> <title> /project remove <id> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
+                                "/agent add <command> [args...]；/projects /project add <path> /project rename <id> <title> /project remove <id> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
                                 "/sessions /archive /use <id> /close /exit"
                             ));
                             continue;

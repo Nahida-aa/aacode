@@ -34,6 +34,8 @@ pub enum ClientMessage {
     SessionList,
     /// 列出 server 配置的 agent。
     AgentList,
+    /// 运行时添加一个 ACP agent（command + args）。
+    AgentAdd { command: String, args: Vec<String>, name: Option<String> },
     /// 查询某个 agent 声明的 ACP 能力。
     Capabilities { agent: String },
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
@@ -89,6 +91,8 @@ pub enum HostMessage {
     SessionListed { sessions: Vec<SessionSummary> },
     /// server 配置的 agent 列表。
     Agents { agents: Vec<AgentDescriptor> },
+    /// 运行时新增了 agent。
+    AgentAdded { agent: AgentDescriptor },
     /// agent 声明的能力。
     CapabilitiesResult { agent: String, capabilities: AgentCapabilitiesSummary },
     /// 一个或多个 agent 设备上的会话列表。

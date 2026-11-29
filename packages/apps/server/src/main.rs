@@ -84,7 +84,11 @@ async fn run() -> Result<(), String> {
     eprintln!("server_id: {}", descriptor.server_id);
     eprintln!("配对码: {code}");
     eprintln!("监听: 0.0.0.0:{port}");
-    for agent in agents.list() {
+    let configured = agents.list();
+    if configured.is_empty() {
+        eprintln!("没有 ACP agent：server 正常启动，可在客户端用 AgentAdd 添加");
+    }
+    for agent in configured {
         eprintln!("agent: {} -> {} {:?}", agent.name, agent.command, agent.args);
     }
 
@@ -197,6 +201,20 @@ async fn handle_client(
                         writer.send(WsMessage::Text(
                             HostMessage::Agents { agents: state.agents.list() }.to_json().into()
                         )).await?;
+                    }
+                    ClientMessage::AgentAdd { command, args, name } => {
+                        match state.agents.add(command, args, name) {
+                            Ok(agent) => {
+                                let _ = state.broadcast_tx.send(HostMessage::AgentAdded {
+                                    agent,
+                                });
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
                     }
                     ClientMessage::Capabilities { agent } => {
                         match state.agents.capabilities(&agent).await {

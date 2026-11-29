@@ -289,3 +289,13 @@ t3code 的做法：`registry.start` 启动时把 catalog 中所有已启用 envi
   codex-acp / claude-acp 等），只登记启动命令，**不按 agent 名写任何协议分支**
 - 一个都没找到时明确报错，不让 GUI 假连接
 - 实测：无配置启动 server 自动发现 opencode + glm-acp-agent；GUI 无 env 也能自启并连接
+
+### server 不依赖 agent 存在
+
+对齐 t3code：ACP Registry driver `hasDefaultInstance: false`，server 没配 agent 也正常启动，
+UI 显示「Set up an agent」空状态。我们现在也一样：
+
+- PATH 探测不到、且没有 `agents.json` 时 server 照常启动，`/agents` 返回空
+- 协议加 `AgentAdd { command, args, name }` / `AgentAdded`，运行时添加并写回配置（0600）
+- CLI `/agent add <command> [args...]`；GUI 收到 `Agents` 空列表显示提示
+- 实测：空 agent 配置启动 → 添加 opencode → 广播生效

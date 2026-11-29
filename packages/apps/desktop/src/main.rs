@@ -83,6 +83,7 @@ struct App {
     /// 已应用的项目增量版本号；用于忽略过期广播和断线续传。
     project_sequence: Option<u64>,
     current_project: Option<String>,
+    agents: Vec<acp_client::AgentDescriptor>,
     selected_agent: Option<String>,
     catalog: aacode_remote_client::ConnectionCatalog,
     /// 设置窗口标题栏按下后等首次移动才 drag（同主窗口逻辑）。
@@ -353,6 +354,7 @@ impl App {
                 recent_projects: Vec::new(),
                 project_sequence: None,
                 current_project: None,
+                agents: Vec::new(),
                 selected_agent: None,
                 catalog,
                 settings_pending_drag: false,
@@ -942,9 +944,22 @@ impl App {
                 self.server_status = format!("会话 {} 个", self.server_sessions.len());
             }
             HostMessage::Agents { agents } => {
-                self.selected_agent = agents.first().map(|agent| agent.name.clone());
-                self.server_status = format!("当前 agent: {}",
-                    self.selected_agent.as_deref().unwrap_or("无"));
+                self.agents = agents;
+                self.selected_agent = self.agents.first().map(|agent| agent.name.clone());
+                self.server_status = if self.agents.is_empty() {
+                    "server 已连接，但没有 ACP agent：请添加或用 agents.json 配置".to_owned()
+                } else {
+                    format!("当前 agent: {}", self.selected_agent.as_deref().unwrap_or("无"))
+                };
+            }
+            HostMessage::AgentAdded { agent } => {
+                if !self.agents.iter().any(|item| item.name == agent.name) {
+                    self.agents.push(agent.clone());
+                }
+                if self.selected_agent.is_none() {
+                    self.selected_agent = Some(agent.name.clone());
+                }
+                self.server_status = format!("已添加 agent: {}", agent.name);
             }
             HostMessage::ProjectAdded { project, origin, sequence } => {
                 if self.project_sequence.is_some_and(|known| known >= sequence) {

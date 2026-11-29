@@ -11,7 +11,9 @@ use acp_client::{
 };
 
 pub struct AgentRegistry {
-    agents: Vec<AgentDescriptor>,
+    agents: std::sync::Mutex<Vec<AgentDescriptor>>,
+    /// 显式配置或默认路径；add 时写回，让配置跨重启保留。
+    config_path: Option<std::path::PathBuf>,
 }
 
 impl AgentRegistry {
@@ -21,31 +23,81 @@ impl AgentRegistry {
             .map_err(|error| format!("读取 agent 配置 {} 失败: {error}", path.display()))?;
         let agents: Vec<AgentDescriptor> = serde_json::from_str(&text)
             .map_err(|error| format!("解析 agent 配置失败: {error}"))?;
-        if agents.is_empty() {
-            return Err("agent 配置为空".into());
-        }
-        Self::validate(agents)
+        // 空列表是合法的：server 不依赖 agent 存在（对齐 t3code 的空状态）。
+        Self::new(agents, Some(path.to_owned()))
     }
 
     /// 命令行形式；没给命令时从 PATH 探测常见 ACP agent（agents.json 是可选覆盖）。
     pub fn from_command_args(args: Vec<String>) -> Result<Self, String> {
         if args.is_empty() {
             let discovered = Self::discover_local();
-            if discovered.is_empty() {
-                return Err("没有找到本机 ACP agent：请安装一个 ACP agent，或用 --agents / 命令行指定".into());
-            }
-            return Self::validate(discovered);
+            let config_path = dirs::config_dir().map(|dir| dir.join("aacode").join("agents.json"));
+            return Self::new(discovered, config_path);
         }
         let command = args.first().cloned().unwrap_or_default();
         let name = Path::new(&command)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| command.clone());
-        Self::validate(vec![AgentDescriptor {
+        Self::new(vec![AgentDescriptor {
             name,
             command,
             args: args.into_iter().skip(1).collect(),
-        }])
+        }], None)
+    }
+
+    fn new(agents: Vec<AgentDescriptor>, config_path: Option<std::path::PathBuf>) -> Result<Self, String> {
+        let agents = Self::validate_agents(agents)?;
+        Ok(Self { agents: std::sync::Mutex::new(agents), config_path })
+    }
+
+    /// 运行时添加一个 ACP agent（GUI/CLI 的「Add agent」，对齐 t3code Settings → Providers）。
+    pub fn add(&self, command: String, args: Vec<String>, name: Option<String>) -> Result<AgentDescriptor, String> {
+        let name = name.unwrap_or_else(|| {
+            Path::new(&command)
+                .file_name()
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_else(|| command.clone())
+        });
+        let agent = AgentDescriptor { name, command, args };
+        let mut agents = self.agents.lock().expect("agents 锁被污染");
+        // validate 的完整检查通过 clone 做，避免持锁时再调 list()。
+        Self::validate_agents({
+            let mut all = agents.clone();
+            all.push(agent.clone());
+            all
+        })?;
+        if agents.iter().any(|item| item.name == agent.name) {
+            return Err(format!("agent 名字已存在: {}", agent.name));
+        }
+        agents.push(agent.clone());
+        let snapshot = agents.clone();
+        drop(agents);
+        if let Err(error) = self.persist(&snapshot) {
+            eprintln!("保存 agent 配置失败: {error}");
+        }
+        Ok(agent)
+    }
+
+    fn persist(&self, agents: &[AgentDescriptor]) -> Result<(), String> {
+        let Some(path) = &self.config_path else { return Ok(()) };
+        let text = serde_json::to_string_pretty(agents)
+            .map_err(|error| format!("序列化 agent 配置失败: {error}"))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
+        }
+        let temp = path.with_extension("tmp");
+        std::fs::write(&temp, text)
+            .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
+        std::fs::rename(&temp, path)
+            .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
     }
 
     /// 从 PATH 探测本机可用的 ACP agent。只登记启动命令，不按名字写任何协议分支。
@@ -73,7 +125,7 @@ impl AgentRegistry {
         found
     }
 
-    fn validate(agents: Vec<AgentDescriptor>) -> Result<Self, String> {
+    fn validate_agents(agents: Vec<AgentDescriptor>) -> Result<Vec<AgentDescriptor>, String> {
         let mut seen = std::collections::HashSet::new();
         for agent in &agents {
             if agent.name.is_empty() {
@@ -86,22 +138,22 @@ impl AgentRegistry {
                 return Err(format!("重复的 agent name: {}", agent.name));
             }
         }
-        Ok(Self { agents })
+        Ok(agents)
     }
 
     pub fn list(&self) -> Vec<AgentDescriptor> {
-        self.agents.clone()
+        self.agents.lock().expect("agents 锁被污染").clone()
     }
 
     pub fn names(&self) -> Vec<String> {
-        self.agents.iter().map(|agent| agent.name.clone()).collect()
+        self.list().into_iter().map(|agent| agent.name).collect()
     }
 
     pub fn spec(&self, name: &str) -> Result<acp_client::AcpAgentSpec, String> {
-        self.agents
-            .iter()
+        self.list()
+            .into_iter()
             .find(|agent| agent.name == name)
-            .map(AgentDescriptor::spec)
+            .map(|agent| agent.spec())
             .ok_or_else(|| format!("未知 agent: {name}"))
     }
 
@@ -116,14 +168,14 @@ impl AgentRegistry {
         &self,
         names: &[String],
     ) -> Result<Vec<DiscoveredAgentSession>, String> {
+        let all = self.list();
         let selected: Vec<&AgentDescriptor> = if names.is_empty() {
-            self.agents.iter().collect()
+            all.iter().collect()
         } else {
             names
                 .iter()
                 .map(|name| {
-                    self.agents
-                        .iter()
+                    all.iter()
                         .find(|agent| &agent.name == name)
                         .ok_or_else(|| format!("未知 agent: {name}"))
                 })
