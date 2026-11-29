@@ -343,7 +343,12 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
                 "dark" => "Catppuccin Macchiato",
                 _ => "Follows system appearance",
             };
-            column = column.push(text(theme_name).size(12.).color(colors.text_muted));
+            // Zed 也有 Theme Name 这个 SettingItem（title + description + 控件）。
+            column = column.push(SettingItem::new(
+                "Theme Name",
+                "The name of your selected theme.",
+                text(theme_name).size(14.).color(colors.text).into(),
+            ).into_element(theme));
         }
     }
 
