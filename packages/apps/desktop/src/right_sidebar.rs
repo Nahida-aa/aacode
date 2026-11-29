@@ -5,7 +5,9 @@
 //! 目前内容还没设计，先用占位文字——不自行编造未确认的面板。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{IconButton, IconSize, WindowButtonLayout, WindowControl, controls_group};
+use aa_ui_iced::{
+    IconButton, IconSize, WindowButtonLayout, WindowControl, controls_group_with_padding,
+};
 use iced::widget::{container, row, rule, text};
 use iced::{Alignment, Element, Length};
 use workspace::Sidebar;
@@ -80,7 +82,17 @@ pub fn view<'a, Message: Clone + 'a>(
         .into_element(theme),
     );
     if let Some(map) = map_window_control {
-        if let Some(controls) = controls_group(theme, &button_layout.right, map) {
+        if let Some(controls) = controls_group_with_padding(
+            theme,
+            &button_layout.right,
+            map,
+            iced::Padding {
+                // 切换按钮 → 窗口按钮的间距调小一点；右侧仍留 12px 贴窗口边缘。
+                left: 8.0,
+                right: aa_ui_iced::CAPTION_GROUP_PADDING,
+                ..Default::default()
+            },
+        ) {
             header = header.push(controls);
         }
     }

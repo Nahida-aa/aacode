@@ -309,6 +309,10 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮组、sidebar 却没画」——
 表现为右侧栏只剩切换按钮（设置 `standard` 时踩过）。
 
+间距：左侧栏 toggle→搜索 2px（`Space::width`）；右侧栏 toggle→窗口按钮组用
+`controls_group_with_padding` 把左 padding 从默认 12px 调到 8px，右侧仍 12px 贴窗口边缘。
+改组间距别动全局 `CAPTION_GROUP_PADDING`，否则标题栏也跟着变。
+
 ## 更新记录
 
 | 日期 | 改动 | 依据 |
