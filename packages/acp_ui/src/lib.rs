@@ -291,7 +291,9 @@ impl AgentPanel {
         // 底部消息编辑器（Zed render_message_editor:5655）：
         // 整条 strip 背景 editor_background、顶部 1px 边框、内容居中且限宽；
         // 编辑器本身透明无边框，右上角有展开按钮；动作行 + / 发送。
-        let mut editor_lines = iced::widget::column![].spacing(4);
+        let mut editor_lines = iced::widget::column![]
+            .width(Length::Fill) // 编辑器要占满可用宽度，否则长行会被裁掉
+            .spacing(4);
         if let Some(path) = project_path {
             let name = path
                 .file_name()

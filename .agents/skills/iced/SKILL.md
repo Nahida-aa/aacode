@@ -447,6 +447,7 @@ meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(
 编辑器字号走 Zed `agent_buffer_font_size`（默认 12px，不是 `buffer_font_size` 15px）。
 编辑器行数从设置读 `agent.message_editor_min_lines`（默认 4，max = min×2），
 高度 = clamp(草稿行数, min, max) × 18px——超过 min 就长高、到 max 封顶。
+编辑器所在列必须 `width(Fill)`，否则长行会被裁掉、后半截字符看不见。
 aacode settings 里加了该字段，settings.example.jsonc 有示例。
 **Enter 发送，Shift/Ctrl/Cmd+Enter 换行**。
 展开按钮 `IconSize::Small`(14px)，发送按钮默认 `Medium`(16px)——**两者大小不同**。
@@ -648,3 +649,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | tooltip 内部对称留白（8/12），meta 不画键帽框 | 用户观察；aa-stack 本次 |
 | 2026-11-29 | 编辑器默认 4 行高；Shift+Enter 换行 | Zed `default.json:1423`；aa-stack/aacode 本次 |
 | 2026-11-29 | 行数改从 agent.message_editor_min_lines 读，max=min×2，动态长高 | Zed `agent_settings.rs:293`；aacode 本次 |
+| 2026-11-29 | 编辑器列 width(Fill)，修复长行后半截被裁 | 用户观察；aacode 本次 |
