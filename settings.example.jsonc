@@ -29,8 +29,10 @@
   },
 
   // agent 消息编辑器最少行数（Zed 默认 4，最多行数 = 此值 × 2）。
+  // max_content_width 默认空 = 不限宽；想给内容区限宽时填像素值。
   "agent": {
-    "message_editor_min_lines": 4
+    "message_editor_min_lines": 4,
+    "max_content_width": null
   },
 
   // 本机 mitmproxy（mitmweb）监听 8080。改成 http:// 也行 —— `https://` 表示

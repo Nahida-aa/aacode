@@ -307,6 +307,9 @@ pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> 
 pub struct AgentSettings {
     #[serde(default = "default_message_editor_min_lines")]
     pub message_editor_min_lines: usize,
+    /// 可选的内容区最大宽度；默认空 = 不限宽，编辑器铺满主区。
+    #[serde(default)]
+    pub max_content_width: Option<usize>,
 }
 
 fn default_message_editor_min_lines() -> usize {
@@ -317,6 +320,7 @@ impl Default for AgentSettings {
     fn default() -> Self {
         Self {
             message_editor_min_lines: default_message_editor_min_lines(),
+            max_content_width: None,
         }
     }
 }

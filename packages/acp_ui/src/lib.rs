@@ -98,8 +98,15 @@ pub fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<
 
 /// 按可用宽度估算折行后的行数（12px 等宽字符约 7.2px/字）。
 /// Zed 的 Editor 自己处理 wrap 和 min/max lines；iced 需要宿主算高度。
-fn wrapped_lines(text: &str, viewport_width: f32) -> usize {
-    let available = (viewport_width - 24.0).max(80.0);
+fn wrapped_lines(
+    text: &str,
+    viewport_width: f32,
+    max_content_width: Option<usize>,
+) -> usize {
+    let width = max_content_width
+        .map(|max| (max as f32).min(viewport_width))
+        .unwrap_or(viewport_width);
+    let available = (width - 24.0).max(80.0);
     let per_line = (available / 7.2).max(1.0) as usize;
     // 用 split('\n') 而不是 lines()：lines() 不算末尾换行产生的空行，
     // 导致「在最后一行按换行」后高度不长，要等输入字符才长。
@@ -261,6 +268,7 @@ impl AgentPanel {
         theme: &'a AppTheme,
         project_path: Option<&'a std::path::Path>,
         min_lines: usize,
+        max_content_width: Option<usize>,
         viewport_width: f32,
     ) -> Element<'a, Message> {
         let colors = theme.colors();
@@ -341,7 +349,7 @@ impl AgentPanel {
             &self.draft,
             "",
             Message::PromptEdit,
-            wrapped_lines(&self.draft.text(), viewport_width),
+            wrapped_lines(&self.draft.text(), viewport_width, max_content_width),
             min_lines,
             theme,
         ));
@@ -465,8 +473,11 @@ impl AgentPanel {
                 // 视觉上最后一行到动作行只有 ~4px，所以这里保持 4。
                 iced::widget::column![editor_row, action_row].spacing(4),
             )
-            // 不设最大宽度：编辑器铺满主区，只用内层 px_2(8)。
-            .width(Length::Fill)
+            // max_content_width 默认空 = 不限宽（铺满主区）；设了才限宽居中。
+            .width(match max_content_width {
+                Some(max) => Length::Fixed((max as f32).min(viewport_width).max(200.0)),
+                None => Length::Fill,
+            })
             .padding(iced::Padding {
                 top: 8.0,
                 right: 8.0,
@@ -517,7 +528,7 @@ mod bounds_tests {
         let theme = aa_theme_iced::Theme::dark();
         for width in [1024.0_f32, 600.0, 400.0] {
             let panel = AgentPanel::new("debug");
-            let element = panel.view(&theme, None, 4, width);
+            let element = panel.view(&theme, None, 4, None, width);
             let mut simulator = iced_test::Simulator::with_size(
                 iced_test::core::Settings::default(),
                 iced::Size::new(width, 768.0),
@@ -548,9 +559,11 @@ mod wrapping_tests {
 
     #[test]
     fn trailing_newline_increases_line_count() {
-        assert_eq!(wrapped_lines("a", 1024.0), 1);
-        assert_eq!(wrapped_lines("a\n", 1024.0), 2);
-        assert_eq!(wrapped_lines("a\nb", 1024.0), 2);
-        assert_eq!(wrapped_lines("a\nb\n", 1024.0), 3);
+        assert_eq!(wrapped_lines("a", 1024.0, None), 1);
+        assert_eq!(wrapped_lines("a\n", 1024.0, None), 2);
+        assert_eq!(wrapped_lines("a\nb", 1024.0, None), 2);
+        assert_eq!(wrapped_lines("a\nb\n", 1024.0, None), 3);
+        // 设了限宽时按较小值估算折行。
+        assert_eq!(wrapped_lines("a\nb", 1024.0, Some(850)), 2);
     }
 }

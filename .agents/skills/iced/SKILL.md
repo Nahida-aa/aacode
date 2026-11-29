@@ -434,9 +434,9 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 `element_background`，助手左对齐透明带 1px 边框。
 底部**消息编辑器**不是圆角盒子（Zed `render_message_editor:5655`）：整条 strip
 背景 `editor_background` + 上方 1px 边框，内部 [编辑器行, 动作行]；编辑器本身
-透明无边框、**没有 placeholder 文字**；**不设最大宽度**（用户明确不要给 Markdown
-限宽，删掉 `agent.max_content_width`），strip 铺满主区、内层左右 padding 8px，
-折行行数用视口宽度估算。编辑器行右上角有展开按钮（`IconName::Maximize`）。
+透明无边框、**没有 placeholder 文字**；`agent.max_content_width` 是 `Option<usize>`，
+**默认空 = 不限宽**（用户不想给 Markdown 限宽），strip 铺满主区、内层左右 padding 8px；
+显式设了才限宽居中。折行行数按限宽/视口的较小值估算。编辑器行右上角有展开按钮。
 Tooltip 出现在元素**上方**
 （Zed 默认；iced 默认是下方，已改）。动作行**左下角是 `+` 号 Add Context 按钮**
 （Zed `render_add_context_button:6944`，IconName::Plus、Small、muted），
@@ -484,9 +484,10 @@ message_editor 自身没有上下 padding（左右 4/8），别从 `inline_promp
 会导致「在最后一行按换行」后高度不长、要等输入字符才长。
 编辑器所在列必须 `width(Fill)`；**同一行里不能再有第二个 `Space(Fill)`**——
 iced 会把 Fill 宽度平分给多个子节点，编辑器只剩一半，右侧字符就像被覆盖。
-输入区**不限宽**：外层 strip 铺满（`width(Fill)`），内层 `.px_2()`=8，
-所以编辑器到主区左边缘恒为 8px（无论窗口宽窄）。settings 里不再有
-`agent.max_content_width`。折行行数按 `viewport_width` 估算。
+输入区默认**不限宽**：外层 strip 铺满（`width(Fill)`），内层 `.px_2()`=8，
+所以编辑器到主区左边缘恒为 8px（无论窗口宽窄）。`agent.max_content_width`
+保留为 `Option<usize>`，默认 `null`/缺省=不限宽；显式填像素值时才限宽居中。
+折行行数按 `min(限宽, viewport_width)` 估算。
 **Enter 发送，Shift/Ctrl/Cmd+Enter 换行**。
 展开按钮 `IconSize::Small`(14px)，发送按钮默认 `Medium`(16px)——**两者大小不同**。
 Zed `+` 右边还有 **Follow agent** 按钮（`IconName::Crosshair`、Small、muted、
@@ -712,7 +713,7 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 行数改从 agent.message_editor_min_lines 读，max=min×2，动态长高 | Zed `agent_settings.rs:293`；aacode 本次 |
 | 2026-11-29 | 编辑器列 width(Fill)，修复长行后半截被裁 | 用户观察；aacode 本次 |
 | 2026-11-29 | 输入区限宽从 agent.max_content_width 读（默认 850，对齐 Zed 左边距） | Zed `default.json:1218`；aacode 本次 |
-| 2026-11-30 | 去掉 max_content_width：编辑器铺满主区，折行按视口宽估算；设置字段删除 | 用户要求；aacode 本次 |
+| 2026-11-30 | max_content_width 改为 Option<usize>，默认空=不限宽；显式填值才限宽 | 用户要求；aacode 本次 |
 | 2026-11-30 | 面板按钮高亮用 text_accent；空目录显示文件夹图标且隐藏 chevron | Zed `project_panel.rs:7159`；iced_test 截图验证；aacode 本次 |
 | 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
 | 2026-11-29 | 长行不换行：显式 WordOrGlyph wrapping + iced advanced feature | iced Wrapping 默认值；aa-stack 本次 |
