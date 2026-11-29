@@ -30,7 +30,7 @@ pub struct ThreadInfo {
     /// server 环境名（第二行左侧的「设备」）。
     pub environment_label: Option<String>,
     /// server 平台，用来选环境图标。
-    pub environment_platform: Option<String>,
+    pub environment_machine: Option<String>,
     /// 状态开始时间，用来算 working / waiting 的持续时间。
     pub since: SystemTime,
 }
@@ -43,7 +43,7 @@ impl ThreadInfo {
             status: ThreadStatus::Ready,
             agent: String::new(),
             environment_label: None,
-            environment_platform: None,
+            environment_machine: None,
             since: SystemTime::now(),
         }
     }
@@ -267,7 +267,7 @@ pub fn view<'a, Message: Clone + 'a>(
             // 对齐 t3code 的 metaLine，但 status 放在右侧（t3code 放标题行）。
             let mut meta = row![].spacing(4).align_y(Alignment::Center).push(
                 Icon::new(thread_status::environment_icon(
-                    thread.environment_platform.as_deref(),
+                    thread.environment_machine.as_deref(),
                 ))
                 .size(IconSize::XSmall)
                 .color(colors.icon_muted)
@@ -319,7 +319,7 @@ pub fn view<'a, Message: Clone + 'a>(
                     top: 4.0,
                     right: 10.0,
                     bottom: 4.0,
-                    left: 18.0,
+                    left: 6.0,
                 })
                 .selected(selected)
                 .on_click(move || on_click(self::Message::ActivateThread(id.clone())));

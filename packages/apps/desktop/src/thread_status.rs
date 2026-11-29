@@ -84,16 +84,18 @@ impl ThreadStatus {
     }
 }
 
-/// server 平台 → t3code 同款 EnvironmentMachineIcon。
-/// 我们只有 OS 字符串，没有 t3code 的 machine kind；未知平台按 t3code
-/// 的默认规则回退到 server。
-pub fn environment_icon(platform: Option<&str>) -> aa_icons::IconName {
+/// 设备类型（不是 OS）→ t3code 同款 EnvironmentMachineIcon。
+/// t3code 的 kind 集合：server / cloud / linux / desktop / laptop /
+/// mac-mini / mac-studio；未知回退 server（与它的 resolveEnvironmentMachineKind 一致）。
+pub fn environment_icon(machine: Option<&str>) -> aa_icons::IconName {
     use aa_icons::IconName;
-    match platform.unwrap_or_default().to_ascii_lowercase().as_str() {
+    match machine.unwrap_or_default().to_ascii_lowercase().as_str() {
         "linux" => IconName::Linux,
         "cloud" => IconName::MachineCloud,
-        "windows" | "darwin" | "macos" | "mac" => IconName::MachineDesktop,
+        "desktop" => IconName::MachineDesktop,
         "laptop" => IconName::MachineLaptop,
+        "mac-mini" => IconName::MachineMacMini,
+        "mac-studio" => IconName::MachineMacStudio,
         _ => IconName::MachineServer,
     }
 }

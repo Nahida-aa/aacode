@@ -32,8 +32,8 @@ pub struct Connection {
     pub my_client_id: Option<String>,
     /// 环境名（对应 t3code environment label，来自 ServerDescriptor.label）。
     pub environment_label: Option<String>,
-    /// 环境平台，用来选侧边栏的环境图标。
-    pub environment_platform: Option<String>,
+    /// 设备类型（EnvironmentMachineKind），用来选侧边栏环境图标。
+    pub environment_machine: Option<String>,
     pub status: String,
     pub catalog: aacode_remote_client::ConnectionCatalog,
 }
@@ -97,7 +97,7 @@ impl App {
                     self.connection.my_client_id = Some(client_id);
                     // 环境名/平台随握手拿到，线程列表第二行用（t3code 同款来源）。
                     self.connection.environment_label = Some(descriptor.label.clone());
-                    self.connection.environment_platform = Some(descriptor.platform.clone());
+                    self.connection.environment_machine = descriptor.machine.clone();
                     self.connection.status =
                         format!("已连接 {} ({})", descriptor.label, descriptor.server_id);
                     eprintln!(

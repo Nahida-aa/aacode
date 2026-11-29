@@ -180,7 +180,12 @@ pub struct ServerCapabilities {
 pub struct ServerDescriptor {
     pub server_id: String,
     pub label: String,
+    /// OS 类型（ linux / macos / windows ...）。
     pub platform: String,
+    /// 设备类型（t3code EnvironmentMachineKind）：server / cloud / linux /
+    /// desktop / laptop / mac-mini / mac-studio。None = 未知，客户端回退 server。
+    #[serde(default)]
+    pub machine: Option<String>,
     pub version: String,
     pub protocol_version: u32,
     pub capabilities: ServerCapabilities,

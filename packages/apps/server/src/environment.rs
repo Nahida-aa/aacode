@@ -62,6 +62,9 @@ pub fn descriptor() -> Result<ServerDescriptor, String> {
         label: std::env::var("AACODE_SERVER_LABEL")
             .unwrap_or_else(|_| std::env::var("HOSTNAME").unwrap_or_else(|_| "aacode".into())),
         platform: std::env::consts::OS.to_owned(),
+        // 设备类型与 OS 不是一回事：同一台 Linux 可能是服务器、笔记本或云主机。
+        // 显式配置优先，未配置就留空，客户端按 t3code 的默认值回退 server。
+        machine: std::env::var("AACODE_SERVER_MACHINE").ok(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         protocol_version: PROTOCOL_VERSION,
         capabilities: ServerCapabilities {

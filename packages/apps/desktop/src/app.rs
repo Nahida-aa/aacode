@@ -143,7 +143,7 @@ impl App {
                     server: None,
                     my_client_id: None,
                     environment_label: None,
-                    environment_platform: None,
+                    environment_machine: None,
                     status: initial_status,
                     catalog,
                 },
@@ -490,6 +490,7 @@ mod tests {
             server_id: "test-server".into(),
             label: "test".into(),
             platform: "linux".into(),
+            machine: None,
             version: "0.1.0".into(),
             protocol_version: 1,
             capabilities: ServerCapabilities {
@@ -735,6 +736,7 @@ mod tests {
             server_id: "test".into(),
             label: "My Machine".into(),
             platform: "linux".into(),
+            machine: None,
             version: "0.1".into(),
             protocol_version: 1,
             capabilities: ServerCapabilities {
