@@ -4,7 +4,7 @@
 //! 不连 ACP、不读设置。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{PopoverMenu, WindowButtonLayout, WindowControl};
+use aa_ui_iced::{PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl};
 use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
 use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
@@ -151,8 +151,15 @@ impl App {
             }),
             Message::Search => Task::none(),
             Message::OpenProjectMenu => {
-                self.project_menu =
-                    Some(self.last_cursor.unwrap_or(iced::Point::new(80.0, 40.0)));
+                // Zed 把 popover 锚在触发按钮的右下角，不是光标左上角。
+                // last_cursor 是点击 Add Project 时的指针（≈按钮中心）；
+                // IconButton Small 盒 22×22（14px 图标 + 左右各 4px padding）。
+                let center = self.last_cursor.unwrap_or(iced::Point::new(80.0, 40.0));
+                let button_half = 11.0;
+                self.project_menu = Some(iced::Point::new(
+                    center.x + button_half,
+                    center.y + button_half,
+                ));
                 Task::none()
             }
             Message::DismissProjectMenu => {
@@ -339,10 +346,18 @@ impl App {
         }
         if let Some(position) = self.project_menu {
             let content = project_popover_content(&self.theme, &self.project_search);
+            // Zed Add Project：浮层 TopRight 贴在按钮 BottomRight 的 (-4,+4) 处
+            // （.anchor(BottomRight) + 顶部溢出翻转，offset(-2,-2) 翻倍）。
             let popover = PopoverMenu::new(position)
+                .anchor(PopoverAnchor::TopRight)
+                .offset(iced::Vector::new(-4.0, 4.0))
                 .content(content)
                 .min_width(288.0);
-            stack = stack.push(popover.overlay(&self.theme, Message::DismissProjectMenu));
+            stack = stack.push(popover.overlay(
+                &self.theme,
+                self.viewport,
+                Message::DismissProjectMenu,
+            ));
         }
         stack.into()
     }
@@ -525,8 +540,10 @@ mod tests {
     fn add_project_menu_opens_and_dismisses() {
         let (mut app, _) = App::boot();
         assert!(app.project_menu.is_none());
+        app.last_cursor = Some(iced::Point::new(100.0, 20.0));
         let _ = app.update(Message::OpenProjectMenu);
-        assert!(app.project_menu.is_some());
+        // 锚点 = 按钮右下角（光标 ≈ 按钮中心 + 半尺寸 11）。
+        assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
     }

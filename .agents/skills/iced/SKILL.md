@@ -272,6 +272,12 @@ Zed 的 Add Project 弹的是 `SidebarRecentProjects::popover()`（**每次点�
 不是启动时缓存），内容不是静态菜单，所以 aa_ui_iced 补了 `PopoverMenu`（装任意 Element，
 区别于只装静态条目的 `ContextMenu`）。结构（**两条分隔线，别漏**）：
 
+定位也和 Zed 对齐：`.anchor(BottomRight)` + 默认 `attach=TopRight` + `offset(-2,-2)`，
+按钮在窗口顶部 → 垂直翻转 → 浮层 **TopRight** 贴在按钮 **BottomRight** 的 `(-4,+4)`。
+所以不是「光标当左上角」：aacode 用 `last_cursor + (11,11)` 算出按钮右下角，
+`PopoverMenu::anchor(TopRight).offset(-4,4)` + `viewport` snap 回窗口（8px 边距）。
+iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用预知浮层尺寸。
+
 1. 搜索框——Zed picker 的 editor（在 `Start` 位置），无边框、透明底、坐在浮层背景上
 2. **`Divider::horizontal()`**（`border_variant`）——`render_editor` 在 editor 后面自动接的，
    `picker/render.rs:124`；默认 `editor_position = Start`（`picker.rs:157`）
@@ -296,3 +302,4 @@ Zed 的 Add Project 弹的是 `SidebarRecentProjects::popover()`（**每次点�
 | 2026-11-29 | 侧边栏拖拽手柄：全局指针事件驱动 + clamp + 双击复位 | aacode `ad38656`；aa-term 同款做法 |
 | 2026-11-29 | **纠正**手柄用 Stack overlay 透明命中区，不占布局不画背景；色块模拟方案废弃 | gpui `multi_workspace.rs:2210`；aacode `8ee9c69` |
 | 2026-11-29 | 补 PopoverMenu 组件；Add Project 三段结构 + 两条分隔线；纠正「搜索框下无线」 | Zed `picker/render.rs:96/124`、`sidebar_recent_projects.rs:393`；aacode `e22aa2b` |
+| 2026-11-29 | PopoverMenu 改为锚点+角定位，对齐 Zed Add Project 落点；不是光标左上角 | Zed `sidebar.rs:6986`、`popover_menu.rs:246/376`；aacode 本次 |
