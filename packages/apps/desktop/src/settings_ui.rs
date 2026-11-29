@@ -5,8 +5,8 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, Icon, IconButton, IconSize, TitleBar, TreeViewItem, WindowButtonLayout,
-    WindowControl,
+    Button, ContextMenu, ContextMenuEntry, Icon, IconButton, IconSize, TitleBar, TreeViewItem,
+    WindowButtonLayout, WindowControl,
 };
 use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
@@ -30,6 +30,10 @@ enum SelectedNav {
 #[derive(Debug)]
 pub struct SettingsUi {
     pub category: Category,
+    /// 当前主题模式（dark / light / system）。
+    pub theme_mode: String,
+    /// Theme Mode 下拉菜单（Zed render_dropdown）。
+    pub theme_menu: Option<ContextMenu<Message>>,
     selected_nav: SelectedNav,
     /// 根分类的展开态（子项 = 该页的 SectionHeader）。
     pub expanded: [bool; 2],
@@ -59,9 +63,11 @@ impl SettingsUi {
         self.expanded[category as usize] = !self.expanded[category as usize];
     }
 
-    pub fn new(button_layout_value: String) -> Self {
+    pub fn new(button_layout_value: String, theme_mode: String) -> Self {
         Self {
             category: Category::General,
+            theme_mode,
+            theme_menu: None,
             selected_nav: SelectedNav::Root(Category::General),
             expanded: [false, false],
             search: String::new(),
@@ -80,6 +86,9 @@ pub enum Message {
     ToggleCategory(Category),
     SearchInput(String),
     ButtonLayoutInput(String),
+    ThemeMode(String),
+    OpenThemeMenu,
+    CloseThemeMenu,
     /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
     WindowControl(WindowControl),
     DragWindow,
@@ -142,11 +151,17 @@ pub fn window_view<'a>(
         .on_window_control(Message::WindowControl)
         .into_element();
 
-    iced::widget::column![title_bar, iced::widget::row![nav, page].height(Fill)]
-        .spacing(0)
-        .width(Fill)
-        .height(Fill)
-        .into()
+    let content: Element<'a, Message> =
+        iced::widget::column![title_bar, iced::widget::row![nav, page].height(Fill)]
+            .spacing(0)
+            .width(Fill)
+            .height(Fill)
+            .into();
+    if let Some(menu) = &state.theme_menu {
+        iced::widget::stack![content, menu.overlay(theme, Message::CloseThemeMenu)].into()
+    } else {
+        content
+    }
 }
 
 /// 搜索框：Zed `render_search` 是手搓的 h_flex（放大镜 + editor + 清除按钮），
@@ -299,8 +314,32 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
         Category::Appearance => {
             column = column.push(text("Theme").size(14.).color(colors.text));
             column = column.push(
-                text("主题设置尚未接入。").size(13.).color(colors.text_muted),
+                text("Theme Mode").size(13.).color(colors.text),
             );
+            column = column.push(
+                text("Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.")
+                    .size(12.)
+                    .color(colors.text_muted),
+            );
+            let label = match state.theme_mode.as_str() {
+                "light" => "Light",
+                "dark" => "Dark",
+                _ => "System",
+            };
+            column = column.push(
+                Button::new(
+                    format!("Theme Mode: {label}"),
+                    Some(Message::OpenThemeMenu),
+                )
+                .into_element(theme),
+            );
+            // Zed Theme Name 字段；内置主题只有两套，按模式推导显示。
+            let theme_name = match state.theme_mode.as_str() {
+                "light" => "Catppuccin Latte",
+                "dark" => "Catppuccin Macchiato",
+                _ => "Follows system appearance",
+            };
+            column = column.push(text(theme_name).size(12.).color(colors.text_muted));
         }
     }
 
@@ -317,7 +356,7 @@ mod tests {
 
     #[test]
     fn toggle_category_expands_and_search_forces_expanded() {
-        let mut ui = SettingsUi::new("standard".into());
+        let mut ui = SettingsUi::new("standard".into(), "system".into());
         assert!(!ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(ui.is_expanded(Category::General));
@@ -329,7 +368,7 @@ mod tests {
 
     #[test]
     fn selecting_section_does_not_select_root() {
-        let mut ui = SettingsUi::new("standard".into());
+        let mut ui = SettingsUi::new("standard".into(), "system".into());
         ui.select_section(Category::Appearance);
         assert_eq!(ui.category, Category::Appearance);
         assert!(matches!(

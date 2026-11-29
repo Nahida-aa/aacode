@@ -4,7 +4,9 @@
 //! 不连 ACP、不读设置。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl};
+use aa_ui_iced::{
+    ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl,
+};
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Element, Length, Task, window};
 use std::path::{Path, PathBuf};
@@ -27,6 +29,10 @@ struct ServerSession {
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
 struct App {
     theme: AppTheme,
+    /// 主题模式（dark / light / system），对应设置 theme.mode。
+    theme_mode: String,
+    /// 系统明暗（theme.mode = system 时用）。
+    system_mode: iced::theme::Mode,
     workspace: MultiWorkspace<ThreadSidebar, RightSidebar>,
     /// 窗口按钮布局：boot 时从系统设置读一次（gsettings/kwinrc），不在 view 里反复读。
     button_layout: WindowButtonLayout,
@@ -73,6 +79,8 @@ struct App {
     catalog: aacode_remote_client::ConnectionCatalog,
     /// 设置窗口标题栏按下后等首次移动才 drag（同主窗口逻辑）。
     settings_pending_drag: bool,
+    /// 设置窗口内最后的指针位置（给 Theme Mode 菜单定位）。
+    settings_cursor: Option<iced::Point>,
 }
 
 /// 所有状态变更都经这里。
@@ -93,6 +101,7 @@ enum Message {
     /// 设置界面消息。
     SettingsMessage(SettingsMessage),
     SettingsWindowOpened(window::Id),
+    SystemThemeChanged(iced::theme::Mode),
     /// 某个窗口被关掉（系统 X 按钮）。
     WindowClosed(window::Id),
     OpenRemoteFolder,
@@ -240,13 +249,18 @@ impl App {
             .map(|settings| settings.title_bar.button_layout.clone())
             .unwrap_or_else(|_| "platform_default".to_owned());
         let button_layout = button_layout_from_setting(&layout_value);
+        let theme_mode = aacode_settings::Settings::load(&settings_file_path())
+            .map(|settings| settings.theme.mode.clone())
+            .unwrap_or_else(|_| "system".to_owned());
         let mut left = ThreadSidebar::new();
         left.set_button_layout(button_layout);
         let mut right = RightSidebar::new();
         right.set_button_layout(button_layout);
         (
             Self {
-                theme: AppTheme::dark(),
+                theme: theme_from_mode(&theme_mode, iced::theme::Mode::Dark),
+                theme_mode: theme_mode.clone(),
+                system_mode: iced::theme::Mode::Dark,
                 workspace: MultiWorkspace::new(left, right),
                 resizing_sidebar: None,
                 pending_window_drag: false,
@@ -256,7 +270,7 @@ impl App {
                 project_menu: None,
                 project_search: String::new(),
                 project_path: None,
-                settings: SettingsUi::new(layout_value),
+                settings: SettingsUi::new(layout_value, theme_mode.clone()),
                 settings_window: None,
                 connect_menu: None,
                 remote_host: "127.0.0.1:3773".to_owned(),
@@ -277,9 +291,10 @@ impl App {
                 catalog: aacode_remote_client::ConnectionCatalog::load()
                     .unwrap_or_else(|_| unreachable!("连接目录读取失败")),
                 settings_pending_drag: false,
+                settings_cursor: None,
                 button_layout,
             },
-            Task::none(),
+            iced::system::theme().map(Message::SystemThemeChanged),
         )
     }
 
@@ -508,6 +523,38 @@ impl App {
                         Task::none()
                     }
                 }
+                SettingsMessage::OpenThemeMenu => {
+                    let position = self.settings_cursor.unwrap_or(iced::Point::new(300.0, 180.0));
+                    self.settings.theme_menu = Some(
+                        ContextMenu::new(position)
+                            .entry(ContextMenuEntry::new("Dark").on_press(
+                                SettingsMessage::ThemeMode("dark".into()),
+                            ))
+                            .entry(ContextMenuEntry::new("Light").on_press(
+                                SettingsMessage::ThemeMode("light".into()),
+                            ))
+                            .entry(ContextMenuEntry::new("System").on_press(
+                                SettingsMessage::ThemeMode("system".into()),
+                            )),
+                    );
+                    Task::none()
+                }
+                SettingsMessage::CloseThemeMenu => {
+                    self.settings.theme_menu = None;
+                    Task::none()
+                }
+                SettingsMessage::ThemeMode(value) => {
+                    self.settings.theme_menu = None;
+                    self.settings.theme_mode = value.clone();
+                    self.theme_mode = value.clone();
+                    self.theme = theme_from_mode(&value, self.system_mode);
+                    if let Err(error) =
+                        aacode_settings::set_string(&settings_file_path(), "theme", "mode", &value)
+                    {
+                        eprintln!("写回主题设置失败：{error}");
+                    }
+                    Task::none()
+                }
                 SettingsMessage::UsePreset(value) | SettingsMessage::ButtonLayoutInput(value) => {
                     self.settings.button_layout_value = value.clone();
                     // 无效值不应用、不写盘（明确拒绝，不静默降级）。
@@ -552,6 +599,9 @@ impl App {
             }
             Message::CursorMoved(position, id) => {
                 self.last_cursor = Some(position);
+                if self.settings_window == Some(id) {
+                    self.settings_cursor = Some(position);
+                }
                 if self.settings_window == Some(id) && self.settings_pending_drag {
                     self.settings_pending_drag = false;
                     return window::drag(id);
@@ -589,6 +639,13 @@ impl App {
             }
             Message::SettingsWindowOpened(id) => {
                 self.settings_window = Some(id);
+                Task::none()
+            }
+            Message::SystemThemeChanged(mode) => {
+                self.system_mode = mode;
+                if self.theme_mode == "system" {
+                    self.theme = theme_from_mode(&self.theme_mode, mode);
+                }
                 Task::none()
             }
             Message::WindowClosed(id) => {
@@ -826,7 +883,10 @@ impl App {
     }
 
     fn subscription(&self) -> iced::Subscription<Message> {
-        let mut subs = vec![iced::event::listen_with(on_event)];
+        let mut subs = vec![
+            iced::event::listen_with(on_event),
+            iced::system::theme_changes().map(Message::SystemThemeChanged),
+        ];
         if let Some((host, code)) = &self.active_connection {
             subs.push(
                 server_client::subscription(host.clone(), code.clone())
@@ -1152,6 +1212,18 @@ fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window:
         iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::FocusChanged(false)),
         iced::Event::Window(iced::window::Event::Closed) => Some(Message::WindowClosed(window_id)),
         _ => None,
+    }
+}
+
+/// 按设置里的 mode 选主题；system 跟随系统明暗。
+fn theme_from_mode(mode: &str, system: iced::theme::Mode) -> AppTheme {
+    match mode {
+        "light" => AppTheme::light(),
+        "dark" => AppTheme::dark(),
+        _ => match system {
+            iced::theme::Mode::Light => AppTheme::light(),
+            _ => AppTheme::dark(),
+        },
     }
 }
 
