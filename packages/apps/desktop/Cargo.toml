@@ -8,6 +8,7 @@ aacode_settings.workspace = true
 rfd.workspace = true
 tokio.workspace = true
 aa_theme_iced.workspace = true
+iced_winit = "0.14.1"
 aa_ui_iced.workspace = true
 aa_icons.workspace = true
 iced.workspace = true

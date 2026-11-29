@@ -289,8 +289,15 @@ iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用�
 
 ## 设置界面
 
-设置 UI 是模态浮层（`settings_ui.rs`）：底层 dismiss + 居中面板，左侧分类列表 +
-右侧设置项（对应 Zed 独立设置窗口）。Settings 图标按钮发 `SettingsMessage::Open`。
+设置 UI 是**独立原生窗口**（`settings_ui.rs`，对应 Zed `Zed — Settings`）：
+左侧分类列表 + 右侧设置项。Settings 图标按钮发 `SettingsMessage::Open` →
+`window::open(settings_window_settings())`，复用已开的窗口不重复开；
+`window::Event::Closed` 清掉 `settings_window` id。
+
+iced 0.14 函数式 `application` 的 `view` **拿不到 window id**（`ViewFn` 只有 `&State`），
+多窗口必须自己 `impl iced::Program` + `iced_winit::run(AacodeProgram)`：
+`view(state, window_id)` 按 id 分发主窗口 / 设置窗口，`title` 同理。
+Program 的 `Theme` 必须是 `iced::Theme`（aa 主题不实现 `iced::theme::Base`）。
 
 第一版只有 `title_bar.button_layout`：预设按钮 + 自定义 text_input。改动即时生效
 （标题栏 + 两侧 sidebar 共用同一份），并写回 `settings.jsonc`。
@@ -409,3 +416,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | Settings 作为切换按钮整体：侧边栏关闭时标题栏右槽也画，避免切换按钮跳位 | aacode 本次 |
 | 2026-11-29 | TitleBar content.padding.right 恒为 0；右缘 4px 只来自右槽 pr_1，对齐 Zed | Zed `title_bar.rs:399`；aa-stack 本次 |
 | 2026-11-29 | 设置界面：模态浮层 + 分类列表；button_layout 即时生效并写回 JSONC（保注释） | aacode 本次 |
+| 2026-11-29 | 纠正：设置改成独立原生窗口；多窗口需自实现 Program + iced_winit::run | Zed `settings_ui.rs:850`；iced `application.rs:623`；aacode 本次 |

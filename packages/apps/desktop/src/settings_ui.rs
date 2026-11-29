@@ -5,7 +5,7 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{Button, IconButton, IconSize};
-use iced::widget::{button, container, mouse_area, text, text_input};
+use iced::widget::{button, container, text, text_input};
 use iced::{Alignment, Element, Fill};
 
 /// 设置界面的分类（左侧列表）。
@@ -16,10 +16,9 @@ pub enum Category {
     TitleBar,
 }
 
-/// 设置界面自己的应用状态。
+/// 设置界面自己的应用状态（窗口开没开由宿主的 settings_window id 决定）。
 #[derive(Debug)]
 pub struct SettingsUi {
-    pub open: bool,
     pub category: Category,
     /// 当前按钮布局字符串（platform_default / standard / 自定义 GNOME 字符串）。
     pub button_layout_value: String,
@@ -28,7 +27,6 @@ pub struct SettingsUi {
 impl SettingsUi {
     pub fn new(button_layout_value: String) -> Self {
         Self {
-            open: false,
             category: Category::General,
             button_layout_value,
         }
@@ -45,21 +43,13 @@ pub enum Message {
     UsePreset(String),
 }
 
-/// 排成覆盖物：底层点空白关闭，上层居中面板。
-pub fn overlay<'a>(
+/// 独立设置窗口的内容（窗口本身有系统/自绘标题栏，不需要浮层外壳）。
+pub fn window_view<'a>(
     state: &'a SettingsUi,
     theme: &'a AppTheme,
 ) -> Element<'a, Message> {
     let colors = theme.colors();
-
-    let dismiss = mouse_area(
-        container(iced::widget::Space::new())
-            .width(Fill)
-            .height(Fill),
-    )
-    .on_press(Message::Close);
-
-    let panel = container(
+    container(
         iced::widget::column![
             iced::widget::row![
                 text("Settings").size(16.).color(colors.text),
@@ -81,30 +71,13 @@ pub fn overlay<'a>(
         ]
         .spacing(0),
     )
-    .width(640.0)
-    .height(440.0)
+    .width(Fill)
+    .height(Fill)
     .style(move |_| container::Style {
         background: Some(iced::Background::Color(colors.elevated_surface_background)),
-        border: iced::Border {
-            color: colors.border_variant,
-            width: 1.0,
-            radius: 6.0.into(),
-        },
-        shadow: iced::Shadow {
-            offset: iced::Vector::new(0., 8.),
-            blur_radius: 24.,
-            color: iced::Color::from_rgba(0., 0., 0., 0.42),
-        },
         ..container::Style::default()
-    });
-
-    let centered = container(panel)
-        .width(Fill)
-        .height(Fill)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center);
-
-    iced::widget::stack![dismiss, centered].into()
+    })
+    .into()
 }
 
 /// 左侧分类列表。

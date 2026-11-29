@@ -37,8 +37,10 @@ struct App {
     project_search: String,
     /// 当前打开项目目录（只在内存里，暂不持久化）。
     project_path: Option<PathBuf>,
-    /// 设置浮层状态。
+    /// 设置界面状态。
     settings: SettingsUi,
+    /// 独立设置窗口（None = 没开）。
+    settings_window: Option<window::Id>,
 }
 
 /// 所有状态变更都经这里。
@@ -58,6 +60,9 @@ enum Message {
     ProjectEntriesLoaded(Vec<Entry>),
     /// 设置界面消息。
     SettingsMessage(SettingsMessage),
+    SettingsWindowOpened(window::Id),
+    /// 某个窗口被关掉（系统 X 按钮）。
+    WindowClosed(window::Id),
     OpenRemoteFolder,
     ProjectSearch(String),
     WindowControl(WindowControl),
@@ -72,18 +77,84 @@ enum Message {
     FocusChanged(bool),
 }
 
-fn main() -> iced::Result {
+/// 自实现 Program：函数式 `application` 的 view 拿不到 window id，
+/// 多窗口（主窗口 + 独立设置窗口）必须按 id 分发视图。
+struct AacodeProgram;
+
+impl iced::Program for AacodeProgram {
+    type State = App;
+    type Message = Message;
+    type Theme = iced::Theme;
+    type Renderer = iced::Renderer;
+    type Executor = iced::executor::Default;
+
+    fn name() -> &'static str {
+        "aacode"
+    }
+
+    fn settings(&self) -> iced::Settings {
+        iced::Settings::default()
+    }
+
+    fn window(&self) -> Option<window::Settings> {
+        Some(window_settings())
+    }
+
+    fn boot(&self) -> (Self::State, Task<Self::Message>) {
+        App::boot()
+    }
+
+    fn update(&self, state: &mut Self::State, message: Self::Message) -> Task<Self::Message> {
+        App::update(state, message)
+    }
+
+    fn view<'a>(
+        &self,
+        state: &'a Self::State,
+        window_id: window::Id,
+    ) -> Element<'a, Self::Message> {
+        if state.settings_window == Some(window_id) {
+            settings_ui::window_view(&state.settings, &state.theme).map(Message::SettingsMessage)
+        } else {
+            App::view(state)
+        }
+    }
+
+    fn title(&self, state: &Self::State, window_id: window::Id) -> String {
+        if state.settings_window == Some(window_id) {
+            "aacode — Settings".to_owned()
+        } else {
+            "aacode".to_owned()
+        }
+    }
+
+    fn subscription(&self, state: &Self::State) -> iced::Subscription<Self::Message> {
+        App::subscription(state)
+    }
+
+    fn theme(&self, _state: &Self::State, _window: window::Id) -> Option<Self::Theme> {
+        None
+    }
+}
+
+/// 设置窗口用系统标题栏、居中、固定初始尺寸（对应 Zed 的独立 Settings 窗口）。
+fn settings_window_settings() -> window::Settings {
+    window::Settings {
+        size: iced::Size::new(720.0, 520.0),
+        position: window::Position::Centered,
+        decorations: true,
+        ..window::Settings::default()
+    }
+}
+
+fn main() -> Result<(), iced_winit::Error> {
     // 解析 --user-data-dir（Zed 同名参数）：所有状态放进隔离目录。
     // 设置文件路径优先级：AACODE_SETTINGS > <user-data-dir>/settings.jsonc > 默认路径。
     let settings_path = parse_user_data_dir(std::env::args().skip(1).collect())
         .map(|dir| dir.join("settings.jsonc"));
     SETTINGS_PATH.set(settings_path).ok();
 
-    iced::application(App::boot, App::update, App::view)
-        .title("aacode")
-        .window(window_settings())
-        .subscription(App::subscription)
-        .run()
+    iced_winit::run(AacodeProgram)
 }
 
 /// 从 CLI 参数里取 --user-data-dir <DIR>。
@@ -131,6 +202,7 @@ impl App {
                 project_search: String::new(),
                 project_path: None,
                 settings: SettingsUi::new(layout_value),
+                settings_window: None,
                 button_layout,
             },
             Task::none(),
@@ -255,12 +327,19 @@ impl App {
             }
             Message::SettingsMessage(message) => match message {
                 SettingsMessage::Open => {
-                    self.settings.open = true;
-                    Task::none()
+                    if self.settings_window.is_some() {
+                        return Task::none();
+                    }
+                    let (id, task) = window::open(settings_window_settings());
+                    self.settings_window = Some(id);
+                    task.map(Message::SettingsWindowOpened)
                 }
                 SettingsMessage::Close => {
-                    self.settings.open = false;
-                    Task::none()
+                    if let Some(id) = self.settings_window.take() {
+                        window::close(id)
+                    } else {
+                        Task::none()
+                    }
                 }
                 SettingsMessage::SelectCategory(category) => {
                     self.settings.category = category;
@@ -341,6 +420,16 @@ impl App {
                 // 和 aa-term 一样：失焦时收掉浮层，切回来不会看到上次的菜单。
                 if !focused {
                     self.project_menu = None;
+                }
+                Task::none()
+            }
+            Message::SettingsWindowOpened(id) => {
+                self.settings_window = Some(id);
+                Task::none()
+            }
+            Message::WindowClosed(id) => {
+                if self.settings_window == Some(id) {
+                    self.settings_window = None;
                 }
                 Task::none()
             }
@@ -527,11 +616,6 @@ impl App {
                 Message::DismissProjectMenu,
             ));
         }
-        if self.settings.open {
-            stack = stack.push(
-                settings_ui::overlay(&self.settings, &self.theme).map(Message::SettingsMessage),
-            );
-        }
         stack.into()
     }
 }
@@ -635,7 +719,7 @@ fn maybe_element<'a>(element: Option<iced::Element<'a, Message>>) -> iced::Eleme
 }
 
 /// 全局事件：记录指针位置与窗口尺寸；鼠标按下/松开驱动拖拽状态。
-fn on_event(event: iced::Event, _status: iced::event::Status, _window: window::Id) -> Option<Message> {
+fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window::Id) -> Option<Message> {
     match event {
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
             Some(Message::CursorMoved(position))
@@ -645,6 +729,7 @@ fn on_event(event: iced::Event, _status: iced::event::Status, _window: window::I
         iced::Event::Window(iced::window::Event::Resized(size)) => Some(Message::Resized(size)),
         iced::Event::Window(iced::window::Event::Focused) => Some(Message::FocusChanged(true)),
         iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::FocusChanged(false)),
+        iced::Event::Window(iced::window::Event::Closed) => Some(Message::WindowClosed(window_id)),
         _ => None,
     }
 }
@@ -732,13 +817,13 @@ mod tests {
     }
 
     #[test]
-    fn settings_overlay_opens_and_closes() {
+    fn settings_window_opens_and_closes() {
         let (mut app, _) = App::boot();
-        assert!(!app.settings.open);
+        assert!(app.settings_window.is_none());
         let _ = app.update(Message::SettingsMessage(SettingsMessage::Open));
-        assert!(app.settings.open);
+        assert!(app.settings_window.is_some());
         let _ = app.update(Message::SettingsMessage(SettingsMessage::Close));
-        assert!(!app.settings.open);
+        assert!(app.settings_window.is_none());
     }
 
     #[test]
