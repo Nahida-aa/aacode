@@ -5,9 +5,9 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, ContextMenuEntry, Divider, Dropdown, Icon, IconButton, IconSize,
-    KeybindingHint, Label, LabelSize, Scrollable, SettingItem, SettingsInputField,
-    SettingsSectionHeader, TitleBar, TreeViewItem, WindowButtonLayout, WindowControl, theme_picker,
+    Button, ContextMenu, Divider, Icon, IconButton, IconSize, KeybindingHint, Label, LabelSize,
+    Scrollable, SettingItem, SettingsInputField, SettingsSectionHeader, TitleBar, TreeViewItem,
+    WindowButtonLayout, WindowControl, theme_picker,
 };
 use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
@@ -28,15 +28,12 @@ enum SelectedNav {
 }
 
 /// 设置界面自己的应用状态（窗口开没开由宿主的 settings_window id 决定）。
+///
+/// 主题设置与窗口按钮布局都不在这里存：它们分别归
+/// [`crate::theme::ThemeSettings`] 与 [`crate::chrome::Chrome`]，这里只读。
 #[derive(Debug)]
 pub struct SettingsUi {
     pub category: Category,
-    /// 选择方式（static / dynamic）。
-    pub theme_selection: String,
-    /// static 主题名。
-    pub theme_name: String,
-    /// 当前明暗模式（dark / light / system）。
-    pub theme_mode: String,
     /// Theme Mode 下拉菜单（Zed render_dropdown）。
     pub theme_menu: Option<ContextMenu<Message>>,
     /// dynamic 下的 Mode 菜单。
@@ -70,16 +67,9 @@ impl SettingsUi {
         self.expanded[category as usize] = !self.expanded[category as usize];
     }
 
-    pub fn new(
-        button_layout_value: String,
-        theme_selection: String,
-        theme_mode: String,
-    ) -> Self {
+    pub fn new(button_layout_value: String) -> Self {
         Self {
             category: Category::General,
-            theme_selection,
-            theme_name: "Catppuccin Macchiato".to_owned(),
-            theme_mode,
             theme_menu: None,
             appearance_menu: None,
             selected_nav: SelectedNav::Root(Category::General),
@@ -94,7 +84,6 @@ impl SettingsUi {
 #[derive(Debug, Clone)]
 pub enum Message {
     Open,
-    Close,
     SelectCategory(Category),
     SelectSection(Category),
     ToggleCategory(Category),
@@ -121,21 +110,22 @@ pub fn search_input_id() -> iced::widget::Id {
 /// 独立设置窗口的内容（窗口本身有系统标题栏；对齐 Zed 的 nav + page 两栏）。
 pub fn window_view<'a>(
     state: &'a SettingsUi,
-    theme: &'a AppTheme,
+    theme_settings: &'a crate::theme::ThemeSettings,
+    palette: &'a AppTheme,
     button_layout: WindowButtonLayout,
     focused: bool,
 ) -> Element<'a, Message> {
-    let colors = theme.colors();
+    let colors = palette.colors();
 
     let nav = container(
         iced::widget::column![
-            search_box(state, theme),
+            search_box(state, palette),
             iced::widget::Space::new().height(12.0), // Zed mb_3
-            Scrollable::new(category_list(state, theme)).into_element(theme),
-            Divider::horizontal().faded().into_element(theme),
-            nav_footer(theme),
+            Scrollable::new(category_list(state, palette)).into_element(palette),
+            Divider::horizontal().faded().into_element(palette),
+            nav_footer(palette),
         ]
-        .spacing(0)
+        .spacing(0),
     )
     .width(225.0) // Zed SIDEBAR_WIDTH 226 含 border_r_1；这里 225 + 下面 1px 竖线
     .height(Fill)
@@ -146,14 +136,16 @@ pub fn window_view<'a>(
     });
 
     // Zed `.border_r_1()` 只有右侧一条线，不能用 container 的四边 border。
-    let nav_border = Divider::vertical().color(colors.border).into_element(theme);
+    let nav_border = Divider::vertical()
+        .color(colors.border)
+        .into_element(palette);
 
-    let page = container(settings_page(state, theme))
+    let page = container(settings_page(state, theme_settings, palette))
         .width(Fill)
         .height(Fill)
         .padding(iced::Padding {
-            top: 24.0, // Zed pt_6
-            right: 8.0,  // px_8
+            top: 24.0,  // Zed pt_6
+            right: 8.0, // px_8
             bottom: 8.0,
             left: 8.0,
         })
@@ -165,7 +157,7 @@ pub fn window_view<'a>(
 
     // Zed 设置窗口（非 macOS）用自绘 PlatformTitleBar：除了窗口按钮没有别的
     // （菜单/标题文本都不加），且按钮布局走全局 title_bar.button_layout。
-    let title_bar = TitleBar::new(theme)
+    let title_bar = TitleBar::new(palette)
         .focused(focused)
         .window_controls(true)
         .button_layout(button_layout)
@@ -174,21 +166,20 @@ pub fn window_view<'a>(
         .on_window_control(Message::WindowControl)
         .into_element();
 
-    let content: Element<'a, Message> =
-        iced::widget::column![
+    let content: Element<'a, Message> = iced::widget::column![
         title_bar,
         iced::widget::row![nav, nav_border, page].height(Fill)
     ]
-            .spacing(0)
-            .width(Fill)
-            .height(Fill)
-            .into();
+    .spacing(0)
+    .width(Fill)
+    .height(Fill)
+    .into();
     let mut layers: Vec<Element<'a, Message>> = vec![content];
     if let Some(menu) = &state.theme_menu {
-        layers.push(menu.overlay(theme, Message::CloseThemeMenu));
+        layers.push(menu.overlay(palette, Message::CloseThemeMenu));
     }
     if let Some(menu) = &state.appearance_menu {
-        layers.push(menu.overlay(theme, Message::CloseThemeMenu));
+        layers.push(menu.overlay(palette, Message::CloseThemeMenu));
     }
     if layers.len() == 1 {
         layers.pop().unwrap()
@@ -237,7 +228,7 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
             top: 4.0,   // py_1
             right: 2.0, // pr_0p5
             bottom: 4.0,
-            left: 6.0,  // pl_1p5
+            left: 6.0, // pl_1p5
         })
         .style(move |_| container::Style {
             // Zed render_search 用 editor_background，不是普通 background。
@@ -254,7 +245,6 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
 
 /// 导航底部快捷键提示栏（Zed `settings_ui.rs:3290`：h_8、p_2/pb_0p5、上边框）。
 fn nav_footer(theme: &AppTheme) -> Element<'_, Message> {
-    let colors = theme.colors();
     container(KeybindingHint::new("Focus Navbar").into_element(theme))
         .width(Fill)
         .height(32.0)
@@ -277,7 +267,8 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
         (Category::General, "General", "General Settings"),
         (Category::Appearance, "Appearance", "Theme"),
     ] {
-        if !query.is_empty() && !label.to_lowercase().contains(&query)
+        if !query.is_empty()
+            && !label.to_lowercase().contains(&query)
             && !section.to_lowercase().contains(&query)
         {
             continue;
@@ -304,8 +295,12 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
 }
 
 /// 右侧设置项。
-fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Message> {
-    let colors = theme.colors();
+fn settings_page<'a>(
+    state: &'a SettingsUi,
+    theme_settings: &'a crate::theme::ThemeSettings,
+    palette: &'a AppTheme,
+) -> Element<'a, Message> {
+    let colors = palette.colors();
     let mut column = iced::widget::column![].spacing(12);
     column = column.push(
         Label::new(match state.category {
@@ -313,24 +308,23 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
             Category::Appearance => "Appearance",
         })
         .size(LabelSize::Large)
-        .into_element(theme),
+        .into_element(palette),
     );
 
     match state.category {
         Category::General => {
             // Zed 设置页用 SectionHeader 分组；第一页先放 General Settings。
-            column = column.push(
-                SettingsSectionHeader::new("General Settings").into_element(theme),
-            );
+            column =
+                column.push(SettingsSectionHeader::new("General Settings").into_element(palette));
             let control = iced::widget::column![
                 iced::widget::row![
                     Button::new(
                         "Platform Default",
                         Some(Message::UsePreset("platform_default".into()))
                     )
-                    .into_element(theme),
+                    .into_element(palette),
                     Button::new("Standard", Some(Message::UsePreset("standard".into())))
-                        .into_element(theme),
+                        .into_element(palette),
                 ]
                 .spacing(8),
                 SettingsInputField::new(
@@ -338,19 +332,22 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
                     "close:minimize,maximize",
                     Message::ButtonLayoutInput,
                 )
-                .into_element(theme),
+                .into_element(palette),
             ]
             .spacing(8)
             .into();
-            column = column.push(SettingItem::new(
-                "Window Button Layout",
-                "Choose the built-in layout or enter a GNOME-style string.",
-                control,
-            ).into_element(theme));
+            column = column.push(
+                SettingItem::new(
+                    "Window Button Layout",
+                    "Choose the built-in layout or enter a GNOME-style string.",
+                    control,
+                )
+                .into_element(palette),
+            );
         }
         Category::Appearance => {
-            column = column.push(SettingsSectionHeader::new("Theme").into_element(theme));
-            let selection_label = if state.theme_selection == "static" {
+            column = column.push(SettingsSectionHeader::new("Theme").into_element(palette));
+            let selection_label = if theme_settings.selection == "static" {
                 "Static"
             } else {
                 "Dynamic"
@@ -358,22 +355,25 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
             column = column.push(SettingItem::new(
                 "Theme Mode",
                 "Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.",
-                theme_picker(selection_label, Message::OpenThemeMenu, theme),
-            ).into_element(theme));
+                theme_picker(selection_label, Message::OpenThemeMenu, palette),
+            ).into_element(palette));
 
-            if state.theme_selection == "static" {
-                column = column.push(SettingItem::new(
-                    "Theme Name",
-                    "The name of your selected theme.",
-                    SettingsInputField::new(
-                        state.theme_name.clone(),
-                        "Theme name",
-                        Message::ThemeName,
+            if theme_settings.selection == "static" {
+                column = column.push(
+                    SettingItem::new(
+                        "Theme Name",
+                        "The name of your selected theme.",
+                        SettingsInputField::new(
+                            theme_settings.name.clone(),
+                            "Theme name",
+                            Message::ThemeName,
+                        )
+                        .into_element(palette),
                     )
-                    .into_element(theme),
-                ).into_element(theme));
+                    .into_element(palette),
+                );
             } else {
-                let appearance = match state.theme_mode.as_str() {
+                let appearance = match theme_settings.mode.as_str() {
                     "light" => "Light",
                     "dark" => "Dark",
                     _ => "System",
@@ -381,18 +381,18 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
                 column = column.push(SettingItem::new(
                     "Mode",
                     "Choose whether to use the selected light or dark theme or to follow your OS appearance configuration.",
-                    theme_picker(appearance, Message::OpenAppearanceMenu, theme),
-                ).into_element(theme));
+                    theme_picker(appearance, Message::OpenAppearanceMenu, palette),
+                ).into_element(palette));
                 column = column.push(SettingItem::new(
                     "Light Theme",
                     "The theme to use when mode is set to light, or when mode is set to system and it is in light mode.",
                     text("Catppuccin Latte").size(14.).color(colors.text).into(),
-                ).into_element(theme));
+                ).into_element(palette));
                 column = column.push(SettingItem::new(
                     "Dark Theme",
                     "The theme to use when mode is set to dark, or when mode is set to system and it is in dark mode.",
                     text("Catppuccin Macchiato").size(14.).color(colors.text).into(),
-                ).into_element(theme));
+                ).into_element(palette));
             }
         }
     }
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn toggle_category_expands_and_search_forces_expanded() {
-        let mut ui = SettingsUi::new("standard".into(), "dynamic".into(), "system".into());
+        let mut ui = SettingsUi::new("standard".into());
         assert!(!ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(ui.is_expanded(Category::General));
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn selecting_section_does_not_select_root() {
-        let mut ui = SettingsUi::new("standard".into(), "dynamic".into(), "system".into());
+        let mut ui = SettingsUi::new("standard".into());
         ui.select_section(Category::Appearance);
         assert_eq!(ui.category, Category::Appearance);
         assert!(matches!(
@@ -431,6 +431,9 @@ mod tests {
         ));
         assert!(matches!(ui.selected_nav, SelectedNav::Root(_)) == false);
         ui.select_root(Category::General);
-        assert!(matches!(ui.selected_nav, SelectedNav::Root(Category::General)));
+        assert!(matches!(
+            ui.selected_nav,
+            SelectedNav::Root(Category::General)
+        ));
     }
 }

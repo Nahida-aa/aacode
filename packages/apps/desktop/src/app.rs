@@ -1,0 +1,533 @@
+//! 应用根状态与消息分发。
+//!
+//! `App` 只负责组装各模块状态（chrome / overlays / settings / projects /
+//! sessions / connection / toast），`update` 只做一层 `match` 转发；
+//! 每个模块在自己的文件里处理自己的消息。
+
+use aa_theme_iced::Theme as AppTheme;
+use iced::{Element, Length, Subscription, Task, window};
+use workspace::{MultiWorkspace, SidebarSide};
+
+use crate::connection::{self, Connection};
+use crate::overlays::{self, Overlays};
+use crate::projects::{self, Projects};
+use crate::right_sidebar::RightSidebar;
+use crate::sessions::{self, Sessions};
+use crate::settings::SettingsState;
+use crate::sidebar::ThreadSidebar;
+use crate::theme::ThemeSettings;
+use crate::toast::{self, ToastState};
+use crate::{chrome, settings_ui};
+
+/// 应用状态：所有业务状态按所有者分组。
+pub struct App {
+    pub theme: ThemeSettings,
+    /// 渲染用的调色板，由 [`ThemeSettings::palette`] 一处算出。
+    pub theme_palette: AppTheme,
+    /// agent.message_editor_min_lines（Zed 默认 4，max = min*2）。
+    pub message_editor_min_lines: usize,
+    /// agent.max_content_width（默认 850）。
+    pub max_content_width: usize,
+    pub workspace: MultiWorkspace<ThreadSidebar, RightSidebar>,
+    pub chrome: chrome::Chrome,
+    pub overlays: Overlays,
+    pub settings: SettingsState,
+    pub projects: Projects,
+    pub sessions: Sessions,
+    pub connection: Connection,
+    pub toast: ToastState,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        crate::local_server::stop_local_server();
+    }
+}
+
+/// 所有状态变更都经这里；只做分发，具体处理在各自模块。
+#[derive(Debug, Clone)]
+pub enum Message {
+    Chrome(chrome::Message),
+    Overlays(overlays::Message),
+    Settings(settings_ui::Message),
+    Projects(projects::Message),
+    Sessions(sessions::Message),
+    Connection(connection::Message),
+    Toast(toast::Message),
+    /// 左侧栏自己抛出的消息（带窗口 id，窗口按钮/拖拽要用）。
+    LeftSidebar(window::Id, crate::sidebar::Message),
+    /// 右侧栏自己抛出的消息。
+    RightSidebar(window::Id, crate::right_sidebar::Message),
+    /// agent 面板消息（转成会话消息，或就地更新面板）。
+    AgentPanel(acp_ui::Message),
+    SettingsWindowOpened(window::Id),
+    SystemThemeChanged(iced::theme::Mode),
+}
+
+impl App {
+    pub fn boot() -> (Self, Task<Message>) {
+        let settings =
+            aacode_settings::Settings::load(&crate::settings_file_path()).unwrap_or_default();
+        // 窗口按钮布局只在这里从设置解析一次，标题栏和两侧 sidebar 共用同一份。
+        let layout_value = settings.title_bar.button_layout.clone();
+        let button_layout = chrome::button_layout_from_setting(&layout_value);
+        let theme = ThemeSettings::from_settings(settings.theme.clone());
+        let theme_palette = theme.palette();
+        let message_editor_min_lines = settings.agent.message_editor_min_lines;
+        let max_content_width = settings.agent.max_content_width;
+
+        let catalog = aacode_remote_client::ConnectionCatalog::load()
+            .unwrap_or_else(|_| unreachable!("连接目录读取失败"));
+        // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
+        // 免配对码也不会连错端口）；否则用目录里保存的远端长效令牌。
+        let (auto, expected_server_id) = match aacode_remote_client::local_bootstrap() {
+            Some(bootstrap) => (
+                Some((bootstrap.host.clone(), bootstrap.token)),
+                Some(bootstrap.server_id),
+            ),
+            None => (
+                catalog
+                    .entries()
+                    .iter()
+                    .filter(|entry| std::net::TcpStream::connect(&entry.host).is_ok())
+                    .find_map(|entry| {
+                        entry
+                            .access_token
+                            .as_ref()
+                            .map(|token| (entry.host.clone(), token.clone()))
+                    }),
+                None,
+            ),
+        };
+        let connected_host = auto
+            .as_ref()
+            .map(|(host, _)| host.clone())
+            .unwrap_or_default();
+        // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
+        let remote_host_default = if !connected_host.is_empty() {
+            connected_host.clone()
+        } else {
+            catalog
+                .entries()
+                .first()
+                .map(|entry| entry.host.clone())
+                .unwrap_or_default()
+        };
+        let initial_status = if auto.is_some() {
+            "后台连接已保存的 server…".to_owned()
+        } else {
+            "未连接：点 Add Project → Open Remote Folder 连接 server".to_owned()
+        };
+
+        (
+            Self {
+                theme,
+                theme_palette,
+                message_editor_min_lines,
+                max_content_width,
+                workspace: MultiWorkspace::new(ThreadSidebar::new(), RightSidebar::new()),
+                chrome: chrome::Chrome::new(button_layout),
+                overlays: Overlays::default(),
+                settings: SettingsState::new(layout_value),
+                projects: Projects::default(),
+                sessions: Sessions::default(),
+                connection: Connection {
+                    remote_host: remote_host_default,
+                    remote_code: String::new(),
+                    active: auto,
+                    connected_host,
+                    expected_server_id,
+                    server: None,
+                    my_client_id: None,
+                    status: initial_status,
+                    catalog,
+                },
+                toast: ToastState::default(),
+            },
+            Task::batch([
+                iced::system::theme().map(Message::SystemThemeChanged),
+                Task::perform(crate::local_server::ensure_local_server(), |result| {
+                    Message::Connection(connection::Message::LocalServerStarted(result))
+                }),
+            ]),
+        )
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Chrome(message) => self.update_chrome(message),
+            Message::Overlays(message) => self.update_overlays(message),
+            Message::Settings(message) => self.update_settings(message),
+            Message::Projects(message) => self.update_projects(message),
+            Message::Sessions(message) => self.update_sessions(message),
+            Message::Connection(message) => self.update_connection(message),
+            Message::Toast(message) => self.update_toast(message),
+            Message::LeftSidebar(window_id, message) => {
+                self.update_left_sidebar(window_id, message)
+            }
+            Message::RightSidebar(window_id, message) => {
+                self.update_right_sidebar(window_id, message)
+            }
+            Message::AgentPanel(message) => self.update_agent_panel(message),
+            Message::SettingsWindowOpened(id) => {
+                self.settings.window = Some(id);
+                // Zed 打开设置窗口时把焦点放进搜索框。
+                iced::widget::operation::focus::<Message>(settings_ui::search_input_id())
+            }
+            Message::SystemThemeChanged(mode) => {
+                self.theme.set_system_mode(mode);
+                if self.theme.mode == "system" && self.theme.selection != "static" {
+                    self.apply_theme();
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn update_agent_panel(&mut self, message: acp_ui::Message) -> Task<Message> {
+        use sessions::Message as SessionsMessage;
+        match message {
+            acp_ui::Message::PromptEdit(action) => {
+                self.update_sessions(SessionsMessage::PromptEdit(action))
+            }
+            // Enter 由全局键盘事件处理，这里不会收到。
+            acp_ui::Message::PromptEnter(_) => Task::none(),
+            acp_ui::Message::SendPrompt => self.update_sessions(SessionsMessage::SendPrompt),
+            acp_ui::Message::ClearProjectContext => {
+                self.update_sessions(SessionsMessage::ClearProjectContext)
+            }
+            acp_ui::Message::OpenFileMention => {
+                self.update_sessions(SessionsMessage::OpenFileMention)
+            }
+            acp_ui::Message::InsertMention(text) => {
+                self.update_sessions(SessionsMessage::InsertMention(text))
+            }
+            acp_ui::Message::DismissMention => {
+                self.update_sessions(SessionsMessage::DismissMention)
+            }
+            acp_ui::Message::ToggleExpand => self.update_sessions(SessionsMessage::ToggleExpand),
+        }
+    }
+
+    fn update_left_sidebar(
+        &mut self,
+        window_id: window::Id,
+        message: crate::sidebar::Message,
+    ) -> Task<Message> {
+        use crate::sidebar::Message as SidebarMessage;
+        match message {
+            SidebarMessage::Toggle => {
+                self.update_chrome(chrome::Message::ToggleSidebar(SidebarSide::Left))
+            }
+            SidebarMessage::WindowControl(control) => {
+                self.update_chrome(chrome::Message::WindowControl(window_id, control))
+            }
+            SidebarMessage::DragWindow => {
+                self.update_chrome(chrome::Message::DragWindow(window_id))
+            }
+            SidebarMessage::Search => self.update_chrome(chrome::Message::Search),
+            SidebarMessage::AddProject => self.update_overlays(overlays::Message::OpenProjectMenu),
+            SidebarMessage::ActivateThread(id) => {
+                self.update_sessions(sessions::Message::ActivateThread(id))
+            }
+            SidebarMessage::ActivateProject(id) => {
+                self.update_projects(projects::Message::ActivateProject(id))
+            }
+            SidebarMessage::NewThreadInProject(id) => {
+                self.update_sessions(sessions::Message::NewThreadInProject(id))
+            }
+            SidebarMessage::ProjectMore(id) => {
+                self.update_projects(projects::Message::ProjectMore(id))
+            }
+            SidebarMessage::ProjectHovered(id, entered) => {
+                self.update_projects(projects::Message::ProjectHovered(id, entered))
+            }
+        }
+    }
+
+    fn update_right_sidebar(
+        &mut self,
+        window_id: window::Id,
+        message: crate::right_sidebar::Message,
+    ) -> Task<Message> {
+        use crate::right_sidebar::Message as SidebarMessage;
+        match message {
+            SidebarMessage::Toggle => {
+                self.update_chrome(chrome::Message::ToggleSidebar(SidebarSide::Right))
+            }
+            SidebarMessage::WindowControl(control) => {
+                self.update_chrome(chrome::Message::WindowControl(window_id, control))
+            }
+            SidebarMessage::DragWindow => {
+                self.update_chrome(chrome::Message::DragWindow(window_id))
+            }
+            SidebarMessage::ProjectPanel => {
+                if let Some(right) = self.workspace.right_mut() {
+                    right.show_project();
+                }
+                Task::none()
+            }
+            SidebarMessage::ChangesPanel => {
+                self.show_toast(aa_ui_iced::Toast::new("Changes Panel: 尚未接入"))
+            }
+            SidebarMessage::ToggleEntry(path) => {
+                if let Some(right) = self.workspace.right_mut() {
+                    right.toggle_entry(&path);
+                }
+                Task::none()
+            }
+            SidebarMessage::Settings => self.update_settings(settings_ui::Message::Open),
+        }
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            iced::event::listen_with(crate::events::on_event),
+            iced::system::theme_changes().map(Message::SystemThemeChanged),
+        ];
+        if let Some((host, code)) = &self.connection.active {
+            subs.push(
+                crate::server_client::subscription(
+                    host.clone(),
+                    code.clone(),
+                    self.connection.expected_server_id.clone(),
+                )
+                .map(|event| Message::Connection(connection::Message::Event(event))),
+            );
+        }
+        Subscription::batch(subs)
+    }
+
+    pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
+        // Zed 的真实结构：MultiWorkspace 的 h_flex() = [sidebar(全高), workspace 列]。
+        // 标题栏是 workspace 列的第一个 child，不横跨全宽。
+        let session_label = self.sessions.current.as_deref().unwrap_or("未选择会话");
+        let main_content = self
+            .active_panel()
+            .view(
+                &self.theme_palette,
+                &self.connection.status,
+                session_label,
+                self.projects.path.as_deref(),
+                self.message_editor_min_lines,
+                self.max_content_width,
+                self.chrome.viewport.width,
+            )
+            .map(Message::AgentPanel);
+
+        let title_bar = self.view_title_bar(window_id);
+        let main = iced::widget::column![title_bar, main_content]
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        // 侧边栏全高；窗口按钮布局把它放在 sidebar 侧时，sidebar header 画同组按钮，
+        // 标题栏隐藏那一侧 —— 两边同款同 padding，像素位置不变。
+        let left_controls: &dyn Fn(aa_ui_iced::WindowControl) -> crate::sidebar::Message =
+            &crate::sidebar::Message::WindowControl;
+        let right_controls: &dyn Fn(aa_ui_iced::WindowControl) -> crate::right_sidebar::Message =
+            &crate::right_sidebar::Message::WindowControl;
+        let sidebars = self.workspace.sidebar_views(
+            &self.theme_palette,
+            &self.chrome.button_layout,
+            move |message| Message::LeftSidebar(window_id, message),
+            move |message| Message::RightSidebar(window_id, message),
+            Some(left_controls),
+            Some(right_controls),
+        );
+
+        // gpui 的 resize handle 是 sidebar 的 absolute child（不占布局空间）。
+        // iced 没有 absolute，用 Stack：底层 [sidebar, main, right]，上层叠透明手柄。
+        let mut base = iced::widget::row![].height(Length::Fill);
+        if let Some(left) = sidebars.left {
+            base = base.push(left);
+        }
+        base = base.push(main);
+        if let Some(right) = sidebars.right {
+            base = base.push(right);
+        }
+
+        let mut stack = iced::widget::Stack::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .push(base);
+        stack = stack.push(self.view_sidebar_handles());
+        stack = stack.push(self.view_overlays());
+        stack = stack.push(aa_ui_iced::toast_overlay(
+            &self.theme_palette,
+            self.toast.toast.as_ref(),
+            Message::Toast(toast::Message::Dismiss(self.toast.epoch)),
+            |hovered| Message::Toast(toast::Message::Hovered(hovered)),
+            |text| Message::Toast(toast::Message::Copy(text)),
+        ));
+        // 最上层：自绘窗口的边/角缩放热区，保证任何浮层都不会挡住边框。
+        stack = stack.push(chrome::resize_handles(window_id));
+        stack.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gui_renders_server_projects_and_new_thread_uses_current_agent() {
+        use aacode_protocol::{HostMessage, Project, ServerCapabilities, ServerDescriptor};
+        use acp_client::AgentDescriptor;
+
+        let (mut app, _) = App::boot();
+        let (outgoing, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let descriptor = ServerDescriptor {
+            server_id: "test-server".into(),
+            label: "test".into(),
+            platform: "linux".into(),
+            version: "0.1.0".into(),
+            protocol_version: 1,
+            capabilities: ServerCapabilities {
+                agents: true,
+                session_import: true,
+                session_fork: false,
+                steering: true,
+            },
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Connected {
+                descriptor,
+                client_id: "c1".into(),
+                access_token: "t1".into(),
+                outgoing,
+            },
+        )));
+        let agent = AgentDescriptor {
+            name: "fake".into(),
+            command: "aacode-fake-agent".into(),
+            args: vec![],
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::Agents {
+                agents: vec![agent],
+            }),
+        )));
+        let project = Project {
+            id: "p1".into(),
+            path: "/tmp".into(),
+            title: "tmp-project".into(),
+            created_at: "0".into(),
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::Projects {
+                projects: vec![project],
+                recent: vec![],
+                sequence: 1,
+            }),
+        )));
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::SessionListed { sessions: vec![] }),
+        )));
+
+        // 真正的 GUI 视图里能看到项目标题和空态文案。
+        {
+            let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+            assert!(ui.find("tmp-project").is_ok(), "左栏应显示 server 的项目");
+            assert!(ui.find("No threads yet").is_ok(), "空项目应显示 Zed 式空态");
+        }
+
+        // 项目头的 + 先弹 "New Thread In…" 菜单（Zed 单 workspace 也弹）。
+        app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
+        let _ = app.update(Message::LeftSidebar(
+            window::Id::unique(),
+            crate::sidebar::Message::NewThreadInProject("p1".into()),
+        ));
+        {
+            let menu = app.overlays.new_thread_menu.as_ref().expect("+ 应弹出菜单");
+            assert_eq!(menu.project_id, "p1");
+            // 锚点 = 按钮右下角（光标 ≈ 按钮中心 + 半尺寸 11）。
+            assert_eq!(menu.anchor, iced::Point::new(111.0, 71.0));
+            let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+            assert!(
+                ui.find("New Thread In…").is_ok(),
+                "菜单应有 Zed 同款 header"
+            );
+            assert!(
+                ui.find("Create New Worktree…").is_ok(),
+                "菜单应有 worktree 子菜单触发器"
+            );
+        }
+
+        // 选中菜单里的 workspace 行后，用当前 agent 在该项目下新建会话。
+        let _ = app.update(Message::Overlays(overlays::Message::NewThreadMenuCreate));
+        assert!(app.overlays.new_thread_menu.is_none(), "选择后菜单应关闭");
+        let mut found = false;
+        while let Ok(message) = rx.try_recv() {
+            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id } = message {
+                assert_eq!(agent, "fake");
+                assert_eq!(project_id, "p1");
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "应发出 SessionNew");
+    }
+
+    #[test]
+    fn left_sidebar_is_open_by_default() {
+        let (app, _) = App::boot();
+        assert!(app.workspace.is_open(SidebarSide::Left));
+        assert!(!app.workspace.is_open(SidebarSide::Right));
+    }
+
+    #[test]
+    fn toggling_sides_is_independent() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::Chrome(chrome::Message::ToggleSidebar(
+            SidebarSide::Right,
+        )));
+        assert!(app.workspace.is_open(SidebarSide::Left));
+        assert!(app.workspace.is_open(SidebarSide::Right));
+        let _ = app.update(Message::Chrome(chrome::Message::ToggleSidebar(
+            SidebarSide::Left,
+        )));
+        assert!(!app.workspace.is_open(SidebarSide::Left));
+        assert!(app.workspace.is_open(SidebarSide::Right));
+    }
+
+    #[test]
+    fn separator_width_tracks_sidebar() {
+        let (mut app, _) = App::boot();
+        let open_width = app.workspace.sidebar_width(SidebarSide::Left);
+        assert!(open_width > 0.0);
+        let _ = app.update(Message::Chrome(chrome::Message::ToggleSidebar(
+            SidebarSide::Left,
+        )));
+        assert_eq!(app.workspace.sidebar_width(SidebarSide::Left), 0.0);
+    }
+
+    #[test]
+    fn right_sidebar_toggle_closes_and_opens() {
+        let (mut app, _) = App::boot();
+        assert!(!app.workspace.is_open(SidebarSide::Right));
+        // 标题栏按钮打开。
+        let _ = app.update(Message::Chrome(chrome::Message::ToggleSidebar(
+            SidebarSide::Right,
+        )));
+        assert!(app.workspace.is_open(SidebarSide::Right));
+        // sidebar header 里的切换按钮关闭。
+        let _ = app.update(Message::RightSidebar(
+            window::Id::unique(),
+            crate::right_sidebar::Message::Toggle,
+        ));
+        assert!(!app.workspace.is_open(SidebarSide::Right));
+    }
+
+    /// 回归：之前左侧栏的 `ProjectPanel => eprintln!` 分支让右栏的
+    /// `show_project()` 永远不可达，点了项目图标没反应。
+    #[test]
+    fn project_panel_button_switches_right_sidebar_content() {
+        let (mut app, _) = App::boot();
+        assert!(!app.workspace.right().unwrap().is_showing_project());
+        let _ = app.update(Message::RightSidebar(
+            window::Id::unique(),
+            crate::right_sidebar::Message::ProjectPanel,
+        ));
+        assert!(app.workspace.right().unwrap().is_showing_project());
+    }
+}

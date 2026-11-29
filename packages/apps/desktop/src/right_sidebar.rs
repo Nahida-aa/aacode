@@ -10,14 +10,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{
-    IconButton, IconSize, WindowButtonLayout, WindowControl, controls_group_with_padding,
-};
-use iced::widget::{button, container, row, rule, text};
-use iced::{Alignment, Element, Length};
-use workspace::Sidebar;
-
-use crate::sidebar::SidebarMessage;
+use aa_ui_iced::{Divider, IconButton, IconSize, WindowButtonLayout, WindowControl};
+use iced::widget::{button, container, row, text};
+use iced::{Element, Length};
+use workspace::{Sidebar, SidebarSide};
 
 /// 文件树的一行（Zed `project_panel` 条目的显示部分）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,10 +42,12 @@ pub fn load_entries(root: &Path) -> Vec<Entry> {
         items.sort_by(|a, b| {
             let a_dir = a.file_type().map(|f| f.is_dir()).unwrap_or(false);
             let b_dir = b.file_type().map(|f| f.is_dir()).unwrap_or(false);
-            b_dir
-                .cmp(&a_dir)
-                .then_with(|| a.file_name().to_string_lossy().to_lowercase()
-                    .cmp(&b.file_name().to_string_lossy().to_lowercase()))
+            b_dir.cmp(&a_dir).then_with(|| {
+                a.file_name()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .cmp(&b.file_name().to_string_lossy().to_lowercase())
+            })
         });
         items
             .into_iter()
@@ -57,7 +55,11 @@ pub fn load_entries(root: &Path) -> Vec<Entry> {
                 let is_dir = item.file_type().map(|f| f.is_dir()).unwrap_or(false);
                 let name = item.file_name().to_string_lossy().into_owned();
                 let path = item.path();
-                let children = if is_dir { walk(&path, depth + 1) } else { Vec::new() };
+                let children = if is_dir {
+                    walk(&path, depth + 1)
+                } else {
+                    Vec::new()
+                };
                 Some(Entry {
                     path,
                     name,
@@ -90,12 +92,11 @@ enum PanelContent {
     Project,
 }
 
-/// 右侧边栏应用状态（宽度之类归组件自己，见 `impl Sidebar`）。
+/// 右侧边栏应用状态（宽度归组件自己，见 `impl Sidebar`）。
 #[derive(Debug)]
 pub struct RightSidebar {
     width: f32,
     default_width: f32,
-    button_layout: WindowButtonLayout,
     content: PanelContent,
     root_name: Option<String>,
     entries: Vec<Entry>,
@@ -112,20 +113,10 @@ impl RightSidebar {
         Self {
             width: 260.0,
             default_width: 260.0,
-            button_layout: WindowButtonLayout::read_from_system(),
             content: PanelContent::Placeholder,
             root_name: None,
             entries: Vec::new(),
         }
-    }
-
-    /// 宿主把设置里的窗口按钮布局注入进来（不能各自再读系统，否则与标题栏不一致）。
-    pub fn set_button_layout(&mut self, layout: WindowButtonLayout) {
-        self.button_layout = layout;
-    }
-
-    pub fn button_layout(&self) -> WindowButtonLayout {
-        self.button_layout
     }
 
     /// Add Project 选完目录：记住根目录名和条目，切到项目面板。
@@ -142,9 +133,34 @@ impl RightSidebar {
         self.content = PanelContent::Project;
     }
 
+    /// 测试用来确认当前面板。
+    #[cfg(test)]
+    pub fn is_showing_project(&self) -> bool {
+        self.content == PanelContent::Project
+    }
+
     pub fn toggle_entry(&mut self, path: &Path) {
         toggle_expanded(&mut self.entries, path);
     }
+}
+
+/// 右侧栏抛给宿主的消息。
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// 侧边栏顶部的切换按钮（关闭本侧边栏）。
+    Toggle,
+    /// Project Panel 图标按钮（对应 Zed FileTree 图标）。
+    ProjectPanel,
+    /// Changes Panel 图标按钮（用 Diff 的正负号图标）。
+    ChangesPanel,
+    /// 展开/收起文件树条目。
+    ToggleEntry(PathBuf),
+    /// 右侧栏切换按钮右侧的设置图标按钮。
+    Settings,
+    /// 窗口按钮（标题栏让位、由 sidebar header 画）。
+    WindowControl(WindowControl),
+    /// 在 header 空白处按下拖拽窗口。
+    DragWindow,
 }
 
 /// 渲染文件树的一层。`depth` 决定缩进。
@@ -152,7 +168,7 @@ fn render_entries<'a, Message: Clone + 'a>(
     entries: &'a [Entry],
     depth: usize,
     theme: &'a AppTheme,
-    on_message: &Rc<dyn Fn(SidebarMessage) -> Message + 'a>,
+    on_message: &Rc<dyn Fn(self::Message) -> Message + 'a>,
 ) -> Vec<Element<'a, Message>> {
     let colors = theme.colors();
     let mut rows = Vec::new();
@@ -162,29 +178,30 @@ fn render_entries<'a, Message: Clone + 'a>(
         } else {
             format!("  {}", entry.name)
         };
-        let message = on_message(SidebarMessage::ToggleEntry(entry.path.clone()));
+        let label_color = if entry.is_dir {
+            colors.text
+        } else {
+            colors.text_muted
+        };
+        let message = on_message(self::Message::ToggleEntry(entry.path.clone()));
         rows.push(
-            button(text(label).size(13.).color(if entry.is_dir {
-                colors.text
-            } else {
-                colors.text_muted
-            }))
-            .on_press(message)
-            .width(Length::Fill)
-            .padding(iced::Padding {
-                top: 2.0,
-                right: 8.0,
-                bottom: 2.0,
-                left: 8.0 + depth as f32 * 12.0,
-            })
-            .style(move |_, _| button::Style {
-                background: None,
-                text_color: colors.text,
-                border: iced::Border::default(),
-                shadow: iced::Shadow::default(),
-                snap: false,
-            })
-            .into(),
+            button(text(label).size(13.).color(label_color))
+                .on_press(message)
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 8.0,
+                    bottom: 2.0,
+                    left: 8.0 + depth as f32 * 12.0,
+                })
+                .style(move |_, _| button::Style {
+                    background: None,
+                    text_color: label_color,
+                    border: iced::Border::default(),
+                    shadow: iced::Shadow::default(),
+                    snap: false,
+                })
+                .into(),
         );
         if entry.expanded {
             rows.extend(render_entries(
@@ -198,117 +215,85 @@ fn render_entries<'a, Message: Clone + 'a>(
     rows
 }
 
-/// 渲染整条右侧栏；复用左侧栏的消息类型。
+/// 渲染整条右侧栏。
 pub fn view<'a, Message: Clone + 'a>(
     state: &'a RightSidebar,
     theme: &'a AppTheme,
-    on_message: impl Fn(SidebarMessage) -> Message + 'a,
+    on_message: impl Fn(self::Message) -> Message + 'a,
     map_window_control: Option<&'a dyn Fn(WindowControl) -> Message>,
     button_layout: &WindowButtonLayout,
 ) -> Element<'a, Message> {
-    let on_message: Rc<dyn Fn(SidebarMessage) -> Message + 'a> = Rc::new(on_message);
+    let on_message: Rc<dyn Fn(self::Message) -> Message + 'a> = Rc::new(on_message);
     let colors = theme.colors();
 
-    // 右侧栏 header 是左侧栏的镜像：Fill 推开 → 按钮 → 右窗口按钮组。
-    // 设计上是 Zed 底部栏搬到顶部，左右各留 `p_1` = 4px（不是 header 的 6px）。
-    let mut header = row![]
-        .spacing(4.0) // Zed header .gap_1()：窗口按钮组的 12px 之外再叠 4px
-        .align_y(Alignment::Center)
-        .height(aa_ui_iced::platform_title_bar_height(16.0))
-        .padding(iced::Padding {
-            left: 4.0,
-            // 有按钮组的一侧归 0：按钮组自己的 12px 顶上，和标题栏关闭侧边栏时同款。
-            right: if button_layout.right.iter().any(Option::is_some) { 0.0 } else { 4.0 },
-            ..Default::default()
-        })
-        .push(iced::widget::Space::new().width(Length::Fill));
-
-    // Changes Panel 按钮（Diff 图标 = 上加号/下减号），放 Project Panel 左边。
+    // 右侧栏 header 是左侧栏的镜像：Fill → 面板/切换/设置按钮 → 右窗口按钮组。
+    // 尺寸、padding 与拖拽都由 sidebar_header 统一处理（与左侧栏像素一致）。
     let changes = Rc::clone(&on_message);
-    header = header.push(
-        IconButton::new(
-            aa_icons::IconName::Diff,
-            Some(changes(SidebarMessage::ChangesPanel)),
-        )
-        .icon_size(IconSize::Small)
-        .into_element(theme),
-    );
-    // Project Panel 按钮（Zed project_panel.rs:8302 用 FileTree 图标 + "Project Panel" tooltip）。
     let project_panel = Rc::clone(&on_message);
-    header = header.push(
-        IconButton::new(
-            aa_icons::IconName::FileTree,
-            Some(project_panel(SidebarMessage::ProjectPanel)),
-        )
-        .icon_size(IconSize::Small)
-        .into_element(theme),
-    );
     let toggle = Rc::clone(&on_message);
-    header = header.push(
-        IconButton::new(
-            aa_icons::IconName::ThreadsSidebarRightOpen,
-            Some(toggle(SidebarMessage::Toggle)),
-        )
-        .icon_size(IconSize::Small)
-        .into_element(theme),
-    );
-    // Settings 放切换按钮右侧（Zed 底部栏同款位置）。
     let settings = Rc::clone(&on_message);
-    header = header.push(
-        IconButton::new(
-            aa_icons::IconName::Settings,
-            Some(settings(SidebarMessage::Settings)),
-        )
-        .icon_size(IconSize::Small)
-        .into_element(theme),
-    );
-    if let Some(map) = map_window_control {
-        if let Some(controls) = controls_group_with_padding(
-            theme,
-            &button_layout.right,
-            map,
-            iced::Padding {
-                left: aa_ui_iced::CAPTION_GROUP_PADDING,
-                right: aa_ui_iced::CAPTION_GROUP_PADDING,
-                ..Default::default()
-            },
-        ) {
-            header = header.push(controls);
-        }
-    }
-
-    // header 空白处拖拽窗口（与标题栏同款；按钮自己吃掉按下事件）。
     let drag = Rc::clone(&on_message);
     let zoom = Rc::clone(&on_message);
-    let header = iced::widget::mouse_area(header)
-        .on_press(drag(SidebarMessage::DragWindow))
-        .on_double_click(zoom(SidebarMessage::WindowControl(WindowControl::Maximize)));
+    let trailing = vec![
+        // Changes Panel 按钮（Diff 图标 = 上加号/下减号），放 Project Panel 左边。
+        IconButton::new(
+            aa_icons::IconName::Diff,
+            Some(changes(self::Message::ChangesPanel)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+        // Project Panel 按钮（Zed project_panel.rs:8302 用 FileTree 图标 + "Project Panel" tooltip）。
+        IconButton::new(
+            aa_icons::IconName::FileTree,
+            Some(project_panel(self::Message::ProjectPanel)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+        IconButton::new(
+            aa_icons::IconName::ThreadsSidebarRightOpen,
+            Some(toggle(self::Message::Toggle)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+        // Settings 放切换按钮右侧（Zed 底部栏同款位置）。
+        IconButton::new(
+            aa_icons::IconName::Settings,
+            Some(settings(self::Message::Settings)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+    ];
+    let header = crate::sidebar_header::view(
+        theme,
+        button_layout,
+        SidebarSide::Right,
+        map_window_control,
+        Vec::new(),
+        trailing,
+        drag(self::Message::DragWindow),
+        zoom(self::Message::WindowControl(WindowControl::Maximize)),
+    );
 
-    let header_rule = rule::horizontal(1.0).style(move |_| rule::Style {
-        color: colors.border,
-        radius: 0.0.into(),
-        fill_mode: rule::FillMode::Full,
-        snap: true,
-    });
+    let header_rule = Divider::horizontal()
+        .color(colors.border)
+        .into_element::<Message>(theme);
 
     let body: Element<'a, Message> = if state.content == PanelContent::Project {
         let mut column = iced::widget::column![];
         if let Some(name) = &state.root_name {
-            column = column.push(
-                container(text(name).size(13.).color(colors.text))
-                    .padding(iced::Padding {
-                        top: 6.0,
-                        right: 8.0,
-                        bottom: 6.0,
-                        left: 8.0,
-                    }),
-            );
+            column = column.push(container(text(name).size(13.).color(colors.text)).padding(
+                iced::Padding {
+                    top: 6.0,
+                    right: 8.0,
+                    bottom: 6.0,
+                    left: 8.0,
+                },
+            ));
         }
         let rows = render_entries(&state.entries, 0, theme, &on_message);
         if rows.is_empty() {
             column = column.push(
-                container(text("（空目录）").size(13.).color(colors.text_muted))
-                    .padding([0, 8]),
+                container(text("（空目录）").size(13.).color(colors.text_muted)).padding([0, 8]),
             );
         }
         for row in rows {
@@ -340,12 +325,9 @@ pub fn view<'a, Message: Clone + 'a>(
     });
 
     // 右侧栏的竖线在左边缘（Zed `border_l_1`），左侧栏在右边缘。
-    let separator = rule::vertical(1.0).style(move |_| rule::Style {
-        color: colors.border,
-        radius: 0.0.into(),
-        fill_mode: rule::FillMode::Full,
-        snap: true,
-    });
+    let separator = Divider::vertical()
+        .color(colors.border)
+        .into_element::<Message>(theme);
     row![separator, content]
         .width(Length::Fill)
         .height(Length::Fill)
@@ -353,7 +335,7 @@ pub fn view<'a, Message: Clone + 'a>(
 }
 
 impl Sidebar for RightSidebar {
-    type Message = SidebarMessage;
+    type Message = Message;
 
     fn header_height(&self) -> f32 {
         aa_ui_iced::platform_title_bar_height(16.0)
@@ -362,6 +344,7 @@ impl Sidebar for RightSidebar {
     fn view<'a>(
         &'a self,
         theme: &'a AppTheme,
+        button_layout: &'a WindowButtonLayout,
         map_window_control: Option<&'a dyn Fn(WindowControl) -> Self::Message>,
     ) -> Element<'a, Self::Message> {
         view(
@@ -369,7 +352,7 @@ impl Sidebar for RightSidebar {
             theme,
             |message| message,
             map_window_control,
-            &self.button_layout,
+            button_layout,
         )
     }
 
@@ -378,9 +361,10 @@ impl Sidebar for RightSidebar {
     }
 
     fn set_width(&mut self, width: Option<f32>) {
-        self.width = width
-            .unwrap_or(self.default_width)
-            .clamp(crate::sidebar::THREADS_LIST_MIN_WIDTH, crate::sidebar::THREADS_LIST_MAX_WIDTH);
+        self.width = width.unwrap_or(self.default_width).clamp(
+            crate::sidebar::THREADS_LIST_MIN_WIDTH,
+            crate::sidebar::THREADS_LIST_MAX_WIDTH,
+        );
     }
 }
 
@@ -429,5 +413,15 @@ mod tests {
         toggle_expanded(&mut entries, Path::new("/a/b"));
         assert!(!entries[0].expanded);
         assert!(entries[0].children[0].expanded);
+    }
+
+    /// Project Panel 按钮必须真的切回项目面板（之前被左侧栏的
+    /// `ProjectPanel => eprintln!` 分支吃掉，点了没反应）。
+    #[test]
+    fn project_panel_switches_content() {
+        let mut sidebar = RightSidebar::new();
+        assert!(!sidebar.is_showing_project());
+        sidebar.show_project();
+        assert!(sidebar.is_showing_project());
     }
 }

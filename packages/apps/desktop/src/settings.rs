@@ -1,0 +1,326 @@
+//! 设置窗口的宿主状态：窗口 id、焦点、拖拽、主题与窗口按钮布局的写回。
+//!
+//! 主题与 button_layout 的唯一来源分别是 [`ThemeSettings`](crate::theme::ThemeSettings)
+//! 和 [`Chrome::button_layout`](crate::chrome::Chrome)。设置界面只读它们、只发消息，
+//! 不再各存一份。
+
+use iced::{Task, window};
+
+use crate::app::{App, Message as AppMessage};
+use crate::chrome::{self, button_layout_from_setting};
+use crate::settings_ui::{self, Message, SettingsUi};
+
+/// 应用状态：设置窗口。
+#[derive(Debug)]
+pub struct SettingsState {
+    pub ui: SettingsUi,
+    /// 独立设置窗口（None = 没开）。
+    pub window: Option<window::Id>,
+    pub focused: bool,
+    /// 标题栏按下后等首次移动才 drag（同主窗口逻辑）。
+    pub pending_drag: bool,
+    /// 设置窗口内最后的指针位置（给 Theme Mode 菜单定位）。
+    pub cursor: Option<iced::Point>,
+}
+
+impl SettingsState {
+    pub fn new(button_layout_value: String) -> Self {
+        Self {
+            ui: SettingsUi::new(button_layout_value),
+            window: None,
+            focused: true,
+            pending_drag: false,
+            cursor: None,
+        }
+    }
+}
+
+/// 设置窗口用系统标题栏、居中、固定初始尺寸（对应 Zed 的独立 Settings 窗口）。
+pub fn settings_window_settings() -> window::Settings {
+    window::Settings {
+        // Zed DEFAULT_ADDITIONAL_WINDOW_SIZE = 900x750（6:5）。
+        size: iced::Size::new(900.0, 750.0),
+        // 最小宽度 = nav 226 + 内容 400，最小高度 240（Zed 同款）。
+        min_size: Some(iced::Size::new(626.0, 240.0)),
+        position: window::Position::Centered,
+        // Zed 设置窗口用自绘标题栏，我们也关掉系统装饰。
+        decorations: false,
+        ..window::Settings::default()
+    }
+}
+
+/// 把已开的窗口提到前台（对应 Zed 的 `activate_window()`）。
+///
+/// iced 的等价物是 [`window::gain_focus`]，底层走 winit `Window::focus_window`：
+/// X11 发 `_NET_ACTIVE_WINDOW`，Windows/macOS 也支持。Wayland 下 winit 的
+/// `focus_window` 是空实现（协议不允许客户端直接抢焦点），只能改用
+/// [`window::request_user_attention`] 触发 `xdg_activation_v1` 的激活请求 ——
+/// compositor 支持时会置前，否则通常表现为任务栏提示。
+fn activate_window(id: window::Id) -> Task<AppMessage> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        window::request_user_attention(id, Some(window::UserAttention::Informational))
+    } else {
+        window::gain_focus(id)
+    }
+}
+
+impl App {
+    pub(crate) fn update_settings(&mut self, message: Message) -> Task<AppMessage> {
+        match message {
+            Message::Open => {
+                if let Some(id) = self.settings.window {
+                    // Zed 这里会 `existing_window.update(... activate_window())`；
+                    // iced 的等价物是本文件的 `activate_window`。
+                    return activate_window(id);
+                }
+                let (id, task) = window::open(settings_window_settings());
+                self.settings.window = Some(id);
+                task.map(AppMessage::SettingsWindowOpened)
+            }
+            Message::SelectCategory(category) => {
+                self.settings.ui.select_root(category);
+                Task::none()
+            }
+            Message::SelectSection(category) => {
+                self.settings.ui.select_section(category);
+                Task::none()
+            }
+            Message::ToggleCategory(category) => {
+                self.settings.ui.toggle_expanded(category);
+                Task::none()
+            }
+            Message::SearchInput(text) => {
+                self.settings.ui.search = text;
+                Task::none()
+            }
+            Message::WindowControl(control) => {
+                if let Some(id) = self.settings.window {
+                    self.update_chrome(chrome::Message::WindowControl(id, control))
+                } else {
+                    Task::none()
+                }
+            }
+            Message::DragWindow => {
+                self.settings.pending_drag = true;
+                Task::none()
+            }
+            Message::ToggleMaximize => {
+                if let Some(id) = self.settings.window {
+                    window::toggle_maximize(id)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::OpenThemeMenu => {
+                let position = self
+                    .settings
+                    .cursor
+                    .unwrap_or(iced::Point::new(300.0, 180.0));
+                self.settings.ui.theme_menu = Some(
+                    aa_ui_iced::ContextMenu::new(position)
+                        .entry(
+                            aa_ui_iced::ContextMenuEntry::new("Static")
+                                .selected(self.theme.selection == "static")
+                                .on_press(Message::ThemeSelection("static".into())),
+                        )
+                        .entry(
+                            aa_ui_iced::ContextMenuEntry::new("Dynamic")
+                                .selected(self.theme.selection == "dynamic")
+                                .on_press(Message::ThemeSelection("dynamic".into())),
+                        ),
+                );
+                Task::none()
+            }
+            Message::OpenAppearanceMenu => {
+                let position = self
+                    .settings
+                    .cursor
+                    .unwrap_or(iced::Point::new(300.0, 260.0));
+                self.settings.ui.appearance_menu = Some(
+                    aa_ui_iced::ContextMenu::new(position)
+                        .entry(
+                            aa_ui_iced::ContextMenuEntry::new("Light")
+                                .selected(self.theme.mode == "light")
+                                .on_press(Message::ThemeMode("light".into())),
+                        )
+                        .entry(
+                            aa_ui_iced::ContextMenuEntry::new("Dark")
+                                .selected(self.theme.mode == "dark")
+                                .on_press(Message::ThemeMode("dark".into())),
+                        )
+                        .entry(
+                            aa_ui_iced::ContextMenuEntry::new("System")
+                                .selected(self.theme.mode == "system")
+                                .on_press(Message::ThemeMode("system".into())),
+                        ),
+                );
+                Task::none()
+            }
+            Message::CloseThemeMenu => {
+                self.settings.ui.theme_menu = None;
+                self.settings.ui.appearance_menu = None;
+                Task::none()
+            }
+            Message::ThemeMode(value) => {
+                self.settings.ui.theme_menu = None;
+                self.theme.set_mode(value.clone());
+                self.apply_theme();
+                if let Err(error) = aacode_settings::set_string(
+                    &crate::settings_file_path(),
+                    "theme",
+                    "mode",
+                    &value,
+                ) {
+                    eprintln!("写回主题设置失败：{error}");
+                }
+                Task::none()
+            }
+            Message::ThemeSelection(value) => {
+                self.settings.ui.theme_menu = None;
+                self.theme.set_selection(value.clone());
+                self.apply_theme();
+                if let Err(error) = aacode_settings::set_string(
+                    &crate::settings_file_path(),
+                    "theme",
+                    "selection",
+                    &value,
+                ) {
+                    eprintln!("写回主题选择方式失败：{error}");
+                }
+                Task::none()
+            }
+            Message::ThemeName(value) => {
+                self.theme.set_name(value.clone());
+                self.apply_theme();
+                let _ = aacode_settings::set_string(
+                    &crate::settings_file_path(),
+                    "theme",
+                    "name",
+                    &value,
+                );
+                Task::none()
+            }
+            Message::UsePreset(value) | Message::ButtonLayoutInput(value) => {
+                self.settings.ui.button_layout_value = value.clone();
+                // 无效值不应用、不写盘（明确拒绝，不静默降级）。
+                let valid = matches!(value.as_str(), "platform_default" | "standard")
+                    || aa_ui_iced::WindowButtonLayout::parse(&value).is_ok();
+                if !valid {
+                    return Task::none();
+                }
+                self.chrome.button_layout = button_layout_from_setting(&value);
+                if let Err(error) =
+                    aacode_settings::set_button_layout(&crate::settings_file_path(), &value)
+                {
+                    eprintln!("写回设置失败：{error}");
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// 主题的唯一出口：设置变了就重算调色板。
+    pub(crate) fn apply_theme(&mut self) {
+        self.theme_palette = self.theme.palette();
+    }
+
+    /// 设置窗口内容（含菜单浮层与缩放热区）。
+    pub(crate) fn view_settings_window(
+        &self,
+        window_id: window::Id,
+    ) -> iced::Element<'_, AppMessage> {
+        let content = settings_ui::window_view(
+            &self.settings.ui,
+            &self.theme,
+            &self.theme_palette,
+            self.chrome.button_layout,
+            self.settings.focused,
+        )
+        .map(AppMessage::Settings);
+        // 设置窗口同样关掉了系统装饰，需要自绘缩放热区。
+        iced::widget::Stack::with_children(vec![content, crate::chrome::resize_handles(window_id)])
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_window_opens_and_closes() {
+        let (mut app, _) = App::boot();
+        assert!(app.settings.window.is_none());
+        let _ = app.update(AppMessage::Settings(Message::Open));
+        let id = app.settings.window.expect("设置窗口已打开");
+        // 自绘标题栏的关闭按钮走 WindowControl，窗口真正关掉后由 WindowClosed 清状态。
+        let _ = app.update(AppMessage::Chrome(chrome::Message::WindowClosed(id)));
+        assert!(app.settings.window.is_none());
+    }
+
+    /// 已开的设置窗口不重复开，但要请求激活（不能直接 `Task::none()`）。
+    #[test]
+    fn reopening_settings_requests_activation() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(AppMessage::Settings(Message::Open));
+        let opened = app.settings.window.expect("第一次应开窗");
+
+        let task = app.update(AppMessage::Settings(Message::Open));
+        assert_eq!(app.settings.window, Some(opened), "不应重复开窗");
+        assert!(task.units() > 0, "已开时应请求激活，而不是什么都不做");
+    }
+
+    /// 改主题只改一份状态：设置界面读到的就是 App 的主题设置。
+    #[test]
+    fn theme_selection_has_a_single_source() {
+        let (mut app, _) = App::boot();
+        assert_eq!(app.theme.selection, "dynamic");
+        let _ = app.update(AppMessage::Settings(Message::ThemeSelection(
+            "static".into(),
+        )));
+        assert_eq!(app.theme.selection, "static");
+        assert_eq!(app.theme.palette(), app.theme_palette);
+    }
+
+    /// 改 button_layout 后，标题栏与两侧 sidebar 读到的是同一份。
+    #[test]
+    fn button_layout_has_a_single_source() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(AppMessage::Settings(Message::UsePreset("standard".into())));
+        let expected = app.chrome.button_layout;
+        assert_eq!(expected.right[0], Some(aa_ui_iced::WindowControl::Minimize));
+        // view 时两侧都从宿主拿布局，不再各存一份。
+        let _ = app.view(iced::window::Id::unique());
+    }
+
+    /// 设置窗口开着时，主窗口标题栏的拖拽 / 双击必须仍指向主窗口。
+    #[test]
+    fn main_title_bar_actions_target_the_main_window_with_settings_open() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(AppMessage::Settings(Message::Open));
+        let settings_window = app.settings.window.expect("设置窗口已打开");
+        let main_window = iced::window::Id::unique();
+        assert_ne!(main_window, settings_window);
+
+        let _ = app.update(AppMessage::Chrome(chrome::Message::DragWindow(main_window)));
+        assert_eq!(
+            app.chrome.pending_window_drag,
+            Some(main_window),
+            "拖拽目标是按下的标题栏所在窗口"
+        );
+        let drag = app.update(AppMessage::Chrome(chrome::Message::CursorMoved(
+            iced::Point::new(1.0, 1.0),
+            main_window,
+        )));
+        assert!(drag.units() > 0, "移动后应真正开始拖拽");
+        assert_eq!(app.chrome.pending_window_drag, None);
+
+        let control = app.update(AppMessage::Chrome(chrome::Message::WindowControl(
+            main_window,
+            aa_ui_iced::WindowControl::Maximize,
+        )));
+        assert!(control.units() > 0, "双击 maximize 也应作用于主窗口");
+    }
+}

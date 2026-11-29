@@ -1,0 +1,255 @@
+//! 会话状态：会话摘要、agent 列表、每个会话的 AgentPanel、输入与 @ 补全。
+//!
+//! 对应 Zed 的 agent 会话侧。面板外观在 `acp_ui` crate，这里只持有状态并
+//! 把消息翻译成对面板的更新或发给 server 的命令。
+
+use std::collections::HashMap;
+
+use iced::{Task, window};
+
+use crate::app::{App, Message as AppMessage};
+
+/// 应用状态：会话与 agent。
+pub struct Sessions {
+    /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
+    pub server_sessions: Vec<acp_client::SessionSummary>,
+    /// 每个 session 的 config options（agent 上报，整体替换）。
+    pub config_options: HashMap<String, Vec<acp_client::ConfigOption>>,
+    pub agents: Vec<acp_client::AgentDescriptor>,
+    pub selected_agent: Option<String>,
+    /// 每个会话一个 AgentPanel 实例（Zed ConversationView 同款）。
+    pub panels: HashMap<String, acp_ui::AgentPanel>,
+    /// 无选中会话时用的面板实例。
+    pub fallback_panel: acp_ui::AgentPanel,
+    /// 当前打开的会话。
+    pub current: Option<String>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self {
+            server_sessions: Vec::new(),
+            config_options: HashMap::new(),
+            agents: Vec::new(),
+            selected_agent: None,
+            panels: HashMap::new(),
+            fallback_panel: acp_ui::AgentPanel::new("none"),
+            current: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// 打开某条线程。
+    ActivateThread(String),
+    /// 项目头的 `+`：弹出 "New Thread In…" 菜单（Zed `Start New Agent Thread`）。
+    NewThreadInProject(String),
+    /// 移除当前项目上下文芯片。
+    ClearProjectContext,
+    /// 编辑器文本动作。
+    PromptEdit(iced::widget::text_editor::Action),
+    /// 键盘 Enter：普通=发送，Ctrl/Cmd=换行。
+    PromptEnter(bool, window::Id),
+    SendPrompt,
+    OpenFileMention,
+    MentionOptions(Vec<String>),
+    InsertMention(String),
+    DismissMention,
+    /// 展开/收起面板里的条目。
+    ToggleExpand,
+}
+
+impl App {
+    /// 当前会话的面板实例（每会话一份状态，Zed ConversationView 同款）。
+    pub(crate) fn active_panel(&self) -> &acp_ui::AgentPanel {
+        self.sessions
+            .current
+            .as_ref()
+            .and_then(|id| self.sessions.panels.get(id))
+            .unwrap_or(&self.sessions.fallback_panel)
+    }
+
+    pub(crate) fn active_panel_mut(&mut self) -> &mut acp_ui::AgentPanel {
+        if let Some(id) = self.sessions.current.clone() {
+            if !self.sessions.panels.contains_key(&id) {
+                self.sessions
+                    .panels
+                    .insert(id.clone(), acp_ui::AgentPanel::new(&id));
+            }
+            self.sessions.panels.get_mut(&id).unwrap()
+        } else {
+            &mut self.sessions.fallback_panel
+        }
+    }
+
+    pub(crate) fn send_prompt_text(&mut self, text: String) -> Task<AppMessage> {
+        if self.connection.server.is_some() && self.sessions.current.is_some() {
+            self.active_panel_mut().push_line(format!("you> {text}"));
+            let session = self.connection.server.as_ref().unwrap();
+            let id = self.sessions.current.clone().unwrap();
+            let _ = session
+                .outgoing
+                .send(aacode_protocol::ClientMessage::Prompt {
+                    session_id: id,
+                    text,
+                    steer: true,
+                });
+        } else {
+            self.connection.status = "没有当前会话：先在左侧选择一个会话".to_owned();
+        }
+        Task::none()
+    }
+
+    /// 用当前 agent 在指定项目下新建会话（原 `+` 的直接行为，现在由菜单行触发）。
+    pub(crate) fn start_new_thread(&mut self, project_id: String) -> Task<AppMessage> {
+        self.projects.current = Some(project_id.clone());
+        match (
+            self.sessions.selected_agent.clone(),
+            &self.connection.server,
+        ) {
+            (Some(agent), Some(session)) => {
+                let _ = session
+                    .outgoing
+                    .send(aacode_protocol::ClientMessage::SessionNew { agent, project_id });
+            }
+            _ => {
+                self.connection.status = "需要先连接 server 才能新建会话".to_owned();
+            }
+        }
+        Task::none()
+    }
+
+    pub(crate) fn update_sessions(&mut self, message: Message) -> Task<AppMessage> {
+        match message {
+            Message::ActivateThread(id) => {
+                if let Some(left) = self.workspace.left_mut() {
+                    left.activate(id);
+                }
+                Task::none()
+            }
+            Message::NewThreadInProject(project_id) => {
+                // Zed：`+` 先弹 "New Thread In…"（单 workspace 也弹），
+                // 选中菜单里的 workspace 行才真正新建会话。
+                self.open_new_thread_menu(project_id);
+                Task::none()
+            }
+            Message::ClearProjectContext => {
+                self.projects.path = None;
+                Task::none()
+            }
+            Message::PromptEdit(action) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::PromptEdit(action));
+                Task::none()
+            }
+            Message::PromptEnter(newline, window_id) => {
+                if self.settings.window == Some(window_id) {
+                    return Task::none();
+                }
+                if let Some(text) = self
+                    .active_panel_mut()
+                    .update(acp_ui::Message::PromptEnter(newline))
+                {
+                    return self.send_prompt_text(text);
+                }
+                Task::none()
+            }
+            Message::SendPrompt => {
+                if let Some(text) = self.active_panel_mut().update(acp_ui::Message::SendPrompt) {
+                    return self.send_prompt_text(text);
+                }
+                Task::none()
+            }
+            Message::OpenFileMention => {
+                let root = self.projects.path.clone();
+                Task::perform(
+                    async move {
+                        let Some(root) = root else {
+                            return Vec::new();
+                        };
+                        let Ok(entries) = std::fs::read_dir(root) else {
+                            return Vec::new();
+                        };
+                        let mut names: Vec<String> = entries
+                            .filter_map(Result::ok)
+                            .map(|e| {
+                                let mut name = e.file_name().to_string_lossy().into_owned();
+                                if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                                    name.push('/');
+                                }
+                                name
+                            })
+                            .collect();
+                        names.sort();
+                        names.truncate(20);
+                        names
+                    },
+                    |options| AppMessage::Sessions(Message::MentionOptions(options)),
+                )
+            }
+            Message::MentionOptions(options) => {
+                let position = self
+                    .chrome
+                    .last_cursor
+                    .unwrap_or(iced::Point::new(400.0, 600.0));
+                self.active_panel_mut()
+                    .set_mention_menu(acp_ui::mention_menu(position, options));
+                Task::none()
+            }
+            Message::InsertMention(text) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::InsertMention(text));
+                Task::none()
+            }
+            Message::DismissMention => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::DismissMention);
+                Task::none()
+            }
+            Message::ToggleExpand => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::ToggleExpand);
+                Task::none()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slash_opens_menu_and_inserts_mention() {
+        let (mut app, _) = App::boot();
+        assert!(!app.active_panel().has_mention_menu());
+        let slash =
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('/'));
+        let _ = app.update(AppMessage::Sessions(Message::PromptEdit(slash)));
+        assert!(app.active_panel().has_mention_menu());
+        let _ = app.update(AppMessage::Sessions(Message::InsertMention(
+            "@project".into(),
+        )));
+        assert!(!app.active_panel().has_mention_menu());
+        assert!(app.active_panel().draft_text().contains("@project"));
+    }
+
+    #[test]
+    fn prompt_editor_handles_enter_and_newline() {
+        let (mut app, _) = App::boot();
+        let action =
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('a'));
+        let _ = app.update(AppMessage::Sessions(Message::PromptEdit(action)));
+        assert_eq!(app.active_panel().draft_text(), "a");
+
+        // Ctrl/Cmd+Enter 插入换行
+        let id = window::Id::unique();
+        let _ = app.update(AppMessage::Sessions(Message::PromptEnter(true, id)));
+        assert_eq!(app.active_panel().draft_text(), "a\n");
+
+        // 普通 Enter 发送并清空草稿
+        let _ = app.update(AppMessage::Sessions(Message::PromptEnter(false, id)));
+        assert!(app.active_panel().draft_text().is_empty());
+    }
+}

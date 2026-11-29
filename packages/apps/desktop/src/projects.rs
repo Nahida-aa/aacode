@@ -1,0 +1,230 @@
+//! 项目状态：项目列表、最近项目、当前项目、本地目录与文件树加载。
+//!
+//! 对应 Zed 的 project / recent projects 部分。左栏的「项目 → 会话」分组也
+//! 在这里重建（会话数据来自 [`crate::sessions::Sessions`]）。
+
+use std::path::{Path, PathBuf};
+
+use iced::Task;
+use workspace::SidebarSide;
+
+use crate::app::{App, Message as AppMessage};
+use crate::right_sidebar::{Entry, load_entries};
+use crate::sidebar::{ProjectGroupInfo, ThreadInfo};
+
+/// 应用状态：项目相关。
+#[derive(Debug, Default)]
+pub struct Projects {
+    pub list: Vec<aacode_protocol::Project>,
+    pub recent: Vec<String>,
+    /// 已应用的项目增量版本号；用于忽略过期广播和断线续传。
+    pub sequence: Option<u64>,
+    pub current: Option<String>,
+    /// 当前打开项目目录（只在内存里，暂不持久化）。
+    pub path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// 弹原生目录选择框（Zed `Open Local Folders`）。
+    OpenLocalFolder,
+    /// 目录选择结果（取消为 None）。
+    FolderPicked(Option<PathBuf>),
+    /// 异步读完项目目录的文件树。
+    EntriesLoaded(Vec<Entry>),
+    /// 选中/折叠一个项目分组。
+    ActivateProject(String),
+    /// 项目头悬停进入/离开。
+    ProjectHovered(String, bool),
+    /// 项目头的 `···`：项目菜单（暂未实现）。
+    ProjectMore(String),
+}
+
+impl App {
+    pub(crate) fn update_projects(&mut self, message: Message) -> Task<AppMessage> {
+        match message {
+            Message::OpenLocalFolder => {
+                self.overlays.project_menu = None;
+                // Zed 点按钮只是弹系统目录框；真正写库要等项目加载成功后由
+                // workspace 序列化触发（见 workspace.rs:1843 WorktreeAdded）。
+                // 我们暂时只把选中的目录放进内存，不做持久化。
+                Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Open Folder")
+                            .pick_folder()
+                            .await
+                            .map(|handle| handle.path().to_path_buf())
+                    },
+                    |path| AppMessage::Projects(Message::FolderPicked(path)),
+                )
+            }
+            Message::FolderPicked(path) => {
+                // 取消选择（None）保持当前项目不变，与 Zed 一致。
+                let Some(path) = path else {
+                    return Task::none();
+                };
+                self.projects.path = Some(path.clone());
+                // 本地目录也要登记到 server 的项目表，左栏才能按项目分组。
+                if let Some(session) = &self.connection.server {
+                    let _ = session
+                        .outgoing
+                        .send(aacode_protocol::ClientMessage::ProjectAdd {
+                            path: path.to_string_lossy().into_owned(),
+                            title: None,
+                        });
+                } else {
+                    // 还没连 server：先在本地登记，左栏立刻有分组；连上后会被 server 项目覆盖。
+                    let id = format!("local:{}", path.to_string_lossy());
+                    let title = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "project".into());
+                    self.projects.list.push(aacode_protocol::Project {
+                        id: id.clone(),
+                        path: path.to_string_lossy().into_owned(),
+                        title,
+                        created_at: "0".into(),
+                    });
+                    self.projects.current = Some(id);
+                    self.rebuild_thread_groups();
+                    self.connection.status = "本地项目已登记；连接 server 后可新建会话".to_owned();
+                }
+                // Zed `starts_open()`：有 worktree 就自动展开项目面板。
+                if !self.workspace.is_open(SidebarSide::Right) {
+                    self.workspace.toggle(SidebarSide::Right);
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || load_entries(&path))
+                            .await
+                            .unwrap_or_default()
+                    },
+                    |entries| AppMessage::Projects(Message::EntriesLoaded(entries)),
+                )
+            }
+            Message::EntriesLoaded(entries) => {
+                if let Some(right) = self.workspace.right_mut() {
+                    right.set_project(
+                        self.projects.path.as_deref().unwrap_or(Path::new("")),
+                        entries,
+                    );
+                }
+                Task::none()
+            }
+            Message::ActivateProject(id) => {
+                self.projects.current = Some(id.clone());
+                if let Some(left) = self.workspace.left_mut() {
+                    left.toggle_project(id);
+                }
+                let title = self
+                    .projects
+                    .list
+                    .iter()
+                    .find(|project| Some(project.id.as_str()) == self.projects.current.as_deref())
+                    .map(|project| project.title.as_str())
+                    .unwrap_or("?");
+                self.connection.status = format!("当前项目: {title}");
+                Task::none()
+            }
+            Message::ProjectHovered(id, entered) => {
+                if let Some(left) = self.workspace.left_mut() {
+                    left.set_hovered_project(if entered { Some(id) } else { None });
+                }
+                Task::none()
+            }
+            Message::ProjectMore(id) => {
+                self.connection.status = format!("项目菜单尚未接入: {id}");
+                Task::none()
+            }
+        }
+    }
+
+    /// 追加/更新项目：同 id 或同路径的 local 占位被 server 项目替换。
+    pub(crate) fn upsert_project(&mut self, project: aacode_protocol::Project) {
+        self.projects.list.retain(|item| {
+            item.id != project.id && !(item.id.starts_with("local:") && item.path == project.path)
+        });
+        self.projects.list.push(project);
+    }
+
+    /// 按项目 server 元数据把会话分进对应项目，交给左栏渲染。
+    pub(crate) fn rebuild_thread_groups(&mut self) {
+        let groups: Vec<ProjectGroupInfo> = self
+            .projects
+            .list
+            .iter()
+            .map(|project| {
+                let threads = self
+                    .sessions
+                    .server_sessions
+                    .iter()
+                    .filter(|session| session.project_id.as_deref() == Some(project.id.as_str()))
+                    .map(|session| {
+                        let mut info = ThreadInfo::new(
+                            session.session_id.clone(),
+                            session
+                                .title
+                                .clone()
+                                .unwrap_or_else(|| session.session_id.clone()),
+                        );
+                        info.timestamp = session
+                            .updated_at
+                            .as_deref()
+                            .and_then(crate::events::format_relative_time);
+                        info
+                    })
+                    .collect();
+                ProjectGroupInfo {
+                    id: project.id.clone(),
+                    title: project.title.clone(),
+                    threads,
+                    active: self.projects.current.as_deref() == Some(project.id.as_str()),
+                }
+            })
+            .collect(); // 空项目也要显示（Zed 的 "No threads yet"），不能只留当前项目
+        if let Some(left) = self.workspace.left_mut() {
+            left.set_groups(groups);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_picked_sets_project_path() {
+        let (mut app, _) = App::boot();
+        assert!(app.projects.path.is_none());
+        let _ = app.update(AppMessage::Projects(Message::FolderPicked(Some(
+            PathBuf::from("/tmp/proj"),
+        ))));
+        assert_eq!(
+            app.projects.path.as_deref(),
+            Some(std::path::Path::new("/tmp/proj"))
+        );
+        // 取消选择不覆盖已有项目。
+        let _ = app.update(AppMessage::Projects(Message::FolderPicked(None)));
+        assert_eq!(
+            app.projects.path.as_deref(),
+            Some(std::path::Path::new("/tmp/proj"))
+        );
+    }
+
+    #[test]
+    fn project_panel_button_switches_content_without_server() {
+        // 没有 server 时本地项目也登记到左栏，右栏切到项目面板。
+        let (mut app, _) = App::boot();
+        let _ = app.update(AppMessage::Projects(Message::FolderPicked(Some(
+            PathBuf::from("/tmp/proj"),
+        ))));
+        assert!(
+            app.projects
+                .list
+                .iter()
+                .any(|project| project.path == "/tmp/proj")
+        );
+        assert!(app.workspace.is_open(SidebarSide::Right));
+    }
+}
