@@ -297,6 +297,14 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 选中目录存 `App::project_path`（**仅内存，不持久化**），取消则保持不变。
 主区显示当前项目路径等到接了项目系统再替换。
 
+## 右侧边栏
+
+右侧栏和左侧栏对称：打开时切换按钮画在 sidebar header（标题栏等高处），
+关闭时由标题栏右端画。图标左右不同：开=`ThreadsSidebarRightOpen`、关=`ThreadsSidebarRightClosed`。
+窗口按钮让位时由 header 画 `button_layout.right` 那一组，标题栏隐藏之。
+右侧栏竖线在**左边缘**（`border_l_1`），所以拖拽手柄定位在 `viewport.width - right_width`
+处而不是窗口最右边；左右两侧消息都走 `SidebarMessage`，Toggle/WindowControl 通用处理。
+
 ## 更新记录
 
 | 日期 | 改动 | 依据 |
@@ -314,3 +322,4 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 | 2026-11-29 | 补 PopoverMenu 组件；Add Project 三段结构 + 两条分隔线；纠正「搜索框下无线」 | Zed `picker/render.rs:96/124`、`sidebar_recent_projects.rs:393`；aacode `e22aa2b` |
 | 2026-11-29 | PopoverMenu 改为锚点+角定位，对齐 Zed Add Project 落点；不是光标左上角 | Zed `sidebar.rs:6986`、`popover_menu.rs:246/376`；aacode 本次 |
 | 2026-11-29 | Open Local Folders 接 rfd 原生目录框，选中路径仅存内存、不持久化；取消不改当前项目 | Zed `recent_projects.rs:1999`、`workspace.rs:1843/7980`；aacode 本次 |
+| 2026-11-29 | 右侧栏组件：header 内切换按钮与标题栏等高；修右手柄定位到 sidebar 左边缘 | Zed `sidebar.rs:7715/8331`；aacode 本次 |

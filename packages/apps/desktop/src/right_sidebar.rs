@@ -1,0 +1,157 @@
+//! 右侧边栏：顶栏切换按钮 + 占位内容面板。
+//!
+//! 与左侧栏对称：侧边栏打开时，切换按钮画在 sidebar header 内、与标题栏等高；
+//! 关闭时由标题栏右端画切换按钮。窗口按钮让位时也由 header 画同一组。
+//! 目前内容还没设计，先用占位文字——不自行编造未确认的面板。
+
+use aa_theme_iced::Theme as AppTheme;
+use aa_ui_iced::{IconButton, IconSize, WindowButtonLayout, WindowControl, controls_group};
+use iced::widget::{container, row, rule, text};
+use iced::{Alignment, Element, Length};
+use workspace::Sidebar;
+
+use crate::sidebar::SidebarMessage;
+
+/// 右侧边栏应用状态（宽度之类归组件自己，见 `impl Sidebar`）。
+#[derive(Debug)]
+pub struct RightSidebar {
+    width: f32,
+    default_width: f32,
+    button_layout: WindowButtonLayout,
+}
+
+impl Default for RightSidebar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RightSidebar {
+    pub fn new() -> Self {
+        Self {
+            width: 260.0,
+            default_width: 260.0,
+            button_layout: WindowButtonLayout::read_from_system(),
+        }
+    }
+}
+
+/// 渲染整条右侧栏；复用左侧栏的消息类型，只发 Toggle / WindowControl。
+pub fn view<'a, Message: Clone + 'a>(
+    state: &'a RightSidebar,
+    theme: &'a AppTheme,
+    on_message: impl Fn(SidebarMessage) -> Message + 'a,
+    map_window_control: Option<&'a dyn Fn(WindowControl) -> Message>,
+    button_layout: &WindowButtonLayout,
+) -> Element<'a, Message> {
+    use std::rc::Rc;
+
+    let on_message: Rc<dyn Fn(SidebarMessage) -> Message + 'a> = Rc::new(on_message);
+    let colors = theme.colors();
+
+    // 右侧栏 header 是左侧栏的镜像：Fill 推开 → 切换按钮 → 右窗口按钮组，
+    // 这样关闭/打开两种状态下切换按钮和窗口按钮的横向位置不变。
+    // 左 padding 3.5px + 手柄半命中区 2.5px = Zed 的 6px 间隙。
+    let mut header = row![]
+        .align_y(Alignment::Center)
+        .height(aa_ui_iced::platform_title_bar_height(16.0))
+        .padding(iced::Padding {
+            left: 3.5,
+            ..Default::default()
+        })
+        .push(iced::widget::Space::new().width(Length::Fill));
+
+    let toggle = Rc::clone(&on_message);
+    header = header.push(
+        IconButton::new(
+            aa_icons::IconName::ThreadsSidebarRightOpen,
+            Some(toggle(SidebarMessage::Toggle)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
+    );
+    if let Some(map) = map_window_control {
+        if let Some(controls) = controls_group(theme, &button_layout.right, map) {
+            header = header.push(controls);
+        }
+    }
+
+    let header_rule = rule::horizontal(1.0).style(move |_| rule::Style {
+        color: colors.border,
+        radius: 0.0.into(),
+        fill_mode: rule::FillMode::Full,
+        snap: true,
+    });
+
+    // 内容还没设计，不编造面板；只放占位文字。
+    let body = container(text("右侧栏（待接入）").color(colors.text_muted))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(colors.surface_background.into()),
+            ..container::Style::default()
+        });
+
+    let content = iced::widget::column![header, header_rule, body]
+        .spacing(0)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    // 右侧栏的竖线在左边缘（Zed `border_l_1`），左侧栏在右边缘。
+    let separator = rule::vertical(1.0).style(move |_| rule::Style {
+        color: colors.border,
+        radius: 0.0.into(),
+        fill_mode: rule::FillMode::Full,
+        snap: true,
+    });
+    row![separator, content]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+impl Sidebar for RightSidebar {
+    type Message = SidebarMessage;
+
+    fn header_height(&self) -> f32 {
+        aa_ui_iced::platform_title_bar_height(16.0)
+    }
+
+    fn view<'a>(
+        &'a self,
+        theme: &'a AppTheme,
+        map_window_control: Option<&'a dyn Fn(WindowControl) -> Self::Message>,
+    ) -> Element<'a, Self::Message> {
+        view(
+            self,
+            theme,
+            |message| message,
+            map_window_control,
+            &self.button_layout,
+        )
+    }
+
+    fn width(&self) -> f32 {
+        self.width
+    }
+
+    fn set_width(&mut self, width: Option<f32>) {
+        self.width = width
+            .unwrap_or(self.default_width)
+            .clamp(crate::sidebar::THREADS_LIST_MIN_WIDTH, crate::sidebar::THREADS_LIST_MAX_WIDTH);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn width_is_clamped() {
+        let mut sidebar = RightSidebar::new();
+        sidebar.set_width(Some(1.0));
+        assert_eq!(sidebar.width(), crate::sidebar::THREADS_LIST_MIN_WIDTH);
+        sidebar.set_width(Some(9999.0));
+        assert_eq!(sidebar.width(), crate::sidebar::THREADS_LIST_MAX_WIDTH);
+    }
+}

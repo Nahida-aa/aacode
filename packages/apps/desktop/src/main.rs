@@ -8,15 +8,17 @@ use aa_ui_iced::{PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl};
 use iced::widget::{container, text};
 use iced::{Alignment, Element, Length, Task, window};
 use std::path::PathBuf;
-use workspace::{MultiWorkspace, PlaceholderSidebar, SidebarSide};
+use workspace::{MultiWorkspace, SidebarSide};
 
 mod sidebar;
+mod right_sidebar;
+use right_sidebar::RightSidebar;
 use sidebar::{SidebarMessage, ThreadInfo, ThreadSidebar};
 
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
 struct App {
     theme: AppTheme,
-    workspace: MultiWorkspace<ThreadSidebar, PlaceholderSidebar>,
+    workspace: MultiWorkspace<ThreadSidebar, RightSidebar>,
     /// 窗口按钮布局：boot 时从系统设置读一次（gsettings/kwinrc），不在 view 里反复读。
     button_layout: WindowButtonLayout,
     /// 正在拖侧边栏宽度手柄（全局指针事件驱动）。
@@ -100,7 +102,7 @@ impl App {
                         left.activate("demo-1".into());
                         left
                     },
-                    PlaceholderSidebar::new(SidebarSide::Right, 240.0),
+                    RightSidebar::new(),
                 ),
                 resizing_sidebar: None,
                 last_cursor: None,
@@ -127,27 +129,27 @@ impl App {
                 Task::none()
             }
             Message::SidebarMessage(side, sidebar_message) => {
-                if side == SidebarSide::Left {
-                    match sidebar_message {
-                        SidebarMessage::Toggle => {
-                            return self.update(Message::ToggleSidebar(SidebarSide::Left));
-                        }
-                        SidebarMessage::Search => {
-                            return self.update(Message::Search);
-                        }
-                        SidebarMessage::AddProject => {
-                            return self.update(Message::OpenProjectMenu);
-                        }
-                        SidebarMessage::ActivateThread(id) => {
-                            if let Some(left) = self.workspace.left_mut() {
-                                left.activate(id);
-                            }
-                        }
-                        SidebarMessage::WindowControl(control) => {
-                            return self.update(Message::WindowControl(control));
-                        }
-                        SidebarMessage::CreateNewThread => {}
+                // 两侧的 Toggle / WindowControl 同款处理；其余只有左侧栏会发。
+                match sidebar_message {
+                    SidebarMessage::Toggle => {
+                        return self.update(Message::ToggleSidebar(side));
                     }
+                    SidebarMessage::WindowControl(control) => {
+                        return self.update(Message::WindowControl(control));
+                    }
+                    SidebarMessage::Search if side == SidebarSide::Left => {
+                        return self.update(Message::Search);
+                    }
+                    SidebarMessage::AddProject if side == SidebarSide::Left => {
+                        return self.update(Message::OpenProjectMenu);
+                    }
+                    SidebarMessage::ActivateThread(id) if side == SidebarSide::Left => {
+                        if let Some(left) = self.workspace.left_mut() {
+                            left.activate(id);
+                        }
+                    }
+                    SidebarMessage::CreateNewThread => {}
+                    _ => {}
                 }
                 Task::none()
             }
@@ -306,7 +308,7 @@ impl App {
         let sidebars = self.workspace.sidebar_views(
             &self.theme,
             |message| Message::SidebarMessage(SidebarSide::Left, message),
-            |_message| Message::DragWindow,
+            |message| Message::SidebarMessage(SidebarSide::Right, message),
             self.workspace.sidebar_width(SidebarSide::Left),
             self.workspace.sidebar_width(SidebarSide::Right),
             {
@@ -314,7 +316,11 @@ impl App {
                     &|control| SidebarMessage::WindowControl(control);
                 Some(map)
             },
-            None,
+            {
+                let map: &dyn Fn(aa_ui_iced::WindowControl) -> SidebarMessage =
+                    &|control| SidebarMessage::WindowControl(control);
+                Some(map)
+            },
         );
 
         // gpui 的 resize handle 是 sidebar 的 absolute child（不占布局空间）。
@@ -362,10 +368,13 @@ impl App {
             );
         }
         if self.workspace.is_open(SidebarSide::Right) {
+            // 右侧栏的竖线在它的左边缘（viewport.width - right_width）。
+            let separator_x = (self.viewport.width - right_width).max(0.0);
+            let handle_x = (separator_x - workspace::SIDEBAR_RESIZE_HANDLE_SIZE + 1.0).max(0.0);
             stack = stack.push(
                 iced::widget::container(
                     iced::widget::row![
-                        iced::widget::Space::new().width(Length::Fill),
+                        iced::widget::Space::new().width(handle_x),
                         handle(SidebarSide::Right),
                     ],
                 )
@@ -575,6 +584,21 @@ mod tests {
         assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
+    }
+
+    #[test]
+    fn right_sidebar_toggle_closes_and_opens() {
+        let (mut app, _) = App::boot();
+        assert!(!app.workspace.is_open(SidebarSide::Right));
+        // 标题栏按钮打开。
+        let _ = app.update(Message::ToggleSidebar(SidebarSide::Right));
+        assert!(app.workspace.is_open(SidebarSide::Right));
+        // sidebar header 里的切换按钮关闭。
+        let _ = app.update(Message::SidebarMessage(
+            SidebarSide::Right,
+            SidebarMessage::Toggle,
+        ));
+        assert!(!app.workspace.is_open(SidebarSide::Right));
     }
 
     #[test]
