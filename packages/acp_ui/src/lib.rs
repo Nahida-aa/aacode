@@ -369,7 +369,8 @@ impl AgentPanel {
         } else {
             Some(Message::SendPrompt)
         };
-        let action_row = iced::widget::row![
+        // Zed 动作行：左侧组 gap_0p5(2px)，右侧发送单独，整体 justify_between。
+        let left_actions = iced::widget::row![
             iced::widget::container(Tooltip::new(
                 IconButton::new(
                     aa_icons::IconName::Plus,
@@ -397,6 +398,10 @@ impl AgentPanel {
                 },
             )
             .into_element(theme)).id("aacode-follow"),
+        ]
+        .spacing(2);
+        let action_row = iced::widget::row![
+            left_actions,
             iced::widget::Space::new().width(Length::Fill),
             iced::widget::container(Tooltip::new(
                 IconButton::new(aa_icons::IconName::Send, send_message)
