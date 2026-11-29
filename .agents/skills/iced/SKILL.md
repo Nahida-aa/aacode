@@ -266,6 +266,21 @@ aacode 的侧边栏顶部**还没设计**——不要编造 "Threads" 标题、�
 切换按钮必须在标题栏两端且点击有效——曾经在「整体」重构里被误删，
 只剩一个空的 `SidebarMessage::Close` 分支，点了没反应。
 
+## Add Project popover 三段结构
+
+Zed 的 Add Project 弹的是 `SidebarRecentProjects::popover()`（**每次点击才异步查 DB**，
+不是启动时缓存），内容不是静态菜单，所以 aa_ui_iced 补了 `PopoverMenu`（装任意 Element，
+区别于只装静态条目的 `ContextMenu`）。结构（**两条分隔线，别漏**）：
+
+1. 搜索框——Zed picker 的 editor（在 `Start` 位置），无边框、透明底、坐在浮层背景上
+2. **`Divider::horizontal()`**（`border_variant`）——`render_editor` 在 editor 后面自动接的，
+   `picker/render.rs:124`；默认 `editor_position = Start`（`picker.rs:157`）
+3. Recent Projects 列表——空态原文 `"Recently opened projects will show up here"`
+   （`sidebar_recent_projects.rs:286`）
+4. **`border_t_1 / border_variant`** 分隔线（`sidebar_recent_projects.rs:393`）
+5. 两个按钮——`ButtonLike` 默认样式：透明底、文字左对齐、宽度撑满、hover 才显
+   `ghost_element_hover`，**不是**实心按钮
+
 ## 更新记录
 
 | 日期 | 改动 | 依据 |
@@ -280,3 +295,4 @@ aacode 的侧边栏顶部**还没设计**——不要编造 "Threads" 标题、�
 | 2026-11-29 | 图标必须内嵌才能用，否则运行时 panic；MagnifyingGlass 已补 | aa-stack `c813ee6`；aa-ui-iced `icon.rs:112` |
 | 2026-11-29 | 侧边栏拖拽手柄：全局指针事件驱动 + clamp + 双击复位 | aacode `ad38656`；aa-term 同款做法 |
 | 2026-11-29 | **纠正**手柄用 Stack overlay 透明命中区，不占布局不画背景；色块模拟方案废弃 | gpui `multi_workspace.rs:2210`；aacode `8ee9c69` |
+| 2026-11-29 | 补 PopoverMenu 组件；Add Project 三段结构 + 两条分隔线；纠正「搜索框下无线」 | Zed `picker/render.rs:96/124`、`sidebar_recent_projects.rs:393`；aacode `e22aa2b` |

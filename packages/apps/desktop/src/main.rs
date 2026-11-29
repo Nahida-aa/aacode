@@ -378,8 +378,16 @@ fn project_popover_content<'a>(
             selection: colors.text,
         });
 
+    // Zed `render_editor`（picker/render.rs:96）：editor 在 Start 位置时，
+    // 后面接一条 `Divider::horizontal()`，默认色 BorderVariant。
+    let divider = iced::widget::rule::horizontal(1.0).style(move |_| iced::widget::rule::Style {
+        color: colors.border_variant,
+        radius: 0.0.into(),
+        fill_mode: iced::widget::rule::FillMode::Full,
+        snap: true,
+    });
+
     // 2. Recent Projects：空列表文案用 text_muted，撑满宽度。
-    //    Zed 搜索框与列表之间**没有**分隔线（同一 picker）。
     let recent = iced::widget::container(
         iced::widget::text("Recently opened projects will show up here").color(colors.text_muted),
     )
@@ -428,7 +436,7 @@ fn project_popover_content<'a>(
     ]
     .spacing(2);
 
-    iced::widget::column![search_box, recent, rule, buttons]
+    iced::widget::column![search_box, divider, recent, rule, buttons]
         .spacing(0)
         .into()
 }
