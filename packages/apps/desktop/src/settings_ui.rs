@@ -223,30 +223,43 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
         .color(colors.text),
     );
 
-    if state.category == Category::Appearance {
-        column = column.push(text("Window Button Layout").size(14.).color(colors.text));
-        column = column.push(
-            text("Choose the built-in layout or enter a GNOME-style string.")
-                .size(12.)
-                .color(colors.text_muted),
-        );
-        let presets = iced::widget::row![
-            Button::new("Platform Default", Some(Message::UsePreset("platform_default".into())))
+    match state.category {
+        Category::General => {
+            // Zed 设置页用 SectionHeader 分组；第一页先放 General Settings。
+            column = column.push(
+                text("General Settings").size(14.).color(colors.text),
+            );
+            column = column.push(
+                text("Window Button Layout").size(13.).color(colors.text),
+            );
+            column = column.push(
+                text("Choose the built-in layout or enter a GNOME-style string.")
+                    .size(12.)
+                    .color(colors.text_muted),
+            );
+            let presets = iced::widget::row![
+                Button::new(
+                    "Platform Default",
+                    Some(Message::UsePreset("platform_default".into()))
+                )
                 .into_element(theme),
-            Button::new("Standard", Some(Message::UsePreset("standard".into())))
-                .into_element(theme),
-        ]
-        .spacing(8);
-        column = column.push(presets);
-        column = column.push(
-            text_input("close:minimize,maximize", &state.button_layout_value)
-                .on_input(Message::ButtonLayoutInput)
-                .padding(8),
-        );
-    } else {
-        column = column.push(
-            text("设置项会在后续接入。").size(13.).color(colors.text_muted),
-        );
+                Button::new("Standard", Some(Message::UsePreset("standard".into())))
+                    .into_element(theme),
+            ]
+            .spacing(8);
+            column = column.push(presets);
+            column = column.push(
+                text_input("close:minimize,maximize", &state.button_layout_value)
+                    .on_input(Message::ButtonLayoutInput)
+                    .padding(8),
+            );
+        }
+        Category::Appearance => {
+            column = column.push(text("Theme").size(14.).color(colors.text));
+            column = column.push(
+                text("主题设置尚未接入。").size(13.).color(colors.text_muted),
+            );
+        }
     }
 
     container(column)
