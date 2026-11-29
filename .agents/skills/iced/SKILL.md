@@ -445,8 +445,12 @@ Zed 外层标题栏没有右 padding，右缘 4px 只来自右侧内容槽的 `p
 打开态 4px，Settings 横跳。改完两侧都是 4px。
 
 窗口焦点要跟踪：`on_event` 把 `window::Event::Focused/Unfocused` 映射成
-`Message::FocusChanged(bool)`，存到 App 并传给 `TitleBar::focused()`——
-失焦时标题栏用 `title_bar_inactive_background`（aa-term `main.rs:829/1257/1735` 同款）。
+`Message::FocusChanged(bool, window::Id)`，按窗口 id 分别存 `main_focused` /
+`settings_focused`，再各自传给 `TitleBar::focused()`。
+Zed `title_bar_color`（`platform_title_bar.rs:113`）：`is_window_active() && !should_move`
+→ `title_bar_background`，否则 `title_bar_inactive_background`；我们的 `if focused`
+语义一致。**多窗口不能共用一个 bool**——设置窗口的焦点事件会改掉主窗口标题栏，
+且设置窗口必须自己传 `focused`，否则永远显示活跃色。
 失焦时顺手收掉浮层（popover），免得切回来看到上次的菜单。
 
 **布局必须同源**：`button_layout` 只能在 `App::boot` 里从设置解析一次，再注入两侧 sidebar。
@@ -522,5 +526,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 补 ToastLayer 底部 toast 浮层（计时/epoch/hover 暂停/中键关闭） | Zed `toast_layer.rs`；aa-stack/aacode 本次 |
 | 2026-11-29 | 错误 toast 带 CopyButton + copy_text；断连/HostError 走错误通知 | Zed `notifications.rs:1056`；aa-stack/aacode 本次 |
 | 2026-11-29 | TreeViewItem 对齐：箭头 22px（IconButton padding）、缩进线 22px 盒、label 14px | Zed `tree_view_item.rs:134/187`、`typography.rs:96`；aacode 本次 |
+| 2026-11-29 | 焦点按窗口 id 分开跟踪；设置窗口 TitleBar 也传 focused | Zed `platform_title_bar.rs:113`；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

@@ -15,6 +15,7 @@ use workspace::{MultiWorkspace, SidebarSide};
 
 mod sidebar;
 mod right_sidebar;
+mod local_server;
 mod server_client;
 mod settings_ui;
 use right_sidebar::{Entry, RightSidebar, load_entries};
@@ -44,8 +45,10 @@ struct App {
     /// 最后指针位置（ButtonPressed 不带坐标）。
     last_cursor: Option<iced::Point>,
     viewport: iced::Size,
-    /// 窗口是否有焦点（失焦时标题栏用 title_bar_inactive_background）。
-    focused: bool,
+    /// 主窗口焦点（标题栏活跃/非活跃取色）。
+    main_focused: bool,
+    /// 设置窗口焦点（同样要跟踪，不能共用一个 bool）。
+    settings_focused: bool,
     /// Add Project popover 的位置与搜索文本（内容在 view 里构造）。
     project_menu: Option<iced::Point>,
     project_search: String,
@@ -126,6 +129,8 @@ enum Message {
     RemoteHostChanged(String),
     RemoteCodeChanged(String),
     ServerConnect { host: String, code: String },
+    /// 启动本机 server 的结果（t3code DesktopBackend 同款流程）。
+    LocalServerStarted(Result<aacode_protocol::LocalBootstrap, String>),
     ServerEvent(server_client::Event),
     PromptChanged(String),
     SendPrompt,
@@ -138,7 +143,7 @@ enum Message {
     CursorMoved(iced::Point, window::Id),
     MouseUp,
     Resized(iced::Size),
-    FocusChanged(bool),
+    FocusChanged(bool, window::Id),
 }
 
 /// 自实现 Program：函数式 `application` 的 view 拿不到 window id，
@@ -178,7 +183,12 @@ impl iced::Program for AacodeProgram {
         window_id: window::Id,
     ) -> Element<'a, Self::Message> {
         if state.settings_window == Some(window_id) {
-            settings_ui::window_view(&state.settings, &state.theme, state.button_layout)
+            settings_ui::window_view(
+                &state.settings,
+                &state.theme,
+                state.button_layout,
+                state.settings_focused,
+            )
                 .map(Message::SettingsMessage)
         } else {
             App::view(state, window_id)
@@ -311,7 +321,8 @@ impl App {
                 pending_window_drag: None,
                 last_cursor: None,
                 viewport: iced::Size::new(1280.0, 800.0),
-                focused: true,
+                main_focused: true,
+                settings_focused: true,
                 project_menu: None,
                 project_search: String::new(),
                 project_path: None,
@@ -343,7 +354,10 @@ impl App {
                 toast_hovered: false,
                 button_layout,
             },
-            iced::system::theme().map(Message::SystemThemeChanged),
+            iced::Task::batch([
+                iced::system::theme().map(Message::SystemThemeChanged),
+                iced::Task::perform(local_server::ensure_local_server(), Message::LocalServerStarted),
+            ])
         )
     }
 
@@ -684,10 +698,15 @@ impl App {
                 self.viewport = size;
                 Task::none()
             }
-            Message::FocusChanged(focused) => {
-                self.focused = focused;
-                // 和 aa-term 一样：失焦时收掉浮层，切回来不会看到上次的菜单。
-                if !focused {
+            Message::FocusChanged(focused, id) => {
+                // 多窗口要按 id 分别记录，否则设置窗口的焦点事件会改掉主窗口标题栏。
+                if self.settings_window == Some(id) {
+                    self.settings_focused = focused;
+                } else {
+                    self.main_focused = focused;
+                }
+                // 主窗口失焦时收掉浮层（和 aa-term 同款）。
+                if !focused && self.settings_window != Some(id) {
                     self.project_menu = None;
                 }
                 Task::none()
@@ -759,6 +778,25 @@ impl App {
                 self.remote_code = value;
                 Task::none()
             }
+            Message::LocalServerStarted(result) => match result {
+                Ok(bootstrap) => {
+                    self.expected_server_id = Some(bootstrap.server_id);
+                    self.connected_host = bootstrap.host.clone();
+                    self.active_connection = Some((bootstrap.host, bootstrap.token));
+                    self.server_status = "本机 server 已启动，正在连接…".to_owned();
+                    Task::none()
+                }
+                Err(error) => {
+                    if self.active_connection.is_none() {
+                        self.server_status = format!("本机 server 未启动: {error}");
+                        self.update(Message::ShowToast(Box::new(
+                            aa_ui_iced::Toast::error(format!("本机 server 未启动: {error}")),
+                        )))
+                    } else {
+                        Task::none()
+                    }
+                }
+            },
             Message::ServerConnect { host, code } => {
                 self.connect_menu = None;
                 self.active_connection = Some((host.clone(), code.clone()));
@@ -1082,7 +1120,7 @@ impl App {
         }
 
         let mut title_bar = aa_ui_iced::TitleBar::new(&self.theme)
-            .focused(self.focused)
+            .focused(self.main_focused)
             .left(maybe_element(left_toggle))
             .window_controls(true)
             .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
@@ -1328,8 +1366,12 @@ fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window:
         iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => None,
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_)) => Some(Message::MouseUp),
         iced::Event::Window(iced::window::Event::Resized(size)) => Some(Message::Resized(size)),
-        iced::Event::Window(iced::window::Event::Focused) => Some(Message::FocusChanged(true)),
-        iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::FocusChanged(false)),
+        iced::Event::Window(iced::window::Event::Focused) => {
+            Some(Message::FocusChanged(true, window_id))
+        }
+        iced::Event::Window(iced::window::Event::Unfocused) => {
+            Some(Message::FocusChanged(false, window_id))
+        }
         iced::Event::Window(iced::window::Event::Closed) => Some(Message::WindowClosed(window_id)),
         _ => None,
     }
@@ -1483,11 +1525,11 @@ mod tests {
         let (mut app, _) = App::boot();
         let _ = app.update(Message::OpenProjectMenu);
         assert!(app.project_menu.is_some());
-        let _ = app.update(Message::FocusChanged(false));
-        assert!(!app.focused);
+        let _ = app.update(Message::FocusChanged(false, window::Id::unique()));
+        assert!(!app.main_focused);
         assert!(app.project_menu.is_none());
-        let _ = app.update(Message::FocusChanged(true));
-        assert!(app.focused);
+        let _ = app.update(Message::FocusChanged(true, window::Id::unique()));
+        assert!(app.main_focused);
     }
 
     #[test]

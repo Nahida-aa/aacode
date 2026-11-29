@@ -102,6 +102,7 @@ pub fn window_view<'a>(
     state: &'a SettingsUi,
     theme: &'a AppTheme,
     button_layout: WindowButtonLayout,
+    focused: bool,
 ) -> Element<'a, Message> {
     let colors = theme.colors();
 
@@ -138,6 +139,7 @@ pub fn window_view<'a>(
     // Zed 设置窗口（非 macOS）用自绘 PlatformTitleBar：除了窗口按钮没有别的
     // （菜单/标题文本都不加），且按钮布局走全局 title_bar.button_layout。
     let title_bar = TitleBar::new(theme)
+        .focused(focused)
         .window_controls(true)
         .button_layout(button_layout)
         .on_drag(Message::DragWindow)

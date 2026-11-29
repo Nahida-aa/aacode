@@ -7,9 +7,10 @@ edition = "2024"
 acp_client.workspace = true
 aacode_settings.workspace = true
 aacode_protocol.workspace = true
+dirs.workspace = true
 aacode_remote_client.workspace = true
 rfd.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "process"] }
 aa_theme_iced.workspace = true
 iced_winit = "0.14.1"
 aa_ui_iced.workspace = true

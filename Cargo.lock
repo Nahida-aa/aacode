@@ -143,6 +143,7 @@ dependencies = [
 name = "aacode-cli"
 version = "0.1.0"
 dependencies = [
+ "aacode_protocol",
  "acp_client",
  "dirs",
  "futures",
@@ -159,24 +160,63 @@ dependencies = [
  "aa_icons",
  "aa_theme_iced",
  "aa_ui_iced",
+ "aacode_protocol",
+ "aacode_remote_client",
  "aacode_settings",
+ "acp_client",
+ "dirs",
  "iced",
+ "iced_winit",
  "rfd",
+ "tokio",
  "workspace",
+]
+
+[[package]]
+name = "aacode-fake-agent"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "tokio",
 ]
 
 [[package]]
 name = "aacode-server"
 version = "0.1.0"
 dependencies = [
+ "aacode_protocol",
  "acp_client",
  "axum",
+ "dirs",
  "futures",
  "rand 0.9.5",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "aacode_protocol"
+version = "0.1.0"
+dependencies = [
+ "acp_client",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aacode_remote_client"
+version = "0.1.0"
+dependencies = [
+ "aacode_protocol",
+ "dirs",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
