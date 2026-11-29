@@ -63,8 +63,19 @@ pub fn window_view<'a>(
     let colors = theme.colors();
 
     let nav = container(
-        iced::widget::column![search_box(state, theme), category_list(state, theme)]
-            .spacing(12), // Zed mb_3
+        iced::widget::column![
+            search_box(state, theme),
+            iced::widget::Space::new().height(12.0), // Zed mb_3
+            container(category_list(state, theme)).height(Fill),
+            iced::widget::rule::horizontal(1.0).style(move |_| iced::widget::rule::Style {
+                color: colors.border_variant,
+                radius: 0.0.into(),
+                fill_mode: iced::widget::rule::FillMode::Full,
+                snap: true,
+            }),
+            nav_footer(theme),
+        ]
+        .spacing(0)
     )
     .width(226.0) // Zed SIDEBAR_WIDTH
     .height(Fill)
@@ -154,6 +165,21 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
                 radius: 4.0.into(), // rounded_sm
             },
             ..container::Style::default()
+        })
+        .into()
+}
+
+/// 导航底部快捷键提示栏（Zed `settings_ui.rs:3290`：h_8、p_2/pb_0p5、上边框）。
+fn nav_footer(theme: &AppTheme) -> Element<'_, Message> {
+    let colors = theme.colors();
+    container(text("Focus Navbar").size(12.).color(colors.text_muted))
+        .width(Fill)
+        .height(32.0)
+        .padding(iced::Padding {
+            top: 8.0,
+            right: 8.0,
+            bottom: 2.0,
+            left: 8.0,
         })
         .into()
 }

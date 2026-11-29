@@ -323,21 +323,6 @@ impl App {
                             left.activate(id);
                         }
                     }
-                    SidebarMessage::CreateNewThread => {
-                        let project_id = self.current_project.clone()
-                            .or_else(|| self.projects.first().map(|project| project.id.clone()));
-                        match (project_id, self.selected_agent.clone(), &self.server) {
-                            (Some(project_id), Some(agent), Some(session)) => {
-                                let _ = session.outgoing.send(
-                                    aacode_protocol::ClientMessage::SessionNew { agent, project_id },
-                                );
-                            }
-                            _ => {
-                                self.server_status =
-                                    "需要先连接 server 并有项目和 agent 才能新建会话".to_owned();
-                            }
-                        }
-                    }
                     SidebarMessage::ActivateProject(id) if side == SidebarSide::Left => {
                         self.current_project = Some(id.clone());
                         if let Some(left) = self.workspace.left_mut() {
