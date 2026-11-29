@@ -306,6 +306,13 @@ gap_1p5=6px、rounded_sm=4px、`editor_background` 底 + 1px `border`，
 占位符用主题的 `text_placeholder` 令牌，不要用普通 text 色。
 设置页内容按 SectionHeader 分组（Zed `SettingsPageItem::SectionHeader`）：
 General 页先放 `General Settings`（含 button_layout），Appearance 页先放 `Theme`。
+
+Theme 页对齐 Zed `theme_section()`（`page_data.rs:557`）：`Theme Mode`（Static/Dynamic
+在我们这版简化成 Dark/Light/System 三选项，用 `ContextMenu` 当下拉）+ `Theme Name`
+（只读显示当前内置主题名）。设置格式对齐 Zed：`theme.mode = dark|light|system`，
+`system` 用 `iced::system::theme()` + `theme_changes()` 跟随系统明暗。
+写回用 `aacode_settings::set_string(path, "theme", "mode", value)`——
+section 感知的 JSONC 就地改写，`mode` 这种通用 key 不会改错 section。
 左侧导航 Zed 用 `TreeViewItem`（`settings_ui.rs:3241`），已移植到 aa_ui_iced
 （28px、箭头/缩进线、选中 `element_active`@0.5 + `border`@0.4、hover `element_hover`）。
 页签标题按 Zed `page_data.rs:1686`：General / **Appearance**（不是 Title Bar）。
@@ -468,4 +475,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 导航子项 = 各页 SectionHeader，根项展开/搜索时显示（TreeViewItem indent(1)） | Zed `settings_ui.rs:2140`；aacode 本次 |
 | 2026-11-29 | 选中态改为单条目：选子项不高亮父项；hover/selected 取色分离 | Zed `settings_ui.rs:4301`、`tree_view_item.rs:178`；aacode 本次 |
 | 2026-11-29 | 修选中底色：gpui opacity 乘 alpha，iced 不能覆盖 a（否则 hover/selected 同色） | aa-ui-iced `tree_view_item.rs` |
+| 2026-11-29 | Theme 设置页：Theme Mode 下拉 + Theme Name；theme.mode 持久化 + 系统明暗跟随 | Zed `page_data.rs:557`、`settings/default.json:9`；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |

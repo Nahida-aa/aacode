@@ -102,6 +102,9 @@ pub struct Settings {
     /// 其它为 GNOME `button-layout` 字符串（如 `"close:minimize,maximize"`）。
     #[serde(default)]
     pub title_bar: TitleBarSettings,
+    /// 主题（对齐 Zed `theme` section）：mode = dark / light / system。
+    #[serde(default)]
+    pub theme: ThemeSettings,
     /// 用户文件里出现、但还没有适配器的 section。只用于提示，
     /// 不影响解析（内置默认文件里也有这类占位）。
     #[serde(skip)]
@@ -182,29 +185,138 @@ fn patch_string_field(text: &str, key: &str, value: &str) -> Option<String> {
     Some(format!("{}\"{}\"{}", &text[..cursor], escaped, &text[end + 1..]))
 }
 
-/// 把 `title_bar.button_layout` 写回设置文件（保留注释和其它字段）。
-pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> {
+/// 找 `"section": { ... }` 的花括号范围（跳过字符串与注释里的括号）。
+fn section_bounds(text: &str, section: &str) -> Option<(usize, usize)> {
+    let needle = format!("\"{section}\"");
+    let pos = text.find(&needle)?;
+    let open = pos + needle.len() + text[pos + needle.len()..].find('{')?;
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let (mut in_str, mut escaped, mut line_comment, mut block_comment) =
+        (false, false, false, false);
+    let mut i = open;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if line_comment {
+            if byte == b'\n' {
+                line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if block_comment {
+            if byte == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'\"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match byte {
+            b'\"' => in_str = true,
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                line_comment = true;
+                i += 2;
+                continue;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                block_comment = true;
+                i += 2;
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((open, i));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 在某个 section 内替换字符串字段；section 不存在则在根对象末尾插入。
+fn patch_string_in_section(
+    text: &str,
+    section: &str,
+    key: &str,
+    value: &str,
+) -> Option<String> {
+    if let Some((open, close)) = section_bounds(text, section) {
+        let inner = patch_string_field(&text[open + 1..close], key, value)?;
+        return Some(format!("{}{}{}", &text[..open + 1], inner, &text[close..]));
+    }
+    let end = text.rfind('}')?;
+    let prefix = &text[..end];
+    let comma = if prefix.trim_end().ends_with('{') { "" } else { "," };
+    let escaped = value.replace('\\', "\\\\").replace('\"', "\\\"");
+    Some(format!(
+        "{}{}\n  \"{}\": {{\n    \"{}\": \"{}\"\n  }}\n{}}}",
+        prefix, comma, section, key, escaped, &text[end..]
+    ))
+}
+
+/// 写回 `section.key` 字符串字段（保留注释和其它字段）。
+pub fn set_string(path: &Path, section: &str, key: &str, value: &str) -> Result<(), SettingsError> {
     if value.trim().is_empty() {
         return Err(SettingsError::Invalid {
             path: path.to_path_buf(),
-            message: "button_layout 不能为空".to_owned(),
+            message: format!("{section}.{key} 不能为空"),
         });
     }
     let text = std::fs::read_to_string(path).map_err(|source| SettingsError::Read {
         path: path.to_path_buf(),
         source,
     })?;
-    let patched = patch_string_field(&text, "button_layout", value).ok_or_else(|| {
+    let patched = patch_string_in_section(&text, section, key, value).ok_or_else(|| {
         SettingsError::Invalid {
             path: path.to_path_buf(),
-            message: "没找到字符串字段 title_bar.button_layout；第一版设置界面只支持改写已有字段"
-                .to_owned(),
+            message: format!("无法写回 {section}.{key}"),
         }
     })?;
     std::fs::write(path, patched).map_err(|source| SettingsError::Write {
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// 把 `title_bar.button_layout` 写回设置文件（保留注释和其它字段）。
+pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> {
+    set_string(path, "title_bar", "button_layout", value)
+}
+
+/// 主题设置（Zed `theme` section 的第一版：只支持 mode）。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ThemeSettings {
+    #[serde(default = "default_theme_mode")]
+    pub mode: String,
+}
+
+fn default_theme_mode() -> String {
+    "system".to_owned()
+}
+
+impl Default for ThemeSettings {
+    fn default() -> Self {
+        Self {
+            mode: default_theme_mode(),
+        }
+    }
 }
 
 /// 按协议分组的 provider 表（对齐 Zed `LanguageModelSettings`）。
@@ -1179,6 +1291,23 @@ mod button_layout_write_tests {
         assert!(out.contains("// 注释"));
         assert!(out.contains("\"proxy\": null"));
         assert!(out.contains("\"button_layout\": \"platform_default\""));
+    }
+
+    #[test]
+    fn patch_in_section_inserts_missing_section() {
+        let text = "{\n  \"title_bar\": { \"button_layout\": \"standard\" }\n}\n";
+        let out = patch_string_in_section(text, "theme", "mode", "light").unwrap();
+        assert!(out.contains("\"theme\": {"));
+        assert!(out.contains("\"mode\": \"light\""));
+        assert!(out.contains("\"button_layout\": \"standard\""));
+    }
+
+    #[test]
+    fn patch_in_section_replaces_existing_key() {
+        let text = "{\n  \"theme\": {\n    \"mode\": \"system\"\n  }\n}\n";
+        let out = patch_string_in_section(text, "theme", "mode", "dark").unwrap();
+        assert!(out.contains("\"mode\": \"dark\""));
+        assert!(!out.contains("\"system\""));
     }
 
     #[test]
