@@ -5,8 +5,9 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, ContextMenuEntry, Dropdown, Icon, IconButton, IconSize,
-    SettingsSectionHeader, TitleBar, TreeViewItem, WindowButtonLayout, WindowControl,
+    Button, ContextMenu, ContextMenuEntry, Divider, Dropdown, Icon, IconButton, IconSize,
+    KeybindingHint, Label, LabelSize, SettingItem, SettingsSectionHeader, TitleBar, TreeViewItem,
+    WindowButtonLayout, WindowControl,
 };
 use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
@@ -109,12 +110,7 @@ pub fn window_view<'a>(
             search_box(state, theme),
             iced::widget::Space::new().height(12.0), // Zed mb_3
             container(category_list(state, theme)).height(Fill),
-            iced::widget::rule::horizontal(1.0).style(move |_| iced::widget::rule::Style {
-                color: colors.border_variant,
-                radius: 0.0.into(),
-                fill_mode: iced::widget::rule::FillMode::Full,
-                snap: true,
-            }),
+            Divider::horizontal().faded().into_element(theme),
             nav_footer(theme),
         ]
         .spacing(0)
@@ -220,7 +216,7 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
 /// 导航底部快捷键提示栏（Zed `settings_ui.rs:3290`：h_8、p_2/pb_0p5、上边框）。
 fn nav_footer(theme: &AppTheme) -> Element<'_, Message> {
     let colors = theme.colors();
-    container(text("Focus Navbar").size(12.).color(colors.text_muted))
+    container(KeybindingHint::new("Focus Navbar").into_element(theme))
         .width(Fill)
         .height(32.0)
         .padding(iced::Padding {
@@ -272,12 +268,12 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
     let colors = theme.colors();
     let mut column = iced::widget::column![].spacing(12);
     column = column.push(
-        text(match state.category {
+        Label::new(match state.category {
             Category::General => "General",
             Category::Appearance => "Appearance",
         })
-        .size(16.)
-        .color(colors.text),
+        .size(LabelSize::Large)
+        .into_element(theme),
     );
 
     match state.category {
@@ -286,50 +282,41 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
             column = column.push(
                 SettingsSectionHeader::new("General Settings").into_element(theme),
             );
-            column = column.push(
-                text("Window Button Layout").size(13.).color(colors.text),
-            );
-            column = column.push(
-                text("Choose the built-in layout or enter a GNOME-style string.")
-                    .size(12.)
-                    .color(colors.text_muted),
-            );
-            let presets = iced::widget::row![
-                Button::new(
-                    "Platform Default",
-                    Some(Message::UsePreset("platform_default".into()))
-                )
-                .into_element(theme),
-                Button::new("Standard", Some(Message::UsePreset("standard".into())))
+            let control = iced::widget::column![
+                iced::widget::row![
+                    Button::new(
+                        "Platform Default",
+                        Some(Message::UsePreset("platform_default".into()))
+                    )
                     .into_element(theme),
-            ]
-            .spacing(8);
-            column = column.push(presets);
-            column = column.push(
+                    Button::new("Standard", Some(Message::UsePreset("standard".into())))
+                        .into_element(theme),
+                ]
+                .spacing(8),
                 text_input("close:minimize,maximize", &state.button_layout_value)
                     .on_input(Message::ButtonLayoutInput)
                     .padding(8),
-            );
+            ]
+            .spacing(8)
+            .into();
+            column = column.push(SettingItem::new(
+                "Window Button Layout",
+                "Choose the built-in layout or enter a GNOME-style string.",
+                control,
+            ).into_element(theme));
         }
         Category::Appearance => {
             column = column.push(SettingsSectionHeader::new("Theme").into_element(theme));
-            column = column.push(
-                text("Theme Mode").size(13.).color(colors.text),
-            );
-            column = column.push(
-                text("Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.")
-                    .size(12.)
-                    .color(colors.text_muted),
-            );
             let label = match state.theme_mode.as_str() {
                 "light" => "Light",
                 "dark" => "Dark",
                 _ => "System",
             };
-            column = column.push(
-                Dropdown::new(format!("Theme Mode: {label}"), Message::OpenThemeMenu)
-                    .into_element(theme),
-            );
+            column = column.push(SettingItem::new(
+                "Theme Mode",
+                "Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.",
+                Dropdown::new(label, Message::OpenThemeMenu).into_element(theme),
+            ).into_element(theme));
             // Zed Theme Name 字段；内置主题只有两套，按模式推导显示。
             let theme_name = match state.theme_mode.as_str() {
                 "light" => "Catppuccin Latte",
