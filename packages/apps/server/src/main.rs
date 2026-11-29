@@ -207,12 +207,13 @@ async fn handle_client(
                         };
                         // fork 继承 server 默认目录；会话自己的 cwd 在导入时单独记录。
                         let id = state.registry.create_fork(
-                            spec, parent_session_id, preferred_cwd.clone(),
+                            spec, &agent, parent_session_id, preferred_cwd.clone(),
                         ).await;
-                        // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
+                        let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,
                             origin: Some(client_id.clone()),
+                            summary: summary.ok_or("缺失会话元信息")?,
                         });
                     }
                     ClientMessage::AgentListSessions { agents } => {
@@ -247,10 +248,14 @@ async fn handle_client(
                                 &item.agent,
                                 item.session.id.clone(),
                                 PathBuf::from(&item.session.cwd),
+                                item.session.title.clone(),
                             ).await;
+                            let summary = state.registry.summary(&id).await
+                                .ok_or("缺失会话元信息")?;
                             let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                                 session_id: id.clone(),
                                 origin: Some(client_id.clone()),
+                                summary: summary.clone(),
                             });
                             imported.push(acp_client::ImportedSession {
                                 agent: item.agent,
@@ -290,12 +295,12 @@ async fn handle_client(
                             )).await?;
                             continue;
                         }
-                        let id = state.registry.create(spec, cwd).await;
-                        // 广播让所有客户端知道有新会话
-                        // 广播已包含发起客户端，不再直发，避免重复 SessionCreated。
+                        let id = state.registry.create(spec, &agent, cwd).await;
+                        let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,
                             origin: Some(client_id.clone()),
+                            summary: summary.ok_or("缺失会话元信息")?,
                         });
                     }
                     ClientMessage::Prompt { session_id, text, steer } => {

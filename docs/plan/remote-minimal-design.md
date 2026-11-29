@@ -75,6 +75,10 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 
 ### 3.3 client↔host 协议（不用 ACP）
 
+会话元信息 `SessionSummary { session_id, agent, cwd, title, archived }` 随
+`SessionListed` / `SessionCreated` 下发。导入的会话 `archived = true`，CLI 分开列，
+用 `/use <id>` 切换当前会话（当前会话是客户端本地概念，server 不持有）。
+
 会话的 cwd 是一等参数：`SessionNew { agent, cwd }`，交互流程是**先选工作目录、再选
 agent**；也可 `/new <agent> <cwd>` 一次传入。server 校验 cwd 必须是绝对路径且真实存在，
 不静默回退到启动目录。导入的会话用 `SessionInfo.cwd`（该会话自己的工作目录）登记。

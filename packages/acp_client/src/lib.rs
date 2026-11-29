@@ -21,7 +21,7 @@ pub mod session;
 
 pub use agent_info::{
     AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
-    ImportSelection, probe_capabilities,
+    ImportSelection, SessionSummary, probe_capabilities,
 };
 pub use discovery::{DiscoveredSession, list_agent_sessions};
 pub use elicitation::{ElicitationChannels, ElicitationClient, ElicitationDecision, ElicitationMode, ElicitationPrompt, Field as ElicitationField, FieldKind as ElicitationFieldKind, elicitation_channels};

@@ -32,6 +32,17 @@ pub struct DiscoveredAgentSession {
     pub session: DiscoveredSession,
 }
 
+/// 会话摘要：client 列会话/切换会话用的元信息。
+/// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SessionSummary {
+    pub session_id: String,
+    pub agent: String,
+    pub cwd: String,
+    pub title: Option<String>,
+    pub archived: bool,
+}
+
 /// 一次导入选择：`agent` + 该 agent 上要导入的会话 id。
 ///
 /// `session_ids` 为空 = 该 agent 的全部会话（Zed 的选择方式）。

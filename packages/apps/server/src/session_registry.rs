@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use acp_client::{
     AcpAgentSpec, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
-    SessionInput, ThreadEntry, elicitation_channels, permission_channels,
+    SessionInput, SessionSummary, ThreadEntry, elicitation_channels, permission_channels,
 };
 use tokio::sync::{Mutex, broadcast, mpsc};
 
@@ -38,6 +38,8 @@ enum SessionEntry {
 pub struct SessionRegistry {
     broadcast_tx: broadcast::Sender<HostMessage>,
     sessions: Mutex<HashMap<String, SessionEntry>>,
+    /// 会话元信息（含归档标记），与 live handle 分离，便于列表/切换。
+    meta: Mutex<HashMap<String, SessionSummary>>,
     /// 已导入的 agent 会话：`agent/session_id` → 我们内部的 session id。
     imported: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
@@ -48,13 +50,24 @@ impl SessionRegistry {
         Self {
             broadcast_tx,
             sessions: Mutex::new(HashMap::new()),
+            meta: Mutex::new(HashMap::new()),
             imported: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
         }
     }
 
-    pub async fn list(&self) -> Vec<String> {
-        self.sessions.lock().await.keys().cloned().collect()
+    pub async fn list(&self) -> Vec<SessionSummary> {
+        let meta = self.meta.lock().await;
+        let mut summaries: Vec<_> = meta.values().cloned().collect();
+        // 活跃在前，归档在后；同组按内部 id 排，列表稳定。
+        summaries.sort_by(|a, b| {
+            a.archived.cmp(&b.archived).then_with(|| a.session_id.cmp(&b.session_id))
+        });
+        summaries
+    }
+
+    pub async fn summary(&self, id: &str) -> Option<SessionSummary> {
+        self.meta.lock().await.get(id).cloned()
     }
 
     async fn next_id(&self) -> String {
@@ -63,23 +76,39 @@ impl SessionRegistry {
         format!("s{}", *next)
     }
 
-    pub async fn create(self: &Arc<Self>, spec: AcpAgentSpec, cwd: PathBuf) -> String {
+    pub async fn create(
+        self: &Arc<Self>, spec: AcpAgentSpec, agent: &str, cwd: PathBuf,
+    ) -> String {
         let id = self.next_id().await;
         let handle = self.spawn(
-            id.clone(), spec, None, None, cwd, None,
+            id.clone(), spec, None, None, cwd.clone(), None,
         ).await;
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
+        self.meta.lock().await.insert(id.clone(), SessionSummary {
+            session_id: id.clone(),
+            agent: agent.to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            title: None,
+            archived: false,
+        });
         id
     }
 
     pub async fn create_fork(
-        self: &Arc<Self>, spec: AcpAgentSpec, parent_id: String, cwd: PathBuf,
+        self: &Arc<Self>, spec: AcpAgentSpec, agent: &str, parent_id: String, cwd: PathBuf,
     ) -> String {
         let id = self.next_id().await;
         let handle = self.spawn(
-            id.clone(), spec, Some(parent_id), None, cwd, None,
+            id.clone(), spec, Some(parent_id.clone()), None, cwd.clone(), None,
         ).await;
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
+        self.meta.lock().await.insert(id.clone(), SessionSummary {
+            session_id: id.clone(),
+            agent: agent.to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            title: Some(format!("fork of {parent_id}")),
+            archived: false,
+        });
         id
     }
 
@@ -93,6 +122,7 @@ impl SessionRegistry {
         agent: &str,
         agent_session_id: String,
         cwd: PathBuf,
+        title: Option<String>,
     ) -> String {
         let key = format!("{agent}/{agent_session_id}");
         let mut sessions = self.sessions.lock().await;
@@ -103,10 +133,17 @@ impl SessionRegistry {
         sessions.insert(id.clone(), SessionEntry::Pending(PendingSession {
             spec,
             resume_id: agent_session_id,
-            cwd,
+            cwd: cwd.clone(),
             imported_key: key.clone(),
         }));
         self.imported.lock().await.insert(key, id.clone());
+        self.meta.lock().await.insert(id.clone(), SessionSummary {
+            session_id: id.clone(),
+            agent: agent.to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            title,
+            archived: true,
+        });
         id
     }
 
@@ -136,6 +173,7 @@ impl SessionRegistry {
     /// permission/elicitation handler 收到 None 并以 cancelled/decline 结算。
     pub async fn remove(&self, id: &str) {
         self.sessions.lock().await.remove(id);
+        self.meta.lock().await.remove(id);
         let mut imported = self.imported.lock().await;
         imported.retain(|_, value| value != id);
     }

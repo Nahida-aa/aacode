@@ -122,3 +122,10 @@ opencode 也不在 ACP 层过滤，只在 title 里带 `(@explore subagent)` 后
 我们同样原样保留（标题里的标记也原样显示），不给某个 agent 的标题后缀写过滤分支——
 那是 agent 特有的约定，不是 ACP 能力。用户可以在选择时用序号挑，也可以 `opencode:*`
 一次全导入。
+
+## 归档语义与会话切换
+
+导入的会话标 `archived: true`（对齐 Zed），`SessionListed` 带 `SessionSummary`
+（id / agent / cwd / title / archived）。CLI 把活跃会话和归档会话分开列，
+连上时不自动选中归档会话；要聊导入的会话用 `/use <id>` 显式切换。
+`/sessions` 重新查询，`/archive` 只看归档。

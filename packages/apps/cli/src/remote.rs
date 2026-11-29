@@ -70,6 +70,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut default_cwd = String::new();
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
+    let mut known_sessions: Vec<acp_client::SessionSummary> = Vec::new();
     let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
     let mut agent_sessions: Vec<acp_client::DiscoveredAgentSession> = Vec::new();
     let mut importing = false;
@@ -97,16 +98,26 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                     }
                     HostMessage::SessionListed { sessions } => {
-                        if sessions.is_empty() {
-                            eprintln!("没有会话。输入 /new 创建，或由其它客户端创建。");
-                        } else {
-                            eprintln!("会话: {}", sessions.join(", "));
-                            current_session = sessions.into_iter().next();
-                            eprintln!("当前: {:?}", current_session);
+                        known_sessions = sessions;
+                        print_sessions(&known_sessions);
+                        // 不自动选中归档会话；没有活跃会话时就不设当前会话。
+                        if current_session.is_none() {
+                            current_session = known_sessions.iter()
+                                .find(|session| !session.archived)
+                                .map(|session| session.session_id.clone());
+                        }
+                        if let Some(id) = &current_session {
+                            eprintln!("当前: {id}");
                         }
                     }
-                    HostMessage::SessionCreated { session_id, origin } => {
-                        eprintln!("已创建会话 {session_id}");
+                    HostMessage::SessionCreated { session_id, origin, summary } => {
+                        let _ = session_id;
+                        eprintln!("已创建会话 {} ({} / {}){}",
+                            summary.session_id, summary.agent, summary.cwd,
+                            if summary.archived { " [归档]" } else { "" });
+                        if !known_sessions.iter().any(|item| item.session_id == summary.session_id) {
+                            known_sessions.push(summary.clone());
+                        }
                         let mine = origin.is_some() && origin == my_client_id;
                         if mine && select_next_created {
                             select_next_created = false;
@@ -163,6 +174,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     }
                     HostMessage::SessionEnded { session_id, reason } => {
                         eprintln!("会话 {session_id} 已结束: {}", reason.unwrap_or_else(|| "正常".into()));
+                        known_sessions.retain(|item| item.session_id != session_id);
                         if current_session.as_deref() == Some(session_id.as_str()) {
                             current_session = None;
                         }
@@ -292,7 +304,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
                                 "/new 交互选 cwd→agent，或 /new <agent> [cwd]（省略用默认目录）；/capabilities [agent] 查能力；/fork <agent> <parent_id>；",
-                                "/sessions /close /exit"
+                                "/sessions /archive /use <id> /close /exit"
                             ));
                             continue;
                         }
@@ -338,9 +350,25 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if line == "/sessions" {
+                            // 重新查询，拿到最新的元信息（含归档标记）。
                             writer.send(Message::Text(
                                 ClientMessage::SessionList.to_json().into()
                             )).await.map_err(|error| error.to_string())?;
+                            continue;
+                        }
+                        if line == "/archive" {
+                            print_sessions(&known_sessions.iter()
+                                .filter(|item| item.archived).cloned().collect::<Vec<_>>());
+                            continue;
+                        }
+                        if let Some(id) = line.strip_prefix("/use ") {
+                            let id = id.trim();
+                            if known_sessions.iter().any(|item| item.session_id == id) {
+                                current_session = Some(id.to_owned());
+                                eprintln!("当前会话: {id}");
+                            } else {
+                                eprintln!("未知会话: {id}（先用 /sessions 查看）");
+                            }
                             continue;
                         }
                         if line.is_empty() { continue; }
@@ -449,4 +477,31 @@ fn parse_import_selection(
     Ok(grouped.into_iter()
         .map(|(agent, session_ids)| acp_client::ImportSelection { agent, session_ids })
         .collect())
+}
+
+/// 活跃与归档分开显示；归档会话不会被自动选中，要用 /use。
+fn print_sessions(sessions: &[acp_client::SessionSummary]) {
+    let active: Vec<_> = sessions.iter().filter(|item| !item.archived).collect();
+    let archived: Vec<_> = sessions.iter().filter(|item| item.archived).collect();
+    if active.is_empty() && archived.is_empty() {
+        eprintln!("没有会话。输入 /new 创建，或由其它客户端创建。");
+        return;
+    }
+    if !active.is_empty() {
+        eprintln!("活跃会话 ({}):", active.len());
+        for item in &active {
+            eprintln!("  {} — {} ({}) {}", item.session_id,
+                item.title.as_deref().unwrap_or("(无标题)"), item.agent, item.cwd);
+        }
+    }
+    if !archived.is_empty() {
+        eprintln!("归档会话 ({}):", archived.len());
+        for item in archived.iter().take(20) {
+            eprintln!("  {} — {} ({}) {}", item.session_id,
+                item.title.as_deref().unwrap_or("(无标题)"), item.agent, item.cwd);
+        }
+        if archived.len() > 20 {
+            eprintln!("  ... 还有 {} 个（/archive 看全部）", archived.len() - 20);
+        }
+    }
 }

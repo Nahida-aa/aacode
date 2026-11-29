@@ -3,7 +3,7 @@
 
 use acp_client::{
     AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
-    ImportSelection,
+    ImportSelection, SessionSummary,
     ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt, ThreadEntry,
 };
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,7 @@ pub enum HostMessage {
     /// 配对结果。
     AuthResult { ok: bool, reason: Option<String>, client_id: Option<String>, default_cwd: String },
     /// 会话列表。
-    SessionListed { sessions: Vec<String> },
+    SessionListed { sessions: Vec<SessionSummary> },
     /// server 配置的 agent 列表。
     Agents { agents: Vec<AgentDescriptor> },
     /// agent 声明的能力。
@@ -62,7 +62,7 @@ pub enum HostMessage {
     /// 批量导入结果。
     SessionsImported { sessions: Vec<ImportedSession> },
     /// 新会话已创建。
-    SessionCreated { session_id: String, origin: Option<String> },
+    SessionCreated { session_id: String, origin: Option<String>, summary: SessionSummary },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。
     SessionEnded { session_id: String, reason: Option<String> },
     /// 新条目（流式渲染）。
