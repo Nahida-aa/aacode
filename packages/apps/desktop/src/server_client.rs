@@ -26,13 +26,18 @@ pub enum Event {
 }
 
 /// host/凭据变化时重建订阅（iced 按 data 身份区分 subscription）。
-pub fn subscription(host: String, credential: String) -> Subscription<Event> {
-    Subscription::run_with((host, credential), build)
+pub fn subscription(
+    host: String,
+    credential: String,
+    expected_server_id: Option<String>,
+) -> Subscription<Event> {
+    Subscription::run_with((host, credential, expected_server_id), build)
 }
 
-fn build(data: &(String, String)) -> BoxStream<'static, Event> {
+fn build(data: &(String, String, Option<String>)) -> BoxStream<'static, Event> {
     let host = data.0.clone();
     let credential = data.1.clone();
+    let expected_server_id = data.2.clone();
     stream::channel(64, |mut output: iced::futures::channel::mpsc::Sender<Event>| async move {
         let mut failures = 0u32;
         loop {
@@ -46,6 +51,14 @@ fn build(data: &(String, String)) -> BoxStream<'static, Event> {
                         outgoing,
                         mut incoming,
                     } = connection;
+                    if expected_server_id.as_deref().is_some_and(
+                        |expected| expected != descriptor.server_id
+                    ) {
+                        let _ = output.send(Event::Disconnected(
+                            "server 身份不匹配：地址上的服务不是预期的 server".into(),
+                        )).await;
+                        return;
+                    }
                     let _ = output.send(Event::Connected {
                         descriptor,
                         client_id,
@@ -64,7 +77,9 @@ fn build(data: &(String, String)) -> BoxStream<'static, Event> {
                     }
                 }
                 Err(error) => {
-                    let blocked = error.contains("认证失败");
+                    let blocked = error.contains("认证失败")
+                        || error.contains("不兼容")
+                        || error.contains("身份不匹配");
                     let _ = output.send(Event::Disconnected(error)).await;
                     if blocked {
                         // 凭据错误不会靠重试解决，交给用户重新配对。

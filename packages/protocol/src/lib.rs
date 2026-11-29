@@ -173,3 +173,12 @@ pub struct ServerDescriptor {
     pub protocol_version: u32,
     pub capabilities: ServerCapabilities,
 }
+
+/// 同机 server 的免配对码引导信息（server 写文件，GUI 读取）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LocalBootstrap {
+    pub server_id: String,
+    /// 实际监听的本机地址（含端口），避免连错端口上的其它服务。
+    pub host: String,
+    pub token: String,
+}

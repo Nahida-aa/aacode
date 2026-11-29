@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use aacode_protocol::{
-    ClientMessage, HostMessage, PROTOCOL_VERSION, ServerDescriptor,
+    ClientMessage, HostMessage, LocalBootstrap, PROTOCOL_VERSION, ServerDescriptor,
 };
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -103,12 +103,14 @@ pub async fn fetch_descriptor(host: &str) -> Result<ServerDescriptor, String> {
         .await
         .map_err(|error| format!("连接 {url} 失败: {error}"))?;
     if !response.status().is_success() {
-        return Err(format!("{url} 返回 {}", response.status()));
+        return Err(format!("server 不兼容: {url} 返回 {}", response.status()));
     }
     let descriptor: ServerDescriptor = response
         .json()
         .await
-        .map_err(|error| format!("解析 {url} 响应失败: {error}"))?;
+        .map_err(|error| format!(
+            "server 不兼容: {url} 返回的不是 aacode-server 描述（{error}）"
+        ))?;
     if descriptor.protocol_version != PROTOCOL_VERSION {
         return Err(format!(
             "server {} 的协议版本 {} 与客户端 {} 不兼容",
@@ -210,23 +212,16 @@ fn now() -> String {
     format!("{seconds}")
 }
 
-/// 同设备桌面端的免配对码引导：读 server 持久化的长效令牌。
+/// 同设备桌面端的免配对码引导：读 server 写的 local_server.json。
 ///
-/// 对齐 t3code desktop bootstrap：server 与 GUI 在同一台机器、同一个用户下，
-/// GUI 直接读 `{config_dir}/aacode/server_token`（或 `AACODE_SERVER_TOKEN`），
-/// 不需要用户输入 6 位配对码。host 用 `AACODE_SERVER_HOST` 或默认本机端口。
-/// 远端场景没有这个文件，自然返回 None，走正常配对码流程。
-pub fn local_bootstrap() -> Option<(String, String)> {
-    let token = if let Some(path) = std::env::var_os("AACODE_SERVER_TOKEN") {
-        std::fs::read_to_string(path).ok()?.trim().to_owned()
+/// 文件里带真实 host、server_id 和 token，GUI 不会去猜默认端口，
+/// 也不会误连端口上跑的其它服务。远端场景没有这个文件，返回 None。
+pub fn local_bootstrap() -> Option<LocalBootstrap> {
+    let path = if let Some(path) = std::env::var_os("AACODE_LOCAL_SERVER") {
+        std::path::PathBuf::from(path)
     } else {
-        let path = dirs::config_dir()?.join("aacode").join("server_token");
-        std::fs::read_to_string(path).ok()?.trim().to_owned()
+        dirs::config_dir()?.join("aacode").join("local_server.json")
     };
-    if token.is_empty() {
-        return None;
-    }
-    let host = std::env::var("AACODE_SERVER_HOST")
-        .unwrap_or_else(|_| "127.0.0.1:3773".to_owned());
-    Some((host, token))
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<LocalBootstrap>(&text).ok()
 }

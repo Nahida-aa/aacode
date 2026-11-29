@@ -22,8 +22,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             (host, credential)
         }
         // 无参数：同机免配对码引导（桌面端启动走的就是这条）。
-        None => aacode_remote_client::local_bootstrap()
-            .ok_or("同机没有 server 令牌文件")?,
+        None => {
+            let bootstrap = aacode_remote_client::local_bootstrap()
+                .ok_or("同机没有 server 引导文件")?;
+            (bootstrap.host, bootstrap.token)
+        }
     };
 
     let mut connection = aacode_remote_client::connect(&host, &credential).await?;

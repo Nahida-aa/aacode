@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use acp_client::SessionInput;
 use agents::AgentRegistry;
-use environment::{ServerDescriptor, descriptor, load_or_create_access_token};
+use environment::{ServerDescriptor, descriptor, load_or_create_access_token, write_local_bootstrap};
 use axum::{
     Router,
     extract::{
@@ -86,6 +86,13 @@ async fn run() -> Result<(), String> {
     for agent in agents.list() {
         eprintln!("agent: {} -> {} {:?}", agent.name, agent.command, agent.args);
     }
+
+    // 写完引导文件，同机 GUI 才知道真实 host 和身份，不会去猜默认端口。
+    write_local_bootstrap(
+        &descriptor.server_id,
+        &format!("127.0.0.1:{port}"),
+        &access_token,
+    )?;
 
     let (broadcast_tx, _) = broadcast::channel::<HostMessage>(256);
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;

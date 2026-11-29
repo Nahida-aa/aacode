@@ -62,6 +62,8 @@ struct App {
     active_connection: Option<(String, String)>,
     /// 当前连接的 host（自动连接时也要记住，供上报项目用）。
     connected_host: String,
+    /// 同机引导文件里的 server_id；连接后校验，防止连错端口上的其它服务。
+    expected_server_id: Option<String>,
     /// 已连接的会话：descriptor + 命令通道。
     server: Option<ServerSession>,
     /// server 分配给本次连接的 id（判断广播是不是自己发起的）。
@@ -260,15 +262,29 @@ impl App {
         right.set_button_layout(button_layout);
         let catalog = aacode_remote_client::ConnectionCatalog::load()
             .unwrap_or_else(|_| unreachable!("连接目录读取失败"));
-        // 启动时后台自动连接：同机直接读 server 令牌（免配对码），
-        // 否则用连接目录里保存的长效令牌（远端配对过一次的情况）。
-        let auto = aacode_remote_client::local_bootstrap().or_else(|| {
-            catalog.entries().iter().find_map(|entry| {
-                entry.access_token.as_ref().map(|token| (
-                    entry.host.clone(), token.clone(),
-                ))
-            })
-        });
+        // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
+        // 免配对码也不会连错端口）；否则用目录里保存的远端长效令牌。
+        let (auto, expected_server_id) = match aacode_remote_client::local_bootstrap() {
+            Some(bootstrap) => (
+                Some((bootstrap.host.clone(), bootstrap.token)),
+                Some(bootstrap.server_id),
+            ),
+            None => (
+                catalog.entries().iter().find_map(|entry| {
+                    entry.access_token.as_ref().map(|token| (
+                        entry.host.clone(), token.clone(),
+                    ))
+                }),
+                None,
+            ),
+        };
+        let connected_host = auto.as_ref().map(|(host, _)| host.clone()).unwrap_or_default();
+        // 手动连接框也不写死 3773：优先用引导/目录里已知的地址，否则留空让用户填。
+        let remote_host_default = if !connected_host.is_empty() {
+            connected_host.clone()
+        } else {
+            catalog.entries().first().map(|entry| entry.host.clone()).unwrap_or_default()
+        };
         let initial_status = if auto.is_some() {
             "后台连接已保存的 server…".to_owned()
         } else {
@@ -291,9 +307,10 @@ impl App {
                 settings: SettingsUi::new(layout_value, theme_mode.clone()),
                 settings_window: None,
                 connect_menu: None,
-                remote_host: "127.0.0.1:3773".to_owned(),
+                remote_host: remote_host_default,
                 remote_code: String::new(),
-                connected_host: auto.as_ref().map(|(host, _)| host.clone()).unwrap_or_default(),
+                connected_host,
+                expected_server_id,
                 active_connection: auto,
                 server: None,
                 my_client_id: None,
@@ -916,8 +933,9 @@ impl App {
         ];
         if let Some((host, code)) = &self.active_connection {
             subs.push(
-                server_client::subscription(host.clone(), code.clone())
-                    .map(Message::ServerEvent),
+                server_client::subscription(
+                    host.clone(), code.clone(), self.expected_server_id.clone(),
+                ).map(Message::ServerEvent),
             );
         }
         iced::Subscription::batch(subs)
@@ -1509,7 +1527,7 @@ fn render_entry(entry: &acp_client::ThreadEntry) -> String {
 fn connect_popover_content<'a>(host: &'a str, code: &'a str) -> iced::Element<'a, Message> {
     column![
         text("连接 aacode-server").size(14),
-        text_input("127.0.0.1:3773", host)
+        text_input("主机地址:端口", host)
             .on_input(Message::RemoteHostChanged)
             .padding(8),
         text_input("配对码", code)

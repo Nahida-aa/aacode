@@ -130,3 +130,43 @@ fn restrict_permissions(path: &std::path::Path) {
 
 #[cfg(not(unix))]
 fn restrict_permissions(_path: &std::path::Path) {}
+
+/// 本机引导文件路径。
+fn local_bootstrap_path() -> Result<std::path::PathBuf, String> {
+    if let Some(path) = std::env::var_os("AACODE_LOCAL_SERVER") {
+        return Ok(std::path::PathBuf::from(path));
+    }
+    dirs::config_dir()
+        .map(|dir| dir.join("aacode").join("local_server.json"))
+        .ok_or_else(|| "无法定位配置目录".into())
+}
+
+/// server 启动成功后写引导文件：GUI 同机自动连接只读这里，
+/// 不会误连默认端口上的其它服务。
+pub fn write_local_bootstrap(
+    server_id: &str,
+    host: &str,
+    token: &str,
+) -> Result<(), String> {
+    use aacode_protocol::LocalBootstrap;
+
+    let path = local_bootstrap_path()?;
+    let bootstrap = LocalBootstrap {
+        server_id: server_id.to_owned(),
+        host: host.to_owned(),
+        token: token.to_owned(),
+    };
+    let text = serde_json::to_string_pretty(&bootstrap)
+        .map_err(|error| format!("序列化引导文件失败: {error}"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, text)
+        .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
+    std::fs::rename(&temp, &path)
+        .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
+    restrict_permissions(&path);
+    Ok(())
+}
