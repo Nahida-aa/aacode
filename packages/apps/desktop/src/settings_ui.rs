@@ -5,7 +5,8 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, Icon, IconButton, IconSize, TitleBar, TreeViewItem, WindowControl,
+    Button, Icon, IconButton, IconSize, TitleBar, TreeViewItem, WindowButtonLayout,
+    WindowControl,
 };
 use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
@@ -57,6 +58,7 @@ pub enum Message {
 pub fn window_view<'a>(
     state: &'a SettingsUi,
     theme: &'a AppTheme,
+    button_layout: WindowButtonLayout,
 ) -> Element<'a, Message> {
     let colors = theme.colors();
 
@@ -86,10 +88,11 @@ pub fn window_view<'a>(
             ..container::Style::default()
         });
 
-    // Zed 设置窗口（非 macOS）用自绘 PlatformTitleBar；我们用自己的 TitleBar。
+    // Zed 设置窗口（非 macOS）用自绘 PlatformTitleBar：除了窗口按钮没有别的
+    // （菜单/标题文本都不加），且按钮布局走全局 title_bar.button_layout。
     let title_bar = TitleBar::new(theme)
-        .center(text("aacode — Settings").size(13.).color(colors.text))
         .window_controls(true)
+        .button_layout(button_layout)
         .on_drag(Message::DragWindow)
         .on_double_click(Message::ToggleMaximize)
         .on_window_control(Message::WindowControl)

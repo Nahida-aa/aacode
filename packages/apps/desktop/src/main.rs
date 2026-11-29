@@ -6,7 +6,7 @@
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl};
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
-use iced::{Alignment, Element, Length, Task, window};
+use iced::{Element, Length, Task, window};
 use std::path::{Path, PathBuf};
 use workspace::{MultiWorkspace, SidebarSide};
 
@@ -149,7 +149,8 @@ impl iced::Program for AacodeProgram {
         window_id: window::Id,
     ) -> Element<'a, Self::Message> {
         if state.settings_window == Some(window_id) {
-            settings_ui::window_view(&state.settings, &state.theme).map(Message::SettingsMessage)
+            settings_ui::window_view(&state.settings, &state.theme, state.button_layout)
+                .map(Message::SettingsMessage)
         } else {
             App::view(state)
         }
@@ -175,7 +176,10 @@ impl iced::Program for AacodeProgram {
 /// 设置窗口用系统标题栏、居中、固定初始尺寸（对应 Zed 的独立 Settings 窗口）。
 fn settings_window_settings() -> window::Settings {
     window::Settings {
-        size: iced::Size::new(720.0, 520.0),
+        // Zed DEFAULT_ADDITIONAL_WINDOW_SIZE = 900x750（6:5）。
+        size: iced::Size::new(900.0, 750.0),
+        // 最小宽度 = nav 226 + 内容 400，最小高度 240（Zed 同款）。
+        min_size: Some(iced::Size::new(626.0, 240.0)),
         position: window::Position::Centered,
         // Zed 设置窗口用自绘标题栏，我们也关掉系统装饰。
         decorations: false,
