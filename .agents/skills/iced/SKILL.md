@@ -444,7 +444,10 @@ Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 气泡内部对称留白（上下 8 / 左右 12），文字不贴边框；标题 14px；
 meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(6) 小空隙。
 发送按钮有内容时图标 `Color::Accent`（`render_send_button`），空时 muted。
-编辑器字号走 Zed `agent_buffer_font_size`（默认 12px，不是 `buffer_font_size` 15px）。
+真正的 message editor 是 `crates/agent_ui/src/message_editor.rs:2122`（**不是**
+`inline_prompt_editor`，那是内联补全）：用 `agent_buffer_font_size`(12px) +
+`buffer_line_height` comfortable(1.618) → 20px/行 + 等宽 buffer font。
+初始 4 行 ≈ 80px + strip 上下 8px ≈ 96px。引错文件导致中间改成 15/13px 是错的。
 编辑器折行要显式 `.wrapping(Wrapping::WordOrGlyph)`（默认 Word 不拆超长词/URL，
 表现为「长行不换行、继续单行」）；需要 iced 的 `advanced` feature。
 编辑器行数从设置读 `agent.message_editor_min_lines`（默认 4，max = min×2），
@@ -658,3 +661,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 输入区限宽从 agent.max_content_width 读（默认 850，对齐 Zed 左边距） | Zed `default.json:1218`；aacode 本次 |
 | 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
 | 2026-11-29 | 长行不换行：显式 WordOrGlyph wrapping + iced advanced feature | iced Wrapping 默认值；aa-stack 本次 |
+| 2026-11-29 | 纠正字号：message_editor.rs:2122 用 agent_buffer_font_size(12)+等宽 | 用户指出引错文件；aa-stack 本次 |
