@@ -405,6 +405,8 @@ impl AgentPanel {
                 // 两者之间是上下间距（这里比之前拉大）。
                 // Zed gap_2=8 是行间 gap；我们的编辑器行含 pt_1(4) 与展开按钮高度，
                 // 叠加后视觉间距偏大，这里收到 4px 才和 Zed 看上去一致。
+                // Zed 代码 gap_2=8px，但 1.618 行高在字形下方留约 4px leading，
+                // 视觉上最后一行到动作行只有 ~4px，所以这里保持 4。
                 iced::widget::column![editor_row, action_row].spacing(4),
             )
             // 窗口比 max_content_width 窄时跟着收，否则右侧字符会被窗口裁掉。
