@@ -339,7 +339,10 @@ section 感知的 JSONC 就地改写，`mode` 这种通用 key 不会改错 sect
 页签标题按 Zed `page_data.rs:1686`：General / **Appearance**（不是 Title Bar）。
 root 项要 `.expanded(true)` 才会画左侧 chevron——Zed 只给 root 项画展开箭头，
 没有每页单独的图标。chevron 是 `Disclosure`（`tree_view_item.rs:92`）——
-`IconButton` + `IconSize::Small`(14px) + muted 色，不是 XSmall。
+`IconButton`（IconSize::Small 14px + Default 尺寸左右各 `px_1` 4px = **总宽 22px**）
++ muted 色，不是裸 Icon（会让 label 左移 8px）。子项缩进线也是 **22px 盒子居中 1px**。
+label 用 `TextSize::Default` = **14px**（`typography.rs:96`），不是 13px。
+取整：label 起点 = pl_0p5(2) + 22 + gap_2(8) = 32px。
 导航底部还有 32px 快捷键提示栏（`settings_ui.rs:3290`），上边框 1px `border_variant`。
 
 导航子项 = 各页的 **SectionHeader**（Zed `build_navbar`，`settings_ui.rs:2140-2151`），
@@ -518,5 +521,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | nav 边框改成单侧竖线（Zed border_r_1），一级 item 左右间距对齐 | Zed `settings_ui.rs:3219`；aacode 本次 |
 | 2026-11-29 | 补 ToastLayer 底部 toast 浮层（计时/epoch/hover 暂停/中键关闭） | Zed `toast_layer.rs`；aa-stack/aacode 本次 |
 | 2026-11-29 | 错误 toast 带 CopyButton + copy_text；断连/HostError 走错误通知 | Zed `notifications.rs:1056`；aa-stack/aacode 本次 |
+| 2026-11-29 | TreeViewItem 对齐：箭头 22px（IconButton padding）、缩进线 22px 盒、label 14px | Zed `tree_view_item.rs:134/187`、`typography.rs:96`；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
