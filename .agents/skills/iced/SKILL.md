@@ -428,9 +428,11 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 
 **agent 面板整体外观**（Zed 风格）：根背景 surface_background（同侧边栏）；
 顶部细 header（标题 + 会话 + 状态 + 下边框）；消息气泡——用户右对齐带
-`element_background`，助手左对齐透明带 1px 边框；底部输入容器用
-`editor_background` + 1px 边框 + 8px 圆角，内含上下文芯片、多行编辑器、
-`@` 按钮和发送按钮。`@` 菜单外观对齐 Zed AddContextMenu 的分类列表
+`element_background`，助手左对齐透明带 1px 边框。
+底部**消息编辑器**不是圆角盒子（Zed `render_message_editor:5655`）：整条 strip
+背景 `editor_background` + 上方 1px 边框，内部 [编辑器行, 动作行]；编辑器本身
+透明无边框，`@` 按钮在动作行左、发送在右。我们之前做成圆角盒子是错的。
+`@` 菜单外观对齐 Zed AddContextMenu 的分类列表
 （Files & Directories / Symbols / Threads / Image / Selection / Branch Diff，各带图标）。
 
 agent 输入区组件（Zed `inline_prompt_editor.rs`）：
@@ -603,5 +605,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | @ mention 补全（项目目录条目）+ / 斜杠命令菜单 | Zed inline_prompt_editor；aacode 本次 |
 | 2026-11-29 | agent 面板整体 UI：header + 气泡 + 底部输入容器；@ 菜单分类外观 | Zed agent panel / AddContextMenu；aa-stack/aacode 本次 |
 | 2026-11-29 | 抽到 acp_ui crate，按 Zed ConversationView 做成每会话一个 AgentPanel 实例 | Zed draft_prompt_store / ConversationView；aacode 本次 |
+| 2026-11-29 | 消息编辑器改成 Zed 式 strip（editor_background + 顶边框 + 透明编辑器） | Zed `render_message_editor:5655`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

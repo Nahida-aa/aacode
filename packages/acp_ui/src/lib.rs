@@ -279,59 +279,69 @@ impl AgentPanel {
         )
         .height(Length::Fill);
 
-        // 底部输入容器：上下文芯片 + 多行编辑器 + 动作行。
-        let mut composer_lines = iced::widget::column![].spacing(8);
+        // 底部消息编辑器（Zed render_message_editor:5655）：
+        // 整条是 editor_background + 顶部 1px 边框，内部 [编辑器行, 动作行]，
+        // 编辑器本身透明无边框，@ 按钮在动作行左侧、发送在右侧。
+        let mut editor_lines = iced::widget::column![].spacing(8);
         if let Some(path) = project_path {
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
-            composer_lines = composer_lines.push(
+            editor_lines = editor_lines.push(
                 aa_ui_iced::ContextChip::new(name)
                     .on_remove(Message::ClearProjectContext)
                     .into_element(theme),
             );
         }
-        composer_lines = composer_lines.push(prompt_editor(
+        editor_lines = editor_lines.push(prompt_editor(
             self.editor_id.clone(),
             &self.draft,
-            "输入消息…（Enter 发送，Ctrl/Cmd+Enter 换行）",
+            "Ask anything…  Enter to send, Ctrl/Cmd+Enter for newline",
             Message::PromptEdit,
             theme,
         ));
-        composer_lines = composer_lines.push(
-            iced::widget::row![
-                IconButton::new(aa_icons::IconName::AtSign, Some(Message::PromptEdit(
-                    text_editor::Action::Edit(text_editor::Edit::Insert('@'))
-                )))
-                .icon_size(IconSize::Small)
-                .into_element(theme),
-                iced::widget::Space::new().width(Length::Fill),
-                Tooltip::new(
-                    iced::widget::button("发送").on_press(Message::SendPrompt),
-                    "Send Message",
-                )
-                .meta("Enter")
-                .into_element(theme),
-            ]
-            .spacing(8),
-        );
-        let composer = iced::widget::container(composer_lines)
-            .width(Length::Fill)
-            .padding(12)
-            .style(move |_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(colors.editor_background)),
-                border: iced::Border {
-                    color: colors.border,
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-                ..iced::widget::container::Style::default()
-            });
+        let action_row = iced::widget::row![
+            IconButton::new(aa_icons::IconName::AtSign, Some(Message::PromptEdit(
+                text_editor::Action::Edit(text_editor::Edit::Insert('@'))
+            )))
+            .icon_size(IconSize::Small)
+            .into_element(theme),
+            iced::widget::Space::new().width(Length::Fill),
+            Tooltip::new(
+                iced::widget::button("发送").on_press(Message::SendPrompt),
+                "Send Message",
+            )
+            .meta("Enter")
+            .into_element(theme),
+        ]
+        .spacing(8);
+        let composer_strip = iced::widget::container(
+            iced::widget::column![editor_lines, action_row]
+                .spacing(8),
+        )
+        .width(Length::Fill)
+        .padding(iced::Padding {
+            top: 8.0,
+            right: 16.0,
+            bottom: 8.0,
+            left: 16.0,
+        })
+        .style(move |_| iced::widget::container::Style {
+            background: Some(iced::Background::Color(colors.editor_background)),
+            ..iced::widget::container::Style::default()
+        });
+        let top_rule = iced::widget::rule::horizontal(1.0).style(move |_| {
+            iced::widget::rule::Style {
+                color: colors.border,
+                radius: 0.0.into(),
+                fill_mode: iced::widget::rule::FillMode::Full,
+                snap: true,
+            }
+        });
 
         let content: Element<'a, Message> =
-            iced::widget::column![panel_header, chat, iced::widget::container(composer).padding([12, 16])]
-                .into();
+            iced::widget::column![panel_header, chat, top_rule, composer_strip].into();
 
         if let Some(menu) = &self.mention_menu {
             iced::widget::Stack::new()
