@@ -96,6 +96,12 @@ struct App {
     toast_hovered: bool,
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        local_server::stop_local_server();
+    }
+}
+
 /// 所有状态变更都经这里。
 #[derive(Debug, Clone)]
 enum Message {

@@ -91,6 +91,13 @@ pub async fn ensure_local_server() -> Result<LocalBootstrap, String> {
     Err("本机 server 启动超时（15s 内没有写出可用的引导文件）".into())
 }
 
+/// 应用退出时调用：杀掉我们拉起的 server（static 里的 Child 不会自动 Drop）。
+pub fn stop_local_server() {
+    if let Some(mut child) = CHILD.lock().expect("server child 锁被污染").take() {
+        let _ = child.start_kill();
+    }
+}
+
 /// 引导文件可能陈旧：先确认那个地址真的能拿到描述，再当作「已在运行」。
 fn probe_reachable(host: &str) -> bool {
     // 同步探测用 std TcpStream 足够（只看端口是否有人监听），完整校验交给 /environment。

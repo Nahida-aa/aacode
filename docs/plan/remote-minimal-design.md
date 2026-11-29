@@ -267,3 +267,14 @@ t3code 的做法：`registry.start` 启动时把 catalog 中所有已启用 envi
 - GUI 启动时从目录找带 token 的 server 自动连；连接断开后台按 1s→300s 退避重试，
   认证失败视为 blocked、停止重试并提示重新配对
 - 目前只自动连一个 server；t3code 的多 environment 并行连接留给后续
+
+### 桌面端自启本机 server（ACP-only）
+
+对齐 t3code 的 DesktopBackend：桌面端启动时调用 `local_server::ensure_local_server()`：
+
+- 若 `local_server.json` 存在且端口可达 → 直接复用，不重复启动
+- 否则 spawn `aacode-server --port=19999 ...`，最多等 15s 直到引导文件出现
+- 子进程 stdout/stderr 接 null（不继承桌面端管道），挂在 static 里由 `App::drop` 清理
+- **只支持 ACP**：不会猜用哪个 agent，必须显式配置
+  `~/.config/aacode/agents.json`、`AACODE_AGENTS` 或 `AACODE_AGENT`；缺失就明确报错
+- 一台设备只起一个 server：引导文件按这个假设设计
