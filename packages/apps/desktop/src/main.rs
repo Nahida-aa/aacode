@@ -16,7 +16,7 @@ mod server_client;
 mod settings_ui;
 use right_sidebar::{Entry, RightSidebar, load_entries};
 use settings_ui::{Message as SettingsMessage, SettingsUi};
-use sidebar::{SidebarMessage, ThreadInfo, ThreadSidebar};
+use sidebar::{ProjectGroupInfo, SidebarMessage, ThreadInfo, ThreadSidebar};
 
 /// 已连接 server 的句柄。命令通道由 subscription 建立后回传。
 struct ServerSession {
@@ -60,6 +60,11 @@ struct App {
     prompt_text: String,
     current_session: Option<String>,
     chat_lines: Vec<String>,
+    /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
+    server_sessions: Vec<acp_client::SessionSummary>,
+    projects: Vec<aacode_protocol::Project>,
+    current_project: Option<String>,
+    selected_agent: Option<String>,
     catalog: aacode_remote_client::ConnectionCatalog,
     /// 设置窗口标题栏按下后等首次移动才 drag（同主窗口逻辑）。
     settings_pending_drag: bool,
@@ -253,6 +258,10 @@ impl App {
                 prompt_text: String::new(),
                 current_session: None,
                 chat_lines: Vec::new(),
+                server_sessions: Vec::new(),
+                projects: Vec::new(),
+                current_project: None,
+                selected_agent: None,
                 catalog: aacode_remote_client::ConnectionCatalog::load()
                     .unwrap_or_else(|_| unreachable!("连接目录读取失败")),
                 settings_pending_drag: false,
@@ -310,7 +319,34 @@ impl App {
                             left.activate(id);
                         }
                     }
-                    SidebarMessage::CreateNewThread => {}
+                    SidebarMessage::CreateNewThread => {
+                        let project_id = self.current_project.clone()
+                            .or_else(|| self.projects.first().map(|project| project.id.clone()));
+                        match (project_id, self.selected_agent.clone(), &self.server) {
+                            (Some(project_id), Some(agent), Some(session)) => {
+                                let _ = session.outgoing.send(
+                                    aacode_protocol::ClientMessage::SessionNew { agent, project_id },
+                                );
+                            }
+                            _ => {
+                                self.server_status =
+                                    "需要先连接 server 并有项目和 agent 才能新建会话".to_owned();
+                            }
+                        }
+                    }
+                    SidebarMessage::ActivateProject(id) if side == SidebarSide::Left => {
+                        self.current_project = Some(id.clone());
+                        if let Some(left) = self.workspace.left_mut() {
+                            left.toggle_project(id);
+                        }
+                        self.server_status = format!(
+                            "当前项目: {}",
+                            self.projects.iter()
+                                .find(|project| project.id == self.current_project.as_deref().unwrap_or_default())
+                                .map(|project| project.title.as_str())
+                                .unwrap_or("?")
+                        );
+                    }
                     _ => {}
                 }
                 Task::none()
@@ -359,6 +395,30 @@ impl App {
                     return Task::none();
                 };
                 self.project_path = Some(path.clone());
+                // 本地目录也要登记到 server 的项目表，左栏才能按项目分组。
+                if let Some(session) = &self.server {
+                    let _ = session.outgoing.send(
+                        aacode_protocol::ClientMessage::ProjectAdd {
+                            path: path.to_string_lossy().into_owned(),
+                            title: None,
+                        },
+                    );
+                } else {
+                    // 还没连 server：先在本地登记，左栏立刻有分组；连上后会被 server 项目覆盖。
+                    let id = format!("local:{}", path.to_string_lossy());
+                    let title = path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "project".into());
+                    self.projects.push(aacode_protocol::Project {
+                        id: id.clone(),
+                        path: path.to_string_lossy().into_owned(),
+                        title,
+                        created_at: "0".into(),
+                    });
+                    self.current_project = Some(id);
+                    self.rebuild_thread_groups();
+                    self.server_status = "本地项目已登记；连接 server 后可新建会话".to_owned();
+                }
                 // Zed `starts_open()`：有 worktree 就自动展开项目面板。
                 if !self.workspace.is_open(SidebarSide::Right) {
                     self.workspace.toggle(SidebarSide::Right);
@@ -547,6 +607,15 @@ impl App {
                         eprintln!("记录连接失败: {error}");
                     }
                     let session = ServerSession { descriptor, outgoing };
+                    // 连接前登记在本地的项目补报到 server，避免被 Projects 快照覆盖掉。
+                    for project in self.projects.iter().filter(|item| item.id.starts_with("local:")) {
+                        let _ = session.outgoing.send(
+                            aacode_protocol::ClientMessage::ProjectAdd {
+                                path: project.path.clone(),
+                                title: Some(project.title.clone()),
+                            },
+                        );
+                    }
                     for message in [
                         aacode_protocol::ClientMessage::AgentList,
                         aacode_protocol::ClientMessage::ProjectList,
@@ -590,30 +659,59 @@ impl App {
         }
     }
 
+    /// 按项目 server 元数据把会话分进对应项目，交给左栏渲染。
+    fn rebuild_thread_groups(&mut self) {
+        let groups: Vec<ProjectGroupInfo> = self.projects.iter().map(|project| {
+            let threads = self.server_sessions.iter()
+                .filter(|session| session.project_id.as_deref() == Some(project.id.as_str()))
+                .map(|session| ThreadInfo::new(
+                    session.session_id.clone(),
+                    session.title.clone().unwrap_or_else(|| session.session_id.clone()),
+                ))
+                .collect();
+            ProjectGroupInfo { id: project.id.clone(), title: project.title.clone(), threads }
+        })
+        .filter(|group| !group.threads.is_empty()
+            || Some(group.id.as_str()) == self.current_project.as_deref())
+        .collect();
+        if let Some(left) = self.workspace.left_mut() {
+            left.set_groups(groups);
+        }
+    }
+
     /// 把 server 推送翻译成 GUI 状态与侧边栏内容。
     fn handle_host_message(&mut self, message: aacode_protocol::HostMessage) -> Task<Message> {
         use aacode_protocol::HostMessage;
         match message {
             HostMessage::SessionListed { sessions } => {
-                let threads: Vec<ThreadInfo> = sessions.iter().map(|session| {
-                    let title = session.title.clone().unwrap_or_else(|| session.session_id.clone());
-                    ThreadInfo::new(session.session_id.clone(), title)
-                }).collect();
-                if let Some(left) = self.workspace.left_mut() {
-                    left.set_threads(threads);
-                }
+                self.server_sessions = sessions;
+                self.rebuild_thread_groups();
                 if self.current_session.is_none() {
-                    self.current_session = sessions.iter()
+                    self.current_session = self.server_sessions.iter()
                         .find(|session| !session.archived)
                         .map(|session| session.session_id.clone());
                 }
-                self.server_status = format!("会话 {} 个", sessions.len());
+                self.server_status = format!("会话 {} 个", self.server_sessions.len());
+            }
+            HostMessage::Agents { agents } => {
+                self.selected_agent = agents.first().map(|agent| agent.name.clone());
+                self.server_status = format!("当前 agent: {}",
+                    self.selected_agent.as_deref().unwrap_or("无"));
+            }
+            HostMessage::ProjectAdded { project } => {
+                self.current_project = Some(project.id.clone());
+                if !self.projects.iter().any(|item| item.id == project.id) {
+                    self.projects.push(project);
+                }
+                self.rebuild_thread_groups();
             }
             HostMessage::Entry { entry, .. } => {
                 self.chat_lines.push(render_entry(&entry));
             }
             HostMessage::Projects { projects, recent } => {
-                self.server_status = format!("项目 {} 个（最近 {}）", projects.len(), recent.len());
+                self.projects = projects;
+                self.rebuild_thread_groups();
+                self.server_status = format!("项目 {} 个（最近 {}）", self.projects.len(), recent.len());
             }
             HostMessage::AgentSessions { sessions } => {
                 self.server_status = format!("agent 会话 {} 个", sessions.len());

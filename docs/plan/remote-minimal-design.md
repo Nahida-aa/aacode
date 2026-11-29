@@ -233,3 +233,11 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
   线程列表、主区状态与聊天行。Add Project 浮层的 "Open Remote Folder" 现在打开
   host + 配对码输入浮层
 - 单 server 时无需选 server；多 server 的连接目录为后续扩展留好形状
+
+### GUI 左栏：项目 → 会话
+
+左栏按 server 的项目分组渲染（Zed 式）：项目标题行 + 缩进的会话行。
+本地 Add Project 选目录后立即登记到左栏（未连 server 时是本地占位），
+连上 server 后补报 `ProjectAdd`，由 server 项目快照接管；会话按
+`SessionSummary.project_id` 归到对应项目。点项目标题可折叠/选中，
+New Thread 用当前项目 + 当前 agent 发 `SessionNew`。

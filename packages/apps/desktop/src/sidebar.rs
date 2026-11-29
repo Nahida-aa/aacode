@@ -3,6 +3,7 @@
 //! 形状按项目组件惯例：struct（应用状态）+ Message enum + `view` 自由函数。
 //! 第一版数据是本地假数据，不接 ACP（接口还在变）。
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use aa_theme_iced::Theme as AppTheme;
@@ -35,12 +36,23 @@ impl ThreadInfo {
     }
 }
 
+/// 一个项目分组：项目名 + 它下面的会话。对应 Zed sidebar 的 project → thread 层级。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectGroupInfo {
+    pub id: String,
+    pub title: String,
+    pub threads: Vec<ThreadInfo>,
+}
+
 /// 侧边栏应用状态：列表、当前打开项。宽度之类归组件自己（见 `impl Sidebar`）。
 #[derive(Debug)]
 pub struct ThreadSidebar {
     width: f32,
     default_width: f32,
     threads: Vec<ThreadInfo>,
+    /// 按项目分组的会话；非空时优先渲染分组，扁平列表作为兼容回退。
+    groups: Vec<ProjectGroupInfo>,
+    collapsed: HashSet<String>,
     active: Option<String>,
     /// 与标题栏同一份系统布局；让位时 sidebar 画同侧按钮。
     button_layout: WindowButtonLayout,
@@ -58,6 +70,8 @@ impl ThreadSidebar {
             width: 260.0,
             default_width: 260.0,
             threads: Vec::new(),
+            groups: Vec::new(),
+            collapsed: HashSet::new(),
             active: None,
             button_layout: WindowButtonLayout::read_from_system(),
         }
@@ -75,6 +89,17 @@ impl ThreadSidebar {
     /// 替换列表（按显示时间倒序，调用方负责排序——与 aa-term 的 `rebuild_contents` 同款）。
     pub fn set_threads(&mut self, threads: Vec<ThreadInfo>) {
         self.threads = threads;
+    }
+
+    /// 用「项目 → 会话」替换列表（Zed 式层级）。
+    pub fn set_groups(&mut self, groups: Vec<ProjectGroupInfo>) {
+        self.groups = groups;
+    }
+
+    pub fn toggle_project(&mut self, id: String) {
+        if !self.collapsed.remove(&id) {
+            self.collapsed.insert(id);
+        }
     }
 
     pub fn activate(&mut self, id: String) {
@@ -105,6 +130,8 @@ pub enum SidebarMessage {
     CreateNewThread,
     /// 打开某条线程。
     ActivateThread(String),
+    /// 选中/折叠一个项目分组（会话归在对应项目下）。
+    ActivateProject(String),
     /// 窗口按钮（标题栏让位、由 sidebar header 画）。
     WindowControl(WindowControl),
     /// 在 header 空白处按下拖拽窗口（等价于标题栏拖拽）。
@@ -206,19 +233,53 @@ pub fn view<'a, Message: Clone + 'a>(
         .on_press(on_new(SidebarMessage::CreateNewThread))
         .width(Length::Fill);
     list = list.push(container(new_thread).padding(iced::Padding { top: 8.0, right: 8.0, bottom: 0.0, left: 8.0 }));
-    for thread in &state.threads {
-        let selected = state.active.as_deref() == Some(thread.id.as_str());
-        let id = thread.id.clone();
-        let on_click = Rc::clone(&on_message);
-        let mut item = ThreadItem::new(theme, "✦")
-            .title(thread.title.clone())
-            .status(thread.status)
-            .selected(selected)
-            .on_click(move || on_click(SidebarMessage::ActivateThread(id.clone())));
-        if let Some(timestamp) = &thread.timestamp {
-            item = item.timestamp(timestamp.clone());
+    if state.groups.is_empty() {
+        for thread in &state.threads {
+            let selected = state.active.as_deref() == Some(thread.id.as_str());
+            let id = thread.id.clone();
+            let on_click = Rc::clone(&on_message);
+            let mut item = ThreadItem::new(theme, "✦")
+                .title(thread.title.clone())
+                .status(thread.status)
+                .selected(selected)
+                .on_click(move || on_click(SidebarMessage::ActivateThread(id.clone())));
+            if let Some(timestamp) = &thread.timestamp {
+                item = item.timestamp(timestamp.clone());
+            }
+            list = list.push(container(item.into_element()).padding([0, 4]));
         }
-        list = list.push(container(item.into_element()).padding([0, 4]));
+    } else {
+        for group in &state.groups {
+            let collapsed = state.collapsed.contains(&group.id);
+            let label = format!("{} ({})", group.title, group.threads.len());
+            let on_group = Rc::clone(&on_message);
+            let gid = group.id.clone();
+            let header = button(text(label).size(12))
+                .on_press(on_group(SidebarMessage::ActivateProject(gid)))
+                .width(Length::Fill);
+            list = list.push(container(header).padding(iced::Padding {
+                top: 4.0, right: 8.0, bottom: 4.0, left: 8.0,
+            }));
+            if collapsed {
+                continue;
+            }
+            for thread in &group.threads {
+                let selected = state.active.as_deref() == Some(thread.id.as_str());
+                let id = thread.id.clone();
+                let on_click = Rc::clone(&on_message);
+                let mut item = ThreadItem::new(theme, "✦")
+                    .title(format!("  {}", thread.title))
+                    .status(thread.status)
+                    .selected(selected)
+                    .on_click(move || on_click(SidebarMessage::ActivateThread(id.clone())));
+                if let Some(timestamp) = &thread.timestamp {
+                    item = item.timestamp(timestamp.clone());
+                }
+                list = list.push(container(item.into_element()).padding(iced::Padding {
+                    top: 0.0, right: 4.0, bottom: 0.0, left: 12.0,
+                }));
+            }
+        }
     }
 
     // sidebar 占满窗口全高（含上面的 header），背景贯穿；靠主区一侧 1px 竖线。
