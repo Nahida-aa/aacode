@@ -28,6 +28,8 @@ struct App {
     /// 最后指针位置（ButtonPressed 不带坐标）。
     last_cursor: Option<iced::Point>,
     viewport: iced::Size,
+    /// 窗口是否有焦点（失焦时标题栏用 title_bar_inactive_background）。
+    focused: bool,
     /// Add Project popover 的位置与搜索文本（内容在 view 里构造）。
     project_menu: Option<iced::Point>,
     project_search: String,
@@ -59,6 +61,7 @@ enum Message {
     CursorMoved(iced::Point),
     MouseUp,
     Resized(iced::Size),
+    FocusChanged(bool),
 }
 
 fn main() -> iced::Result {
@@ -118,6 +121,7 @@ impl App {
                 pending_window_drag: false,
                 last_cursor: None,
                 viewport: iced::Size::new(1280.0, 800.0),
+                focused: true,
                 project_menu: None,
                 project_search: String::new(),
                 project_path: None,
@@ -260,6 +264,14 @@ impl App {
                 self.viewport = size;
                 Task::none()
             }
+            Message::FocusChanged(focused) => {
+                self.focused = focused;
+                // 和 aa-term 一样：失焦时收掉浮层，切回来不会看到上次的菜单。
+                if !focused {
+                    self.project_menu = None;
+                }
+                Task::none()
+            }
         }
     }
 
@@ -313,6 +325,7 @@ impl App {
         });
 
         let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
+            .focused(self.focused)
             .left(maybe_element(left_toggle))
             .right(maybe_element(right_toggle))
             .window_controls(true)
@@ -533,6 +546,8 @@ fn on_event(event: iced::Event, _status: iced::event::Status, _window: window::I
         iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => None,
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_)) => Some(Message::MouseUp),
         iced::Event::Window(iced::window::Event::Resized(size)) => Some(Message::Resized(size)),
+        iced::Event::Window(iced::window::Event::Focused) => Some(Message::FocusChanged(true)),
+        iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::FocusChanged(false)),
         _ => None,
     }
 }
@@ -609,6 +624,18 @@ mod tests {
         assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
+    }
+
+    #[test]
+    fn unfocus_closes_project_popover() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::OpenProjectMenu);
+        assert!(app.project_menu.is_some());
+        let _ = app.update(Message::FocusChanged(false));
+        assert!(!app.focused);
+        assert!(app.project_menu.is_none());
+        let _ = app.update(Message::FocusChanged(true));
+        assert!(app.focused);
     }
 
     #[test]

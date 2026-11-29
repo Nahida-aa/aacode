@@ -320,6 +320,11 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 Changes 在 Project 左边。iced 侧图标必须加进 `aa_icons::svg_bytes()` 内嵌列表，
 否则运行时 panic。
 
+窗口焦点要跟踪：`on_event` 把 `window::Event::Focused/Unfocused` 映射成
+`Message::FocusChanged(bool)`，存到 App 并传给 `TitleBar::focused()`——
+失焦时标题栏用 `title_bar_inactive_background`（aa-term `main.rs:829/1257/1735` 同款）。
+失焦时顺手收掉浮层（popover），免得切回来看到上次的菜单。
+
 **布局必须同源**：`button_layout` 只能在 `App::boot` 里从设置解析一次，再注入两侧 sidebar。
 sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮组、sidebar 却没画」——
 表现为右侧栏只剩切换按钮（设置 `standard` 时踩过）。
@@ -368,3 +373,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | Changes Panel（Diff 正负号图标）按钮放在 Project Panel 左边；Diff 已内嵌 | aacode 本次 |
 | 2026-11-29 | 标题栏/sidebar header 双击空白处切换最大化（Zed Linux zoom_window） | Zed `platform_title_bar.rs:283`；aacode 本次 |
 | 2026-11-29 | 修双击只「变大」：拖窗口改成按下标记、首次移动才 drag（Zed should_move） | Zed `platform_title_bar.rs:250-270`；aacode 本次 |
+| 2026-11-29 | 跟踪窗口焦点，失焦标题栏换 inactive 背景并收掉浮层 | aa-term `main.rs:829/1257/1735`；aacode 本次 |
