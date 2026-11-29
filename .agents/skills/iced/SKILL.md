@@ -476,6 +476,8 @@ Zed `+` 右边还有 **Follow agent** 按钮（`IconName::Crosshair`、Small、m
 toggle 态用 agent 光标色高亮，tooltip Follow/Stop Following）；我们也加了。
 两者之间属于动作行左组，`.gap_0p5()` = **2px**（bounds 实测 + 右边缘到 Follow
 左边缘 = 2）；不能和外层的 8px 混用，左组要单独包一层 `spacing(2)`。
+发送按钮左边还有**模型选择按钮**（Zed `active-model`：文字 + Small +
+尾部 `ChevronDown`，点击弹模型菜单）；它与发送之间是 Zed 右组 `.gap_1()` = **4px**。
 展开按钮与发送按钮**右边缘对齐**（Zed 也是这样）；之前误加 pr_2p5 让展开左移
 10px 是错的，已去掉。用户说的间距是两者的**上下间距**（编辑器行与动作行之间），
 已加大。
@@ -686,3 +688,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | `+` 右边加 Follow agent（Crosshair，toggle）；IconButton 补 toggle_state | Zed `render_follow_toggle:7131`；aa-stack/aacode 本次 |
 | 2026-11-29 | 去掉外层多余的 8px 水平缩进，窄窗口编辑器左边距 8px（对齐 Zed） | iced_test 多宽度 bounds 实测；aacode 本次 |
 | 2026-11-29 | `+` 与 Follow 间距改 2px（Zed gap_0p5），左组单独 spacing | bounds 实测；aacode 本次 |
+| 2026-11-29 | 发送左侧加模型选择按钮（文字+ChevronDown），与发送间距 4px | Zed `language_model_selector.rs:643`；aacode 本次 |

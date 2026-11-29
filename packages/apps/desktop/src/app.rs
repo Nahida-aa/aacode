@@ -210,6 +210,12 @@ impl App {
             }
             acp_ui::Message::ToggleExpand => self.update_sessions(SessionsMessage::ToggleExpand),
             acp_ui::Message::ToggleFollow => self.update_sessions(SessionsMessage::ToggleFollow),
+            acp_ui::Message::ToggleModelMenu => {
+                self.update_sessions(SessionsMessage::ToggleModelMenu)
+            }
+            acp_ui::Message::SelectModel(name) => {
+                self.update_sessions(SessionsMessage::SelectModel(name))
+            }
         }
     }
 

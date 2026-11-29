@@ -59,6 +59,8 @@ pub enum Message {
     /// 展开/收起面板里的条目。
     ToggleExpand,
     ToggleFollow,
+    ToggleModelMenu,
+    SelectModel(String),
 }
 
 impl App {
@@ -219,6 +221,16 @@ impl App {
             Message::ToggleFollow => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleFollow);
+                Task::none()
+            }
+            Message::ToggleModelMenu => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::ToggleModelMenu);
+                Task::none()
+            }
+            Message::SelectModel(name) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::SelectModel(name));
                 Task::none()
             }
         }

@@ -6,7 +6,7 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, prompt_editor,
+    Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, prompt_editor,
 };
 use iced::widget::text_editor;
 use iced::{Element, Length};
@@ -30,6 +30,8 @@ pub enum Message {
     /// 展开/收起编辑器。
     ToggleExpand,
     ToggleFollow,
+    ToggleModelMenu,
+    SelectModel(String),
 }
 
 /// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
@@ -116,6 +118,8 @@ pub struct AgentPanel {
     mention_menu: Option<ContextMenu<Message>>,
     expanded: bool,
     following: bool,
+    model: String,
+    model_menu: Option<ContextMenu<Message>>,
 }
 
 impl AgentPanel {
@@ -127,6 +131,8 @@ impl AgentPanel {
             mention_menu: None,
             expanded: false,
             following: false,
+            model: "Default".to_owned(),
+            model_menu: None,
         }
     }
 
@@ -209,6 +215,22 @@ impl AgentPanel {
             }
             Message::ToggleFollow => {
                 self.following = !self.following;
+                None
+            }
+            Message::ToggleModelMenu => {
+                let position = iced::Point::new(400.0, 700.0);
+                let mut menu = ContextMenu::new(position);
+                for name in ["Default", "GPT-4o", "Claude"] {
+                    menu = menu.entry(
+                        ContextMenuEntry::new(name).on_press(Message::SelectModel(name.to_owned())),
+                    );
+                }
+                self.model_menu = Some(menu);
+                None
+            }
+            Message::SelectModel(name) => {
+                self.model = name;
+                self.model_menu = None;
                 None
             }
         }
@@ -403,6 +425,19 @@ impl AgentPanel {
         let action_row = iced::widget::row![
             left_actions,
             iced::widget::Space::new().width(Length::Fill),
+            iced::widget::row![
+                iced::widget::container(
+                    Tooltip::new(
+                        Button::new(self.model.clone(), Some(Message::ToggleModelMenu))
+                            .end_icon(aa_icons::IconName::ChevronDown)
+                            .into_element(theme),
+                        "Select Model",
+                    )
+                    .into_element(theme),
+                )
+                .id("aacode-model"),
+            ]
+            .spacing(0),
             iced::widget::container(Tooltip::new(
                 IconButton::new(aa_icons::IconName::Send, send_message)
                     .style(aa_ui_iced::IconButtonStyle::Filled)
@@ -418,7 +453,8 @@ impl AgentPanel {
             .meta("Enter")
             .into_element(theme)).id("aacode-send"),
         ]
-        .spacing(8);
+        // Zed 动作行右组 gap_1 = 4px（模型按钮 ↔ 发送按钮）。
+        .spacing(4);
         let editor_row = iced::widget::container(editor_row)
             .width(Length::Fill)
             .id("aacode-editor-row");
@@ -463,13 +499,17 @@ impl AgentPanel {
         let content: Element<'a, Message> =
             iced::widget::column![panel_header, chat, top_rule, composer_strip].into();
 
+        let mut layers: Vec<Element<'a, Message>> = vec![content];
+        if let Some(menu) = &self.model_menu {
+            layers.push(menu.overlay(theme, Message::SelectModel(self.model.clone())));
+        }
         if let Some(menu) = &self.mention_menu {
-            iced::widget::Stack::new()
-                .push(content)
-                .push(menu.overlay(theme, Message::DismissMention))
-                .into()
+            layers.push(menu.overlay(theme, Message::DismissMention));
+        }
+        if layers.len() == 1 {
+            layers.pop().unwrap()
         } else {
-            content
+            iced::widget::Stack::with_children(layers).into()
         }
     }
 }
@@ -504,6 +544,7 @@ mod bounds_tests {
                 "aacode-action-row",
                 "aacode-plus",
                 "aacode-follow",
+                "aacode-model",
                 "aacode-send",
                 "aacode-expand",
             ] {
