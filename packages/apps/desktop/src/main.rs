@@ -5,17 +5,24 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl};
-use iced::widget::{container, text};
+use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task, window};
 use std::path::{Path, PathBuf};
 use workspace::{MultiWorkspace, SidebarSide};
 
 mod sidebar;
 mod right_sidebar;
+mod server_client;
 mod settings_ui;
 use right_sidebar::{Entry, RightSidebar, load_entries};
 use settings_ui::{Message as SettingsMessage, SettingsUi};
 use sidebar::{SidebarMessage, ThreadInfo, ThreadSidebar};
+
+/// 已连接 server 的句柄。命令通道由 subscription 建立后回传。
+struct ServerSession {
+    descriptor: aacode_protocol::ServerDescriptor,
+    outgoing: tokio::sync::mpsc::UnboundedSender<aacode_protocol::ClientMessage>,
+}
 
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
 struct App {
@@ -41,6 +48,21 @@ struct App {
     settings: SettingsUi,
     /// 独立设置窗口（None = 没开）。
     settings_window: Option<window::Id>,
+    /// 连接 server 的浮层锚点。
+    connect_menu: Option<iced::Point>,
+    remote_host: String,
+    remote_code: String,
+    /// 当前订阅的 server（host, code）；Some 时启用 WS subscription。
+    active_connection: Option<(String, String)>,
+    /// 已连接的会话：descriptor + 命令通道。
+    server: Option<ServerSession>,
+    server_status: String,
+    prompt_text: String,
+    current_session: Option<String>,
+    chat_lines: Vec<String>,
+    catalog: aacode_remote_client::ConnectionCatalog,
+    /// 设置窗口标题栏按下后等首次移动才 drag（同主窗口逻辑）。
+    settings_pending_drag: bool,
 }
 
 /// 所有状态变更都经这里。
@@ -65,13 +87,21 @@ enum Message {
     WindowClosed(window::Id),
     OpenRemoteFolder,
     ProjectSearch(String),
+    OpenConnectMenu,
+    DismissConnectMenu,
+    RemoteHostChanged(String),
+    RemoteCodeChanged(String),
+    ServerConnect { host: String, code: String },
+    ServerEvent(server_client::Event),
+    PromptChanged(String),
+    SendPrompt,
     WindowControl(WindowControl),
     /// 点搜索按钮（占位，还没设计搜索行为）。
     Search,
     DragWindow,
     SidebarResizeStart(SidebarSide),
     SidebarResetWidth(SidebarSide),
-    CursorMoved(iced::Point),
+    CursorMoved(iced::Point, window::Id),
     MouseUp,
     Resized(iced::Size),
     FocusChanged(bool),
@@ -142,7 +172,8 @@ fn settings_window_settings() -> window::Settings {
     window::Settings {
         size: iced::Size::new(720.0, 520.0),
         position: window::Position::Centered,
-        decorations: true,
+        // Zed 设置窗口用自绘标题栏，我们也关掉系统装饰。
+        decorations: false,
         ..window::Settings::default()
     }
 }
@@ -197,11 +228,6 @@ impl App {
         let button_layout = button_layout_from_setting(&layout_value);
         let mut left = ThreadSidebar::new();
         left.set_button_layout(button_layout);
-        left.set_threads(vec![
-            ThreadInfo::new("demo-1", "连接一个 ACP agent"),
-            ThreadInfo::new("demo-2", "旧会话（示例）"),
-        ]);
-        left.activate("demo-1".into());
         let mut right = RightSidebar::new();
         right.set_button_layout(button_layout);
         (
@@ -218,6 +244,18 @@ impl App {
                 project_path: None,
                 settings: SettingsUi::new(layout_value),
                 settings_window: None,
+                connect_menu: None,
+                remote_host: "127.0.0.1:3773".to_owned(),
+                remote_code: String::new(),
+                active_connection: None,
+                server: None,
+                server_status: "未连接".to_owned(),
+                prompt_text: String::new(),
+                current_session: None,
+                chat_lines: Vec::new(),
+                catalog: aacode_remote_client::ConnectionCatalog::load()
+                    .unwrap_or_else(|_| unreachable!("连接目录读取失败")),
+                settings_pending_drag: false,
                 button_layout,
             },
             Task::none(),
@@ -366,6 +404,28 @@ impl App {
                     self.settings.search = text;
                     Task::none()
                 }
+                SettingsMessage::WindowControl(control) => {
+                    if let Some(id) = self.settings_window {
+                        window_task(move |_| match control {
+                            aa_ui_iced::WindowControl::Minimize => window::minimize(id, true),
+                            aa_ui_iced::WindowControl::Maximize => window::toggle_maximize(id),
+                            aa_ui_iced::WindowControl::Close => window::close(id),
+                        })
+                    } else {
+                        Task::none()
+                    }
+                }
+                SettingsMessage::DragWindow => {
+                    self.settings_pending_drag = true;
+                    Task::none()
+                }
+                SettingsMessage::ToggleMaximize => {
+                    if let Some(id) = self.settings_window {
+                        window::toggle_maximize(id)
+                    } else {
+                        Task::none()
+                    }
+                }
                 SettingsMessage::UsePreset(value) | SettingsMessage::ButtonLayoutInput(value) => {
                     self.settings.button_layout_value = value.clone();
                     // 无效值不应用、不写盘（明确拒绝，不静默降级）。
@@ -388,11 +448,7 @@ impl App {
                     Task::none()
                 }
             },
-            Message::OpenRemoteFolder => {
-                self.project_menu = None;
-                eprintln!("Open Remote Folder: 项目系统尚未接入");
-                Task::none()
-            }
+            Message::OpenRemoteFolder => self.update(Message::OpenConnectMenu),
             Message::ProjectSearch(text) => {
                 self.project_search = text;
                 Task::none()
@@ -412,8 +468,12 @@ impl App {
                 self.resizing_sidebar = None;
                 Task::none()
             }
-            Message::CursorMoved(position) => {
+            Message::CursorMoved(position, id) => {
                 self.last_cursor = Some(position);
+                if self.settings_window == Some(id) && self.settings_pending_drag {
+                    self.settings_pending_drag = false;
+                    return window::drag(id);
+                }
                 if self.pending_window_drag {
                     self.pending_window_drag = false;
                     return window_task(window::drag);
@@ -430,6 +490,7 @@ impl App {
             Message::MouseUp => {
                 self.resizing_sidebar = None;
                 self.pending_window_drag = false;
+                self.settings_pending_drag = false;
                 Task::none()
             }
             Message::Resized(size) => {
@@ -454,13 +515,161 @@ impl App {
                 }
                 Task::none()
             }
+            Message::OpenConnectMenu => {
+                self.connect_menu = Some(
+                    self.last_cursor.unwrap_or(iced::Point::new(80.0, 40.0)),
+                );
+                Task::none()
+            }
+            Message::DismissConnectMenu => {
+                self.connect_menu = None;
+                Task::none()
+            }
+            Message::RemoteHostChanged(value) => {
+                self.remote_host = value;
+                Task::none()
+            }
+            Message::RemoteCodeChanged(value) => {
+                self.remote_code = value;
+                Task::none()
+            }
+            Message::ServerConnect { host, code } => {
+                self.connect_menu = None;
+                self.active_connection = Some((host.clone(), code.clone()));
+                self.server_status = format!("连接 {host}…");
+                self.chat_lines.clear();
+                Task::none()
+            }
+            Message::ServerEvent(event) => match event {
+                server_client::Event::Connected { descriptor, outgoing } => {
+                    self.server_status = format!("已连接 {} ({})", descriptor.label, descriptor.server_id);
+                    if let Err(error) = self.catalog.remember(&descriptor, &self.remote_host) {
+                        eprintln!("记录连接失败: {error}");
+                    }
+                    let session = ServerSession { descriptor, outgoing };
+                    for message in [
+                        aacode_protocol::ClientMessage::AgentList,
+                        aacode_protocol::ClientMessage::ProjectList,
+                        aacode_protocol::ClientMessage::SessionList,
+                    ] {
+                        let _ = session.outgoing.send(message);
+                    }
+                    self.server = Some(session);
+                    Task::none()
+                }
+                server_client::Event::Host(message) => self.handle_host_message(message),
+                server_client::Event::Disconnected(error) => {
+                    self.server = None;
+                    self.active_connection = None;
+                    self.server_status = format!("连接断开: {error}");
+                    Task::none()
+                }
+            },
+            Message::PromptChanged(value) => {
+                self.prompt_text = value;
+                Task::none()
+            }
+            Message::SendPrompt => {
+                let text = std::mem::take(&mut self.prompt_text);
+                if let (Some(session), Some(id)) = (&self.server, &self.current_session) {
+                    if !text.trim().is_empty() {
+                        self.chat_lines.push(format!("you> {text}"));
+                        let _ = session.outgoing.send(
+                            aacode_protocol::ClientMessage::Prompt {
+                                session_id: id.clone(),
+                                text,
+                                steer: true,
+                            },
+                        );
+                    }
+                } else {
+                    self.server_status = "没有当前会话：先在左侧选择一个会话".to_owned();
+                }
+                Task::none()
+            }
         }
     }
 
+    /// 把 server 推送翻译成 GUI 状态与侧边栏内容。
+    fn handle_host_message(&mut self, message: aacode_protocol::HostMessage) -> Task<Message> {
+        use aacode_protocol::HostMessage;
+        match message {
+            HostMessage::SessionListed { sessions } => {
+                let threads: Vec<ThreadInfo> = sessions.iter().map(|session| {
+                    let title = session.title.clone().unwrap_or_else(|| session.session_id.clone());
+                    ThreadInfo::new(session.session_id.clone(), title)
+                }).collect();
+                if let Some(left) = self.workspace.left_mut() {
+                    left.set_threads(threads);
+                }
+                if self.current_session.is_none() {
+                    self.current_session = sessions.iter()
+                        .find(|session| !session.archived)
+                        .map(|session| session.session_id.clone());
+                }
+                self.server_status = format!("会话 {} 个", sessions.len());
+            }
+            HostMessage::Entry { entry, .. } => {
+                self.chat_lines.push(render_entry(&entry));
+            }
+            HostMessage::Projects { projects, recent } => {
+                self.server_status = format!("项目 {} 个（最近 {}）", projects.len(), recent.len());
+            }
+            HostMessage::AgentSessions { sessions } => {
+                self.server_status = format!("agent 会话 {} 个", sessions.len());
+            }
+            HostMessage::SessionCreated { session_id, .. } => {
+                self.server_status = format!("已创建会话 {session_id}");
+            }
+            HostMessage::SessionEnded { session_id, .. } => {
+                self.server_status = format!("会话 {session_id} 已结束");
+            }
+            HostMessage::Error { message } => {
+                self.server_status = format!("错误: {message}");
+            }
+            HostMessage::PermissionRequest { session_id, prompt } => {
+                let option_id = prompt.options.iter()
+                    .find(|option| option.kind.starts_with("Allow"))
+                    .map(|option| option.id.clone());
+                if let Some(session) = &self.server {
+                    let _ = session.outgoing.send(
+                        aacode_protocol::ClientMessage::PermissionDecision {
+                            session_id,
+                            decision: aacode_client_decision(option_id),
+                        },
+                    );
+                }
+            }
+            HostMessage::ElicitationRequest { session_id, .. } => {
+                if let Some(session) = &self.server {
+                    let _ = session.outgoing.send(
+                        aacode_protocol::ClientMessage::ElicitationDecision {
+                            session_id,
+                            decision: acp_client::ElicitationDecision::Decline,
+                        },
+                    );
+                }
+            }
+            HostMessage::SubagentUpdate { child_session_id, title, .. } => {
+                self.chat_lines.push(format!(
+                    "[subagent {child_session_id}] {}",
+                    title.unwrap_or_default()
+                ));
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
     fn subscription(&self) -> iced::Subscription<Message> {
-        iced::Subscription::batch([
-            iced::event::listen_with(on_event),
-        ])
+        let mut subs = vec![iced::event::listen_with(on_event)];
+        if let Some((host, code)) = &self.active_connection {
+            subs.push(
+                server_client::subscription(host.clone(), code.clone())
+                    .map(Message::ServerEvent),
+            );
+        }
+        iced::Subscription::batch(subs)
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -471,15 +680,30 @@ impl App {
         // 最顶部左侧那一段是 sidebar 自己的 header（等高、sidebar 背景），
         // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
         let main_background = colors.background;
-        let main_label = match &self.project_path {
-            Some(path) => format!("项目：{}\nACP 会话区（待接入）", path.display()),
-            None => "ACP 会话区（待接入）".to_owned(),
-        };
-        let main_content = container(text(main_label))
+        let header = column![
+            text(&self.server_status).size(14),
+            text(self.current_session.as_deref().unwrap_or("未选择会话")).size(12),
+        ]
+        .spacing(4)
+        .padding(12);
+        let chat = scrollable(
+            column(self.chat_lines.iter().map(|line| text(line).size(13).into()))
+                .spacing(6)
+                .padding(12),
+        )
+        .height(Length::Fill);
+        let prompt_row = row![
+            text_input("输入消息…", &self.prompt_text)
+                .on_input(Message::PromptChanged)
+                .on_submit(Message::SendPrompt)
+                .padding(8),
+            button("发送").on_press(Message::SendPrompt),
+        ]
+        .spacing(8)
+        .padding(12);
+        let main_content = container(column![header, chat, prompt_row])
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
             .style(move |_| iced::widget::container::Style {
                 background: Some(main_background.into()),
                 ..Default::default()
@@ -622,6 +846,18 @@ impl App {
                 .height(Length::Fill),
             );
         }
+        if let Some(position) = self.connect_menu {
+            let popover = PopoverMenu::new(position)
+                .anchor(PopoverAnchor::TopRight)
+                .offset(iced::Vector::new(-4.0, 4.0))
+                .content(connect_popover_content(&self.remote_host, &self.remote_code))
+                .min_width(300.0);
+            stack = stack.push(popover.overlay(
+                &self.theme,
+                self.viewport,
+                Message::DismissConnectMenu,
+            ));
+        }
         if let Some(position) = self.project_menu {
             let content = project_popover_content(&self.theme, &self.project_search);
             // Zed Add Project：浮层 TopRight 贴在按钮 BottomRight 的 (-4,+4) 处
@@ -743,7 +979,7 @@ fn maybe_element<'a>(element: Option<iced::Element<'a, Message>>) -> iced::Eleme
 fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window::Id) -> Option<Message> {
     match event {
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-            Some(Message::CursorMoved(position))
+            Some(Message::CursorMoved(position, window_id))
         }
         iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => None,
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_)) => Some(Message::MouseUp),
@@ -811,12 +1047,12 @@ mod tests {
     fn sidebar_resize_clamps_to_min_max() {
         let (mut app, _) = App::boot();
         let _ = app.update(Message::SidebarResizeStart(SidebarSide::Left));
-        let _ = app.update(Message::CursorMoved(iced::Point::new(1.0, 0.0)));
+        let _ = app.update(Message::CursorMoved(iced::Point::new(1.0, 0.0), window::Id::unique()));
         assert_eq!(
             app.workspace.sidebar_width(SidebarSide::Left),
             sidebar::THREADS_LIST_MIN_WIDTH
         );
-        let _ = app.update(Message::CursorMoved(iced::Point::new(9999.0, 0.0)));
+        let _ = app.update(Message::CursorMoved(iced::Point::new(9999.0, 0.0), window::Id::unique()));
         assert_eq!(
             app.workspace.sidebar_width(SidebarSide::Left),
             sidebar::THREADS_LIST_MAX_WIDTH
@@ -970,4 +1206,39 @@ mod tests {
         assert!(!app.workspace.is_open(SidebarSide::Left));
         assert!(app.workspace.is_open(SidebarSide::Right));
     }
+}
+
+fn aacode_client_decision(option_id: Option<String>) -> acp_client::PermissionDecision {
+    acp_client::PermissionDecision { option_id }
+}
+
+fn render_entry(entry: &acp_client::ThreadEntry) -> String {
+    match entry {
+        acp_client::ThreadEntry::UserText(text) => format!("you> {text}"),
+        acp_client::ThreadEntry::Assistant { text, .. } => format!("agent> {text}"),
+        acp_client::ThreadEntry::ToolCall { title, .. } => format!("tool> {title}"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn connect_popover_content<'a>(host: &'a str, code: &'a str) -> iced::Element<'a, Message> {
+    column![
+        text("连接 aacode-server").size(14),
+        text_input("127.0.0.1:3773", host)
+            .on_input(Message::RemoteHostChanged)
+            .padding(8),
+        text_input("配对码", code)
+            .on_input(Message::RemoteCodeChanged)
+            .on_submit(Message::ServerConnect {
+                host: host.to_owned(),
+                code: code.to_owned(),
+            }),
+        button("连接").on_press(Message::ServerConnect {
+            host: host.to_owned(),
+            code: code.to_owned(),
+        }),
+    ]
+    .spacing(8)
+    .padding(12)
+    .into()
 }

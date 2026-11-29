@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+acp_client.workspace = true
 aacode_settings.workspace = true
+aacode_protocol.workspace = true
+aacode_remote_client.workspace = true
 rfd.workspace = true
 tokio.workspace = true
 aa_theme_iced.workspace = true

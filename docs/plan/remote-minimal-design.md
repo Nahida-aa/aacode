@@ -221,3 +221,15 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 | [`acp-cli-usage.md`](acp-cli-usage.md) | aacode-cli 用法 |
 | [`acp-interop-notes.md`](../compare/acp-interop-notes.md) | ACP 协议踩坑 |
 | `t3code:docs/user/remote-access.md` | t3code 远程访问事实 |
+
+## 4. GUI 客户端（桌面端）
+
+- `aacode_protocol`：client↔server 协议共享 crate，server / CLI / GUI 只依赖一份
+- `aacode_remote_client`：连接目录（多 server，按 server_id 分键）、`/environment`
+  探测与协议版本校验、WebSocket 握手与命令/事件通道
+- 桌面端 `server_client.rs` 把长连接变成 iced `Subscription<Event>`：
+  `Connected { descriptor, outgoing }` / `Host(HostMessage)` / `Disconnected`
+- App 在 update 里用 `outgoing.send(ClientMessage)` 发命令；server 事件驱动侧边栏
+  线程列表、主区状态与聊天行。Add Project 浮层的 "Open Remote Folder" 现在打开
+  host + 配对码输入浮层
+- 单 server 时无需选 server；多 server 的连接目录为后续扩展留好形状
