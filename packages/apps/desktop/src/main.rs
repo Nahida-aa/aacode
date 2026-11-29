@@ -12,7 +12,9 @@ use workspace::{MultiWorkspace, SidebarSide};
 
 mod sidebar;
 mod right_sidebar;
+mod settings_ui;
 use right_sidebar::{Entry, RightSidebar, load_entries};
+use settings_ui::{Message as SettingsMessage, SettingsUi};
 use sidebar::{SidebarMessage, ThreadInfo, ThreadSidebar};
 
 /// 应用状态：iced 里所有业务状态都在这里，`view(&self)` 从它构造 UI。
@@ -35,6 +37,8 @@ struct App {
     project_search: String,
     /// 当前打开项目目录（只在内存里，暂不持久化）。
     project_path: Option<PathBuf>,
+    /// 设置浮层状态。
+    settings: SettingsUi,
 }
 
 /// 所有状态变更都经这里。
@@ -52,6 +56,8 @@ enum Message {
     FolderPicked(Option<PathBuf>),
     /// 异步读完项目目录的文件树。
     ProjectEntriesLoaded(Vec<Entry>),
+    /// 设置界面消息。
+    SettingsMessage(SettingsMessage),
     OpenRemoteFolder,
     ProjectSearch(String),
     WindowControl(WindowControl),
@@ -99,13 +105,10 @@ impl App {
         // 窗口按钮布局只在这里从设置解析一次，标题栏和两侧 sidebar 共用同一份。
         // 之前 sidebar 自己 read_from_system()，导致标题栏隐藏右按钮组后 sidebar
         // 没画出来（设置选 standard 时右侧栏只剩切换按钮）。
-        let button_layout = button_layout_from_setting(
-            &aacode_settings::Settings::load(
-                &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
-            )
-                .map(|settings| settings.title_bar.button_layout.clone())
-                .unwrap_or_else(|_| "platform_default".to_owned()),
-        );
+        let layout_value = aacode_settings::Settings::load(&settings_file_path())
+            .map(|settings| settings.title_bar.button_layout.clone())
+            .unwrap_or_else(|_| "platform_default".to_owned());
+        let button_layout = button_layout_from_setting(&layout_value);
         let mut left = ThreadSidebar::new();
         left.set_button_layout(button_layout);
         left.set_threads(vec![
@@ -127,6 +130,7 @@ impl App {
                 project_menu: None,
                 project_search: String::new(),
                 project_path: None,
+                settings: SettingsUi::new(layout_value),
                 button_layout,
             },
             Task::none(),
@@ -168,7 +172,7 @@ impl App {
                         }
                     }
                     SidebarMessage::Settings => {
-                        eprintln!("Settings: 尚未接入");
+                        return self.update(Message::SettingsMessage(SettingsMessage::Open));
                     }
                     SidebarMessage::Search if side == SidebarSide::Left => {
                         return self.update(Message::Search);
@@ -249,6 +253,41 @@ impl App {
                 }
                 Task::none()
             }
+            Message::SettingsMessage(message) => match message {
+                SettingsMessage::Open => {
+                    self.settings.open = true;
+                    Task::none()
+                }
+                SettingsMessage::Close => {
+                    self.settings.open = false;
+                    Task::none()
+                }
+                SettingsMessage::SelectCategory(category) => {
+                    self.settings.category = category;
+                    Task::none()
+                }
+                SettingsMessage::UsePreset(value) | SettingsMessage::ButtonLayoutInput(value) => {
+                    self.settings.button_layout_value = value.clone();
+                    // 无效值不应用、不写盘（明确拒绝，不静默降级）。
+                    let valid = matches!(value.as_str(), "platform_default" | "standard")
+                        || aa_ui_iced::WindowButtonLayout::parse(&value).is_ok();
+                    if !valid {
+                        return Task::none();
+                    }
+                    let layout = button_layout_from_setting(&value);
+                    self.button_layout = layout;
+                    if let Some(left) = self.workspace.left_mut() {
+                        left.set_button_layout(layout);
+                    }
+                    if let Some(right) = self.workspace.right_mut() {
+                        right.set_button_layout(layout);
+                    }
+                    if let Err(error) = aacode_settings::set_button_layout(&settings_file_path(), &value) {
+                        eprintln!("写回设置失败：{error}");
+                    }
+                    Task::none()
+                }
+            },
             Message::OpenRemoteFolder => {
                 self.project_menu = None;
                 eprintln!("Open Remote Folder: 项目系统尚未接入");
@@ -488,6 +527,11 @@ impl App {
                 Message::DismissProjectMenu,
             ));
         }
+        if self.settings.open {
+            stack = stack.push(
+                settings_ui::overlay(&self.settings, &self.theme).map(Message::SettingsMessage),
+            );
+        }
         stack.into()
     }
 }
@@ -605,6 +649,14 @@ fn on_event(event: iced::Event, _status: iced::event::Status, _window: window::I
     }
 }
 
+/// 设置文件路径（与 boot 同源）。
+fn settings_file_path() -> std::path::PathBuf {
+    SETTINGS_PATH
+        .get()
+        .and_then(|path| path.clone())
+        .unwrap_or_else(aacode_settings::default_path)
+}
+
 /// 把设置里的 button_layout 字符串解析成布局（Zed 同款三种取值）。
 fn button_layout_from_setting(value: &str) -> aa_ui_iced::WindowButtonLayout {
     match value {
@@ -677,6 +729,16 @@ mod tests {
         assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
+    }
+
+    #[test]
+    fn settings_overlay_opens_and_closes() {
+        let (mut app, _) = App::boot();
+        assert!(!app.settings.open);
+        let _ = app.update(Message::SettingsMessage(SettingsMessage::Open));
+        assert!(app.settings.open);
+        let _ = app.update(Message::SettingsMessage(SettingsMessage::Close));
+        assert!(!app.settings.open);
     }
 
     #[test]

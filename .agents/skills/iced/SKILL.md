@@ -287,6 +287,18 @@ iced 没有 absolute，用「align + 单侧 padding」定位目标角，不用�
 5. 两个按钮——`ButtonLike` 默认样式：透明底、文字左对齐、宽度撑满、hover 才显
    `ghost_element_hover`，**不是**实心按钮
 
+## 设置界面
+
+设置 UI 是模态浮层（`settings_ui.rs`）：底层 dismiss + 居中面板，左侧分类列表 +
+右侧设置项（对应 Zed 独立设置窗口）。Settings 图标按钮发 `SettingsMessage::Open`。
+
+第一版只有 `title_bar.button_layout`：预设按钮 + 自定义 text_input。改动即时生效
+（标题栏 + 两侧 sidebar 共用同一份），并写回 `settings.jsonc`。
+
+写回用 `aacode_settings::set_button_layout(path, value)`：**就地替换字符串字段的值、
+保留注释和其它字段**；找不到字段就明确报错，不静默降级、不重建整个文件。
+无效布局值不应用也不写盘。
+
 ## 项目文件树面板
 
 Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右侧栏，
@@ -396,3 +408,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 右侧栏切换按钮右侧加 Settings 图标按钮；Settings 图标已内嵌 | aacode 本次 |
 | 2026-11-29 | Settings 作为切换按钮整体：侧边栏关闭时标题栏右槽也画，避免切换按钮跳位 | aacode 本次 |
 | 2026-11-29 | TitleBar content.padding.right 恒为 0；右缘 4px 只来自右槽 pr_1，对齐 Zed | Zed `title_bar.rs:399`；aa-stack 本次 |
+| 2026-11-29 | 设置界面：模态浮层 + 分类列表；button_layout 即时生效并写回 JSONC（保注释） | aacode 本次 |
