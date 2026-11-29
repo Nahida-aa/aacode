@@ -5,27 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// client↔server 协议版本。不兼容时客户端应明确报错，不猜。
-pub const PROTOCOL_VERSION: u32 = 1;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerCapabilities {
-    /// 能列出已配置的 agent 并查询其会话。
-    pub agents: bool,
-    pub session_import: bool,
-    pub session_fork: bool,
-    pub steering: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerDescriptor {
-    pub server_id: String,
-    pub label: String,
-    pub platform: String,
-    pub version: String,
-    pub protocol_version: u32,
-    pub capabilities: ServerCapabilities,
-}
+pub use aacode_protocol::{PROTOCOL_VERSION, ServerCapabilities, ServerDescriptor};
 
 /// 身份文件路径：`$AACODE_SERVER_ID` 或 `{config_dir}/aacode/server_id`。
 fn id_path() -> Result<std::path::PathBuf, String> {
