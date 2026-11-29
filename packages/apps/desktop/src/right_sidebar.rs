@@ -111,16 +111,22 @@ pub fn view<'a, Message: Clone + 'a>(
     // 内容还没设计，不编造面板；只放占位文字。
     let body = container(text("右侧栏（待接入）").color(colors.text_muted))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(colors.surface_background.into()),
-            ..container::Style::default()
-        });
-
-    let content = iced::widget::column![header, header_rule, body]
-        .spacing(0)
-        .width(Length::Fill)
         .height(Length::Fill);
+
+    // 背景必须包住整列（含 header），否则 header 露出窗口底色。
+    // 和左侧栏同款：背景贯穿全高。
+    let content = container(
+        iced::widget::column![header, header_rule, body]
+            .spacing(0)
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(colors.surface_background.into()),
+        ..container::Style::default()
+    });
 
     // 右侧栏的竖线在左边缘（Zed `border_l_1`），左侧栏在右边缘。
     let separator = rule::vertical(1.0).style(move |_| rule::Style {

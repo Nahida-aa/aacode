@@ -591,9 +591,8 @@ mod tests {
     #[test]
     fn boot_shares_button_layout_with_both_sidebars() {
         let (app, _) = App::boot();
-        // 测试环境没有系统布局可读，standard 也不在测试配置里 → 都是 linux_default。
-        let expected = aa_ui_iced::WindowButtonLayout::linux_default();
-        assert_eq!(app.button_layout, expected);
+        // 只断言三者同源，不写死具体布局：用户配置可能是 standard / platform_default / 自定义。
+        let expected = app.button_layout;
         assert_eq!(app.workspace.left().unwrap().button_layout(), expected);
         assert_eq!(app.workspace.right().unwrap().button_layout(), expected);
     }
