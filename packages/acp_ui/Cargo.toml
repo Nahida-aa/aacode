@@ -8,3 +8,6 @@ aa_icons.workspace = true
 aa_theme_iced.workspace = true
 aa_ui_iced.workspace = true
 iced.workspace = true
+
+[dev-dependencies]
+iced_test = "0.14.0"

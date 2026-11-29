@@ -276,6 +276,7 @@ dependencies = [
  "aa_theme_iced",
  "aa_ui_iced",
  "iced",
+ "iced_test",
 ]
 
 [[package]]

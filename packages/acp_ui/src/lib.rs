@@ -332,7 +332,7 @@ impl AgentPanel {
         ));
         let editor_row = iced::widget::row![
             editor_lines, // 已经是 Fill；再加 Space(Fill) 会把宽度平分，编辑器只剩一半
-            Tooltip::new(
+            iced::widget::container(Tooltip::new(
                 IconButton::new(
                     if self.expanded {
                         aa_icons::IconName::Minimize
@@ -346,7 +346,7 @@ impl AgentPanel {
                 .into_element(theme),
                 "Expand Message Editor",
             )
-            .into_element(theme),
+            .into_element(theme)).id("aacode-expand"),
         ]
         .align_y(iced::Alignment::Start)
         // Zed 编辑器行 .pt_1() = 4px（第一行到 strip 顶 = 8 + 4 = 12px）。
@@ -363,7 +363,7 @@ impl AgentPanel {
             Some(Message::SendPrompt)
         };
         let action_row = iced::widget::row![
-            Tooltip::new(
+            iced::widget::container(Tooltip::new(
                 IconButton::new(
                     aa_icons::IconName::Plus,
                     Some(Message::PromptEdit(text_editor::Action::Edit(
@@ -375,9 +375,9 @@ impl AgentPanel {
                 .into_element(theme),
                 "Add Context",
             )
-            .into_element(theme),
+            .into_element(theme)).id("aacode-plus"),
             iced::widget::Space::new().width(Length::Fill),
-            Tooltip::new(
+            iced::widget::container(Tooltip::new(
                 IconButton::new(aa_icons::IconName::Send, send_message)
                     .style(aa_ui_iced::IconButtonStyle::Filled)
                     // Zed render_send_button: 有内容时 icon_color(Color::Accent)。
@@ -390,9 +390,15 @@ impl AgentPanel {
                 "Send Message",
             )
             .meta("Enter")
-            .into_element(theme),
+            .into_element(theme)).id("aacode-send"),
         ]
         .spacing(8);
+        let editor_row = iced::widget::container(editor_row)
+            .width(Length::Fill)
+            .id("aacode-editor-row");
+        let action_row = iced::widget::container(action_row)
+            .width(Length::Fill)
+            .id("aacode-action-row");
         let composer_strip = iced::widget::container(
             iced::widget::container(
                 // 展开按钮在编辑器行右上，发送在动作行右下——同一右边缘；
@@ -435,6 +441,32 @@ impl AgentPanel {
                 .into()
         } else {
             content
+        }
+    }
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::*;
+
+    /// 用 iced_test 打出编辑器各元素的实际布局边界，便于和 Zed 逐像素对齐。
+    #[test]
+    fn print_composer_bounds() {
+        let theme = aa_theme_iced::Theme::dark();
+        let panel = AgentPanel::new("debug");
+        let element = panel.view(&theme, "status", "session", None, 4, 850, 1280.0);
+        let mut simulator = iced_test::simulator(element);
+        for id in [
+            "aacode-editor-row",
+            "aacode-action-row",
+            "aacode-plus",
+            "aacode-send",
+            "aacode-expand",
+        ] {
+            let target = simulator
+                .find(iced_test::selector::id(id))
+                .unwrap_or_else(|_| panic!("找不到 {id}"));
+            println!("{id}: {:?}", target.visible_bounds());
         }
     }
 }
