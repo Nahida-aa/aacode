@@ -245,41 +245,16 @@ impl App {
             None,
         );
 
-        let mut body = iced::widget::row![].height(Length::Fill);
-        if let Some(left) = sidebars.left {
-            body = body.push(left);
-        }
-        // 手柄始终显示（侧边栏打开时）。iced 没有绝对定位，手柄是真实布局空间；
-        // 按下只发消息，之后由全局指针事件驱动 —— 拖快也不会丢。
-        // 手柄透明（不分 sidebar 的 1px 竖线变粗），只提供命中区 + resize 光标。
-        // 6px 命中区，中间 1px 竖线，两侧分别画相邻区域的背景：
-        // 分割线两侧本来颜色就不同（sidebar = surface_background，主区 = background），
-        // 手柄必须延续各自那侧的颜色，否则会露出窗口底色、看着像被覆盖。
+        // gpui 的 resize handle 是 sidebar 的 absolute child（不占布局空间）。
+        // iced 没有 absolute，用 Stack：底层 [sidebar, main, right]，上层叠透明手柄
+        // —— 手柄完全不画背景，只捕获鼠标，露出下面 sidebar 的 1px 竖线。
+        let left_width = self.workspace.sidebar_width(SidebarSide::Left);
+        let right_width = self.workspace.sidebar_width(SidebarSide::Right);
+
+        // 透明手柄：只提供命中区 + resize 光标，叠在 sidebar 右边缘 / 左边缘。
         let handle = |which: SidebarSide| {
-            let half = (workspace::SIDEBAR_RESIZE_HANDLE_SIZE - 1.0) / 2.0;
-            let line = iced::widget::rule::vertical(1.0).style(move |_| iced::widget::rule::Style {
-                color: colors.border,
-                radius: 0.0.into(),
-                fill_mode: iced::widget::rule::FillMode::Full,
-                snap: true,
-            });
-            let sidebar_bg = colors.surface_background;
-            let (left_bg, right_bg) = match which {
-                SidebarSide::Left => (sidebar_bg, main_background),
-                SidebarSide::Right => (main_background, sidebar_bg),
-            };
-            let pane = move |bg: iced::Color| {
-                iced::widget::container(iced::widget::Space::new())
-                    .width(half)
-                    .height(Length::Fill)
-                    .style(move |_| iced::widget::container::Style {
-                        background: Some(bg.into()),
-                        ..Default::default()
-                    })
-            };
-            let content = iced::widget::row![pane(left_bg), line, pane(right_bg)];
             iced::widget::mouse_area(
-                content
+                iced::widget::container(iced::widget::Space::new())
                     .width(workspace::SIDEBAR_RESIZE_HANDLE_SIZE)
                     .height(Length::Fill),
             )
@@ -287,14 +262,46 @@ impl App {
             .on_press(Message::SidebarResizeStart(which))
             .on_double_click(Message::SidebarResetWidth(which))
         };
+
+        let mut base = iced::widget::row![].height(Length::Fill);
+        let mut stack = iced::widget::Stack::new().width(Length::Fill).height(Length::Fill);
+
+        // 底层：sidebar(left) + main + sidebar(right)
+        if let Some(left) = sidebars.left {
+            base = base.push(left);
+        }
+        base = base.push(main);
+        if let Some(right) = sidebars.right {
+            base = base.push(right);
+        }
+        stack = stack.push(base);
+
+        // 上层：透明手柄，定位在 sidebar 内侧边缘（不占布局空间）。
         if self.workspace.is_open(SidebarSide::Left) {
-            body = body.push(handle(SidebarSide::Left));
+            stack = stack.push(
+                iced::widget::container(
+                    iced::widget::row![
+                        iced::widget::Space::new().width(left_width - workspace::SIDEBAR_RESIZE_HANDLE_SIZE),
+                        handle(SidebarSide::Left),
+                    ],
+                )
+                .width(Length::Fill)
+                .height(Length::Fill),
+            );
         }
-        body = body.push(main);
         if self.workspace.is_open(SidebarSide::Right) {
-            body = body.push(handle(SidebarSide::Right));
+            stack = stack.push(
+                iced::widget::container(
+                    iced::widget::row![
+                        iced::widget::Space::new().width(Length::Fill),
+                        handle(SidebarSide::Right),
+                    ],
+                )
+                .width(Length::Fill)
+                .height(Length::Fill),
+            );
         }
-        body.width(Length::Fill).into()
+        stack.into()
     }
 }
 

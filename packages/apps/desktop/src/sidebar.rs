@@ -198,8 +198,18 @@ pub fn view<'a, Message: Clone + 'a>(
             ..container::Style::default()
         });
 
-    // 竖线由拖拽手柄在中间绘制（见 main.rs），这里只返回面板主体。
-    body.into()
+    // 竖线由 sidebar 自己画（gpui `border_r_1`），贯穿全高。
+    // 拖拽手柄是 Stack overlay、不占布局空间（见 main.rs），只捕获鼠标。
+    let separator = rule::vertical(1.0).style(move |_| rule::Style {
+        color: colors.border,
+        radius: 0.0.into(),
+        fill_mode: rule::FillMode::Full,
+        snap: true,
+    });
+    row![body, separator]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 impl Sidebar for ThreadSidebar {
