@@ -214,12 +214,16 @@ pub fn view<'a, Message: Clone + 'a>(
     header = header
         .push(iced::widget::Space::new().width(Length::Fill))
         .push(
-            IconButton::new(
-                aa_icons::IconName::FolderAdd,
-                Some(add_project(SidebarMessage::AddProject)),
-            )
-            .icon_size(IconSize::Small)
-            .into_element(theme),
+            aa_ui_iced::tooltip(
+                theme,
+                IconButton::new(
+                    aa_icons::IconName::FolderAdd,
+                    Some(add_project(SidebarMessage::AddProject)),
+                )
+                .icon_size(IconSize::Small)
+                .into_element(theme),
+                "Add Project",
+            ),
         );
     // header 空白处也能拖窗口（和标题栏同款 mouse_area；里面的按钮会自己吃掉按下）。
     let drag = Rc::clone(&on_message);

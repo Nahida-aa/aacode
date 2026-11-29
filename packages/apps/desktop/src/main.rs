@@ -8,7 +8,7 @@ use aa_ui_iced::{
     ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenu, WindowButtonLayout, WindowControl,
 };
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
-use iced::{Element, Length, Task, window};
+use iced::{Alignment, Element, Length, Task, window};
 use std::path::{Path, PathBuf};
 use workspace::{MultiWorkspace, SidebarSide};
 
@@ -1125,22 +1125,26 @@ fn project_popover_content<'a>(
 
     let colors = theme.colors();
 
-    // 1. 搜索框：Zed picker 的 editor 没有边框，直接坐在浮层背景上。
-    //    placeholder 用 text_muted，输入文字用 text。
+    // 1. 搜索框：Zed picker 的 editor 无边框、14px UI 字号、h_9(36px) px_2p5(10px)。
+    //    placeholder 用 text_placeholder（不是 text_muted，暗色主题下两者不同色）。
     let search_box = iced::widget::text_input("Search projects…", search)
         .on_input(Message::ProjectSearch)
-        .padding([8, 8])
+        .size(14.0)
+        .padding(iced::Padding { top: 8.0, right: 10.0, bottom: 8.0, left: 10.0 })
         .style(move |_theme, _status| iced::widget::text_input::Style {
             background: iced::Background::Color(iced::Color::TRANSPARENT),
             border: iced::Border {
                 width: 0.0,
                 ..Default::default()
             },
-            icon: colors.text_muted,
-            placeholder: colors.text_muted,
+            icon: colors.icon_muted,
+            placeholder: colors.text_placeholder,
             value: colors.text,
             selection: colors.text,
         });
+    let search_box = container(search_box)
+        .height(36.0)
+        .align_y(Alignment::Center);
 
     // Zed `render_editor`（picker/render.rs:96）：editor 在 Start 位置时，
     // 后面接一条 `Divider::horizontal()`，默认色 BorderVariant。
