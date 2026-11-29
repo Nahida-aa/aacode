@@ -24,7 +24,7 @@
 ## 可操作规则
 
 1. **协议层复用 `acp_client` 领域类型**（`SessionSummary` / `ThreadEntry` / `PermissionPrompt` / `ElicitationPrompt`），不另造第二套 DTO。
-2. **状态只从 ACP 事件推导**：`ThreadState`、`TurnEnd`、`PermissionRequest`、`ElicitationRequest`、`SessionEnded`。可以借 t3code 的状态名字和优先级，但没有 ACP 数据源的状态只保留枚举，不造字段、不伪造事件。
+2. **状态只从 ACP 事件推导**：`ThreadState`、`TurnEnd`、`PermissionRequest`、`ElicitationRequest`、`SessionEnded`。ACP 还在演进，提前空出枚举变体成本很低，是允许的；真正越界的是为参照物造数据源 / 字段 / 事件，或写死某家 agent 的语义。明显会被淘汰的东西不必进枚举。
 3. **交互基于 ACP 通用结构**：权限 UI 遍历 `PermissionPrompt.options`；elicitation 读 `ElicitationPrompt` 的 Form/Url。不针对具体 agent 名做定制。
 4. **环境信息目前来自 `ServerDescriptor.label / platform`**：我们只连一个 server，所以没有 t3code 的 environment 表；将来做多 environment 再扩协议。
 5. **UI 组件复用 `aa_ui_iced` / `aa_icons`**：没有内嵌的 agent/设备图标资源时，用字形近似；不为了对齐 t3code 引入图标字体或新的资产管线。
@@ -35,5 +35,5 @@
 问三个问题：
 
 - 它是否要求 server 理解某家 agent 的私有语义？→ 越界。
-- 它是否引入一个 ACP 里没有的状态/字段，只为对齐参照物？→ 越界（除非是明确预留的枚举）。
+- 它是否为对齐参照物造了 ACP 里没有的**数据源 / 字段 / 事件**？→ 越界。只为协议演进预留枚举变体不算。
 - 去掉某家 agent 的名字后逻辑是否仍成立？→ 不成立就是越界。
