@@ -300,7 +300,10 @@ impl App {
                 Task::none()
             }
             SidebarMessage::ChangesPanel => {
-                self.show_toast(aa_ui_iced::Toast::new("Changes Panel: 尚未接入"))
+                if let Some(right) = self.workspace.right_mut() {
+                    right.show_changes();
+                }
+                Task::none()
             }
             SidebarMessage::ToggleEntry(path) => {
                 if let Some(right) = self.workspace.right_mut() {
@@ -646,7 +649,13 @@ mod tests {
     #[test]
     fn project_panel_button_switches_right_sidebar_content() {
         let (mut app, _) = App::boot();
-        assert!(!app.workspace.right().unwrap().is_showing_project());
+        // 默认高亮项目面板；先切到 Changes，再点项目图标应切回来。
+        assert!(app.workspace.right().unwrap().is_showing_project());
+        let _ = app.update(Message::RightSidebar(
+            window::Id::unique(),
+            crate::right_sidebar::Message::ChangesPanel,
+        ));
+        assert!(app.workspace.right().unwrap().is_showing_changes());
         let _ = app.update(Message::RightSidebar(
             window::Id::unique(),
             crate::right_sidebar::Message::ProjectPanel,

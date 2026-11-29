@@ -559,6 +559,10 @@ App 持有 `pane: pane::Pane`，`view()` 在 `base.push(main)` 之后、`sidebar
 
 右侧栏和左侧栏对称：打开时切换按钮画在 sidebar header（标题栏等高处），
 关闭时由标题栏右端画。图标左右不同：开=`ThreadsSidebarRightOpen`、关=`ThreadsSidebarRightClosed`。
+**Changes / Project 两个面板按钮**：侧边栏打开时必须至少有一个高亮——默认 `Project`
+（不再有 Placeholder 空态），点另一个切换；`IconButton::toggle_state` 画选中底色。
+**空目录也要渲染**：项目根目录本身是一条可折叠树节点（默认展开），不是「（空目录）」
+占位文本；Zed 也保留空目录的 chevron（`project_panel.rs:4751` `empty_dir_ids`）。
 窗口按钮让位时由 header 画 `button_layout.right` 那一组，标题栏隐藏之。
 右侧栏竖线在**左边缘**（`border_l_1`），所以拖拽手柄定位在 `viewport.width - right_width`
 处而不是窗口最右边；左右两侧消息都走 `SidebarMessage`，Toggle/WindowControl 通用处理。
@@ -723,4 +727,5 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 标题改当前会话 id，左对齐放标题栏（不再居中、不再固定 "Agent"） | 用户要求；aacode 本次 |
 | 2026-11-29 | 删除面板 header 的会话名/连接状态行（s1、会话 N 个） | 用户要求；aacode 本次 |
 | 2026-11-29 | 新增 Pane 区域（主区与右侧边栏之间，默认空；项目面板仍在右侧边栏） | Delta "pane" 概念；aacode `pane.rs` |
+| 2026-11-29 | 右侧栏默认项目面板高亮；Changes/Project 可切换；空目录渲染成根节点 | 用户要求；Zed `project_panel.rs:4751`；aacode 本次 |
 | 2026-11-29 | 行数用 split('\n') 而非 lines()，末尾换行立即长高 | 用户观察；aacode 本次 |

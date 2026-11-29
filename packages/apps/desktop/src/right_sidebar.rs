@@ -84,12 +84,13 @@ fn toggle_expanded(entries: &mut [Entry], path: &Path) {
     }
 }
 
-/// 当前面板显示什么。
+/// 当前面板显示什么。侧边栏打开时至少要有一个面板按钮高亮，
+/// 所以默认是项目面板，不再有「两个都不亮」的占位态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum PanelContent {
+pub enum PanelContent {
     #[default]
-    Placeholder,
     Project,
+    Changes,
 }
 
 /// 右侧边栏应用状态（宽度归组件自己，见 `impl Sidebar`）。
@@ -98,8 +99,9 @@ pub struct RightSidebar {
     width: f32,
     default_width: f32,
     content: PanelContent,
-    root_name: Option<String>,
-    entries: Vec<Entry>,
+    /// 项目根目录作为一个树节点渲染（Zed worktree 根节点同款），
+    /// 即使目录是空的也有这一行，而不是用「（空目录）」占位文本替代。
+    root: Option<Entry>,
 }
 
 impl Default for RightSidebar {
@@ -113,24 +115,41 @@ impl RightSidebar {
         Self {
             width: 260.0,
             default_width: 260.0,
-            content: PanelContent::Placeholder,
-            root_name: None,
-            entries: Vec::new(),
+            content: PanelContent::Project,
+            root: None,
         }
     }
 
-    /// Add Project 选完目录：记住根目录名和条目，切到项目面板。
+    /// Add Project 选完目录：根目录本身也是一个树节点（默认展开），
+    /// 空目录照样有这一行。
     pub fn set_project(&mut self, root: &Path, entries: Vec<Entry>) {
-        self.root_name = root
+        let name = root
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        self.entries = entries;
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.to_string_lossy().into_owned());
+        self.root = Some(Entry {
+            path: root.to_path_buf(),
+            name,
+            is_dir: true,
+            children: entries,
+            expanded: true,
+        });
         self.content = PanelContent::Project;
     }
 
-    /// 点 Project Panel 图标：切回项目面板（条目已加载）。
+    /// 点 Project Panel 图标：切到项目面板。
     pub fn show_project(&mut self) {
         self.content = PanelContent::Project;
+    }
+
+    /// 点 Changes Panel 图标：切到变更面板。
+    pub fn show_changes(&mut self) {
+        self.content = PanelContent::Changes;
+    }
+
+    /// 当前高亮的是哪个面板按钮（侧边栏打开时必有一个）。
+    pub fn active_panel(&self) -> PanelContent {
+        self.content
     }
 
     /// 测试用来确认当前面板。
@@ -139,8 +158,15 @@ impl RightSidebar {
         self.content == PanelContent::Project
     }
 
+    #[cfg(test)]
+    pub fn is_showing_changes(&self) -> bool {
+        self.content == PanelContent::Changes
+    }
+
     pub fn toggle_entry(&mut self, path: &Path) {
-        toggle_expanded(&mut self.entries, path);
+        if let Some(root) = self.root.as_mut() {
+            toggle_expanded(std::slice::from_mut(root), path);
+        }
     }
 }
 
@@ -241,6 +267,7 @@ pub fn view<'a, Message: Clone + 'a>(
             Some(changes(self::Message::ChangesPanel)),
         )
         .icon_size(IconSize::Small)
+        .toggle_state(state.content == PanelContent::Changes)
         .into_element(theme),
         // Project Panel 按钮（Zed project_panel.rs:8302 用 FileTree 图标 + "Project Panel" tooltip）。
         IconButton::new(
@@ -248,6 +275,7 @@ pub fn view<'a, Message: Clone + 'a>(
             Some(project_panel(self::Message::ProjectPanel)),
         )
         .icon_size(IconSize::Small)
+        .toggle_state(state.content == PanelContent::Project)
         .into_element(theme),
         IconButton::new(
             aa_icons::IconName::ThreadsSidebarRightOpen,
@@ -279,23 +307,13 @@ pub fn view<'a, Message: Clone + 'a>(
         .into_element::<Message>(theme);
 
     let body: Element<'a, Message> = if state.content == PanelContent::Project {
+        // 根目录是一条普通树节点（可折叠），空目录也有这一行；Zed 同款。
+        let rows = state
+            .root
+            .as_ref()
+            .map(|root| render_entries(std::slice::from_ref(root), 0, theme, &on_message))
+            .unwrap_or_default();
         let mut column = iced::widget::column![];
-        if let Some(name) = &state.root_name {
-            column = column.push(container(text(name).size(13.).color(colors.text)).padding(
-                iced::Padding {
-                    top: 6.0,
-                    right: 8.0,
-                    bottom: 6.0,
-                    left: 8.0,
-                },
-            ));
-        }
-        let rows = render_entries(&state.entries, 0, theme, &on_message);
-        if rows.is_empty() {
-            column = column.push(
-                container(text("（空目录）").size(13.).color(colors.text_muted)).padding([0, 8]),
-            );
-        }
         for row in rows {
             column = column.push(row);
         }
@@ -304,7 +322,7 @@ pub fn view<'a, Message: Clone + 'a>(
             .height(Length::Fill)
             .into()
     } else {
-        container(text("右侧栏（待接入）").color(colors.text_muted))
+        container(text("Changes Panel（待接入）").color(colors.text_muted))
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
@@ -420,8 +438,45 @@ mod tests {
     #[test]
     fn project_panel_switches_content() {
         let mut sidebar = RightSidebar::new();
+        assert!(sidebar.is_showing_project());
+        sidebar.show_changes();
+        assert!(sidebar.is_showing_changes());
         assert!(!sidebar.is_showing_project());
         sidebar.show_project();
         assert!(sidebar.is_showing_project());
+    }
+
+    /// 侧边栏打开时两个面板按钮至少有一个高亮（默认项目面板）。
+    #[test]
+    fn a_panel_is_always_active() {
+        let sidebar = RightSidebar::new();
+        let content = sidebar.active_panel();
+        assert!(content == PanelContent::Project || content == PanelContent::Changes);
+    }
+
+    /// 空目录也要渲染成可折叠的根节点，不能用「（空目录）」文本替代。
+    #[test]
+    fn empty_project_root_is_a_tree_row() {
+        let dir = std::env::temp_dir().join(format!("aacode-panel-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let entries = load_entries(&dir);
+        assert!(entries.is_empty());
+        let mut sidebar = RightSidebar::new();
+        sidebar.set_project(&dir, entries);
+        let root = sidebar.root.as_ref().expect("根目录节点");
+        assert!(root.is_dir && root.expanded && root.children.is_empty());
+
+        let theme = AppTheme::dark();
+        let on_message: Rc<dyn Fn(self::Message) -> ()> = Rc::new(|_| ());
+        let row_count = {
+            let root = sidebar.root.as_ref().expect("根目录节点");
+            render_entries(std::slice::from_ref(root), 0, &theme, &on_message).len()
+        };
+        assert_eq!(row_count, 1);
+        sidebar.toggle_entry(&dir);
+        assert!(!sidebar.root.as_ref().unwrap().expanded);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
