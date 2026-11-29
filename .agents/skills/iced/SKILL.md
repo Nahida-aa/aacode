@@ -319,8 +319,11 @@ Theme 页对齐 Zed `theme_section()`（`page_data.rs:557`）：`Theme Mode`（S
 `ContextMenu` ✅、`Divider` ✅、`DropdownMenu/EnumVariantDropdown` → `Dropdown` ✅、
 `IconButton` / `Icon` ✅、`KeybindingHint` ✅、`PopoverMenu` ✅、`TreeViewItem` ✅、
 `Label` ✅、`SettingsSectionHeader` ✅、`SettingItem`（`render_settings_item_layout`）✅。
-仍缺（当前页面没用到，等有对应设置项再补）：`Tooltip`、`Switch`、`Scrollbars/WithScrollbar`、
-`Banner`、`NumberField`、`SettingsInputField`、`font_picker`/`theme_picker`/`icon_theme_picker`。
+上述「仍缺」项已全部补齐到 aa_ui_iced：`Tooltip`（含 `tooltip(theme, el, label)` helper、
+list_header 依赖）、`Switch`、`Scrollable`（`WithScrollbar`）、`Banner`、`NumberField`、
+`SettingsInputField`、`Picker` + `picker_menu` + `theme_picker`/`font_picker`/
+`icon_theme_picker`/`ollama_model_picker`。当前页面已接上 `Scrollable`、`SettingsInputField`、
+`theme_picker`。
 
 分组标题不是裸 `text`：Zed 用 `SettingsSectionHeader`（`section_items.rs`）——
 muted 小字 + 1px 横线（`DividerColor::BorderFaded`，iced 侧用 `border_variant`），
@@ -494,5 +497,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 下拉改用同款组件：aa_ui_iced Dropdown + ContextMenuEntry.selected（Zed EnumVariantDropdown） | Zed `settings_ui/components/dropdown.rs`；aa-stack 本次 |
 | 2026-11-29 | 分组标题改用 SettingsSectionHeader（muted 小字 + 横线），不是裸 text | Zed `section_items.rs`；aa-stack/aacode 本次 |
 | 2026-11-29 | 组件审计：补 Label/Divider/SettingItem/KeybindingHint；当前页面所需组件已同款 | Zed settings_ui imports；aa-stack `90a2991` |
+| 2026-11-29 | 剩余组件全补齐：Tooltip/Switch/Scrollable/Banner/NumberField/SettingsInputField/Picker 系列 | Zed settings_ui imports；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

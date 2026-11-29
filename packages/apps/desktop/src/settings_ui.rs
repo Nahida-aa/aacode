@@ -6,8 +6,8 @@
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     Button, ContextMenu, ContextMenuEntry, Divider, Dropdown, Icon, IconButton, IconSize,
-    KeybindingHint, Label, LabelSize, SettingItem, SettingsSectionHeader, TitleBar, TreeViewItem,
-    WindowButtonLayout, WindowControl,
+    KeybindingHint, Label, LabelSize, Scrollable, SettingItem, SettingsInputField,
+    SettingsSectionHeader, TitleBar, TreeViewItem, WindowButtonLayout, WindowControl, theme_picker,
 };
 use iced::widget::{container, text, text_input};
 use iced::{Alignment, Element, Fill};
@@ -109,7 +109,7 @@ pub fn window_view<'a>(
         iced::widget::column![
             search_box(state, theme),
             iced::widget::Space::new().height(12.0), // Zed mb_3
-            container(category_list(state, theme)).height(Fill),
+            Scrollable::new(category_list(state, theme)).into_element(theme),
             Divider::horizontal().faded().into_element(theme),
             nav_footer(theme),
         ]
@@ -293,9 +293,12 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
                         .into_element(theme),
                 ]
                 .spacing(8),
-                text_input("close:minimize,maximize", &state.button_layout_value)
-                    .on_input(Message::ButtonLayoutInput)
-                    .padding(8),
+                SettingsInputField::new(
+                    state.button_layout_value.clone(),
+                    "close:minimize,maximize",
+                    Message::ButtonLayoutInput,
+                )
+                .into_element(theme),
             ]
             .spacing(8)
             .into();
@@ -315,7 +318,7 @@ fn settings_page<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
             column = column.push(SettingItem::new(
                 "Theme Mode",
                 "Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.",
-                Dropdown::new(label, Message::OpenThemeMenu).into_element(theme),
+                theme_picker(label, Message::OpenThemeMenu, theme),
             ).into_element(theme));
             // Zed Theme Name 字段；内置主题只有两套，按模式推导显示。
             let theme_name = match state.theme_mode.as_str() {
