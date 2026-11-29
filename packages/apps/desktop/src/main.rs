@@ -297,11 +297,13 @@ impl App {
                 Some(bootstrap.server_id),
             ),
             None => (
-                catalog.entries().iter().find_map(|entry| {
-                    entry.access_token.as_ref().map(|token| (
-                        entry.host.clone(), token.clone(),
-                    ))
-                }),
+                catalog.entries().iter()
+                    .filter(|entry| std::net::TcpStream::connect(&entry.host).is_ok())
+                    .find_map(|entry| {
+                        entry.access_token.as_ref().map(|token| (
+                            entry.host.clone(), token.clone(),
+                        ))
+                    }),
                 None,
             ),
         };
@@ -719,7 +721,8 @@ impl App {
             }
             Message::SettingsWindowOpened(id) => {
                 self.settings_window = Some(id);
-                Task::none()
+                // Zed 打开设置窗口时把焦点放进搜索框。
+                iced::widget::operation::focus::<Message>(settings_ui::search_input_id())
             }
             Message::ShowToast(toast) => {
                 self.toast_epoch = self.toast_epoch.wrapping_add(1);
@@ -794,14 +797,11 @@ impl App {
                     Task::none()
                 }
                 Err(error) => {
-                    if self.active_connection.is_none() {
-                        self.server_status = format!("本机 server 未启动: {error}");
-                        self.update(Message::ShowToast(Box::new(
-                            aa_ui_iced::Toast::error(format!("本机 server 未启动: {error}")),
-                        )))
-                    } else {
-                        Task::none()
-                    }
+                    eprintln!("[desktop] 本机 server 启动失败: {error}");
+                    self.server_status = format!("本机 server 未启动: {error}");
+                    self.update(Message::ShowToast(Box::new(
+                        aa_ui_iced::Toast::error(format!("本机 server 未启动: {error}")),
+                    )))
                 }
             },
             Message::ServerConnect { host, code } => {

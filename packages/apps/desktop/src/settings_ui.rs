@@ -97,6 +97,11 @@ pub enum Message {
     UsePreset(String),
 }
 
+/// 搜索框的 widget id（打开设置窗口时自动聚焦）。
+pub fn search_input_id() -> iced::widget::Id {
+    iced::widget::Id::from("settings-search")
+}
+
 /// 独立设置窗口的内容（窗口本身有系统标题栏；对齐 Zed 的 nav + page 两栏）。
 pub fn window_view<'a>(
     state: &'a SettingsUi,
@@ -130,9 +135,15 @@ pub fn window_view<'a>(
     let page = container(settings_page(state, theme))
         .width(Fill)
         .height(Fill)
-        .padding([16, 20])
+        .padding(iced::Padding {
+            top: 24.0, // Zed pt_6
+            right: 8.0,  // px_8
+            bottom: 8.0,
+            left: 8.0,
+        })
         .style(move |_| container::Style {
-            background: Some(iced::Background::Color(colors.background)),
+            // Zed render_page 用 editor_background（外层窗口才用 background）。
+            background: Some(iced::Background::Color(colors.editor_background)),
             ..container::Style::default()
         });
 
@@ -173,6 +184,7 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
             .color(colors.text_muted)
             .into_element(theme),
         text_input("Search settings…", &state.search)
+            .id(search_input_id())
             .on_input(Message::SearchInput)
             .padding(0)
             .style(move |_, _| iced::widget::text_input::Style {
