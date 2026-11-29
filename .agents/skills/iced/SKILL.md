@@ -352,6 +352,8 @@ nav 总宽 226px（SIDEBAR_WIDTH），p_2p5=10px + border_r_1=1px → item 内�
 导航列表（`uniform_list`）行间**没有 gap**，不要用 `column.spacing(2)`。
 Disclosure 的 hover 反馈来自它自己的 `IconButton` 样式（`ghost_element_hover`），
 不能只套 `mouse_area` 而没有底色。
+iced 的 `button` 背景画在 border 内侧——hover 时 border 透明会让高亮比 selected
+（有可见 border）内缩一圈；hover 时把 border 颜色设成和 hover 底色相同，覆盖整块。
 导航底部还有 32px 快捷键提示栏（`settings_ui.rs:3290`），上边框 1px `border_variant`。
 
 导航子项 = 各页的 **SectionHeader**（Zed `build_navbar`，`settings_ui.rs:2140-2151`），
@@ -539,5 +541,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | TreeViewItem：导航行无竖直 gap；Disclosure 箭头有自身 hover 底色 | Zed `tree_view_item.rs`、`settings_ui.rs:3233`；aa-stack/aacode 本次 |
 | 2026-11-29 | Disclosure 按钮尺寸 22×22（不是 28）；item 内容宽 205 | Zed `icon.rs:63`、`button_like.rs:467/818`；aa-stack 本次 |
 | 2026-11-29 | 搜索框底色改 editor_background；TreeViewItem 显式 28px 行高 | Zed `render_search:3049`；aa-stack/aacode 本次 |
+| 2026-11-29 | hover 边框同底色，消除「hover 比 selected 小一圈」 | iced button 背景在 border 内侧；aa-stack 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
