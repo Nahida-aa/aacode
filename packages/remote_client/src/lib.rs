@@ -209,3 +209,24 @@ fn now() -> String {
         .unwrap_or(0);
     format!("{seconds}")
 }
+
+/// 同设备桌面端的免配对码引导：读 server 持久化的长效令牌。
+///
+/// 对齐 t3code desktop bootstrap：server 与 GUI 在同一台机器、同一个用户下，
+/// GUI 直接读 `{config_dir}/aacode/server_token`（或 `AACODE_SERVER_TOKEN`），
+/// 不需要用户输入 6 位配对码。host 用 `AACODE_SERVER_HOST` 或默认本机端口。
+/// 远端场景没有这个文件，自然返回 None，走正常配对码流程。
+pub fn local_bootstrap() -> Option<(String, String)> {
+    let token = if let Some(path) = std::env::var_os("AACODE_SERVER_TOKEN") {
+        std::fs::read_to_string(path).ok()?.trim().to_owned()
+    } else {
+        let path = dirs::config_dir()?.join("aacode").join("server_token");
+        std::fs::read_to_string(path).ok()?.trim().to_owned()
+    };
+    if token.is_empty() {
+        return None;
+    }
+    let host = std::env::var("AACODE_SERVER_HOST")
+        .unwrap_or_else(|_| "127.0.0.1:3773".to_owned());
+    Some((host, token))
+}

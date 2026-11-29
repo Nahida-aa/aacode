@@ -260,11 +260,15 @@ impl App {
         right.set_button_layout(button_layout);
         let catalog = aacode_remote_client::ConnectionCatalog::load()
             .unwrap_or_else(|_| unreachable!("连接目录读取失败"));
-        // 启动时后台自动连接：只连保存了长效令牌的 server。
-        let auto = catalog.entries().iter()
-            .find_map(|entry| entry.access_token.as_ref().map(|token| (
-                entry.host.clone(), token.clone(),
-            )));
+        // 启动时后台自动连接：同机直接读 server 令牌（免配对码），
+        // 否则用连接目录里保存的长效令牌（远端配对过一次的情况）。
+        let auto = aacode_remote_client::local_bootstrap().or_else(|| {
+            catalog.entries().iter().find_map(|entry| {
+                entry.access_token.as_ref().map(|token| (
+                    entry.host.clone(), token.clone(),
+                ))
+            })
+        });
         let initial_status = if auto.is_some() {
             "后台连接已保存的 server…".to_owned()
         } else {
@@ -289,8 +293,8 @@ impl App {
                 connect_menu: None,
                 remote_host: "127.0.0.1:3773".to_owned(),
                 remote_code: String::new(),
+                connected_host: auto.as_ref().map(|(host, _)| host.clone()).unwrap_or_default(),
                 active_connection: auto,
-                connected_host: String::new(),
                 server: None,
                 my_client_id: None,
                 server_status: initial_status,

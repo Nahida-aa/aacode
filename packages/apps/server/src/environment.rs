@@ -38,6 +38,7 @@ pub fn load_or_create_server_id() -> Result<String, String> {
         .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
     std::fs::rename(&temp, &path)
         .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
+    restrict_permissions(&path);
     Ok(id)
 }
 
@@ -116,5 +117,16 @@ pub fn load_or_create_access_token() -> Result<String, String> {
         .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
     std::fs::rename(&temp, &path)
         .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
+    restrict_permissions(&path);
     Ok(token)
 }
+
+/// 令牌/身份文件只给当前用户读写（同机其它用户不能拿 token 冒充）。
+#[cfg(unix)]
+fn restrict_permissions(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn restrict_permissions(_path: &std::path::Path) {}

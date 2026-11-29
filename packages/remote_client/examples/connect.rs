@@ -7,16 +7,23 @@ use aacode_protocol::ClientMessage;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let host = args.next().ok_or("用法: connect <host> [code]")?;
-    let credential = match args.next() {
-        Some(code) => code,
-        None => {
-            let catalog = aacode_remote_client::ConnectionCatalog::load()?;
-            catalog.entries().iter()
-                .find(|entry| entry.host == host && entry.access_token.is_some())
-                .and_then(|entry| entry.access_token.clone())
-                .ok_or("连接目录里没有该 server 的长效令牌")?
+    let (host, credential) = match args.next() {
+        Some(host) => {
+            let credential = match args.next() {
+                Some(code) => code,
+                None => {
+                    let catalog = aacode_remote_client::ConnectionCatalog::load()?;
+                    catalog.entries().iter()
+                        .find(|entry| entry.host == host && entry.access_token.is_some())
+                        .and_then(|entry| entry.access_token.clone())
+                        .ok_or("连接目录里没有该 server 的长效令牌")?
+                }
+            };
+            (host, credential)
         }
+        // 无参数：同机免配对码引导（桌面端启动走的就是这条）。
+        None => aacode_remote_client::local_bootstrap()
+            .ok_or("同机没有 server 令牌文件")?,
     };
 
     let mut connection = aacode_remote_client::connect(&host, &credential).await?;
