@@ -313,6 +313,11 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 左右各 `p_1` = 4px（`sidebar.rs:7769`），图标按钮之间 `gap_1` = 4px，
 上边 1px border（我们的 `header_rule`）。**不要**套 Zed 顶部 header 的
 `pl/pr_1p5` = 6px，那是另一个位置。（之前按 6px 算出 3.5px 单边 padding，已废弃。）
+
+**有窗口按钮组的那一侧，容器 padding 归 0**：按钮组自己的 12px 顶上，
+窗口按钮到窗口边缘就是 12px，与侧边栏关闭（标题栏画按钮）时一致。
+没按钮组的一侧才保留 4px（`p_1`）。对应 Zed `apply_title_bar_insets` 的
+`.when(left_window_controls, |h| h.pl(inset))`——有按钮组不额外加 inset。
 图标按钮之间（toggle↔搜索）由 header 的 `row.spacing(4.0)` 提供，不再塞独立 Space。
 
 **窗口三按钮 ↔ 图标按钮 = 16px**，拆成两段（Zed 同款）：
@@ -343,3 +348,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 图标按钮间距统一为 Zed 状态栏 gap_1=4px（左 toggle↔搜索、右 toggle↔窗口按钮） | Zed `status_bar.rs:195/214/280`；aacode 本次 |
 | 2026-11-29 | header 按「底部栏搬到顶部」处理：左右 padding 各 4px（p_1），废弃 3.5px/6px 算法 | Zed `sidebar.rs:7769`；aacode 本次 |
 | 2026-11-29 | 窗口按钮↔图标按钮改回 Zed 两段式 12+4=16px；header 统一 spacing(4) | Zed `platform_linux.rs:49`、`sidebar.rs:7647`；aacode 本次 |
+| 2026-11-29 | 只有窗口按钮那一侧容器 padding 归 0（另一侧保持 4），使按钮到窗口边缘恒为 12px | Zed `apply_title_bar_insets`；aacode 本次 |

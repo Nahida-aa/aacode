@@ -86,6 +86,12 @@ impl ThreadSidebar {
     }
 }
 
+/// 该侧有没有窗口按钮（用于决定 header 容器要不要额外留 p_1 的 4px）。
+fn has_controls(layout: &WindowButtonLayout, left: bool) -> bool {
+    let buttons = if left { &layout.left } else { &layout.right };
+    buttons.iter().any(Option::is_some)
+}
+
 /// 组件抛给宿主的消息。
 #[derive(Debug, Clone)]
 pub enum SidebarMessage {
@@ -126,7 +132,8 @@ pub fn view<'a, Message: Clone + 'a>(
         // 设计上这是 Zed 底部栏搬到顶部，所以用底部栏 `p_1` = 左右各 4px，
         // 而不是 Zed 顶部 header 的 `pl/pr_1p5`（6px）。
         .padding(iced::Padding {
-            left: 4.0,
+            // 有按钮组的一侧归 0：按钮组自己的 12px 顶上（与标题栏关闭侧边栏时一致）。
+            left: if has_controls(button_layout, true) { 0.0 } else { 4.0 },
             right: 4.0,
             ..Default::default()
         });
@@ -264,6 +271,13 @@ mod tests {
         ]);
         sidebar.activate("b".into());
         assert_eq!(sidebar.active(), Some("b"));
+    }
+
+    #[test]
+    fn has_controls_tracks_button_layout_side() {
+        let standard = WindowButtonLayout::linux_default();
+        assert!(!has_controls(&standard, true));
+        assert!(has_controls(&standard, false));
     }
 
     #[test]

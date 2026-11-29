@@ -69,7 +69,8 @@ pub fn view<'a, Message: Clone + 'a>(
         .height(aa_ui_iced::platform_title_bar_height(16.0))
         .padding(iced::Padding {
             left: 4.0,
-            right: 4.0,
+            // 有按钮组的一侧归 0：按钮组自己的 12px 顶上，和标题栏关闭侧边栏时同款。
+            right: if button_layout.right.iter().any(Option::is_some) { 0.0 } else { 4.0 },
             ..Default::default()
         })
         .push(iced::widget::Space::new().width(Length::Fill));
