@@ -350,6 +350,7 @@ impl AgentPanel {
                 .into_element(theme),
                 "Add Context",
             )
+            .follow_cursor()
             .position(iced::widget::tooltip::Position::Top)
             .into_element(theme),
             iced::widget::Space::new().width(Length::Fill),
