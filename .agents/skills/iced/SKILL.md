@@ -431,7 +431,9 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 `element_background`，助手左对齐透明带 1px 边框。
 底部**消息编辑器**不是圆角盒子（Zed `render_message_editor:5655`）：整条 strip
 背景 `editor_background` + 上方 1px 边框，内部 [编辑器行, 动作行]；编辑器本身
-透明无边框；动作行**左下角是 `+` 号 Add Context 按钮**
+透明无边框、**没有 placeholder 文字**；strip 内容居中并限宽 ~720px（`max_content_width`），
+编辑器行右上角有展开按钮（`IconName::Maximize`）。Tooltip 出现在元素**上方**
+（Zed 默认；iced 默认是下方，已改）。动作行**左下角是 `+` 号 Add Context 按钮**
 （Zed `render_add_context_button:6944`，IconName::Plus、Small、muted），
 右下是**发送图标按钮**（IconName::Send、Filled、accent 图标；空草稿禁用变灰），
 不是文字按钮也不是 `@` 图标。我们之前都用错了。
@@ -610,5 +612,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 抽到 acp_ui crate，按 Zed ConversationView 做成每会话一个 AgentPanel 实例 | Zed draft_prompt_store / ConversationView；aacode 本次 |
 | 2026-11-29 | 消息编辑器改成 Zed 式 strip（editor_background + 顶边框 + 透明编辑器） | Zed `render_message_editor:5655`；aa-stack/aacode 本次 |
 | 2026-11-29 | 左下角改 `+` Add Context，右侧发送改图标按钮（Filled）；IconButton 补 icon_color | Zed `render_add_context_button:6944`/`render_send_button:6848`；aa-stack/aacode 本次 |
+| 2026-11-29 | 编辑器整体对齐：无 placeholder、限宽居中、右上角展开按钮、tooltip 在上方 | Zed `render_message_editor:5606`；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |

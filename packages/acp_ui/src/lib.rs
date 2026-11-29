@@ -280,9 +280,9 @@ impl AgentPanel {
         .height(Length::Fill);
 
         // 底部消息编辑器（Zed render_message_editor:5655）：
-        // 整条是 editor_background + 顶部 1px 边框，内部 [编辑器行, 动作行]，
-        // 编辑器本身透明无边框，@ 按钮在动作行左侧、发送在右侧。
-        let mut editor_lines = iced::widget::column![].spacing(8);
+        // 整条 strip 背景 editor_background、顶部 1px 边框、内容居中且限宽；
+        // 编辑器本身透明无边框，右上角有展开按钮；动作行 + / 发送。
+        let mut editor_lines = iced::widget::column![].spacing(4);
         if let Some(path) = project_path {
             let name = path
                 .file_name()
@@ -297,10 +297,24 @@ impl AgentPanel {
         editor_lines = editor_lines.push(prompt_editor(
             self.editor_id.clone(),
             &self.draft,
-            "Ask anything…  Enter to send, Ctrl/Cmd+Enter for newline",
+            "",
             Message::PromptEdit,
             theme,
         ));
+        let editor_row = iced::widget::row![
+            editor_lines,
+            iced::widget::Space::new().width(Length::Fill),
+            Tooltip::new(
+                IconButton::new(aa_icons::IconName::Maximize, None::<Message>)
+                    .icon_size(IconSize::Small)
+                    .icon_color(colors.text_muted)
+                    .into_element(theme),
+                "Expand Message Editor",
+            )
+            .into_element(theme),
+        ]
+        .align_y(iced::Alignment::Start);
+
         let send_message = if self.draft.is_empty() {
             None
         } else {
@@ -337,16 +351,19 @@ impl AgentPanel {
         ]
         .spacing(8);
         let composer_strip = iced::widget::container(
-            iced::widget::column![editor_lines, action_row]
-                .spacing(8),
+            iced::widget::container(
+                iced::widget::column![editor_row, action_row].spacing(8),
+            )
+            .width(720.0)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: 8.0,
+                bottom: 8.0,
+                left: 8.0,
+            }),
         )
         .width(Length::Fill)
-        .padding(iced::Padding {
-            top: 8.0,
-            right: 16.0,
-            bottom: 8.0,
-            left: 16.0,
-        })
+        .align_x(iced::Alignment::Center)
         .style(move |_| iced::widget::container::Style {
             background: Some(iced::Background::Color(colors.editor_background)),
             ..iced::widget::container::Style::default()
