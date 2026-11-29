@@ -81,6 +81,7 @@ pub enum Message {
     ToggleFollow,
     ToggleModelMenu,
     SelectModel(String),
+    HoverExpand(bool),
     /// 用户对权限请求做出选择（option_id=None = 拒绝）。
     PermissionDecision {
         session_id: String,
@@ -261,6 +262,16 @@ impl App {
             Message::SelectModel(name) => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::SelectModel(name));
+                Task::none()
+            }
+            Message::HoverExpand(hovered) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::HoverExpand(hovered));
+                Task::none()
+            }
+            Message::HoverExpand(hovered) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::HoverExpand(hovered));
                 Task::none()
             }
             Message::PermissionDecision {

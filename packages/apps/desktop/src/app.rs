@@ -225,6 +225,9 @@ impl App {
             acp_ui::Message::SelectModel(name) => {
                 self.update_sessions(SessionsMessage::SelectModel(name))
             }
+            acp_ui::Message::HoverExpand(hovered) => {
+                self.update_sessions(SessionsMessage::HoverExpand(hovered))
+            }
         }
     }
 

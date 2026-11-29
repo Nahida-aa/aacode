@@ -32,6 +32,7 @@ pub enum Message {
     ToggleFollow,
     ToggleModelMenu,
     SelectModel(String),
+    HoverExpand(bool),
 }
 
 /// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
@@ -120,6 +121,7 @@ pub struct AgentPanel {
     following: bool,
     model: String,
     model_menu: Option<ContextMenu<Message>>,
+    expand_hovered: bool,
 }
 
 impl AgentPanel {
@@ -133,6 +135,7 @@ impl AgentPanel {
             following: false,
             model: "Select a Model".to_owned(),
             model_menu: None,
+            expand_hovered: false,
         }
     }
 
@@ -231,6 +234,10 @@ impl AgentPanel {
             Message::SelectModel(name) => {
                 self.model = name;
                 self.model_menu = None;
+                None
+            }
+            Message::HoverExpand(hovered) => {
+                self.expand_hovered = hovered;
                 None
             }
         }
@@ -369,25 +376,32 @@ impl AgentPanel {
         ));
         let editor_row = iced::widget::row![
             editor_lines, // 已经是 Fill；再加 Space(Fill) 会把宽度平分，编辑器只剩一半
-            iced::widget::container(Tooltip::new(
-                IconButton::new(
-                    if self.expanded {
-                        aa_icons::IconName::Minimize
-                    } else {
-                        aa_icons::IconName::Maximize
-                    },
-                    Some(Message::ToggleExpand),
+            iced::widget::container(
+                iced::widget::mouse_area(
+                    Tooltip::new(
+                        IconButton::new(
+                            if self.expanded {
+                                aa_icons::IconName::Minimize
+                            } else {
+                                aa_icons::IconName::Maximize
+                            },
+                            Some(Message::ToggleExpand),
+                        )
+                        .icon_size(IconSize::Small)
+                        // Zed 外层 .opacity(0.5)，hover 时恢复 1.0。
+                        .icon_color(iced::Color {
+                            a: if self.expand_hovered { 1.0 } else { 0.5 },
+                            ..colors.text_muted
+                        })
+                        .into_element(theme),
+                        "Expand Message Editor",
+                    )
+                    .into_element(theme),
                 )
-                .icon_size(IconSize::Small)
-                // Zed 展开按钮外层 .opacity(0.5)（hover 才恢复），比 + 号暗。
-                .icon_color(iced::Color {
-                    a: 0.5,
-                    ..colors.text_muted
-                })
-                .into_element(theme),
-                "Expand Message Editor",
+                .on_enter(Message::HoverExpand(true))
+                .on_exit(Message::HoverExpand(false)),
             )
-            .into_element(theme)).id("aacode-expand"),
+            .id("aacode-expand"),
         ]
         .align_y(iced::Alignment::Start);
 
