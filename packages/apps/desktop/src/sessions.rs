@@ -269,11 +269,6 @@ impl App {
                     .update(acp_ui::Message::HoverExpand(hovered));
                 Task::none()
             }
-            Message::HoverExpand(hovered) => {
-                self.active_panel_mut()
-                    .update(acp_ui::Message::HoverExpand(hovered));
-                Task::none()
-            }
             Message::PermissionDecision {
                 session_id,
                 option_id,

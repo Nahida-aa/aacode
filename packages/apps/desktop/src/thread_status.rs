@@ -41,7 +41,7 @@ impl ThreadStatus {
             Self::Waiting => "Waiting",
             Self::Failed => "Failed",
             Self::Limited => "Limited",
-            Self::Ready => "Ready",
+            Self::Ready => "",
         }
     }
 
@@ -56,7 +56,7 @@ impl ThreadStatus {
             Self::Waiting => "◌",
             Self::Failed => "!",
             Self::Limited => "!",
-            Self::Ready => "✓",
+            Self::Ready => "",
         }
     }
 
@@ -77,35 +77,50 @@ impl ThreadStatus {
 
     /// 是否需要显示计时（t3code 给 preparing / working / waiting 显示 WorkingDuration）。
     pub fn shows_duration(self) -> bool {
-        matches!(self, Self::Preparing | Self::Working | Self::Waiting)
+        matches!(
+            self,
+            Self::Preparing | Self::Working | Self::Waiting | Self::Ready
+        )
     }
 }
 
-/// ACP agent 名字 → 行首字形。内置几个常见名字，其余取首字母。
-pub fn agent_glyph(name: &str) -> String {
-    match name.to_ascii_lowercase().as_str() {
-        "zed" => "◆".into(),
-        "opencode" => "⬡".into(),
-        "claude" => "✳".into(),
-        "aacode" => "✦".into(),
-        _ => name
-            .chars()
-            .next()
-            .map(|c| c.to_ascii_uppercase().to_string())
-            .unwrap_or_else(|| "✦".into()),
-    }
-}
-
-/// server 平台 → 环境字形（对应 t3code 的 EnvironmentMachineKind 图标）。
-pub fn environment_glyph(platform: Option<&str>) -> &'static str {
+/// server 平台 → t3code 同款 EnvironmentMachineIcon。
+/// 我们只有 OS 字符串，没有 t3code 的 machine kind；未知平台按 t3code
+/// 的默认规则回退到 server。
+pub fn environment_icon(platform: Option<&str>) -> aa_icons::IconName {
+    use aa_icons::IconName;
     match platform.unwrap_or_default().to_ascii_lowercase().as_str() {
-        "linux" => "◧",
-        "wsl" => "◫",
-        "darwin" | "macos" | "mac" => "◈",
-        "windows" => "▦",
-        "cloud" => "☁",
-        _ => "▣",
+        "linux" => IconName::Linux,
+        "cloud" => IconName::MachineCloud,
+        "windows" | "darwin" | "macos" | "mac" => IconName::MachineDesktop,
+        "laptop" => IconName::MachineLaptop,
+        _ => IconName::MachineServer,
     }
+}
+
+/// ACP agent 名 → 品牌图标。没有品牌时不给图标（走 t3code 的 initials fallback）。
+pub fn agent_icon(name: &str) -> Option<aa_icons::IconName> {
+    use aa_icons::IconName;
+    match name.to_ascii_lowercase().as_str() {
+        "zed" => Some(IconName::AiZed),
+        "opencode" | "open-code" => Some(IconName::AiOpenCode),
+        _ => None,
+    }
+}
+
+/// t3code 的无图标 fallback：最多两个词的首字母并大写。
+pub fn agent_initials(name: &str) -> String {
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(2)
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_ascii_uppercase().to_string(),
+                None => String::new(),
+            }
+        })
+        .collect()
 }
 
 /// `SystemTime` → "now" / "2m" / "3h" / "5d"。
@@ -135,14 +150,16 @@ mod tests {
         assert_eq!(ThreadStatus::Input.label(), "Input");
         assert_eq!(ThreadStatus::Working.label(), "Working");
         assert_eq!(ThreadStatus::Waiting.label(), "Waiting");
-        assert_eq!(ThreadStatus::Ready.label(), "Ready");
+        assert_eq!(ThreadStatus::Ready.label(), "");
     }
 
     #[test]
-    fn known_agents_get_distinct_glyphs() {
-        assert_eq!(agent_glyph("zed"), "◆");
-        assert_eq!(agent_glyph("opencode"), "⬡");
-        assert_eq!(agent_glyph("custom-agent"), "C");
+    fn known_agents_get_brand_icons_others_use_initials() {
+        assert!(agent_icon("zed").is_some());
+        assert!(agent_icon("opencode").is_some());
+        assert!(agent_icon("custom-agent").is_none());
+        assert_eq!(agent_initials("Codex (hub)"), "CH");
+        assert_eq!(agent_initials("work_codex"), "WC");
     }
 
     #[test]

@@ -9,7 +9,9 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{Divider, IconButton, IconSize, ThreadItem, WindowButtonLayout, WindowControl};
+use aa_ui_iced::{
+    Divider, Icon, IconButton, IconSize, ThreadItem, WindowButtonLayout, WindowControl,
+};
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Element, Length};
 use workspace::{Sidebar, SidebarSide};
@@ -264,27 +266,41 @@ pub fn view<'a, Message: Clone + 'a>(
             // 第二行：左边「环境图标 + 名字 / agent 图标」，右边状态 + 持续时间。
             // 对齐 t3code 的 metaLine，但 status 放在右侧（t3code 放标题行）。
             let mut meta = row![].spacing(4).align_y(Alignment::Center).push(
-                text(thread_status::environment_glyph(
+                Icon::new(thread_status::environment_icon(
                     thread.environment_platform.as_deref(),
                 ))
-                .size(11)
-                .color(colors.icon_muted),
+                .size(IconSize::XSmall)
+                .color(colors.icon_muted)
+                .into_element::<Message>(theme),
             );
             if let Some(label) = &thread.environment_label {
                 meta = meta.push(text(label.clone()).size(11).color(colors.text_muted));
             }
-            meta = meta
-                .push(text("/").size(11).color(colors.icon_placeholder))
-                .push(
-                    text(thread_status::agent_glyph(&thread.agent))
+            meta = meta.push(text("/").size(11).color(colors.icon_placeholder));
+            meta = match thread_status::agent_icon(&thread.agent) {
+                Some(icon) => meta.push(
+                    Icon::new(icon)
+                        .size(IconSize::XSmall)
+                        .color(colors.text_accent)
+                        .into_element::<Message>(theme),
+                ),
+                // t3code 的无品牌 fallback：名字首字母（最多两个词）。
+                None => meta.push(
+                    text(thread_status::agent_initials(&thread.agent))
                         .size(11)
                         .color(colors.text_accent),
-                )
-                .push(Space::new().width(Length::Fill));
+                ),
+            };
+            meta = meta.push(Space::new().width(Length::Fill));
             let status_color = thread.status.color(theme);
-            meta = meta
-                .push(text(thread.status.glyph()).size(11).color(status_color))
-                .push(text(thread.status.label()).size(11).color(status_color));
+            // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
+            // 我们不做未读追踪，统一显示空闲时长。
+            if !thread.status.glyph().is_empty() {
+                meta = meta.push(text(thread.status.glyph()).size(11).color(status_color));
+            }
+            if !thread.status.label().is_empty() {
+                meta = meta.push(text(thread.status.label()).size(11).color(status_color));
+            }
             if thread.status.shows_duration() {
                 meta = meta.push(
                     text(thread_status::format_duration_since(thread.since))
@@ -294,17 +310,20 @@ pub fn view<'a, Message: Clone + 'a>(
             }
             let meta: Element<'_, Message> = meta.into();
 
-            let item = ThreadItem::new(theme, "✦")
-                .title(format!("  {}", thread.title))
+            // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
+            // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
+            let item = ThreadItem::new(theme, "")
+                .title(thread.title.clone())
                 .meta(meta)
+                .padding(iced::Padding {
+                    top: 4.0,
+                    right: 10.0,
+                    bottom: 4.0,
+                    left: 18.0,
+                })
                 .selected(selected)
                 .on_click(move || on_click(self::Message::ActivateThread(id.clone())));
-            list = list.push(container(item.into_element()).padding(iced::Padding {
-                top: 0.0,
-                right: 4.0,
-                bottom: 0.0,
-                left: 12.0,
-            }));
+            list = list.push(item.into_element());
         }
     }
 
