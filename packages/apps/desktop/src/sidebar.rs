@@ -117,8 +117,8 @@ pub fn view<'a, Message: Clone + 'a>(
     // 侧边栏顶部顺序（与标题栏一致）：窗口三按钮 → 侧边栏切换按钮 → 搜索按钮。
     // 标题栏让出的那侧窗口按钮由 sidebar header 画，必须放在最前面，
     // 才能和标题栏的 [窗口按钮, 切换按钮] 横向顺序对齐。
-    // 不设 row spacing：controls_group 自带 12px 右 padding，
-    // 与标题栏 content（spacing=0）的「窗口按钮→切换按钮」距离一致。
+    // header 统一给 4px gap（Zed gap_1）；窗口按钮组自己还有 12px padding，
+    // 所以窗口按钮↔切换按钮是 12+4=16px。
     let mut header = row![]
         .spacing(4.0) // Zed header .gap_1()：窗口按钮组的 12px 之外再叠 4px
         .align_y(Alignment::Center)
