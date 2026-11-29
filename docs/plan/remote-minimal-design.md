@@ -251,3 +251,18 @@ New Thread 用当前项目 + 当前 agent 发 `SessionNew`。
   靠增量续传；客户端用 `sequence` 丢弃过期广播
 - 客户端的追加语义：空项目也要显示（不再被 `rebuild_thread_groups` 过滤掉），
   本地占位项目被同 path 的 server 项目替换
+
+## 5. 启动自动连接（对齐 t3code）
+
+t3code 的做法：`registry.start` 启动时把 catalog 中所有已启用 environment **并行**
+交给各自的 supervisor；supervisor 在后台 fiber 里持续连接，失败按 1s→300s 指数退避
++ 抖动重试，稳定 30s 后重置退避；配对码一次性，换来的 bearer/DPoP token 存 catalog，
+下次启动直接复用（DPoP 还能自续期）。状态有 connecting/backoff/connected/blocked 等。
+
+我们的简化版：
+
+- server 除了每次启动的 6 位配对码，还持久化一个长效 token（`AACODE_SERVER_TOKEN` 可覆盖）
+- `AuthResult.access_token` 下发；客户端存进 `ConnectionCatalog`，下次启动后台自动连接
+- GUI 启动时从目录找带 token 的 server 自动连；连接断开后台按 1s→300s 退避重试，
+  认证失败视为 blocked、停止重试并提示重新配对
+- 目前只自动连一个 server；t3code 的多 environment 并行连接留给后续

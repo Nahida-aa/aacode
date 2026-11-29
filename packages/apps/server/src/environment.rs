@@ -84,3 +84,37 @@ mod tests {
         assert!(id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
     }
 }
+
+/// 长效访问令牌路径：与 server_id 同目录，跨重启稳定；配对码仍是每次启动的短码。
+fn token_path() -> Result<std::path::PathBuf, String> {
+    if let Some(path) = std::env::var_os("AACODE_SERVER_TOKEN") {
+        return Ok(std::path::PathBuf::from(path));
+    }
+    dirs::config_dir()
+        .map(|dir| dir.join("aacode").join("server_token"))
+        .ok_or_else(|| "无法定位配置目录".into())
+}
+
+/// 读已有令牌；没有就生成并原子落盘。客户端拿到后可保存用于自动重连。
+pub fn load_or_create_access_token() -> Result<String, String> {
+    let path = token_path()?;
+    if path.exists() {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("读取 {} 失败: {error}", path.display()))?;
+        let token = text.trim().to_owned();
+        if !token.is_empty() {
+            return Ok(token);
+        }
+    }
+    let token = format!("{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, &token)
+        .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
+    std::fs::rename(&temp, &path)
+        .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
+    Ok(token)
+}

@@ -58,8 +58,10 @@ struct App {
     connect_menu: Option<iced::Point>,
     remote_host: String,
     remote_code: String,
-    /// 当前订阅的 server（host, code）；Some 时启用 WS subscription。
+    /// 当前订阅的 server（host, 凭据）；Some 时启用 WS subscription。
     active_connection: Option<(String, String)>,
+    /// 当前连接的 host（自动连接时也要记住，供上报项目用）。
+    connected_host: String,
     /// 已连接的会话：descriptor + 命令通道。
     server: Option<ServerSession>,
     /// server 分配给本次连接的 id（判断广播是不是自己发起的）。
@@ -256,6 +258,18 @@ impl App {
         left.set_button_layout(button_layout);
         let mut right = RightSidebar::new();
         right.set_button_layout(button_layout);
+        let catalog = aacode_remote_client::ConnectionCatalog::load()
+            .unwrap_or_else(|_| unreachable!("连接目录读取失败"));
+        // 启动时后台自动连接：只连保存了长效令牌的 server。
+        let auto = catalog.entries().iter()
+            .find_map(|entry| entry.access_token.as_ref().map(|token| (
+                entry.host.clone(), token.clone(),
+            )));
+        let initial_status = if auto.is_some() {
+            "后台连接已保存的 server…".to_owned()
+        } else {
+            "未连接：点 Add Project → Open Remote Folder 连接 server".to_owned()
+        };
         (
             Self {
                 theme: theme_from_mode(&theme_mode, iced::theme::Mode::Dark),
@@ -275,10 +289,11 @@ impl App {
                 connect_menu: None,
                 remote_host: "127.0.0.1:3773".to_owned(),
                 remote_code: String::new(),
-                active_connection: None,
+                active_connection: auto,
+                connected_host: String::new(),
                 server: None,
                 my_client_id: None,
-                server_status: "未连接".to_owned(),
+                server_status: initial_status,
                 prompt_text: String::new(),
                 current_session: None,
                 chat_lines: Vec::new(),
@@ -288,8 +303,7 @@ impl App {
                 project_sequence: None,
                 current_project: None,
                 selected_agent: None,
-                catalog: aacode_remote_client::ConnectionCatalog::load()
-                    .unwrap_or_else(|_| unreachable!("连接目录读取失败")),
+                catalog,
                 settings_pending_drag: false,
                 settings_cursor: None,
                 button_layout,
@@ -681,15 +695,18 @@ impl App {
             Message::ServerConnect { host, code } => {
                 self.connect_menu = None;
                 self.active_connection = Some((host.clone(), code.clone()));
+                self.connected_host = host.clone();
                 self.server_status = format!("连接 {host}…");
                 self.chat_lines.clear();
                 Task::none()
             }
             Message::ServerEvent(event) => match event {
-                server_client::Event::Connected { descriptor, client_id, outgoing } => {
+                server_client::Event::Connected { descriptor, client_id, access_token, outgoing } => {
                     self.my_client_id = Some(client_id);
                     self.server_status = format!("已连接 {} ({})", descriptor.label, descriptor.server_id);
-                    if let Err(error) = self.catalog.remember(&descriptor, &self.remote_host) {
+                    if let Err(error) = self.catalog.remember(
+                        &descriptor, &self.connected_host, Some(access_token),
+                    ) {
                         eprintln!("记录连接失败: {error}");
                     }
                     let session = ServerSession { descriptor, outgoing };

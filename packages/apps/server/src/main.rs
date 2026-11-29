@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use acp_client::SessionInput;
 use agents::AgentRegistry;
-use environment::{ServerDescriptor, descriptor};
+use environment::{ServerDescriptor, descriptor, load_or_create_access_token};
 use axum::{
     Router,
     extract::{
@@ -77,6 +77,7 @@ async fn run() -> Result<(), String> {
         .map_err(|error| format!("监听 0.0.0.0:{port} 失败: {error}"))?;
 
     let descriptor = descriptor()?;
+    let access_token = load_or_create_access_token()?;
     let projects = Arc::new(ProjectRegistry::load()?);
     eprintln!("aacode-server 已启动");
     eprintln!("server_id: {}", descriptor.server_id);
@@ -90,6 +91,7 @@ async fn run() -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let state = Arc::new(ServerState {
         code,
+        access_token,
         descriptor,
         projects,
         registry: Arc::new(SessionRegistry::new(broadcast_tx.clone())),
@@ -127,6 +129,7 @@ async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<ServerState>>)
 
 struct ServerState {
     code: String,
+    access_token: String,
     descriptor: ServerDescriptor,
     projects: Arc<ProjectRegistry>,
     registry: Arc<SessionRegistry>,
@@ -154,7 +157,8 @@ async fn handle_client(
                 let Some(message) = ClientMessage::from_json(&text) else { continue };
                 match message {
                     ClientMessage::Auth { code, cwd } => {
-                        let ok = code == state.code;
+                        // 每次启动的 6 位配对码，或跨重启稳定的长效令牌，都能认证。
+                        let ok = code == state.code || code == state.access_token;
                         if ok {
                             preferred_cwd = cwd
                                 .map(PathBuf::from)
@@ -167,6 +171,7 @@ async fn handle_client(
                                 reason: if ok { None } else { Some("配对码错误".into()) },
                                 client_id: if ok { Some(client_id.clone()) } else { None },
                                 default_cwd: preferred_cwd.to_string_lossy().into_owned(),
+                                access_token: if ok { Some(state.access_token.clone()) } else { None },
                             }.to_json().into()
                         )).await?;
                         authenticated = ok;

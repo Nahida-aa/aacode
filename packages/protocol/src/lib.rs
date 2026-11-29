@@ -77,7 +77,14 @@ pub enum ClientMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
     /// 配对结果。
-    AuthResult { ok: bool, reason: Option<String>, client_id: Option<String>, default_cwd: String },
+    AuthResult {
+        ok: bool,
+        reason: Option<String>,
+        client_id: Option<String>,
+        default_cwd: String,
+        /// 认证成功后下发的长效令牌，供客户端下次启动自动连接。
+        access_token: Option<String>,
+    },
     /// 会话列表。
     SessionListed { sessions: Vec<SessionSummary> },
     /// server 配置的 agent 列表。

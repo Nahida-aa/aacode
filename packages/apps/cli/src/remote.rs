@@ -82,7 +82,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 let Some(Ok(Message::Text(text))) = incoming else { break };
                 let Some(message) = HostMessage::from_json(&text) else { continue };
                 match message {
-                    HostMessage::AuthResult { ok, reason, client_id, default_cwd: cwd } => {
+                    HostMessage::AuthResult { ok, reason, client_id, default_cwd: cwd, access_token: _ } => {
                         if ok {
                             my_client_id = client_id;
                             let _ = cwd; // 旧字段：现在 cwd 从项目取
