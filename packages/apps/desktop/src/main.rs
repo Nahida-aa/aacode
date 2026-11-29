@@ -147,6 +147,21 @@ fn settings_window_settings() -> window::Settings {
     }
 }
 
+/// 把已开的窗口提到前台（对应 Zed 的 `activate_window()`）。
+///
+/// iced 的等价物是 [`window::gain_focus`]，底层走 winit `Window::focus_window`：
+/// X11 发 `_NET_ACTIVE_WINDOW`，Windows/macOS 也支持。Wayland 下 winit 的
+/// `focus_window` 是空实现（协议不允许客户端直接抢焦点），只能改用
+/// [`window::request_user_attention`] 触发 `xdg_activation_v1` 的激活请求 ——
+/// compositor 支持时会置前，否则通常表现为任务栏提示。
+fn activate_window(id: window::Id) -> Task<Message> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        window::request_user_attention(id, Some(window::UserAttention::Informational))
+    } else {
+        window::gain_focus(id)
+    }
+}
+
 fn main() -> Result<(), iced_winit::Error> {
     // 解析 --user-data-dir（Zed 同名参数）：所有状态放进隔离目录。
     // 设置文件路径优先级：AACODE_SETTINGS > <user-data-dir>/settings.jsonc > 默认路径。
@@ -327,11 +342,10 @@ impl App {
             }
             Message::SettingsMessage(message) => match message {
                 SettingsMessage::Open => {
-                    if self.settings_window.is_some() {
-                        // Zed 这里会 `existing_window.update(... activate_window())`
-                        // 把已开的设置窗口提到前台；iced runtime 的 window API
-                        // 没暴露等价方法，所以目前只能什么都不做（不会重复开窗）。
-                        return Task::none();
+                    if let Some(id) = self.settings_window {
+                        // Zed 这里会 `existing_window.update(... activate_window())`；
+                        // iced 的等价物是本文件的 `activate_window`。
+                        return activate_window(id);
                     }
                     let (id, task) = window::open(settings_window_settings());
                     self.settings_window = Some(id);
@@ -831,6 +845,18 @@ mod tests {
         assert!(app.settings_window.is_some());
         let _ = app.update(Message::SettingsMessage(SettingsMessage::Close));
         assert!(app.settings_window.is_none());
+    }
+
+    /// 已开的设置窗口不重复开，但要请求激活（不能像以前那样直接 `Task::none()`）。
+    #[test]
+    fn reopening_settings_requests_activation() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(Message::SettingsMessage(SettingsMessage::Open));
+        let opened = app.settings_window.expect("第一次应开窗");
+
+        let task = app.update(Message::SettingsMessage(SettingsMessage::Open));
+        assert_eq!(app.settings_window, Some(opened), "不应重复开窗");
+        assert!(task.units() > 0, "已开时应请求激活，而不是什么都不做");
     }
 
     #[test]
