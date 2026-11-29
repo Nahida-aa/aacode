@@ -328,14 +328,7 @@ impl AgentPanel {
             )
             .into_element(theme),
         ]
-        .align_y(iced::Alignment::Start)
-        // Zed 编辑器行 .pr_2p5()：展开按钮比右下发送按钮左移 10px。
-        .padding(iced::Padding {
-            top: 0.0,
-            right: 10.0,
-            bottom: 0.0,
-            left: 0.0,
-        });
+        .align_y(iced::Alignment::Start);
 
         let send_message = if self.draft.is_empty() {
             None
@@ -375,7 +368,9 @@ impl AgentPanel {
         .spacing(8);
         let composer_strip = iced::widget::container(
             iced::widget::container(
-                iced::widget::column![editor_row, action_row].spacing(8),
+                // 展开按钮在编辑器行右上，发送在动作行右下——同一右边缘；
+                // 两者之间是上下间距（这里比之前拉大）。
+                iced::widget::column![editor_row, action_row].spacing(14),
             )
             .width(720.0)
             .padding(iced::Padding {

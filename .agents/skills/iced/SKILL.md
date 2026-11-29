@@ -441,12 +441,14 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 Tooltip 位置：Zed 原点是**鼠标位置 + (1px,1px)**，即指针右下方
 （`gpui/window.rs:4253`）；`pl_2/pt_2p5` 只是容器内部 padding。
 容器尺寸：按用户实际观察去掉外层 pl_2/pt_2p5 造成的左上空白，
-只用气泡自身 py_1/px_2 = 上 4 / 左 8 / 右 8 / 下 4；标题 14px、meta 12px。
+气泡内部对称留白（上下 8 / 左右 12），文字不贴边框；标题 14px；
+meta 是普通 12px muted 文字（**不画键帽框**）；气泡与锚点 gap(6) 小空隙。
 发送按钮有内容时图标 `Color::Accent`（`render_send_button`），空时 muted。
 编辑器字号走 Zed `agent_buffer_font_size`（默认 12px，不是 `buffer_font_size` 15px）。
 展开按钮 `IconSize::Small`(14px)，发送按钮默认 `Medium`(16px)——**两者大小不同**。
-编辑器行有 `.pr_2p5()`(10px 右 padding)，使展开按钮比发送按钮左移 10px；
-少了这个 padding 会两按钮右边缘齐平、间距看起来小很多。
+展开按钮与发送按钮**右边缘对齐**（Zed 也是这样）；之前误加 pr_2p5 让展开左移
+10px 是错的，已去掉。用户说的间距是两者的**上下间距**（编辑器行与动作行之间），
+已加大。
 用户实际观察：状态栏在窗口底部，tooltip 向下越界后 y 翻到上方——
 **左侧按钮提示在右上方，右侧按钮提示在左上方**（不是单纯左右）。
 iced / iced-kit 都**没有「右上/左上」组合方向**（iced-kit 也只是包
@@ -635,7 +637,8 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 回退：先用单方向 Tooltip（Top），去掉自定义坐标气泡 | 用户决定；aacode 本次 |
 | 2026-11-29 | tooltip 容器尺寸/字号、发送按钮 accent 图标、编辑器 14px 字号对齐 | Zed `tooltip.rs:208`、`render_send_button`、`inline_prompt_editor.rs:1172`；aa-stack/aacode 本次 |
 | 2026-11-29 | 按观察纠正：编辑器 12px（agent_buffer_font_size），tooltip 去掉左上空白 | Zed `default.json:79` + 用户观察；aa-stack 本次 |
-| 2026-11-29 | 编辑器行加 pr_2p5(10px)，展开按钮比发送按钮左移 10px | Zed `render_message_editor:5682`；aacode 本次 |
+| 2026-11-29 | 纠正：展开/发送右边缘对齐；间距指上下（已加大） | 用户观察；aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
 | 2026-11-29 | `decorations: false` 的窗口没有系统边框，必须自绘四边/四角热区并调 `window::drag_resize(id, Direction)`（Wayland 走 xdg_toplevel.resize） | iced_runtime `window.rs` + winit；aacode 本次 |
+| 2026-11-29 | tooltip 内部对称留白（8/12），meta 不画键帽框 | 用户观察；aa-stack 本次 |
