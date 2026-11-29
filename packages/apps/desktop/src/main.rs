@@ -788,6 +788,7 @@ impl App {
                 Ok(bootstrap) => {
                     self.expected_server_id = Some(bootstrap.server_id);
                     self.connected_host = bootstrap.host.clone();
+                    eprintln!("[desktop] 本机 server 已启动: {}", bootstrap.host);
                     self.active_connection = Some((bootstrap.host, bootstrap.token));
                     self.server_status = "本机 server 已启动，正在连接…".to_owned();
                     Task::none()
@@ -817,6 +818,7 @@ impl App {
                 server_client::Event::Connected { descriptor, client_id, access_token, outgoing } => {
                     self.my_client_id = Some(client_id);
                     self.server_status = format!("已连接 {} ({})", descriptor.label, descriptor.server_id);
+                    eprintln!("[desktop] 已连接 server {} ({})", descriptor.label, descriptor.server_id);
                     if let Err(error) = self.catalog.remember(
                         &descriptor, &self.connected_host, Some(access_token),
                     ) {
@@ -1427,6 +1429,77 @@ fn window_settings() -> window::Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gui_renders_server_projects_and_new_thread_uses_current_agent() {
+        use aacode_protocol::{HostMessage, Project, ServerCapabilities, ServerDescriptor};
+        use acp_client::AgentDescriptor;
+
+        let (mut app, _) = App::boot();
+        let (outgoing, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let descriptor = ServerDescriptor {
+            server_id: "test-server".into(),
+            label: "test".into(),
+            platform: "linux".into(),
+            version: "0.1.0".into(),
+            protocol_version: 1,
+            capabilities: ServerCapabilities {
+                agents: true,
+                session_import: true,
+                session_fork: false,
+                steering: true,
+            },
+        };
+        let _ = app.update(Message::ServerEvent(server_client::Event::Connected {
+            descriptor,
+            client_id: "c1".into(),
+            access_token: "t1".into(),
+            outgoing,
+        }));
+        let agent = AgentDescriptor {
+            name: "fake".into(),
+            command: "aacode-fake-agent".into(),
+            args: vec![],
+        };
+        let _ = app.update(Message::ServerEvent(server_client::Event::Host(
+            HostMessage::Agents { agents: vec![agent] },
+        )));
+        let project = Project {
+            id: "p1".into(),
+            path: "/tmp".into(),
+            title: "tmp-project".into(),
+            created_at: "0".into(),
+        };
+        let _ = app.update(Message::ServerEvent(server_client::Event::Host(
+            HostMessage::Projects { projects: vec![project], recent: vec![], sequence: 1 },
+        )));
+        let _ = app.update(Message::ServerEvent(server_client::Event::Host(
+            HostMessage::SessionListed { sessions: vec![] },
+        )));
+
+        // 真正的 GUI 视图里能看到项目标题和空态文案。
+        {
+            let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+            assert!(ui.find("tmp-project").is_ok(), "左栏应显示 server 的项目");
+            assert!(ui.find("No threads yet").is_ok(), "空项目应显示 Zed 式空态");
+        }
+
+        // 项目头的 + 按钮最终发出的消息：用当前 agent 在该项目下新建会话。
+        let _ = app.update(Message::SidebarMessage(
+            window::Id::unique(), SidebarSide::Left,
+            SidebarMessage::NewThreadInProject("p1".into()),
+        ));
+        let mut found = false;
+        while let Ok(message) = rx.try_recv() {
+            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id } = message {
+                assert_eq!(agent, "fake");
+                assert_eq!(project_id, "p1");
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "应发出 SessionNew");
+    }
 
     #[test]
     fn left_sidebar_is_open_by_default() {
