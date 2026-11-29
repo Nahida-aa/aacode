@@ -11,6 +11,13 @@ pub enum SettingsError {
         source: std::io::Error,
     },
 
+    #[error("写入设置文件 {path} 失败：{source}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
     #[error("设置文件 {path} 无效：{message}")]
     Invalid { path: PathBuf, message: String },
 

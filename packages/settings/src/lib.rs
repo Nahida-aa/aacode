@@ -149,6 +149,64 @@ impl Default for TitleBarSettings {
     }
 }
 
+/// 就地改写 JSONC 里某个字符串字段，保留注释和其它内容。
+///
+/// 只替换 `"key": "旧值"` 的旧值部分；找不到 key 或值不是字符串就返回 `None`
+/// （调用方报错，不静默降级）。
+fn patch_string_field(text: &str, key: &str, value: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let key_pos = text.find(&needle)?;
+    let after_key = key_pos + needle.len();
+    let colon = after_key + text[after_key..].find(':')?;
+    let bytes = text.as_bytes();
+    let mut cursor = colon + 1;
+    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+        cursor += 1;
+    }
+    if bytes.get(cursor) != Some(&b'\"') {
+        return None;
+    }
+    // cursor 指向开引号本身；从它之后找闭引号，替换「引号+值+引号」整段。
+    let mut end = cursor + 1;
+    while end < bytes.len() {
+        match bytes[end] {
+            b'\\' => end += 2,
+            b'\"' => break,
+            _ => end += 1,
+        }
+    }
+    if end >= bytes.len() {
+        return None;
+    }
+    let escaped = value.replace('\\', "\\\\").replace('\"', "\\\"");
+    Some(format!("{}\"{}\"{}", &text[..cursor], escaped, &text[end + 1..]))
+}
+
+/// 把 `title_bar.button_layout` 写回设置文件（保留注释和其它字段）。
+pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> {
+    if value.trim().is_empty() {
+        return Err(SettingsError::Invalid {
+            path: path.to_path_buf(),
+            message: "button_layout 不能为空".to_owned(),
+        });
+    }
+    let text = std::fs::read_to_string(path).map_err(|source| SettingsError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let patched = patch_string_field(&text, "button_layout", value).ok_or_else(|| {
+        SettingsError::Invalid {
+            path: path.to_path_buf(),
+            message: "没找到字符串字段 title_bar.button_layout；第一版设置界面只支持改写已有字段"
+                .to_owned(),
+        }
+    })?;
+    std::fs::write(path, patched).map_err(|source| SettingsError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 /// 按协议分组的 provider 表（对齐 Zed `LanguageModelSettings`）。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct LanguageModelProviders {
@@ -1106,5 +1164,25 @@ mod tests {
             config.language_model_providers.openai_compatible["p"].headers["X-Quote"],
             ""
         );
+    }
+}
+
+
+#[cfg(test)]
+mod button_layout_write_tests {
+    use super::*;
+
+    #[test]
+    fn patch_preserves_comments_and_other_fields() {
+        let text = "{\n  // 注释\n  \"title_bar\": {\n    \"button_layout\": \"standard\"\n  },\n  \"proxy\": null\n}\n";
+        let out = patch_string_field(text, "button_layout", "platform_default").unwrap();
+        assert!(out.contains("// 注释"));
+        assert!(out.contains("\"proxy\": null"));
+        assert!(out.contains("\"button_layout\": \"platform_default\""));
+    }
+
+    #[test]
+    fn patch_returns_none_when_key_missing() {
+        assert!(patch_string_field("{\n}", "button_layout", "standard").is_none());
     }
 }
