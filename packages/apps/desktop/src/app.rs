@@ -406,13 +406,10 @@ impl App {
     pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
         // Zed 的真实结构：MultiWorkspace 的 h_flex() = [sidebar(全高), workspace 列]。
         // 标题栏是 workspace 列的第一个 child，不横跨全宽。
-        let session_label = self.sessions.current.as_deref().unwrap_or("未选择会话");
         let main_content = self
             .active_panel()
             .view(
                 &self.theme_palette,
-                &self.connection.status,
-                session_label,
                 self.projects.path.as_deref(),
                 self.message_editor_min_lines,
                 self.max_content_width,

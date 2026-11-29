@@ -259,34 +259,12 @@ impl AgentPanel {
     pub fn view<'a>(
         &'a self,
         theme: &'a AppTheme,
-        server_status: &'a str,
-        session_label: &'a str,
         project_path: Option<&'a std::path::Path>,
         min_lines: usize,
         max_content_width: usize,
         viewport_width: f32,
     ) -> Element<'a, Message> {
         let colors = theme.colors();
-
-        // 顶部细 header：会话名 + 连接状态（"Agent" 标题已移到窗口标题栏）。
-        let panel_header = iced::widget::container(
-            iced::widget::row![
-                iced::widget::text(session_label).size(12.).color(colors.text_muted),
-                iced::widget::Space::new().width(Length::Fill),
-                iced::widget::text(server_status).size(12.).color(colors.text_muted),
-            ]
-            .spacing(8),
-        )
-        .width(Length::Fill)
-        .padding([10, 16])
-        .style(move |_| iced::widget::container::Style {
-            border: iced::Border {
-                color: colors.border_variant,
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..iced::widget::container::Style::default()
-        });
 
         // 消息气泡：用户右对齐带底色，助手左对齐透明。
         let chat = iced::widget::scrollable(
@@ -514,7 +492,7 @@ impl AgentPanel {
         });
 
         let content: Element<'a, Message> =
-            iced::widget::column![panel_header, chat, top_rule, composer_strip].into();
+            iced::widget::column![chat, top_rule, composer_strip].into();
 
         let mut layers: Vec<Element<'a, Message>> = vec![content];
         if let Some(menu) = &self.model_menu {
