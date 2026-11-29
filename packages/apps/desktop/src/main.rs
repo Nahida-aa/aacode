@@ -157,6 +157,7 @@ enum Message {
     ServerEvent(server_client::Event),
     PromptChanged(String),
     PromptEdit(text_editor::Action),
+    OpenFileMention,
     MentionOptions(Vec<String>),
     InsertMention(String),
     DismissMention,
@@ -997,35 +998,10 @@ impl App {
                 self.prompt_content.perform(action);
                 match trigger {
                     Some(true) => {
-                        // @：列出当前项目根目录下的文件/目录作为 context。
-                        let root = self.project_path.clone();
-                        return Task::perform(
-                            async move {
-                                let Some(root) = root else {
-                                    return Vec::new();
-                                };
-                                let Ok(entries) = std::fs::read_dir(root) else {
-                                    return Vec::new();
-                                };
-                                let mut names: Vec<String> = entries
-                                    .filter_map(Result::ok)
-                                    .map(|e| {
-                                        let mut name = e
-                                            .file_name()
-                                            .to_string_lossy()
-                                            .into_owned();
-                                        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                                            name.push('/');
-                                        }
-                                        name
-                                    })
-                                    .collect();
-                                names.sort();
-                                names.truncate(20);
-                                names
-                            },
-                            Message::MentionOptions,
-                        );
+                        // Zed 的 @ 菜单是分类列表（Files & Directories / Symbols / …）。
+                        let position =
+                            self.last_cursor.unwrap_or(iced::Point::new(400.0, 600.0));
+                        self.mention_menu = Some(context_category_menu(position));
                     }
                     Some(false) => {
                         let position =
@@ -1037,6 +1013,34 @@ impl App {
                     }
                 }
                 Task::none()
+            }
+            Message::OpenFileMention => {
+                let root = self.project_path.clone();
+                self.mention_menu = None;
+                return Task::perform(
+                    async move {
+                        let Some(root) = root else {
+                            return Vec::new();
+                        };
+                        let Ok(entries) = std::fs::read_dir(root) else {
+                            return Vec::new();
+                        };
+                        let mut names: Vec<String> = entries
+                            .filter_map(Result::ok)
+                            .map(|e| {
+                                let mut name = e.file_name().to_string_lossy().into_owned();
+                                if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                                    name.push('/');
+                                }
+                                name
+                            })
+                            .collect();
+                        names.sort();
+                        names.truncate(20);
+                        names
+                    },
+                    Message::MentionOptions,
+                );
             }
             Message::MentionOptions(options) => {
                 let position = self.last_cursor.unwrap_or(iced::Point::new(400.0, 600.0));
@@ -1273,57 +1277,141 @@ impl App {
         // sidebar 的 1px 竖线从 top(0) 开始 → 越过最顶部。
         // Zed agent 面板根背景和侧边栏同色（surface/panel background）；
         // 只有输入框、编辑器、终端才是 editor_background。
+        // Zed agent 面板整体外观：细 header + 消息气泡 + 底部输入容器。
+        // 根背景和侧边栏同色；输入框/编辑器才是 editor_background。
         let main_background = colors.surface_background;
-        let header = column![
-            text(&self.server_status).size(14),
-            text(self.current_session.as_deref().unwrap_or("未选择会话")).size(12),
-        ]
-        .spacing(4)
-        .padding(12);
+
+        // 顶部：会话标题 + 状态，1px 下边框。
+        let panel_header = container(
+            iced::widget::column![
+                text("Agent").size(15.).color(colors.text),
+                iced::widget::row![
+                    text(self.current_session.as_deref().unwrap_or("未选择会话"))
+                        .size(12.)
+                        .color(colors.text_muted),
+                    iced::widget::Space::new().width(Length::Fill),
+                    text(&self.server_status).size(12.).color(colors.text_muted),
+                ]
+                .spacing(8),
+            ]
+            .spacing(4),
+        )
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(move |_| container::Style {
+            border: iced::Border {
+                color: colors.border_variant,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..container::Style::default()
+        });
+
+        // 消息气泡：用户右对齐带底色，助手左对齐透明。
         let chat = scrollable(
-            column(self.chat_lines.iter().map(|line| text(line).size(13).into()))
-                .spacing(6)
-                .padding(12),
+            iced::widget::column(self.chat_lines.iter().map(|line| {
+                let is_user = line.starts_with("you>");
+                let bubble = container(text(line.clone()).size(13.).color(colors.text))
+                    .padding(iced::Padding {
+                        top: 8.0,
+                        right: 12.0,
+                        bottom: 8.0,
+                        left: 12.0,
+                    })
+                    .style(move |_| container::Style {
+                        background: if is_user {
+                            Some(iced::Background::Color(colors.element_background))
+                        } else {
+                            None
+                        },
+                        border: iced::Border {
+                            color: colors.border_variant,
+                            width: if is_user { 0.0 } else { 1.0 },
+                            radius: 8.0.into(),
+                        },
+                        ..container::Style::default()
+                    });
+                container(bubble)
+                    .width(Length::Fill)
+                    .align_x(if is_user {
+                        iced::alignment::Horizontal::Right
+                    } else {
+                        iced::alignment::Horizontal::Left
+                    })
+                    .padding(iced::Padding {
+                        top: 0.0,
+                        right: if is_user { 16.0 } else { 0.0 },
+                        bottom: 0.0,
+                        left: if is_user { 0.0 } else { 16.0 },
+                    })
+                    .into()
+            }))
+            .spacing(12)
+            .padding([16, 20]),
         )
         .height(Length::Fill);
-        // Zed agent 输入框的 @ 上下文芯片（这里用当前项目演示）。
-        let mut prompt_lines = iced::widget::column![].spacing(6);
+
+        // 底部输入容器：上下文芯片 + 多行编辑器 + 动作行。
+        let mut composer_lines = iced::widget::column![].spacing(8);
         if let Some(path) = &self.project_path {
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
-            prompt_lines = prompt_lines.push(
+            composer_lines = composer_lines.push(
                 ContextChip::new(name)
                     .on_remove(Message::ClearProjectContext)
                     .into_element(&self.theme),
             );
         }
-        let mut prompt_row = row![
-            aa_ui_iced::prompt_editor(
-                &self.prompt_content,
-                "输入消息…（Enter 发送，Ctrl/Cmd+Enter 换行）",
-                Message::PromptEdit,
-                &self.theme,
-            ),
-            Tooltip::new(
-                button("发送").on_press(Message::SendPrompt),
-                "Send Message",
-            )
-            .meta("Enter")
-            .into_element(&self.theme),
-        ]
-        .spacing(8)
-        .padding(12);
-        prompt_lines = prompt_lines.push(prompt_row);
-        let prompt_row = prompt_lines;
-        let main_content = container(column![header, chat, prompt_row])
+        composer_lines = composer_lines.push(aa_ui_iced::prompt_editor(
+            &self.prompt_content,
+            "输入消息…（Enter 发送，Ctrl/Cmd+Enter 换行）",
+            Message::PromptEdit,
+            &self.theme,
+        ));
+        composer_lines = composer_lines.push(
+            iced::widget::row![
+                aa_ui_iced::IconButton::new(
+                    aa_icons::IconName::AtSign,
+                    Some(Message::PromptEdit(text_editor::Action::Edit(
+                        text_editor::Edit::Insert('@')
+                    ))),
+                )
+                    .icon_size(aa_ui_iced::IconSize::Small)
+                    .into_element(&self.theme),
+                iced::widget::Space::new().width(Length::Fill),
+                Tooltip::new(
+                    button("发送").on_press(Message::SendPrompt),
+                    "Send Message",
+                )
+                .meta("Enter")
+                .into_element(&self.theme),
+            ]
+            .spacing(8),
+        );
+        let composer = container(composer_lines)
             .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_| iced::widget::container::Style {
-                background: Some(main_background.into()),
-                ..Default::default()
+            .padding(12)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(colors.editor_background)),
+                border: iced::Border {
+                    color: colors.border,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..container::Style::default()
             });
+
+        let main_content = container(
+            iced::widget::column![panel_header, chat, container(composer).padding([12, 16])],
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(main_background.into()),
+            ..Default::default()
+        });
 
         // 标题栏隐藏 sidebar 所在那一侧的按钮（由 sidebar header 画同组，像素不变）。
         // 切换按钮在标题栏两端：位置天然固定（标题栏的宽度变化是主区那一列的事，
@@ -1634,6 +1722,36 @@ fn on_event(event: iced::Event, _status: iced::event::Status, window_id: window:
     }
 }
 
+/// Zed AddContextMenu 的分类外观（thread_view.rs:7005）。
+fn context_category_menu(position: iced::Point) -> ContextMenu<Message> {
+    let entries: [(&str, aa_icons::IconName, Option<&str>); 6] = [
+        (
+            "Files & Directories",
+            aa_icons::IconName::File,
+            Some("@file"),
+        ),
+        ("Symbols", aa_icons::IconName::Code, Some("@symbol")),
+        ("Threads", aa_icons::IconName::Thread, Some("@thread")),
+        ("Image", aa_icons::IconName::Image, Some("@image")),
+        (
+            "Selection",
+            aa_icons::IconName::CursorIBeam,
+            Some("@selection"),
+        ),
+        ("Branch Diff", aa_icons::IconName::GitBranch, Some("@diff")),
+    ];
+    let mut menu = ContextMenu::new(position);
+    for (label, icon, insert) in entries {
+        let message = if label == "Files & Directories" {
+            Message::OpenFileMention
+        } else {
+            Message::InsertMention(insert.unwrap().to_owned())
+        };
+        menu = menu.entry(ContextMenuEntry::new(label).icon(icon).on_press(message));
+    }
+    menu
+}
+
 /// 输入 `@` 后的上下文补全菜单（当前项目目录条目）。
 fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<Message> {
     let mut menu = ContextMenu::new(position);
@@ -1648,13 +1766,15 @@ fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<Mess
 /// 输入 `/` 后的斜杠命令菜单（第一版先放静态项）。
 fn slash_menu(position: iced::Point) -> ContextMenu<Message> {
     let mut menu = ContextMenu::new(position);
-    for (label, text) in [
-        ("Project Context", "@project"),
-        ("Terminal", "@terminal"),
-        ("Current File", "@file"),
+    for (label, icon, text) in [
+        ("Project Context", aa_icons::IconName::Folder, "@project"),
+        ("Terminal", aa_icons::IconName::Terminal, "@terminal"),
+        ("Current File", aa_icons::IconName::File, "@file"),
     ] {
         menu = menu.entry(
-            ContextMenuEntry::new(label).on_press(Message::InsertMention(text.to_owned())),
+            ContextMenuEntry::new(label)
+                .icon(icon)
+                .on_press(Message::InsertMention(text.to_owned())),
         );
     }
     menu

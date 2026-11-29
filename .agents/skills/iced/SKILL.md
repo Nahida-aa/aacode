@@ -420,6 +420,13 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 输入框用 `editor_background`。Zed `agent_panel.rs:6737` 的那处 `panel_background`
 是面板里某个覆盖层，别按它改根背景。
 
+**agent 面板整体外观**（Zed 风格）：根背景 surface_background（同侧边栏）；
+顶部细 header（标题 + 会话 + 状态 + 下边框）；消息气泡——用户右对齐带
+`element_background`，助手左对齐透明带 1px 边框；底部输入容器用
+`editor_background` + 1px 边框 + 8px 圆角，内含上下文芯片、多行编辑器、
+`@` 按钮和发送按钮。`@` 菜单外观对齐 Zed AddContextMenu 的分类列表
+（Files & Directories / Symbols / Threads / Image / Selection / Branch Diff，各带图标）。
+
 agent 输入区组件（Zed `inline_prompt_editor.rs`）：
 - `IconButtonShape::{Wide,Square}`、`Button` ✅
 - `ContextChip`（@ mention 芯片）✅ 已补，aa_ui_iced `context_chip.rs`
@@ -588,5 +595,6 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 补 agent 输入区组件：ContextChip、Tooltip.meta(keycaps)、KeybindingHint 键帽 | Zed `inline_prompt_editor.rs`；aa-stack/aacode 本次 |
 | 2026-11-29 | 多行编辑器第一版（text_editor）；Enter 发送 / Ctrl+Cmd+Enter 换行 | iced-kit composer；Zed prompt editor；aa-stack/aacode 本次 |
 | 2026-11-29 | @ mention 补全（项目目录条目）+ / 斜杠命令菜单 | Zed inline_prompt_editor；aacode 本次 |
+| 2026-11-29 | agent 面板整体 UI：header + 气泡 + 底部输入容器；@ 菜单分类外观 | Zed agent panel / AddContextMenu；aa-stack/aacode 本次 |
 | 2026-11-29 | 设置窗口重开时激活：X11/Windows/macOS 用 `gain_focus`，Wayland 用 `request_user_attention` 走 xdg_activation | iced_runtime `window.rs`；aacode 本次 |
 | 2026-11-29 | 多窗口输入路由：标题栏/侧边栏消息必须携带 `window_id`；`window::latest()` 在设置窗口打开后会把拖拽/双击作用到设置窗口 | iced `Program::view(window_id)`；aacode 本次 |
