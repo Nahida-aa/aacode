@@ -101,7 +101,9 @@ pub fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<
 fn wrapped_lines(text: &str, max_content_width: usize) -> usize {
     let available = (max_content_width as f32 - 24.0).max(80.0);
     let per_line = (available / 7.2).max(1.0) as usize;
-    text.lines()
+    // 用 split('\n') 而不是 lines()：lines() 不算末尾换行产生的空行，
+    // 导致「在最后一行按换行」后高度不长，要等输入字符才长。
+    text.split('\n')
         .map(|line| {
             let chars = line.chars().count().max(1);
             chars.div_ceil(per_line).max(1)
@@ -577,5 +579,18 @@ mod bounds_tests {
                 println!("{id}: {:?}", target.visible_bounds());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod wrapping_tests {
+    use super::*;
+
+    #[test]
+    fn trailing_newline_increases_line_count() {
+        assert_eq!(wrapped_lines("a", 850), 1);
+        assert_eq!(wrapped_lines("a\n", 850), 2);
+        assert_eq!(wrapped_lines("a\nb", 850), 2);
+        assert_eq!(wrapped_lines("a\nb\n", 850), 3);
     }
 }

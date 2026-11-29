@@ -474,7 +474,9 @@ message_editor 自身没有上下 padding（左右 4/8），别从 `inline_promp
 编辑器折行要显式 `.wrapping(Wrapping::WordOrGlyph)`（默认 Word 不拆超长词/URL，
 表现为「长行不换行、继续单行」）；需要 iced 的 `advanced` feature。
 编辑器行数从设置读 `agent.message_editor_min_lines`（默认 4，max = min×2），
-高度 = clamp(草稿行数, min, max) × 18px——超过 min 就长高、到 max 封顶。
+高度 = clamp(折行后行数, min, max) × 20px——超过 min 就长高、到 max 封顶。
+**行数要用 `split('\n')` 而不是 `str::lines()`**：后者不算末尾换行产生的空行，
+会导致「在最后一行按换行」后高度不长、要等输入字符才长。
 编辑器所在列必须 `width(Fill)`；**同一行里不能再有第二个 `Space(Fill)`**——
 iced 会把 Fill 宽度平分给多个子节点，编辑器只剩一半，右侧字符就像被覆盖。
 输入区限宽从 `agent.max_content_width`（默认 850）读：外层居中、**没有水平 padding**，
@@ -706,3 +708,4 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 直接修 image_handle 保留 alpha，废弃混色 workaround | aa-ui-iced `icon.rs`；aa-stack 本次 |
 | 2026-11-29 | pt_1 移到编辑器列自身，展开按钮贴行顶（Zed absolute top_0） | bounds 实测；aacode 本次 |
 | 2026-11-29 | 展开按钮 hover 恢复不透明度（opacity 0.5→1.0） | Zed `render_message_editor:5698`；aacode `fe9d8a8` |
+| 2026-11-29 | 行数用 split('\n') 而非 lines()，末尾换行立即长高 | 用户观察；aacode 本次 |
