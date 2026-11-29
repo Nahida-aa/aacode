@@ -34,6 +34,15 @@ impl RightSidebar {
             button_layout: WindowButtonLayout::read_from_system(),
         }
     }
+
+    /// 宿主把设置里的窗口按钮布局注入进来（不能各自再读系统，否则与标题栏不一致）。
+    pub fn set_button_layout(&mut self, layout: WindowButtonLayout) {
+        self.button_layout = layout;
+    }
+
+    pub fn button_layout(&self) -> WindowButtonLayout {
+        self.button_layout
+    }
 }
 
 /// 渲染整条右侧栏；复用左侧栏的消息类型，只发 Toggle / WindowControl。

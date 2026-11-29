@@ -63,6 +63,15 @@ impl ThreadSidebar {
         }
     }
 
+    /// 宿主把设置里的窗口按钮布局注入进来（不能各自再读系统，否则与标题栏不一致）。
+    pub fn set_button_layout(&mut self, layout: WindowButtonLayout) {
+        self.button_layout = layout;
+    }
+
+    pub fn button_layout(&self) -> WindowButtonLayout {
+        self.button_layout
+    }
+
     /// 替换列表（按显示时间倒序，调用方负责排序——与 aa-term 的 `rebuild_contents` 同款）。
     pub fn set_threads(&mut self, threads: Vec<ThreadInfo>) {
         self.threads = threads;

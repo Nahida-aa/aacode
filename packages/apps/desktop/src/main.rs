@@ -89,34 +89,36 @@ static SETTINGS_PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::syn
 
 impl App {
     fn boot() -> (Self, Task<Message>) {
+        // 窗口按钮布局只在这里从设置解析一次，标题栏和两侧 sidebar 共用同一份。
+        // 之前 sidebar 自己 read_from_system()，导致标题栏隐藏右按钮组后 sidebar
+        // 没画出来（设置选 standard 时右侧栏只剩切换按钮）。
+        let button_layout = button_layout_from_setting(
+            &aacode_settings::Settings::load(
+                &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
+            )
+                .map(|settings| settings.title_bar.button_layout.clone())
+                .unwrap_or_else(|_| "platform_default".to_owned()),
+        );
+        let mut left = ThreadSidebar::new();
+        left.set_button_layout(button_layout);
+        left.set_threads(vec![
+            ThreadInfo::new("demo-1", "连接一个 ACP agent"),
+            ThreadInfo::new("demo-2", "旧会话（示例）"),
+        ]);
+        left.activate("demo-1".into());
+        let mut right = RightSidebar::new();
+        right.set_button_layout(button_layout);
         (
             Self {
                 theme: AppTheme::dark(),
-                workspace: MultiWorkspace::new(
-                    {
-                        let mut left = ThreadSidebar::new();
-                        left.set_threads(vec![
-                            ThreadInfo::new("demo-1", "连接一个 ACP agent"),
-                            ThreadInfo::new("demo-2", "旧会话（示例）"),
-                        ]);
-                        left.activate("demo-1".into());
-                        left
-                    },
-                    RightSidebar::new(),
-                ),
+                workspace: MultiWorkspace::new(left, right),
                 resizing_sidebar: None,
                 last_cursor: None,
                 viewport: iced::Size::new(1280.0, 800.0),
                 project_menu: None,
                 project_search: String::new(),
                 project_path: None,
-                button_layout: button_layout_from_setting(
-                    &aacode_settings::Settings::load(
-                        &SETTINGS_PATH.get().and_then(|p| p.clone()).unwrap_or_else(aacode_settings::default_path)
-                    )
-                        .map(|settings| settings.title_bar.button_layout.clone())
-                        .unwrap_or_else(|_| "platform_default".to_owned()),
-                ),
+                button_layout,
             },
             Task::none(),
         )
@@ -584,6 +586,16 @@ mod tests {
         assert_eq!(app.project_menu, Some(iced::Point::new(111.0, 31.0)));
         let _ = app.update(Message::DismissProjectMenu);
         assert!(app.project_menu.is_none());
+    }
+
+    #[test]
+    fn boot_shares_button_layout_with_both_sidebars() {
+        let (app, _) = App::boot();
+        // 测试环境没有系统布局可读，standard 也不在测试配置里 → 都是 linux_default。
+        let expected = aa_ui_iced::WindowButtonLayout::linux_default();
+        assert_eq!(app.button_layout, expected);
+        assert_eq!(app.workspace.left().unwrap().button_layout(), expected);
+        assert_eq!(app.workspace.right().unwrap().button_layout(), expected);
     }
 
     #[test]

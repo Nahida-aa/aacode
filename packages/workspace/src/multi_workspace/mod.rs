@@ -83,6 +83,14 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         }
     }
 
+    pub fn left(&self) -> Option<&L> {
+        self.left.as_ref()
+    }
+
+    pub fn right(&self) -> Option<&R> {
+        self.right.as_ref()
+    }
+
     pub fn left_mut(&mut self) -> Option<&mut L> {
         self.left.as_mut()
     }

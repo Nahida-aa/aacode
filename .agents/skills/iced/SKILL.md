@@ -305,6 +305,10 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 右侧栏竖线在**左边缘**（`border_l_1`），所以拖拽手柄定位在 `viewport.width - right_width`
 处而不是窗口最右边；左右两侧消息都走 `SidebarMessage`，Toggle/WindowControl 通用处理。
 
+**布局必须同源**：`button_layout` 只能在 `App::boot` 里从设置解析一次，再注入两侧 sidebar。
+sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮组、sidebar 却没画」——
+表现为右侧栏只剩切换按钮（设置 `standard` 时踩过）。
+
 ## 更新记录
 
 | 日期 | 改动 | 依据 |
@@ -323,3 +327,4 @@ aacode 现在用 `rfd::AsyncFileDialog::pick_folder()`（`Task::perform` 里跑�
 | 2026-11-29 | PopoverMenu 改为锚点+角定位，对齐 Zed Add Project 落点；不是光标左上角 | Zed `sidebar.rs:6986`、`popover_menu.rs:246/376`；aacode 本次 |
 | 2026-11-29 | Open Local Folders 接 rfd 原生目录框，选中路径仅存内存、不持久化；取消不改当前项目 | Zed `recent_projects.rs:1999`、`workspace.rs:1843/7980`；aacode 本次 |
 | 2026-11-29 | 右侧栏组件：header 内切换按钮与标题栏等高；修右手柄定位到 sidebar 左边缘 | Zed `sidebar.rs:7715/8331`；aacode 本次 |
+| 2026-11-29 | 修 sidebar 各自读系统布局导致标题栏让位后按钮消失；改为 boot 解析一次注入两侧 | aacode 本次 |
