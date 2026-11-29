@@ -801,12 +801,24 @@ impl App {
                     Task::none()
                 }
                 server_client::Event::Host(message) => self.handle_host_message(message),
-                server_client::Event::Disconnected(error) => {
+                server_client::Event::Disconnected { message, retryable } => {
                     self.server = None;
-                    self.active_connection = None;
-                    let message = format!("连接断开: {error}");
-                    self.server_status = message.clone();
-                    return self.update(Message::ShowToast(Box::new(aa_ui_iced::Toast::error(message))));
+                    // 可重试时保留 subscription，退避循环还在跑；致命错误才停掉。
+                    if !retryable {
+                        self.active_connection = None;
+                        self.expected_server_id = None;
+                    }
+                    let status = if retryable {
+                        format!("{message} 后台重试中…")
+                    } else {
+                        format!("连接失败: {message}")
+                    };
+                    self.server_status = status.clone();
+                    if retryable {
+                        Task::none() // 重试中不弹 toast，避免刷屏
+                    } else {
+                        self.update(Message::ShowToast(Box::new(aa_ui_iced::Toast::error(status))))
+                    }
                 }
             },
             Message::PromptChanged(value) => {

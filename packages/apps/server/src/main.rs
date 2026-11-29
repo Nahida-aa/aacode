@@ -32,7 +32,8 @@ use session_registry::SessionRegistry;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 
-const DEFAULT_PORT: u16 = 3773;
+// 避开 t3code 的 3773，aacode 用自己的默认端口。
+const DEFAULT_PORT: u16 = 4773;
 
 #[tokio::main]
 async fn main() {
@@ -88,9 +89,13 @@ async fn run() -> Result<(), String> {
     }
 
     // 写完引导文件，同机 GUI 才知道真实 host 和身份，不会去猜默认端口。
+    // 用实际绑定的端口（--port=0 时也能写对）。
+    let actual_port = listener.local_addr()
+        .map_err(|error| format!("读取监听地址失败: {error}"))?
+        .port();
     write_local_bootstrap(
         &descriptor.server_id,
-        &format!("127.0.0.1:{port}"),
+        &format!("127.0.0.1:{actual_port}"),
         &access_token,
     )?;
 

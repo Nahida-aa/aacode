@@ -5,6 +5,7 @@
 //! - `connect`：WebSocket 握手 + 配对码认证，返回命令/事件两个通道
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use aacode_protocol::{
     ClientMessage, HostMessage, LocalBootstrap, PROTOCOL_VERSION, ServerDescriptor,
@@ -98,8 +99,16 @@ impl ConnectionCatalog {
 
 /// 配对前读 server 描述；协议版本不兼容时明确报错，不猜。
 pub async fn fetch_descriptor(host: &str) -> Result<ServerDescriptor, String> {
-    let url = format!("http://{}/environment", host.trim_end_matches('/'));
-    let response = reqwest::get(&url)
+    let host = host.trim_end_matches('/')
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let url = format!("http://{host}/environment");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|error| format!("创建 HTTP 客户端失败: {error}"))?;
+    let response = client.get(&url)
+        .send()
         .await
         .map_err(|error| format!("连接 {url} 失败: {error}"))?;
     if !response.status().is_success() {
@@ -158,7 +167,10 @@ pub async fn connect(host: &str, code: &str) -> Result<RemoteConnection, String>
     let mut client_id = String::new();
     let mut access_token = String::new();
     loop {
-        let Some(Ok(Message::Text(text))) = reader.next().await else {
+        let frame = tokio::time::timeout(Duration::from_secs(10), reader.next())
+            .await
+            .map_err(|_| "认证超时：server 没有回 AuthResult".to_owned())?;
+        let Some(Ok(Message::Text(text))) = frame else {
             return Err("认证期间连接断开".into());
         };
         let Some(message) = HostMessage::from_json(&text) else { continue };

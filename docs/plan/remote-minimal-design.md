@@ -131,7 +131,7 @@ ACP 是 client↔agent 协议，这里需要 client↔host 的「UI 同步协议
 复用 `aacode-cli` 的 REPL 交互逻辑，加一个 `remote` 子命令：
 
 ```bash
-aacode-cli remote --host 192.168.1.10:3773 --code K7QM2
+aacode-cli remote --host 192.168.1.10:4773 --code K7QM2
 # 进入 REPL，体验与本地 acp 模式一致
 ```
 

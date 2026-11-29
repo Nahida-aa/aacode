@@ -21,8 +21,9 @@ pub enum Event {
         outgoing: mpsc::UnboundedSender<ClientMessage>,
     },
     Host(HostMessage),
-    /// 连接失败或断开；后台会按退避重试（认证失败除外）。
-    Disconnected(String),
+    /// 连接失败或断开。retryable=false 表示认证失败/身份不匹配等致命错误，
+    /// 宿主应清掉订阅；否则订阅保留，由本模块的退避循环自动重连。
+    Disconnected { message: String, retryable: bool },
 }
 
 /// host/凭据变化时重建订阅（iced 按 data 身份区分 subscription）。
@@ -54,9 +55,10 @@ fn build(data: &(String, String, Option<String>)) -> BoxStream<'static, Event> {
                     if expected_server_id.as_deref().is_some_and(
                         |expected| expected != descriptor.server_id
                     ) {
-                        let _ = output.send(Event::Disconnected(
-                            "server 身份不匹配：地址上的服务不是预期的 server".into(),
-                        )).await;
+                        let _ = output.send(Event::Disconnected {
+                            message: "server 身份不匹配：地址上的服务不是预期的 server".into(),
+                            retryable: false,
+                        }).await;
                         return;
                     }
                     let _ = output.send(Event::Connected {
@@ -70,7 +72,10 @@ fn build(data: &(String, String, Option<String>)) -> BoxStream<'static, Event> {
                             return;
                         }
                     }
-                    let _ = output.send(Event::Disconnected("连接已关闭，正在重连…".into())).await;
+                    let _ = output.send(Event::Disconnected {
+                        message: "连接已关闭，正在重连…".into(),
+                        retryable: true,
+                    }).await;
                     // t3code：稳定连接超过 30s 后清空失败阶梯，下次断线快速重连。
                     if connected_at.elapsed() >= Duration::from_secs(30) {
                         failures = 0;
@@ -80,7 +85,10 @@ fn build(data: &(String, String, Option<String>)) -> BoxStream<'static, Event> {
                     let blocked = error.contains("认证失败")
                         || error.contains("不兼容")
                         || error.contains("身份不匹配");
-                    let _ = output.send(Event::Disconnected(error)).await;
+                    let _ = output.send(Event::Disconnected {
+                        message: error,
+                        retryable: !blocked,
+                    }).await;
                     if blocked {
                         // 凭据错误不会靠重试解决，交给用户重新配对。
                         return;
