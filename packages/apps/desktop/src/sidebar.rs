@@ -55,6 +55,8 @@ pub struct ThreadSidebar {
     /// 按项目分组的会话；非空时优先渲染分组，扁平列表作为兼容回退。
     groups: Vec<ProjectGroupInfo>,
     collapsed: HashSet<String>,
+    /// 当前悬停的项目 id（Zed 整行高亮，没有 selected 底色）。
+    hovered_project: Option<String>,
     active: Option<String>,
     /// 与标题栏同一份系统布局；让位时 sidebar 画同侧按钮。
     button_layout: WindowButtonLayout,
@@ -74,6 +76,7 @@ impl ThreadSidebar {
             threads: Vec::new(),
             groups: Vec::new(),
             collapsed: HashSet::new(),
+            hovered_project: None,
             active: None,
             button_layout: WindowButtonLayout::read_from_system(),
         }
@@ -96,6 +99,10 @@ impl ThreadSidebar {
     /// 用「项目 → 会话」替换列表（Zed 式层级）。
     pub fn set_groups(&mut self, groups: Vec<ProjectGroupInfo>) {
         self.groups = groups;
+    }
+
+    pub fn set_hovered_project(&mut self, id: Option<String>) {
+        self.hovered_project = id;
     }
 
     pub fn toggle_project(&mut self, id: String) {
@@ -136,6 +143,8 @@ pub enum SidebarMessage {
     NewThreadInProject(String),
     /// 项目头的 `···`：项目菜单（暂未实现）。
     ProjectMore(String),
+    /// 项目头悬停进入/离开。
+    ProjectHovered(String, bool),
     /// 窗口按钮（标题栏让位、由 sidebar header 画）。
     WindowControl(WindowControl),
     /// 在 header 空白处按下拖拽窗口（等价于标题栏拖拽）。
@@ -266,13 +275,22 @@ pub fn view<'a, Message: Clone + 'a>(
             let on_more = Rc::clone(&on_message);
             let new_id = group.id.clone();
             let more_id = group.id.clone();
+            let on_enter = Rc::clone(&on_message);
+            let on_exit = Rc::clone(&on_message);
+            let enter_id = group.id.clone();
+            let exit_id = group.id.clone();
+            let hovered = state.hovered_project.as_deref() == Some(group.id.as_str());
             let header = aa_ui_iced::ListHeader::new(theme, group.title.clone())
                 .expanded(!collapsed)
                 .selected(group.active)
+                .hovered(hovered)
                 .on_press(move || on_group(SidebarMessage::ActivateProject(gid.clone())))
                 .on_new(on_new(SidebarMessage::NewThreadInProject(new_id)))
                 .on_more(on_more(SidebarMessage::ProjectMore(more_id)))
                 .into_element();
+            let header = iced::widget::mouse_area(header)
+                .on_enter(on_enter(SidebarMessage::ProjectHovered(enter_id, true)))
+                .on_exit(on_exit(SidebarMessage::ProjectHovered(exit_id, false)));
             list = list.push(header);
             if collapsed {
                 continue;

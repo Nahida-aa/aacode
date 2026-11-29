@@ -360,6 +360,11 @@ impl App {
                             }
                         }
                     }
+                    SidebarMessage::ProjectHovered(id, entered) if side == SidebarSide::Left => {
+                        if let Some(left) = self.workspace.left_mut() {
+                            left.set_hovered_project(if entered { Some(id) } else { None });
+                        }
+                    }
                     SidebarMessage::ProjectMore(id) if side == SidebarSide::Left => {
                         self.server_status = format!("项目菜单尚未接入: {id}");
                     }
