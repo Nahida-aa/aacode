@@ -1,5 +1,6 @@
 //! aacode-server 的 Rust 客户端库。
 //!
+//! - [`Route`]：怎么到达 server（本机引导 / 远端直连），凭据随 route 一起给
 //! - `ConnectionCatalog`：本地保存的已知 server（多 server），按 server_id 分键
 //! - `fetch_descriptor`：配对前读 `GET /environment`，校验协议版本
 //! - `connect`：WebSocket 握手 + 配对码认证，返回命令/事件两个通道
@@ -19,6 +20,38 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
+/// 怎么到达 server。传输路径在这里显式分叉，上层（GUI 订阅、CLI REPL）只认
+/// 「拿到命令/事件通道」，不再自己拼 host + 凭据。
+///
+/// 今天只有两条真实路径；中继 / SSH 隧道接入时在这里加变体，
+/// 并在 [`connect`] 里显式分派（顺带让所有调用方编译期审查一遍）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Route {
+    /// 本机 server：引导文件里的 loopback 地址 + server 自签令牌，免配对码。
+    Primary { host: String, credential: String },
+    /// 远端直连：地址 + 凭据（配对码换回长效令牌，或目录里保存的长效令牌）。
+    Bearer { host: String, credential: String },
+}
+
+impl Route {
+    /// 地址 host（不含 scheme），供 HTTP 探测与目录记录使用。
+    pub fn host(&self) -> &str {
+        match self {
+            Self::Primary { host, .. } | Self::Bearer { host, .. } => host,
+        }
+    }
+
+    fn credential(&self) -> &str {
+        match self {
+            Self::Primary { credential, .. } | Self::Bearer { credential, .. } => credential,
+        }
+    }
+}
+
+/// 连接目录里的一条：server 身份 + 最近一次连上用的 route。
+///
+/// `host` / `access_token` 就是最近那次直连 route 的落盘形式（identity 与
+/// 传输分开存，relay / ssh 将来加字段时按 `#[serde(default)]` 兼容老文件）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectionEntry {
     pub server_id: String,
@@ -34,6 +67,16 @@ pub struct ConnectionEntry {
     #[serde(default)]
     pub version: Option<String>,
     pub last_connected_at: Option<String>,
+}
+
+impl ConnectionEntry {
+    /// 上次怎么连上的：有长效令牌才可重放，否则得重新配对。
+    pub fn route(&self) -> Option<Route> {
+        self.access_token.as_ref().map(|token| Route::Bearer {
+            host: self.host.clone(),
+            credential: token.clone(),
+        })
+    }
 }
 
 /// 连接目录的默认位置：`$AACODE_CONNECTIONS` 优先，否则 `{home}/connections.json`。
@@ -188,7 +231,17 @@ pub struct RemoteConnection {
 }
 
 /// 握手：读 descriptor → WS 连接 → 发 Auth → 等 AuthResult。
-pub async fn connect(host: &str, code: &str) -> Result<RemoteConnection, String> {
+pub async fn connect(route: &Route) -> Result<RemoteConnection, String> {
+    match route {
+        // 两条直连路径目前共用同一条 HTTP 探测 + WS 握手；
+        // 中继 / SSH 隧道接入时在这里分叉。
+        Route::Primary { .. } | Route::Bearer { .. } => {
+            handshake(route.host(), route.credential()).await
+        }
+    }
+}
+
+async fn handshake(host: &str, code: &str) -> Result<RemoteConnection, String> {
     let descriptor = fetch_descriptor(host).await?;
     let url = format!("ws://{}/ws", host.trim_end_matches('/'));
     let (ws, _) = tokio_tungstenite::connect_async(&url)

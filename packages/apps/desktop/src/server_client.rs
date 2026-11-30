@@ -26,24 +26,22 @@ pub enum Event {
     Disconnected { message: String, retryable: bool },
 }
 
-/// host/凭据变化时重建订阅（iced 按 data 身份区分 subscription）。
+/// route/身份变化时重建订阅（iced 按 data 身份区分 subscription）。
 pub fn subscription(
-    host: String,
-    credential: String,
+    route: aacode_client::Route,
     expected_server_id: Option<String>,
 ) -> Subscription<Event> {
-    Subscription::run_with((host, credential, expected_server_id), build)
+    Subscription::run_with((route, expected_server_id), build)
 }
 
-fn build(data: &(String, String, Option<String>)) -> BoxStream<'static, Event> {
-    let host = data.0.clone();
-    let credential = data.1.clone();
-    let expected_server_id = data.2.clone();
+fn build(data: &(aacode_client::Route, Option<String>)) -> BoxStream<'static, Event> {
+    let route = data.0.clone();
+    let expected_server_id = data.1.clone();
     stream::channel(64, |mut output: iced::futures::channel::mpsc::Sender<Event>| async move {
         let mut failures = 0u32;
         loop {
             let connected_at = std::time::Instant::now();
-            match aacode_client::connect(&host, &credential).await {
+            match aacode_client::connect(&route).await {
                 Ok(connection) => {
                     let RemoteConnection {
                         descriptor,

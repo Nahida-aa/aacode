@@ -317,14 +317,14 @@ impl App {
                 else {
                     return Task::none();
                 };
-                let Some(token) = entry.access_token.clone() else {
+                let Some(route) = entry.route() else {
                     let message =
                         format!("{} 没有保存的令牌：请用配对码重新连接一次", entry.label);
                     self.connection.status = message.clone();
                     return self.show_error_toast(message);
                 };
                 self.overlays.connect_menu = None;
-                self.connection.active = Some((entry.host.clone(), token));
+                self.connection.active = Some(route);
                 self.connection.connected_host = entry.host.clone();
                 // 目录里记录过 server_id，连接后仍要校验地址上的服务是不是它。
                 self.connection.expected_server_id = Some(entry.server_id.clone());

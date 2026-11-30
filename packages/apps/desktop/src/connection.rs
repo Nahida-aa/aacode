@@ -21,8 +21,8 @@ pub struct ServerSession {
 pub struct Connection {
     pub remote_host: String,
     pub remote_code: String,
-    /// 当前订阅的 server（host, 凭据）；Some 时启用 WS subscription。
-    pub active: Option<(String, String)>,
+    /// 当前订阅的 server route（本机引导 / 远端直连）；Some 时启用 WS subscription。
+    pub active: Option<aacode_client::Route>,
     /// 当前连接的 host（自动连接时也要记住，供上报项目用）。
     pub connected_host: String,
     /// 同机引导文件里的 server_id；连接后校验，防止连错端口上的其它服务。
@@ -76,7 +76,10 @@ impl App {
             }
             Message::Connect { host, code } => {
                 self.overlays.connect_menu = None;
-                self.connection.active = Some((host.clone(), code.clone()));
+                self.connection.active = Some(aacode_client::Route::Bearer {
+                    host: host.clone(),
+                    credential: code,
+                });
                 self.connection.connected_host = host.clone();
                 // 手动连接走配对码/目录令牌，不能再拿同机引导的 server_id 校验远端。
                 self.connection.expected_server_id = None;
@@ -97,7 +100,10 @@ impl App {
                         bootstrap.host,
                         bootstrap.pid
                     );
-                    self.connection.active = Some((bootstrap.host, bootstrap.token));
+                    self.connection.active = Some(aacode_client::Route::Primary {
+                        host: bootstrap.host,
+                        credential: bootstrap.token,
+                    });
                     self.connection.status = "本机 server 已启动，正在连接…".to_owned();
                     Task::none()
                 }
@@ -121,7 +127,10 @@ impl App {
                             bootstrap.host, bootstrap.pid
                         );
                         // active 变了（新端口/令牌）→ 订阅按新地址重建。
-                        self.connection.active = Some((bootstrap.host, bootstrap.token));
+                        self.connection.active = Some(aacode_client::Route::Primary {
+                            host: bootstrap.host,
+                            credential: bootstrap.token,
+                        });
                         self.connection.status = "本机 server 已重启，正在连接…".to_owned();
                         Task::none()
                     }

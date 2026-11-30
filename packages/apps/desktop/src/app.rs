@@ -116,26 +116,25 @@ impl App {
         // 免配对码也不会连错端口）；否则用目录里保存的远端长效令牌。
         let (auto, expected_server_id) = match aacode_client::local_bootstrap() {
             Some(bootstrap) => (
-                Some((bootstrap.host.clone(), bootstrap.token)),
+                Some(aacode_client::Route::Primary {
+                    host: bootstrap.host,
+                    credential: bootstrap.token,
+                }),
                 Some(bootstrap.server_id),
             ),
+            // 目录里的远端：地址可达且有长效令牌才自动连（否则等用户重新配对）。
             None => (
                 catalog
                     .entries()
                     .iter()
                     .filter(|entry| std::net::TcpStream::connect(&entry.host).is_ok())
-                    .find_map(|entry| {
-                        entry
-                            .access_token
-                            .as_ref()
-                            .map(|token| (entry.host.clone(), token.clone()))
-                    }),
+                    .find_map(|entry| entry.route()),
                 None,
             ),
         };
         let connected_host = auto
             .as_ref()
-            .map(|(host, _)| host.clone())
+            .map(|route| route.host().to_owned())
             .unwrap_or_default();
         // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
         let remote_host_default = if !connected_host.is_empty() {
@@ -437,11 +436,10 @@ impl App {
             iced::system::theme_changes().map(Message::SystemThemeChanged),
             iced::time::every(std::time::Duration::from_secs(30)).map(|_| Message::Tick),
         ];
-        if let Some((host, code)) = &self.connection.active {
+        if let Some(route) = &self.connection.active {
             subs.push(
                 crate::server_client::subscription(
-                    host.clone(),
-                    code.clone(),
+                    route.clone(),
                     self.connection.expected_server_id.clone(),
                 )
                 .map(|event| Message::Connection(connection::Message::Event(event))),

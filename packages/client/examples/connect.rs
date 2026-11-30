@@ -2,12 +2,13 @@
 //! cargo run -p aacode_client --example connect -- <host> [code]
 //! 省略 code 时用连接目录里保存的长效令牌（模拟启动自动连接）。
 
+use aacode_client::Route;
 use aacode_protocol::ClientMessage;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let (host, credential) = match args.next() {
+    let route = match args.next() {
         Some(host) => {
             let credential = match args.next() {
                 Some(code) => code,
@@ -21,17 +22,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .ok_or("连接目录里没有该 server 的长效令牌")?
                 }
             };
-            (host, credential)
+            Route::Bearer { host, credential }
         }
         // 无参数：同机免配对码引导（桌面端启动走的就是这条）。
         None => {
             let bootstrap = aacode_client::local_bootstrap()
                 .ok_or("同机没有 server 引导文件")?;
-            (bootstrap.host, bootstrap.token)
+            Route::Primary {
+                host: bootstrap.host,
+                credential: bootstrap.token,
+            }
         }
     };
 
-    let mut connection = aacode_client::connect(&host, &credential).await?;
+    let host = route.host().to_owned();
+    let mut connection = aacode_client::connect(&route).await?;
     eprintln!("已连接 {} token={}", connection.descriptor.server_id, connection.access_token);
     let mut catalog = aacode_client::ConnectionCatalog::load(
         aacode_client::catalog_path(&aacode_config::home()),
