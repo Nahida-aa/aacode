@@ -166,8 +166,9 @@ t3code 自存副本（§5.1）之外还有另一条路：**客户端不存对话
 - **v1**：`session/load` 按规范就是「加载并重放」，历史经 `session/update` 通知到达；
   响应里的 `modes` / `config_options` 我们目前不消费。agent 不支持 load 时没有退路，
   错误向上报（v1 没有不带重放的 resume）。
-- **投影**：`ThreadProjection` 本来就是 upsert 语义（文本按 message id 合并、工具调用按 id
-  更新、用户消息按末条追加），重放条目重复应用是幂等的，不需要额外去重。
+- **实体**：server 侧的会话实体叫 `AcpThread`（`acp_types`），角色对应 Zed 同名结构——
+  只是 Zed 放在客户端进程、我们放在 server 进程。它本来是 upsert 语义（文本按 message id
+  合并、工具调用按 id 更新、用户消息按末条追加），重放条目重复应用是幂等的，不需要去重。
 - **复用**：会话已 live（agent 进程在跑）时直接复用，不重放——与 Zed 的
   `open_or_create_session` 一致。
 

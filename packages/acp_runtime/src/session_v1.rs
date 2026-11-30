@@ -11,13 +11,13 @@ use agent_client_protocol::Client;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use acp_types::compat::from_v1;
-use acp_types::{PermissionDecision, PermissionPrompt, ThreadEntry, ThreadProjection};
+use acp_types::{PermissionDecision, PermissionPrompt, ThreadEntry, AcpThread};
 
 use crate::permission::PermissionClient;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use crate::session::{PromptOutcome, SessionError};
 
-pub(crate) fn apply_v1(projection: &mut ThreadProjection, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
+pub(crate) fn apply_v1(projection: &mut AcpThread, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
     match from_v1(update) {
         Some(v2_update) => projection.apply_with_changes(v2_update),
         None => Vec::new(),
@@ -42,7 +42,7 @@ where
 
     let collected_for_handler = Arc::clone(&collected);
     let on_entry_for_handler = Arc::clone(&on_entry);
-    let projection = Arc::new(Mutex::new(ThreadProjection::new()));
+    let projection = Arc::new(Mutex::new(AcpThread::new()));
 
     Client
         .v1()

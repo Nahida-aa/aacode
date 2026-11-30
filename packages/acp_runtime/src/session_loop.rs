@@ -67,7 +67,7 @@ where
     F: FnMut(ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let projection = Arc::new(Mutex::new(acp_types::ThreadProjection::new()));
+    let projection = Arc::new(Mutex::new(acp_types::AcpThread::new()));
     let on_entry = Arc::new(Mutex::new(on_entry));
 
     let projection_for_handler = Arc::clone(&projection);
@@ -250,7 +250,7 @@ where
     F: FnMut(ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let projection = Arc::new(Mutex::new(acp_types::ThreadProjection::new()));
+    let projection = Arc::new(Mutex::new(acp_types::AcpThread::new()));
     let on_entry = Arc::new(Mutex::new(on_entry));
     let (idle_tx, mut idle_rx) = unbounded_channel::<Option<String>>();
     let (other_tx, mut other_rx) = unbounded_channel::<v2::UpdateSessionNotification>();

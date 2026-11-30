@@ -63,17 +63,19 @@ pub enum ThreadState {
     Other(String),
 }
 
-/// 把 ACP `session/update` 折叠成条目。
+/// 会话实体：ACP `session/update` 折叠出来的条目集合。
 ///
+/// 角色对应 Zed 的 `AcpThread`（那边在客户端进程，我们在 server 进程）：
+/// 一个线程一份，随连接创建、随连接消失；历史永远由 agent 重放重建。
 /// 消息 id → 条目下标，文本增量按 id 追加；`agent_message` 快照
 /// （content = Undefined / Null / Value）分别保留 / 清空 / 替换。
 #[derive(Debug, Default)]
-pub struct ThreadProjection {
+pub struct AcpThread {
     entries: Vec<ThreadEntry>,
     messages: std::collections::HashMap<String, usize>,
 }
 
-impl ThreadProjection {
+impl AcpThread {
     pub fn new() -> Self {
         Self::default()
     }
@@ -290,7 +292,7 @@ mod tests {
 
     #[test]
     fn chunks_append_and_snapshot_replaces() {
-        let mut projection = ThreadProjection::new();
+        let mut projection = AcpThread::new();
         let id = acp::MessageId::new("m1");
         projection.apply(acp::SessionUpdate::AgentMessageChunk(
             acp::ContentChunk::new("hello ".into(), id.clone()),
@@ -314,7 +316,7 @@ mod tests {
 
     #[test]
     fn compaction_is_a_marker_not_a_deletion() {
-        let mut projection = ThreadProjection::new();
+        let mut projection = AcpThread::new();
         projection.apply(acp::SessionUpdate::UserMessageChunk(
             acp::ContentChunk::new("hi".into(), acp::MessageId::new("u1")),
         ));

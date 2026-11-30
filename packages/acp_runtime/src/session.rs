@@ -10,7 +10,7 @@ use agent_client_protocol::v2::{ConnectionTo, Responder, schema};
 use agent_client_protocol::{Client, Error};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use acp_types::{PermissionDecision, PermissionPrompt, ThreadEntry, ThreadProjection};
+use acp_types::{PermissionDecision, PermissionPrompt, ThreadEntry, AcpThread};
 
 use crate::permission::PermissionClient;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
@@ -61,7 +61,7 @@ where
 
     let collected_for_handler = Arc::clone(&collected);
     let on_entry_for_handler = Arc::clone(&on_entry);
-    let projection_for_handler = Arc::new(Mutex::new(ThreadProjection::new()));
+    let projection_for_handler = Arc::new(Mutex::new(AcpThread::new()));
     let idle_tx_for_handler = idle_tx.clone();
     let active_for_handler = Arc::new(Mutex::new(false));
 
