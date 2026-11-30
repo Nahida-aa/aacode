@@ -1,0 +1,141 @@
+# 客户端 / 服务端分层重构计划
+
+> 性质：计划文档（怎么改、按什么顺序）。
+> 需求判据见 [`../requirements/remote-auth-and-storage.md`](../requirements/remote-auth-and-storage.md)；
+> 决策依据见 [ADR 0006](../decisions/0006-auth-policy-and-credentials.md)、[ADR 0007](../decisions/0007-acp-types-runtime-and-client-layering.md)。
+> 前提：**未发布标准版**，不做兼容层、不留 re-export 过渡，旧路径直接删。
+
+## 1. 现状问题（事实）
+
+| 问题 | 证据 |
+|---|---|
+| 类型库与 agent 运行时同包 | `acp_client` 同时导出 `entries`（纯投影）与 `spawn` / `session_loop`（`std::process` + `blocking`）：`packages/acp_client/src/lib.rs:5-45`、`spawn.rs:86-141` |
+| 协议层被进程栈污染 | `aacode_protocol` 依赖 `acp_client`，浏览器端被迫绕过 tokio/uuid 限制才能编译 |
+| 连接状态没有 owner | desktop 在 `server_client.rs:96-113` 自己退避、`connection.rs:239-270` 自己维护重试状态；CLI `remote.rs` 另写一套且没有重连；`aacode_client` 只给裸通道 |
+| 传输与持久化耦合 | `packages/client/src/lib.rs` 601 行：`Route` + 目录 + 文件存储 + 浏览器存储 + 握手 + `RemoteConnection` 全在一个文件 |
+| server 连接语义集中在一个文件 | `server/src/main.rs` 697 行：启动、WS 循环、Auth、分发、广播、HTTP；认证是循环里的 `code == state.code || code == state.access_token` |
+
+## 2. 目标包图
+
+```text
+acp_types ──────────────► aacode_protocol ──────────────┐
+   ▲                                                     │
+   └── acp_runtime ─────► server                         │
+                                                         │
+aacode_storage ◄── aacode_runtime ──► desktop / cli / web / mobile
+                        ▲
+                aacode_transport
+```
+
+依赖单向，**不允许反向**：`aacode_protocol` 不认识 `acp_runtime`；`aacode_transport` 不认识目录与凭据；`aacode_runtime` 不认识任何平台 API。
+
+| 包（目录） | 只负责 | 禁止 |
+|---|---|---|
+| `acp_types`（`packages/acp_types`） | 纯 serde DTO、线程投影、permission/elicitation 提示结构 | 进程、stdio、tokio runtime |
+| `acp_runtime`（`packages/acp_runtime`） | spawn agent、session loop、`probe_capabilities`、`list_agent_sessions` | 被 client / protocol 依赖 |
+| `aacode_protocol`（`packages/protocol`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
+| `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB / localStorage 实现 | 知道任何业务字段 |
+| `aacode_transport`（`packages/transport`，由 `packages/client` 更名） | `Route`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
+| `aacode_runtime`（`packages/runtime`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
+
+## 3. 关键接口
+
+### 3.1 Route 不带凭据
+
+```rust
+pub struct Route { pub kind: RouteKind, pub host: String }   // Primary | Bearer
+```
+
+凭据由 `CredentialStore` 按 `server_id` 提供；连接顺序固定为
+「拉 descriptor → 校验 `server_id` 与协议版本 → 才发送凭据」。
+
+### 3.2 异步存储
+
+```rust
+pub trait Storage {
+    async fn load(&self, key: &str) -> Result<Option<String>, String>;
+    async fn save(&self, key: &str, value: &str) -> Result<(), String>;
+}
+```
+
+不做 `Send` 约束（浏览器的 future 不 `Send`）；native 用 `tokio::fs` + 临时文件 rename（0600）。
+
+### 3.3 连接 supervisor（唯一重试 owner）
+
+```text
+Disconnected → Connecting → Authenticating → Ready
+                    ↑              │
+                    └── Reconnecting{attempt, reason} ←┘
+```
+
+对外只暴露 `Event::StateChanged` / `Event::Server(HostMessage)` 与 `send(ClientMessage)`；
+凭据失效（不可重试）与网络断开（可重试）必须分开（需求 R6）。
+
+### 3.4 认证协议改版
+
+```text
+ClientMessage::Auth { credential, client: ClientInfo }   // label / kind / version
+HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
+```
+
+`client_token` 是**该客户端自己的**长期凭据，不再是 server 全局 token；server 侧新增
+`ClientRegistry`（0600）支持列出与撤销。
+
+## 4. 阶段
+
+### P1 拆 `acp_types` / `acp_runtime`
+
+- 迁出纯类型：`entries`、`config_options`、permission/elicitation 的提示结构、
+  `agent_info` 的 DTO 部分（`probe_capabilities` 留在 runtime）。
+- `acp_runtime` 依赖 `acp_types`；`aacode_protocol` 改为只依赖 `acp_types`。
+- 删除 `agent-client-protocol` 的 `process` / `stdio` 从 client 侧依赖链上的出现。
+- 验收：`cargo check --workspace --all-targets`；`cargo check -p aacode_protocol --target wasm32-unknown-unknown`
+  的依赖树里不再有 `blocking` / `async-process` / `tokio/process`。
+
+### P2 拆 `aacode_storage` / `aacode_runtime`
+
+- `Storage`、`FileStorage`、`LocalStorage`、`ConnectionCatalog` 从 `aacode_client` 迁出。
+- 目录与凭据分成两个 store（需求 R8）；存储接口异步化（R9）。
+- 引入 `ConnectionManager`，用假 transport + 内存 storage 写状态机单测。
+- 验收：`packages/client` 只剩 `Route`、`fetch_descriptor`、`connect` 和 `RemoteConnection`；
+  目录/凭据代码零 `cfg(feature)`。
+
+### P3 desktop / CLI 改用 runtime
+
+- 删除 `desktop/src/server_client.rs` 的退避与 `connection.rs` 里的重试状态机。
+- CLI 的 `remote.rs` 只保留 REPL 命令解析，连接与重连交给 runtime。
+- 验收：全仓只剩一份退避实现；两端行为不变。
+
+### P4 server 认证重构
+
+- 新增 `server/src/auth/`：`policy`（`DesktopManagedLocal` / `Loopback` / `RemoteReachable`）、
+  一次性配对码（TTL + 尝试次数）、`ClientRegistry`、`revoke`。
+- `AuthResult` 不再回传全局 token；`/environment` 返回 auth policy 供客户端选择交互。
+- 新增 CLI 管理命令（列出 / 撤销客户端）。
+- 验收：需求 R1–R6 的验收判据逐条可测。
+
+### P5 Web / 移动接入
+
+- Web：iced wasm 入口 + IndexedDB + fragment 配对；`aacode-server` 托管静态资源（P6 的前置）。
+- Mobile：复用 `aacode_runtime`，只替换 storage 与布局。
+- 验收：浏览器完成「配对 → 会话列表 → 进会话看消息」。
+
+### P6 server 模块化收尾
+
+- `main.rs` 只做 wiring：`state.rs`、`ws.rs`、`auth/`、`http.rs`、`bootstrap.rs`。
+- 删除 `server/src/protocol.rs`（2 行 re-export），直接用 `aacode_protocol`。
+- 验收：`main.rs` < 150 行；单文件不再同时持有认证与命令分发。
+
+## 5. 删除清单（不做兼容）
+
+- `acp_client` 的 `process/stdio` 全局开启。
+- `server/src/protocol.rs`。
+- `ConnectionCatalog` 的同步接口与 `aacode_client` 里的目录代码。
+- `HostMessage::AuthResult.access_token`（全局 token 回显）。
+- desktop 的 `backoff` 与 CLI 的伪连接状态。
+- 浏览器端的 `uuid` js feature hack（P1 后 `aacode_protocol` 不再依赖运行时链）。
+
+## 6. 顺序理由
+
+P1 是机械拆分、风险最低且立刻让协议层变轻；P2/P3 把"重连只有一份"变成结构保证；
+P4 依赖 P2 的凭据模型（否则要做两遍）；P5 依赖 P2 的异步存储与 P1 的轻协议层。

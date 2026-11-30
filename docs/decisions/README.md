@@ -70,8 +70,12 @@ docs/decisions/
 | [0003](0003-session-recovery-discoverability.md) | 会话恢复双入口：管理入口 + 异常恢复入口，用用户心智词汇 | accepted | 2026-11-29 |
 | [0005](0005-t3-style-provider-refactor.md) | 是否重构成 T3 Code 式 provider 模型：建议不做整体重构，局部借鉴能力缓存与模型目录 | proposed | 2026-11-30 |
 | [0004](0004-ws-serde-over-fnrpc.md) | client↔server 保持 WebSocket + serde enum，传输层用 axum；不迁 fnrpc | accepted | 2026-11-29 |
+| [0006](0006-auth-policy-and-credentials.md) | 认证按可达性分档（本机免配对 / 远端必须配对），凭据按客户端发放且可撤销 | accepted | 2026-11-30 |
+| [0007](0007-acp-types-runtime-and-client-layering.md) | 拆分 `acp_types` / `acp_runtime`；客户端按传输 / 会话 / 存储分层，重连只有一份 | accepted | 2026-11-30 |
 
 ## 相关文档
 
 - `../plan/acp-client-positioning.md` —— 早期定位与阶段计划（本目录决策的背景来源）。
+- `../requirements/` —— 功能需求与验收判据（ADR 的需求来源）。
+- `../plan/refactor-layering.md` —— 0006 / 0007 的实施顺序与验收。
 - `../advanced/` —— 高级需求与竞品实测（T3 Code / Zed / OpenCode 源码核对）。
