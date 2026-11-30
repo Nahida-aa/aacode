@@ -6,6 +6,7 @@
 mod agents;
 mod capability_cache;
 mod environment;
+mod model_catalog;
 mod lock;
 mod project_registry;
 mod protocol;
@@ -20,6 +21,7 @@ use aacode_worktree::{create_linked_worktree, repository_summary};
 use agents::{AgentRegistry, AgentsSnapshot};
 use capability_cache::CapabilityCache;
 use environment::{ServerDescriptor, descriptor, load_or_create_access_token, write_local_bootstrap};
+use model_catalog::ModelCatalog;
 use axum::{
     Router,
     extract::{
@@ -127,6 +129,7 @@ async fn run() -> Result<(), String> {
                 });
             }) as Arc<dyn Fn(&str, &acp_types::AgentCapabilitiesSummary) + Send + Sync>
         })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
+        models: Arc::new(ModelCatalog::load().map_err(|error| format!("加载模型目录失败: {error}"))?),
         broadcast_tx,
         cwd,
     });
@@ -187,6 +190,8 @@ struct ServerState {
     agents: Arc<AgentRegistry>,
     /// 能力探测缓存：避免每次 Capabilities 都 spawn agent。
     capabilities: Arc<CapabilityCache>,
+    /// 模型目录：bundle manifest（离线基线）+ 远端刷新。
+    models: Arc<ModelCatalog>,
     broadcast_tx: broadcast::Sender<HostMessage>,
     cwd: std::path::PathBuf,
 }
@@ -301,13 +306,19 @@ async fn handle_client(
                         }
                     }
                     ClientMessage::Capabilities { agent } => {
+                        // 顺带刷新模型 manifest（5min TTL 门控；过期才拉 CDN）。
+                        let _ = state.models.refresh_if_needed().await;
                         // 走缓存：命中（签名一致 + TTL 内）直接回，否则 probe 并写回。
                         let result = match state.agents.spec(&agent) {
                             Ok(spec) => state.capabilities.get(&agent, &spec).await,
                             Err(error) => Err(error),
                         };
                         match result {
-                            Ok(capabilities) => {
+                            Ok(mut capabilities) => {
+                                // probe 没拿到模型时，用 bundle manifest 兜底（离线基线）。
+                                if capabilities.models.is_empty() {
+                                    capabilities.models = state.models.models_for(&agent);
+                                }
                                 writer.send(WsMessage::Text(
                                     HostMessage::CapabilitiesResult { agent, capabilities }
                                         .to_json().into()

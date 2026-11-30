@@ -15,6 +15,8 @@ aa_ai_ollama = { path = "../../lib_ls/aa-ai/packages/aa_language_models/aa_ai_ol
 # `aa_http_client` = 接口（trait/AsyncBody），`aa_reqwest_client` = reqwest 实现与 builder。
 aa_http_client = { path = "../../lib_ls/aa-stack/packages/util/aa_http_client" }
 aa_reqwest_client = { path = "../../lib_ls/aa-stack/packages/util/aa_reqwest_client" }
+# server 拉 ACP Registry / 模型 manifest 用，版本与 aa-stack 对齐。
+reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls-native-roots", "json"] }
 # git / 文件系统：只给 server 端用（项目路径在 server 所在设备上解释）。
 aa_git = { path = "../../lib_ls/aa-stack/packages/util/aa_git" }
 aa_fs = { path = "../../lib_ls/aa-stack/packages/util/aa_fs" }
