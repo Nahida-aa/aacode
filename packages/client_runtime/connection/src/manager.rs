@@ -90,6 +90,10 @@ impl ConnectRequest {
 /// 真实现是 [`ClientConnector`]（走 `aacode_transport` 的 HTTP 探测 + WS 握手），
 /// 测试用假实现替换，从而只测状态机。拆成两步是刻意的：先探测（不发凭据），
 /// 确认对端身份后再认证。
+///
+/// TODO(relay/ssh)：这两种到达方式各自实现 Connector（对位 t3code 的 broker）：
+/// relay 要先 `authorizeDpop` 换端点，SSH 要先建隧道再在隧道上探测/握手；
+/// 参数届时从 [`crate::ConnectionProfiles`] 解析，而不是只有 `host`。
 pub trait Connector {
     fn probe(
         &self,
@@ -333,6 +337,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
             self.warn(format!("连接目录写入失败: {error}"));
         }
         if !connection.credential.is_empty() {
+            // TODO(relay/ssh)：改按 connection_id 存；同一 server 的直连与隧道各有一份凭据。
             if let Err(error) = self
                 .credentials
                 .set(&connection.descriptor.server_id, &connection.credential)

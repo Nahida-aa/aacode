@@ -5,6 +5,8 @@
 //! 分工：
 //! - [`ConnectionCatalog`]：本地保存的已知 server（展示字段），按 `server_id` 分键；
 //! - [`Credentials`]：认证凭据，和展示字段分开落盘（需求 R8）；
+//! - [`ConnectionProfiles`]：接入配置（直连 / SSH / relay），按 `ConnectionId` 分键；
+//!   TODO(relay/ssh)：目录与凭据届时改按 `ConnectionId` 索引，`server_id` 降为 profile 字段；
 //! - [`ConnectionManager`]：全仓唯一的连接 supervisor（退避、重连、命令队列）；
 //! - [`bootstrap`]：同机免配对码引导（读 server 写的文件，`native` feature）。
 //!
@@ -14,9 +16,13 @@ mod catalog;
 mod clock;
 mod credentials;
 mod manager;
+mod profile;
 
 pub use catalog::{CATALOG_KEY, ConnectionCatalog, ConnectionEntry};
 pub use credentials::{CREDENTIALS_KEY, Credentials};
+pub use profile::{
+    PROFILES_KEY, ConnectionId, ConnectionProfile, ConnectionProfiles, ProfileKind,
+};
 pub use manager::{
     ClientConnector, ConnectRequest, ConnectionHandle, ConnectionManager, ConnectionState, Connector,
     Event, RetryPolicy, Started, local_client,

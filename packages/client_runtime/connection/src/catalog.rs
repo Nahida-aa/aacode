@@ -16,6 +16,8 @@ pub const CATALOG_KEY: &str = "connections";
 /// 目录里的一条：server 身份 + 最近一次直连用的地址。
 ///
 /// 不含凭据：导出 / 展示这份数据时不会顺带把令牌带出去。
+/// TODO(relay/ssh)：改按 `connection_id` 分条（同一 server 多种到达方式各一条），
+/// `server_id` 仍是校验用的身份；见 [`crate::ConnectionProfiles`]。
 /// 老文件里多出来的字段（例如旧版的 access_token）在反序列化时直接丢弃，
 /// 不做兼容层——本仓库还没有标准版。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

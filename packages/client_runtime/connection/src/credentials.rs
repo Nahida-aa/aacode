@@ -1,5 +1,8 @@
 //! 凭据库：`server_id` → 长效凭据。
 //!
+//! TODO(relay/ssh)：改为按 `ConnectionId` 分键——直连用 server 下发的客户端令牌，
+//! SSH / relay 的凭据属于各自的接入配置，同一 server 可能同时存在多份。
+//!
 //! 和展示字段分开放（需求 R8）：目录（[`crate::ConnectionCatalog`]）里没有令牌，
 //! 这里只有令牌。两者落在不同的 key / 文件里，导出目录不会顺带泄漏凭据。
 //! 凭据是按客户端发放的（server 在认证成功后下发），撤销由 server 侧决定。

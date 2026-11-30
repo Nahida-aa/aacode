@@ -104,9 +104,11 @@ Cloudflare Tunnel 本身：每个账号 **前 1,000 条 tunnel 免费**，超出
 ### relay / SSH 落地前必须先改的两处索引（2026-12-01 补充）
 
 `ConnectionTarget` 已经有 `Relay { environment_id }` / `Ssh { connection_id }` 两个变体
-（入口保留，`connect` 返回 `Unsupported`，见 `packages/client_runtime/transport`），但下面
-两处仍按「一个 server 一条直连」设计，真正接 relay/SSH 前必须改，否则同一台 server 的
-多种到达方式会互相覆盖或共用错凭据：
+（入口保留，`connect` 返回 `Unsupported`，见 `packages/client_runtime/transport`），接入
+配置的类型与存储已按 t3code 先落下：`ConnectionId` / `ConnectionProfile` / `ProfileKind`
+与 `ConnectionProfiles`（`packages/client_runtime/connection/src/profile.rs`，存储 key
+`connection_profiles`），传输层尚未消费它。真正接 relay/SSH 前还必须改下面两处索引，
+否则同一台 server 的多种到达方式会互相覆盖或共用错凭据：
 
 1. **凭据索引**：`CredentialStore` 按 `server_id` 存一份。relay 与 SSH 可能用不同凭据
    （直连用 server 下发的客户端令牌，SSH 用主机密钥/profile，relay 用中转侧 DPoP 授权）。
