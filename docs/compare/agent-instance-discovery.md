@@ -65,8 +65,11 @@ TTL 门控 + single-flight + 先回快照 + 变化时广播 + 版本号（这里
 - `ClientMessage::AgentProviderInstancesSet { instances }`（`protocol/src/lib.rs:62-63`）——
   写配置走这里，server 校验后写回 `settings.jsonc` 并热生效（`agents.rs:81-90` `set()`）；
 - `HostMessage::Agents { agents, revision }`（`protocol/src/lib.rs:133`）——列表广播；
+- 客户端 `connection.rs:239-259` 处理：用 `revision` 丢弃旧版本（"后台探测完成会再推一版：
+  旧版本直接丢，别把界面刷回去"），保留当前选中 agent（若还在），否则优先选
+  `AgentStatus::Ready` 的；
 - `AgentList` / `AgentAdd` / `Capabilities` / `AgentListSessions` 命令由 server 处理
-  （`session-registry` / `agents.rs:182-245`）：能力只从 initialize 声明读
+  （`agents.rs:182-245`）：能力只从 initialize 声明读
   （`probe_capabilities`，`agents.rs:181-185`），严格 ACP、不按名字分支。
 
 ## 2. T3 Code 的对照（待子代理复核补充）
