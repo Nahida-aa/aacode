@@ -96,7 +96,7 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
   `cargo tree -p aacode_protocol --target wasm32-unknown-unknown` 里没有
   `blocking` / `async-process` / `tokio` / `libc` / `uuid`——协议层已完全脱离进程栈与随机源。
 
-### P2 拆 `aacode_storage` / `aacode_runtime`
+### P2 拆 `aacode_storage` / `aacode_runtime`（已完成）
 
 - `Storage`、`FileStorage`、`LocalStorage`、`ConnectionCatalog` 从 `aacode_client` 迁出。
 - 目录与凭据分成两个 store（需求 R8）；存储接口异步化（R9）。
@@ -104,19 +104,24 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - 验收：`packages/client` 只剩 `Route`、`fetch_descriptor`、`connect` 和 `RemoteConnection`；
   目录/凭据代码零 `cfg(feature)`。
 
-### P3 desktop / CLI 改用 runtime
+### P3 desktop / CLI 改用 runtime（已完成）
 
 - 删除 `desktop/src/server_client.rs` 的退避与 `connection.rs` 里的重试状态机。
 - CLI 的 `remote.rs` 只保留 REPL 命令解析，连接与重连交给 runtime。
 - 验收：全仓只剩一份退避实现；两端行为不变。
 
-### P4 server 认证重构
+### P4 server 认证重构（已完成）
 
 - 新增 `server/src/auth/`：`policy`（`DesktopManagedLocal` / `Loopback` / `RemoteReachable`）、
-  一次性配对码（TTL + 尝试次数）、`ClientRegistry`、`revoke`。
+  一次性配对码（TTL + 尝试次数，用掉/过期自动换新）、`ClientRegistry`（0600，只存摘要）、`revoke`。
 - `AuthResult` 不再回传全局 token；`/environment` 返回 auth policy 供客户端选择交互。
 - 新增 CLI 管理命令（列出 / 撤销客户端）。
 - 验收：需求 R1–R6 的验收判据逐条可测。
+
+落地细节：`Auth.credential` 按「本机引导凭据 → 已登记凭据 → 一次性配对码 → loopback 信任」
+的顺序判定；失败分类见协议里的 `AuthFailure`（错误码/文案可区分且不含凭据）。
+客户端侧：`ConnectTarget.client` 自报类型/名称/版本，`aacode-cli clients [revoke <ID>]`
+走同一条已认证连接列出/撤销；撤销会通过广播通知该客户端的现有连接断开。
 
 ### P5 Web / 移动接入
 

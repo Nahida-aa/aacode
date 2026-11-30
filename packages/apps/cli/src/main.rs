@@ -8,6 +8,7 @@
 //! ```
 
 mod acp;
+mod clients;
 mod remote;
 mod session_file;
 
@@ -28,12 +29,21 @@ aacode-cli — ACP 客户端
   --no-process-group    关闭独立进程组（不推荐：wrapper 可能残留 agent）
   --session <NAME>      恢复/保存本地会话记录（agent 的 session id）
   remote --host <ADDR> --code <CODE>   连 aacode-server
+  clients [revoke <ID>] [--host <ADDR>] [--code <CODE>]   列出/撤销已配对客户端
   --                    之后的内容全部当作 prompt
 ";
 
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // 管理子命令不是 ACP 会话：单独分派，不经过下面的 agent 参数解析。
+    if args.first().map(String::as_str) == Some("clients") {
+        if let Err(error) = clients::run(&args[1..]).await {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let result = match parse(&args) {
         Ok(Some((spec, session_name, prompt))) => {
             if let Some(rest) = prompt.strip_prefix("remote:") {

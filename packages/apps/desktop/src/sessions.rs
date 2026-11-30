@@ -375,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_editor_handles_enter_and_newline() {
+    fn message_editor_handles_enter_and_newline() {
         let (mut app, _) = App::boot();
         let action =
             iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('a'));

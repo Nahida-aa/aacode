@@ -46,11 +46,136 @@ pub struct ProjectEntry {
     pub kind: String,
 }
 
+/// 客户端类型。只用于「谁连过」列表展示，不参与认证判定：
+/// 认证强度由 server 的可达性决定，不按客户端类型开分支（ADR 0006）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientKind {
+    Desktop,
+    Cli,
+    Web,
+    Mobile,
+    /// 未声明（老客户端）。
+    #[default]
+    Unknown,
+}
+
+impl ClientKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Cli => "cli",
+            Self::Web => "web",
+            Self::Mobile => "mobile",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// 客户端自报的身份信息。server 只把它落进客户端登记表，不做任何信任判定。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ClientInfo {
+    /// 展示名（设备名或客户端名）。
+    pub label: String,
+    pub kind: ClientKind,
+    /// 客户端应用版本（`YYYY.M.D`），只用于展示「谁更新」。
+    pub version: String,
+    /// 客户端支持的协议版本。由传输层填写（`aacode_client` 用本 crate 的常量），
+    /// 调用方不要自己猜。
+    pub protocol_version: u32,
+}
+
+/// 认证失败原因。分类稳定、可区分（需求 R6），且不含凭据或可枚举提示。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AuthFailure {
+    /// 配对码错误、已过期、已被使用，或尝试次数过多。
+    /// 这几种不分开：区分它们只会给爆破者更多反馈。
+    InvalidPairingCode,
+    /// 客户端凭据未知或已被撤销：需要重新配对。
+    RevokedCredential,
+    /// server 要求凭据，但客户端没带。
+    CredentialRequired,
+    /// 协议版本不在 server 支持区间。
+    UnsupportedProtocol { server_protocol: u32 },
+}
+
+impl AuthFailure {
+    /// 给人看的文案：三类失败可区分，且不包含任何正确凭据或提示。
+    pub fn message(&self) -> String {
+        match self {
+            Self::InvalidPairingCode => "配对码错误、已过期或已被使用".to_owned(),
+            Self::RevokedCredential => "凭据已失效（可能已被 server 撤销），需要重新配对".to_owned(),
+            Self::CredentialRequired => "该 server 要求配对：请提供配对码".to_owned(),
+            Self::UnsupportedProtocol { server_protocol } => {
+                format!("协议版本不兼容：server 需要 v{server_protocol}")
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for AuthFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message())
+    }
+}
+
+/// 凭据来源（「谁连过」列表展示用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthSource {
+    /// 同机引导文件里的凭据（桌面端零输入，R1）。
+    Bootstrap,
+    /// 一次性配对码（R3）。
+    PairingCode,
+    /// loopback 地址即信任（只在本机监听时的策略下发生）。
+    Loopback,
+}
+
+impl AuthSource {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Bootstrap => "bootstrap",
+            Self::PairingCode => "pairing",
+            Self::Loopback => "loopback",
+        }
+    }
+}
+
+/// 已登记的客户端。**不含凭据或其摘要**：读取接口不回显任何可用于认证的信息（R3）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientSummary {
+    pub client_id: String,
+    pub label: String,
+    pub kind: ClientKind,
+    pub version: String,
+    pub source: AuthSource,
+    /// 最近一次认证时的对端地址（`ip:port`）；未知为空串。
+    pub peer: String,
+    /// 首次配对时间（UTC，`YYYY-MM-DD HH:MM:SSZ`）。
+    pub created_at: String,
+    /// 最近一次认证时间（同级格式）。
+    pub last_seen_at: String,
+    /// 撤销时间；`None` = 仍然有效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    /// 认证：配对码 + 客户端的工作目录（同设备时用它作默认 cwd；server 校验后才采纳）。
-    Auth { code: String, cwd: Option<String> },
+    /// 认证：凭据（配对码 / 本机引导令牌 / 之前下发的客户端凭据）+ 客户端身份
+    /// + 工作目录（同设备时用它作默认 cwd；server 校验后才采纳）。
+    Auth {
+        credential: String,
+        client: ClientInfo,
+        cwd: Option<String>,
+    },
+    /// 列出已登记的客户端（不含凭据）。需要已认证。
+    ClientList,
+    /// 撤销某个客户端的凭据：该客户端的现有连接会被断开，后续重连失败（R4）。
+    /// 其它客户端不受影响。
+    ClientRevoke { client_id: String },
     /// 列出会话。
     SessionList,
     /// 列出 server 配置的 agent。
@@ -117,15 +242,17 @@ pub enum ClientMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
-    /// 配对结果。
+    /// 配对结果。`client_token` 是**本客户端自己的**长效凭据（server 只保存摘要），
+    /// 不再是 server 全局令牌；失败时 `reason` 给出可区分的分类（R6）。
     AuthResult {
         ok: bool,
-        reason: Option<String>,
+        reason: Option<AuthFailure>,
         client_id: Option<String>,
+        client_token: Option<String>,
         default_cwd: String,
-        /// 认证成功后下发的长效令牌，供客户端下次启动自动连接。
-        access_token: Option<String>,
     },
+    /// 已登记的客户端列表（含已撤销的，便于看出「谁曾经连过」）。
+    ClientsListed { clients: Vec<ClientSummary> },
     /// 会话列表。
     SessionListed { sessions: Vec<SessionSummary> },
     /// server 的 agent 列表（配置变更 / 后台探测完成后整体广播一次）。
@@ -199,13 +326,17 @@ impl ClientMessage {
 }
 
 /// client↔server 协议版本；不兼容时客户端应明确报错。
-pub const PROTOCOL_VERSION: u32 = 1;
+///
+/// v2：认证改版（`Auth.credential` + `ClientInfo`、`AuthResult.client_token`、
+/// `/environment` 带认证策略、客户端列表/撤销）。
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// 客户端支持的最低协议版本（含）。
 ///
 /// 用区间而不是等值判断：只要协议改动是向后兼容的（加字段、加可选消息），
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 1;
+/// 认证改版是破坏性的，所以下限跟着抬到 v2。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 2;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {
@@ -287,6 +418,43 @@ pub enum ServerChannel {
     Dev,
 }
 
+/// 认证强度由 server 的监听方式决定，不由客户端类型决定（ADR 0006）。
+///
+/// 客户端拿到它决定交互：`RemoteReachable` 且本地没有凭据时先要配对码；
+/// 本机两档不需要人工输入。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthPolicy {
+    /// 桌面端拉起、只监听 loopback 的 server：客户端出示引导文件里的本机凭据，
+    /// 用户零输入（R1）。不接受无凭据连接（防同机浏览器里的页面直连 loopback）。
+    DesktopManagedLocal,
+    /// 用户自己起、只监听 loopback 的 server：loopback 对端免凭据（地址即信任）。
+    Loopback,
+    /// 监听非 loopback 地址：首次必须用一次性配对码，之后出示每客户端凭据（R2/R3）。
+    #[default]
+    RemoteReachable,
+}
+
+impl AuthPolicy {
+    /// 是否要求凭据（本机两档免人工输入，但仍按各自规则认证）。
+    pub fn pairing_required(&self) -> bool {
+        matches!(self, Self::RemoteReachable)
+    }
+
+    /// loopback 对端在没有凭据时是否直接放行（只在本机监听时为真）。
+    pub fn trusts_loopback(&self) -> bool {
+        matches!(self, Self::Loopback)
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::DesktopManagedLocal => "desktop-managed-local",
+            Self::Loopback => "loopback",
+            Self::RemoteReachable => "remote-reachable",
+        }
+    }
+}
+
 /// 未认证的 server 描述（GET /environment）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerDescriptor {
@@ -303,6 +471,8 @@ pub struct ServerDescriptor {
     #[serde(default)]
     pub channel: ServerChannel,
     pub protocol_version: u32,
+    /// 认证策略：客户端据此决定「要不要先配对」。
+    pub auth: AuthPolicy,
     pub capabilities: ServerCapabilities,
 }
 
@@ -321,7 +491,10 @@ pub struct LocalBootstrap {
 
 #[cfg(test)]
 mod tests {
-    use super::{ServerChannel, ServerDescriptor, compare_versions, protocol_compatible};
+    use super::{
+        AuthFailure, AuthPolicy, ServerChannel, ServerDescriptor, compare_versions,
+        protocol_compatible,
+    };
 
     fn descriptor_json() -> serde_json::Value {
         serde_json::json!({
@@ -329,7 +502,8 @@ mod tests {
             "label": "l",
             "platform": "linux",
             "version": "2027.11.5",
-            "protocol_version": 1,
+            "protocol_version": 2,
+            "auth": "remote_reachable",
             "capabilities": {
                 "agents": true,
                 "session_import": true,
@@ -344,13 +518,33 @@ mod tests {
     fn missing_channel_defaults_to_stable() {
         let descriptor: ServerDescriptor = serde_json::from_value(descriptor_json()).unwrap();
         assert_eq!(descriptor.channel, ServerChannel::Stable);
+        assert_eq!(descriptor.auth, AuthPolicy::RemoteReachable);
     }
 
     #[test]
     fn protocol_version_must_be_in_supported_range() {
-        assert!(protocol_compatible(1));
+        assert!(protocol_compatible(super::SUPPORTED_PROTOCOL_MIN));
         assert!(!protocol_compatible(0));
         assert!(!protocol_compatible(super::PROTOCOL_VERSION + 1));
+    }
+
+    /// R6：三类失败文案可区分，且都不含凭据。
+    #[test]
+    fn auth_failures_are_distinguishable() {
+        let messages = [
+            AuthFailure::InvalidPairingCode.message(),
+            AuthFailure::RevokedCredential.message(),
+            AuthFailure::CredentialRequired.message(),
+            AuthFailure::UnsupportedProtocol { server_protocol: 2 }.message(),
+        ];
+        for (index, message) in messages.iter().enumerate() {
+            assert!(!message.is_empty());
+            let duplicated = messages
+                .iter()
+                .enumerate()
+                .any(|(other, candidate)| other != index && candidate == message);
+            assert!(!duplicated, "失败文案重复: {message}");
+        }
     }
 
     /// 日期版本按数值比较；同日 dev 早于正式发布，dev 之间按时刻比较。

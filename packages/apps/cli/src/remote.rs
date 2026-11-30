@@ -6,10 +6,10 @@
 use std::io::BufRead;
 
 use aacode_client::Route;
-use aacode_protocol::{ClientMessage, HostMessage, Project};
+use aacode_protocol::{ClientKind, ClientMessage, HostMessage, Project};
 use aacode_runtime::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
-    Credentials, Event as RemoteEvent, RetryPolicy,
+    Credentials, Event as RemoteEvent, RetryPolicy, local_client,
 };
 use aacode_storage::FileStorage;
 
@@ -38,7 +38,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     };
     let started = ConnectionManager::start(
         ClientConnector,
-        ConnectTarget::new(Route::bearer(host), code),
+        ConnectTarget::new(Route::bearer(host), code)
+            .identifying(local_client(ClientKind::Cli, env!("CARGO_PKG_VERSION"))),
         catalog,
         credentials,
         RetryPolicy::default(),
@@ -141,6 +142,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 match message {
                     // 握手（Auth/AuthResult）已经由 aacode_client 消费，这里不会收到。
                     HostMessage::AuthResult { .. } => {}
+                    // 客户端管理只在 `aacode-cli clients` 里用。
+                    HostMessage::ClientsListed { .. } => {}
                     HostMessage::SessionListed { sessions } => {
                         known_sessions = sessions;
                         print_sessions(&known_sessions);

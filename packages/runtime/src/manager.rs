@@ -19,22 +19,47 @@ use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aacode_client::{ConnectError, RemoteConnection, Route};
-use aacode_protocol::{ClientMessage, HostMessage, ServerDescriptor};
+use aacode_protocol::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
 
 use crate::{ConnectionCatalog, Credentials};
 
-/// 一次连接的完整输入：去哪、用哪份凭据、期望的对端身份。
+/// 本机客户端的自报身份：设备名 + 应用版本，server 端「谁连过」列表用它展示。
+///
+/// 协议版本由传输层填（`aacode_client` 用协议常量），这里留 0 即可。
+pub fn local_client(kind: ClientKind, version: impl Into<String>) -> ClientInfo {
+    let label = std::env::var("HOSTNAME")
+        .ok()
+        .map(|label| label.trim().to_owned())
+        .filter(|label| !label.is_empty())
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|label| label.trim().to_owned())
+                .filter(|label| !label.is_empty())
+        })
+        .unwrap_or_default();
+    ClientInfo {
+        label,
+        kind,
+        version: version.into(),
+        protocol_version: 0,
+    }
+}
+
+/// 一次连接的完整输入：去哪、用哪份凭据、期望的对端身份、自报的客户端身份。
 ///
 /// 凭据不在 [`Route`] 里（路由只是地址提示，不是信任来源）；首次配对时
-/// `credential` 是配对码，认证成功后会被 server 下发的长效凭据替换。
+/// `credential` 是配对码，认证成功后会被 server 下发的客户端凭据替换。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConnectTarget {
     pub route: Route,
     pub credential: String,
     /// 期望的 `server_id`：本机引导 / 目录重连时给出，首次配对时为 `None`。
     pub expected_server_id: Option<String>,
+    /// 自报身份（展示用）；server 不据此决定信任。
+    pub client: ClientInfo,
 }
 
 impl ConnectTarget {
@@ -43,12 +68,19 @@ impl ConnectTarget {
             route,
             credential: credential.into(),
             expected_server_id: None,
+            client: ClientInfo::default(),
         }
     }
 
     /// 声明「地址上的服务必须是这个 server」：探测阶段就校验，不匹配不发明文凭据。
     pub fn expecting(mut self, server_id: impl Into<String>) -> Self {
         self.expected_server_id = Some(server_id.into());
+        self
+    }
+
+    /// 带上自报身份（客户端类型 / 名称 / 版本），供 server 端列出「谁连过」。
+    pub fn identifying(mut self, client: ClientInfo) -> Self {
+        self.client = client;
         self
     }
 }
@@ -70,6 +102,7 @@ pub trait Connector {
         route: &Route,
         descriptor: &ServerDescriptor,
         credential: &str,
+        client: &ClientInfo,
     ) -> impl Future<Output = Result<RemoteConnection, ConnectError>>;
 }
 
@@ -91,8 +124,9 @@ impl Connector for ClientConnector {
         route: &Route,
         descriptor: &ServerDescriptor,
         credential: &str,
+        client: &ClientInfo,
     ) -> Result<RemoteConnection, ConnectError> {
-        aacode_client::connect(route, descriptor.clone(), credential).await
+        aacode_client::connect(route, descriptor.clone(), credential, client).await
     }
 }
 
@@ -283,7 +317,12 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
             .await?;
         self.emit(ConnectionState::Authenticating);
         self.connector
-            .authenticate(&self.target.route, &descriptor, &self.credential)
+            .authenticate(
+                &self.target.route,
+                &descriptor,
+                &self.credential,
+                &self.target.client,
+            )
             .await
     }
 
@@ -389,6 +428,7 @@ mod tests {
         steps: Arc<Mutex<VecDeque<Step>>>,
         peers: Arc<Mutex<Vec<Peer>>>,
         seen_credentials: Arc<Mutex<Vec<String>>>,
+        seen_clients: Arc<Mutex<Vec<ClientInfo>>>,
     }
 
     impl FakeConnector {
@@ -397,6 +437,7 @@ mod tests {
                 steps: Arc::new(Mutex::new(steps.into_iter().collect())),
                 peers: Arc::default(),
                 seen_credentials: Arc::default(),
+                seen_clients: Arc::default(),
             }
         }
 
@@ -450,6 +491,13 @@ mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone()
         }
+
+        fn clients(&self) -> Vec<ClientInfo> {
+            self.seen_clients
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
     }
 
     impl Connector for FakeConnector {
@@ -482,11 +530,16 @@ mod tests {
             _route: &Route,
             descriptor: &ServerDescriptor,
             credential: &str,
+            client: &ClientInfo,
         ) -> Result<RemoteConnection, ConnectError> {
             self.seen_credentials
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(credential.to_owned());
+            self.seen_clients
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(client.clone());
             let next = self
                 .steps
                 .lock()
@@ -523,6 +576,7 @@ mod tests {
             version: "2027.1.1".into(),
             channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: aacode_protocol::PROTOCOL_VERSION,
+            auth: aacode_protocol::AuthPolicy::RemoteReachable,
             capabilities: aacode_protocol::ServerCapabilities {
                 agents: true,
                 session_import: true,
@@ -544,7 +598,8 @@ mod tests {
         let catalog = ConnectionCatalog::load(store.clone()).await.unwrap();
         let credentials = Credentials::load(store).await.unwrap();
         let target = ConnectTarget::new(Route::bearer("127.0.0.1:19999"), "pairing-code")
-            .expecting("s1");
+            .expecting("s1")
+            .identifying(local_client(ClientKind::Cli, "test"));
         let started = ConnectionManager::start(connector, target, catalog, credentials, fast_policy());
         tokio::spawn(started.manager.run());
         (started.handle, started.events)
@@ -615,6 +670,12 @@ mod tests {
         assert!(!catalog_text.contains("server-token"), "目录不该含凭据");
         let credentials_text = store.load(crate::CREDENTIALS_KEY).await.unwrap().unwrap();
         assert!(credentials_text.contains("server-token"));
+
+        // 自报身份随认证一起发出（server 端「谁连过」列表用）。
+        let clients = connector.clients();
+        assert_eq!(clients.len(), 1);
+        assert_eq!(clients[0].kind, ClientKind::Cli);
+        assert_eq!(clients[0].version, "test");
     }
 
     #[tokio::test]

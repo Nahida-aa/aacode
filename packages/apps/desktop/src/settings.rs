@@ -324,7 +324,7 @@ impl App {
                 };
                 self.overlays.connect_menu = None;
                 self.connection.active = Some(
-                    aacode_runtime::ConnectTarget::new(
+                    crate::connection::desktop_target(
                         aacode_client::Route::bearer(entry.host.clone()),
                         credential,
                     )

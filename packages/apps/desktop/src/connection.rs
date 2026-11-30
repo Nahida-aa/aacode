@@ -6,7 +6,8 @@
 use iced::Task;
 
 use aacode_client::Route;
-use aacode_runtime::{ConnectTarget, ConnectionCatalog, Credentials};
+use aacode_protocol::ClientKind;
+use aacode_runtime::{ConnectTarget, ConnectionCatalog, Credentials, local_client};
 use aacode_storage::FileStorage;
 
 use crate::app::{App, Message as AppMessage};
@@ -14,6 +15,14 @@ use crate::events;
 use crate::server_client;
 use crate::sessions::PendingRequest;
 use crate::thread_status::ThreadStatus;
+
+/// 桌面端的连接目标：地址 + 凭据 + 自报身份（server 端「谁连过」列表用）。
+pub(crate) fn desktop_target(route: Route, credential: impl Into<String>) -> ConnectTarget {
+    ConnectTarget::new(route, credential).identifying(local_client(
+        ClientKind::Desktop,
+        crate::version::app_version(),
+    ))
+}
 
 /// 已连接 server 的句柄。命令通道由 subscription 建立后回传。
 #[derive(Debug)]
@@ -83,7 +92,7 @@ impl App {
                 self.overlays.connect_menu = None;
                 // 手动连接走配对码/目录凭据，不声明期望身份（首次配对还不知道 server_id）。
                 self.connection.active =
-                    Some(ConnectTarget::new(Route::bearer(host.clone()), code));
+                    Some(desktop_target(Route::bearer(host.clone()), code));
                 self.connection.connected_host = host.clone();
                 self.connection.status = format!("连接 {host}…");
                 self.active_panel_mut().clear_chat();
@@ -102,7 +111,7 @@ impl App {
                         bootstrap.pid
                     );
                     self.connection.active = Some(
-                        ConnectTarget::new(Route::primary(bootstrap.host), bootstrap.token)
+                        desktop_target(Route::primary(bootstrap.host), bootstrap.token)
                             .expecting(bootstrap.server_id),
                     );
                     self.connection.status = "本机 server 已启动，正在连接…".to_owned();
@@ -128,7 +137,7 @@ impl App {
                         );
                         // active 变了（新端口/令牌）→ 订阅按新地址重建。
                         self.connection.active = Some(
-                            ConnectTarget::new(Route::primary(bootstrap.host), bootstrap.token)
+                            desktop_target(Route::primary(bootstrap.host), bootstrap.token)
                                 .expecting(bootstrap.server_id),
                         );
                         self.connection.status = "本机 server 已重启，正在连接…".to_owned();
@@ -331,11 +340,30 @@ impl App {
             }
             HostMessage::CapabilitiesResult { agent, capabilities } => {
                 // 模型列表来自 agent 的 configOptions（capability probe）；
-                // UI 层只存显示需要的三个字段。
+                // thought_levels 来自每个模型专属的 thought_level 选项。
+                let reasoning = |model_id: &str| -> Vec<String> {
+                    capabilities
+                        .model_options
+                        .get(model_id)
+                        .and_then(|options| {
+                            options.iter().find(|option| option.category == "thought_level")
+                        })
+                        .and_then(|option| match &option.kind {
+                            acp_types::ConfigOptionKind::Select { options, .. } => Some(
+                                options
+                                    .iter()
+                                    .map(|value| value.name.clone())
+                                    .collect::<Vec<_>>(),
+                            ),
+                            _ => None,
+                        })
+                        .unwrap_or_default()
+                };
                 let models: Vec<acp_ui::UiModel> = capabilities
                     .models
                     .into_iter()
                     .map(|model| acp_ui::UiModel {
+                        thought_levels: reasoning(&model.value),
                         value: model.value,
                         name: model.name,
                         current: model.current,

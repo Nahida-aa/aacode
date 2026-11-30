@@ -113,6 +113,9 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
     command.arg(if dev { "--port=0" } else { "--port=19999" });
     // 子进程与桌面端共用 home：settings / server_id / 引导文件都在这里推导。
     command.env("AACODE_HOME", crate::home());
+    // 标记「由桌面端拉起」：配合 --bind=127.0.0.1 时认证策略升级为本机专用
+    // （DesktopManagedLocal，变量名见 server 的 auth/policy.rs）。
+    command.env("AACODE_SERVER_MANAGED_BY", "desktop");
     let mut child = command
         // 不继承桌面端的 stdout/stderr：否则子进程会让测试/终端一直等管道 EOF。
         .stdout(std::process::Stdio::null())

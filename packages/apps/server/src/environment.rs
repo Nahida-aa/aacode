@@ -3,9 +3,22 @@
 //! 对齐 t3code 的 `/.well-known/t3/environment`：未认证、轻量、配对前可读。
 //! server_id 落到配置文件，跨重启稳定；客户端用它做连接目录的 key。
 
-use serde::{Deserialize, Serialize};
+pub use aacode_protocol::{
+    AuthPolicy, PROTOCOL_VERSION, ServerCapabilities, ServerChannel, ServerDescriptor,
+};
 
-pub use aacode_protocol::{PROTOCOL_VERSION, ServerCapabilities, ServerChannel, ServerDescriptor};
+/// 原子写 + 0600：身份 / 凭据类文件统一走这里（auth 模块复用）。
+pub(crate) fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, text).map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
+    std::fs::rename(&temp, path).map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
+    restrict_permissions(path);
+    Ok(())
+}
 
 /// 身份文件路径：`$AACODE_SERVER_ID` 或 `{home}/server_id`。
 fn id_path() -> Result<std::path::PathBuf, String> {
@@ -28,15 +41,7 @@ pub fn load_or_create_server_id() -> Result<String, String> {
         }
     }
     let id = generate_id();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
-    }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, &id).map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
-    std::fs::rename(&temp, &path)
-        .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
-    restrict_permissions(&path);
+    write_private(&path, &id)?;
     Ok(id)
 }
 
@@ -243,7 +248,7 @@ fn version(channel: ServerChannel) -> String {
     }
 }
 
-pub fn descriptor() -> Result<ServerDescriptor, String> {
+pub fn descriptor(auth: AuthPolicy) -> Result<ServerDescriptor, String> {
     let channel = channel();
     Ok(ServerDescriptor {
         server_id: load_or_create_server_id()?,
@@ -253,6 +258,7 @@ pub fn descriptor() -> Result<ServerDescriptor, String> {
         version: version(channel),
         channel,
         protocol_version: PROTOCOL_VERSION,
+        auth,
         capabilities: ServerCapabilities {
             agents: true,
             session_import: true,
@@ -318,17 +324,20 @@ mod tests {
     }
 }
 
-/// 长效访问令牌路径：与 server_id 同目录，跨重启稳定；配对码仍是每次启动的短码。
-fn token_path() -> Result<std::path::PathBuf, String> {
+/// 本机凭据路径：与 server_id 同目录，跨重启稳定。
+///
+/// 它只用于**同机**客户端免配对（写进引导文件，文件 0600），不再作为全局令牌
+/// 下发给认证成功的客户端：远端客户端拿的是各自的 `client_token`（ADR 0006）。
+fn local_token_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_SERVER_TOKEN") {
         return Ok(std::path::PathBuf::from(path));
     }
     Ok(aacode_config::home().join("server_token"))
 }
 
-/// 读已有令牌；没有就生成并原子落盘。客户端拿到后可保存用于自动重连。
-pub fn load_or_create_access_token() -> Result<String, String> {
-    let path = token_path()?;
+/// 读已有本机凭据；没有就生成并原子落盘。
+pub fn load_or_create_local_token() -> Result<String, String> {
+    let path = local_token_path()?;
     if path.exists() {
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("读取 {} 失败: {error}", path.display()))?;
@@ -343,16 +352,7 @@ pub fn load_or_create_access_token() -> Result<String, String> {
         rand::random::<u128>(),
         rand::random::<u128>()
     );
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
-    }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, &token)
-        .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
-    std::fs::rename(&temp, &path)
-        .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
-    restrict_permissions(&path);
+    write_private(&path, &token)?;
     Ok(token)
 }
 
@@ -389,15 +389,5 @@ pub fn write_local_bootstrap(server_id: &str, host: &str, token: &str) -> Result
     };
     let text = serde_json::to_string_pretty(&bootstrap)
         .map_err(|error| format!("序列化引导文件失败: {error}"))?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
-    }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, text)
-        .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
-    std::fs::rename(&temp, &path)
-        .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
-    restrict_permissions(&path);
-    Ok(())
+    write_private(&path, &text)
 }

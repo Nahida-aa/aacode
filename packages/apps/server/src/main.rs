@@ -4,6 +4,7 @@
 //! 最小版：LAN/Tailscale 直连、不做公网/后台服务。
 
 mod agents;
+mod auth;
 mod capability_cache;
 mod environment;
 mod lock;
@@ -11,6 +12,7 @@ mod project_registry;
 mod protocol;
 mod session_registry;
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,12 +20,13 @@ use acp_runtime::SessionInput;
 use acp_types::ConfigOptionChoice;
 use aacode_worktree::{create_linked_worktree, repository_summary};
 use agents::{AgentRegistry, AgentsSnapshot};
+use auth::{Auth, AuthAttempt};
 use capability_cache::CapabilityCache;
-use environment::{ServerDescriptor, descriptor, load_or_create_access_token, write_local_bootstrap};
+use environment::{ServerDescriptor, descriptor, load_or_create_local_token, write_local_bootstrap};
 use axum::{
     Router,
     extract::{
-        State, WebSocketUpgrade,
+        ConnectInfo, State, WebSocketUpgrade,
         ws::{Message as WsMessage, WebSocket},
     },
     response::Response,
@@ -32,7 +35,6 @@ use axum::{
 use futures::{SinkExt, StreamExt};
 use project_registry::ProjectRegistry;
 use protocol::{ClientMessage, HostMessage, Project};
-use rand::Rng;
 use session_registry::SessionRegistry;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -50,12 +52,15 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let mut port = DEFAULT_PORT;
+    let mut bind = "0.0.0.0".to_owned();
     for arg in std::env::args().skip(1) {
-        if arg == "--lan" {
-            continue;
-        }
         if let Some(value) = arg.strip_prefix("--port=") {
             port = value.parse().map_err(|_| format!("非法端口 {value}"))?;
+            continue;
+        }
+        // 只给本机用就绑 loopback（`--bind=127.0.0.1`）：此时同机客户端零配对。
+        if let Some(value) = arg.strip_prefix("--bind=") {
+            bind = value.to_owned();
             continue;
         }
         // agent 配置只来自 settings.jsonc 的 agent_provider_instances（客户端用
@@ -71,18 +76,33 @@ async fn run() -> Result<(), String> {
     // 只读本地（含 registry 缓存），不在这里联网等索引。
     let agents = AgentRegistry::load()?;
 
-    let code = generate_code();
-    let listener = TcpListener::bind(format!("0.0.0.0:{port}"))
+    let listener = TcpListener::bind(format!("{bind}:{port}"))
         .await
-        .map_err(|error| format!("监听 0.0.0.0:{port} 失败: {error}"))?;
+        .map_err(|error| format!("监听 {bind}:{port} 失败: {error}"))?;
+    let local_addr = listener
+        .local_addr()
+        .map_err(|error| format!("读取监听地址失败: {error}"))?;
 
-    let descriptor = descriptor()?;
-    let access_token = load_or_create_access_token()?;
+    // 认证强度只由「实际监听地址 + 谁拉起的」决定（ADR 0006）。
+    let policy = auth::policy::for_listener(local_addr, auth::policy::managed_by_desktop());
+    let descriptor = descriptor(policy)?;
+    let local_token = load_or_create_local_token()?;
+    let (clients, warning) = auth::registry::ClientRegistry::load(home.join("clients.json"));
+    if let Some(warning) = warning {
+        eprintln!("warning: {warning}");
+    }
+    let auth = Arc::new(Auth::new(policy, local_token.clone(), clients));
     let projects = Arc::new(ProjectRegistry::load()?);
     eprintln!("aacode-server 已启动");
     eprintln!("server_id: {}", descriptor.server_id);
-    eprintln!("配对码: {code}");
-    eprintln!("监听: 0.0.0.0:{port}");
+    eprintln!("监听: {local_addr}（认证策略: {}）", policy.label());
+    eprintln!(
+        "配对码: {}（一次性，10 分钟内有效；用掉或过期后自动更换）",
+        auth.pairing_code()
+    );
+    if !policy.pairing_required() {
+        eprintln!("本机客户端免配对；其它地址仍需上面的配对码");
+    }
     let configured = agents.list();
     if configured.is_empty() {
         eprintln!(
@@ -97,23 +117,20 @@ async fn run() -> Result<(), String> {
     }
 
     // 写完引导文件，同机 GUI 才知道真实 host 和身份，不会去猜默认端口。
-    // 用实际绑定的端口（--port=0 时也能写对）。
-    let actual_port = listener.local_addr()
-        .map_err(|error| format!("读取监听地址失败: {error}"))?
-        .port();
-    write_local_bootstrap(
-        &descriptor.server_id,
-        &format!("127.0.0.1:{actual_port}"),
-        &access_token,
-    )?;
+    // 用实际绑定的端口（--port=0 时也能写对）；绑 0.0.0.0 时本机走 127.0.0.1。
+    let bootstrap_host = if local_addr.ip().is_unspecified() {
+        format!("127.0.0.1:{}", local_addr.port())
+    } else {
+        local_addr.to_string()
+    };
+    write_local_bootstrap(&descriptor.server_id, &bootstrap_host, &local_token)?;
     // 运行态文件：给「同 home 已有 server」的报错和排查提供 pid/端口/版本。
-    write_server_runtime(&home, &descriptor, actual_port)?;
+    write_server_runtime(&home, &descriptor, local_addr.port())?;
 
     let (broadcast_tx, _) = broadcast::channel::<HostMessage>(256);
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let state = Arc::new(ServerState {
-        code,
-        access_token,
+        auth,
         descriptor,
         projects,
         registry: Arc::new(SessionRegistry::new(broadcast_tx.clone())),
@@ -140,9 +157,12 @@ async fn run() -> Result<(), String> {
         .route("/ws", get(ws_upgrade))
         .with_state(state);
 
-    axum::serve(listener, app)
-        .await
-        .map_err(|error| format!("server 运行失败: {error}"))
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .map_err(|error| format!("server 运行失败: {error}"))
 }
 
 /// 写 `{home}/server.json`：pid / 端口 / 版本 / 通道。
@@ -170,17 +190,21 @@ async fn environment_handler(State(state): State<Arc<ServerState>>) -> axum::Jso
     axum::Json(state.descriptor.clone())
 }
 
-async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<ServerState>>) -> Response {
+async fn ws_upgrade(
+    ws: WebSocketUpgrade,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<ServerState>>,
+) -> Response {
     ws.on_upgrade(move |socket| async move {
-        if let Err(error) = handle_client(socket, state).await {
+        if let Err(error) = handle_client(socket, state, peer).await {
             eprintln!("客户端处理错误: {error}");
         }
     })
 }
 
 struct ServerState {
-    code: String,
-    access_token: String,
+    /// 认证状态：策略、配对码、客户端登记表（凭据按客户端发放，R4）。
+    auth: Arc<Auth>,
     descriptor: ServerDescriptor,
     projects: Arc<ProjectRegistry>,
     registry: Arc<SessionRegistry>,
@@ -220,45 +244,98 @@ fn spawn_agent_refresh(state: &Arc<ServerState>) {
 async fn handle_client(
     websocket: WebSocket,
     state: Arc<ServerState>,
+    peer: SocketAddr,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut writer, mut reader) = websocket.split();
-    // 每个连接的身份：广播里带 origin，客户端只把「自己发起的」新会话设为当前。
-    let client_id = format!("c{:x}", rand::random::<u64>());
-    let mut authenticated = false;
-    /// 本次连接的默认 cwd：客户端同设备时给它自己的目录，否则 server 启动目录。
+    // 认证后的客户端身份（广播的 origin、撤销断连都认它）；None = 还没认证。
+    let mut client_id: Option<String> = None;
+    // 本次连接的默认 cwd：客户端同设备时给它自己的目录，否则 server 启动目录。
     let mut preferred_cwd = state.cwd.clone();
     let mut rx = state.broadcast_tx.subscribe();
+    let mut revocations = state.auth.revocations();
 
     loop {
         tokio::select! {
+            // 被撤销的客户端即使连接还在也要断开（R4）。
+            revoked = revocations.recv() => match revoked {
+                Ok(revoked) => {
+                    if client_id.as_deref() == Some(revoked.as_str()) {
+                        break;
+                    }
+                }
+                // 漏收的撤销消息：直接查登记表，别让被撤销的连接留在原地。
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if client_id.as_deref().is_some_and(|id| state.auth.is_revoked(id)) {
+                        break;
+                    }
+                }
+                // 发送端关闭 = server 正在退出。
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
             incoming = reader.next() => {
                 let Some(Ok(WsMessage::Text(text))) = incoming else { break };
                 let Some(message) = ClientMessage::from_json(&text) else { continue };
                 match message {
-                    ClientMessage::Auth { code, cwd } => {
-                        // 每次启动的 6 位配对码，或跨重启稳定的长效令牌，都能认证。
-                        let ok = code == state.code || code == state.access_token;
-                        if ok {
-                            preferred_cwd = cwd
-                                .map(PathBuf::from)
-                                .filter(|path| path.is_absolute() && path.is_dir())
-                                .unwrap_or_else(|| state.cwd.clone());
-                        }
-                        writer.send(WsMessage::Text(
-                            HostMessage::AuthResult {
-                                ok,
-                                reason: if ok { None } else { Some("配对码错误".into()) },
-                                client_id: if ok { Some(client_id.clone()) } else { None },
+                    // 一条连接只认证一次：重复认证不会刷新凭据，也不该再消耗配对码。
+                    ClientMessage::Auth { .. } if client_id.is_some() => {}
+                    ClientMessage::Auth { credential, client, cwd } => {
+                        // 三条入口：本机引导凭据 → 已登记凭据 → 一次性配对码。
+                        let AuthAttempt { outcome, renewed_code } =
+                            state.auth.authenticate(&credential, &client, peer);
+                        let result = match outcome {
+                            Ok(session) => {
+                                preferred_cwd = cwd
+                                    .map(PathBuf::from)
+                                    .filter(|path| path.is_absolute() && path.is_dir())
+                                    .unwrap_or_else(|| state.cwd.clone());
+                                client_id = Some(session.client_id.clone());
+                                HostMessage::AuthResult {
+                                    ok: true,
+                                    reason: None,
+                                    client_id: Some(session.client_id),
+                                    client_token: Some(session.client_token),
+                                    default_cwd: preferred_cwd.to_string_lossy().into_owned(),
+                                }
+                            }
+                            Err(reason) => HostMessage::AuthResult {
+                                ok: false,
+                                reason: Some(reason),
+                                client_id: None,
+                                client_token: None,
                                 default_cwd: preferred_cwd.to_string_lossy().into_owned(),
-                                access_token: if ok { Some(state.access_token.clone()) } else { None },
-                            }.to_json().into()
-                        )).await?;
-                        authenticated = ok;
+                            },
+                        };
+                        writer.send(WsMessage::Text(result.to_json().into())).await?;
+                        if let Some(code) = renewed_code {
+                            // 配对码用掉/失效即换新：新码只出现在终端里。
+                            eprintln!("新配对码: {code}（一次性，10 分钟内有效）");
+                        }
                     }
-                    message if !authenticated => {
+                    _message if client_id.is_none() => {
                         let _ = writer.send(WsMessage::Text(
                             HostMessage::Error { message: "未认证".into() }.to_json().into()
                         )).await;
+                    }
+                    ClientMessage::ClientList => {
+                        writer.send(WsMessage::Text(
+                            HostMessage::ClientsListed { clients: state.auth.clients() }
+                                .to_json().into()
+                        )).await?;
+                    }
+                    ClientMessage::ClientRevoke { client_id: target } => {
+                        // 撤销会通知该客户端的现有连接断开；其它客户端不受影响（R4）。
+                        match state.auth.revoke(&target) {
+                            Ok(clients) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::ClientsListed { clients }.to_json().into()
+                                )).await?;
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
                     }
                     ClientMessage::AgentList => {
                         // 先回当前快照（可能是启动时探测的旧结果），再后台刷新；
@@ -379,7 +456,7 @@ async fn handle_client(
                         let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,
-                            origin: Some(client_id.clone()),
+                            origin: client_id.clone(),
                             summary: summary.ok_or("缺失会话元信息")?,
                         });
                     }
@@ -422,7 +499,7 @@ async fn handle_client(
                             if created {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
                                     project: with_repository(project.clone()).await,
-                                    origin: Some(client_id.clone()),
+                                    origin: client_id.clone(),
                                     sequence,
                                 });
                             }
@@ -439,7 +516,7 @@ async fn handle_client(
                                 .ok_or("缺失会话元信息")?;
                             let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                                 session_id: id.clone(),
-                                origin: Some(client_id.clone()),
+                                origin: client_id.clone(),
                                 summary: summary.clone(),
                             });
                             imported.push(acp_types::ImportedSession {
@@ -508,7 +585,7 @@ async fn handle_client(
                             Ok((project, sequence)) => {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
                                     project: with_repository(project).await,
-                                    origin: Some(client_id.clone()),
+                                    origin: client_id.clone(),
                                     sequence,
                                 });
                             }
@@ -524,7 +601,7 @@ async fn handle_client(
                             Ok((project, sequence)) => {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
                                     project: with_repository(project).await,
-                                    origin: Some(client_id.clone()),
+                                    origin: client_id.clone(),
                                     sequence,
                                 });
                             }
@@ -560,7 +637,7 @@ async fn handle_client(
                                 // WorktreeCreated 切过去并新建会话（同连接顺序确定）。
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
                                     project: project.clone(),
-                                    origin: Some(client_id.clone()),
+                                    origin: client_id.clone(),
                                     sequence,
                                 });
                                 writer.send(WsMessage::Text(
@@ -580,7 +657,7 @@ async fn handle_client(
                             Ok(sequence) => {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectRemoved {
                                     project_id: id,
-                                    origin: Some(client_id.clone()),
+                                    origin: client_id.clone(),
                                     sequence,
                                 });
                             }
@@ -633,7 +710,7 @@ async fn handle_client(
                         let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,
-                            origin: Some(client_id.clone()),
+                            origin: client_id.clone(),
                             summary: summary.ok_or("缺失会话元信息")?,
                         });
                     }
@@ -682,13 +759,6 @@ async fn handle_client(
         }
     }
     Ok(())
-}
-
-fn generate_code() -> String {
-    let mut rng = rand::rng();
-    (0..6)
-        .map(|_| rng.random_range(b'0'..=b'9') as char)
-        .collect()
 }
 
 /// 探测项目所在仓库并补上摘要（下发前调用；不在 git 仓库内则为 None）。

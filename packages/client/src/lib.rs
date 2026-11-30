@@ -29,8 +29,8 @@ compile_error!(
 use std::time::Duration;
 
 use aacode_protocol::{
-    ClientMessage, HostMessage, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_MIN, ServerDescriptor,
-    protocol_compatible,
+    AuthFailure, ClientInfo, ClientMessage, HostMessage, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_MIN,
+    ServerDescriptor, protocol_compatible,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
@@ -114,7 +114,7 @@ impl std::error::Error for ConnectError {}
 /// 已建立并完成认证的连接：往 `outgoing` 发命令，从 `incoming` 收事件。
 pub struct RemoteConnection {
     pub descriptor: ServerDescriptor,
-    /// 认证成功后 server 下发的长效凭据；调用方应存进凭据库，下次直接用它。
+    /// 认证后应保存的凭据：server 下发的**本客户端**凭据（本机引导路径则是引导令牌）。
     pub credential: String,
     /// server 给本次连接的身份，用于判断广播消息是不是自己发起的。
     pub client_id: String,
@@ -214,17 +214,31 @@ pub async fn fetch_descriptor(
 /// 握手：在已探测并校验过的 descriptor 上连 WS → 发 Auth → 等 AuthResult。
 ///
 /// descriptor 由调用方传入（来自 [`fetch_descriptor`]），避免重复探测、
-/// 也保证「先校验身份再发凭据」不会被绕过。
+/// 也保证「先校验身份再发凭据」不会被绕过。`client` 是自报身份（展示用），
+/// 其中的协议版本由这里按 [`PROTOCOL_VERSION`] 覆盖。
 pub async fn connect(
     route: &Route,
     descriptor: ServerDescriptor,
     credential: &str,
+    client: &ClientInfo,
 ) -> Result<RemoteConnection, ConnectError> {
     match route.kind {
         // 两条直连路径目前共用同一条握手；中继 / SSH 隧道接入时在这里分叉。
         RouteKind::Primary | RouteKind::Bearer => {
-            handshake(route.host(), descriptor, credential).await
+            handshake(route.host(), descriptor, credential, client).await
         }
+    }
+}
+
+/// 认证消息里的客户端身份：协议版本以本 crate 的常量为准，不信任调用方填的值。
+fn auth_message(credential: &str, client: &ClientInfo) -> ClientMessage {
+    ClientMessage::Auth {
+        credential: credential.to_owned(),
+        client: ClientInfo {
+            protocol_version: PROTOCOL_VERSION,
+            ..client.clone()
+        },
+        cwd: auth_cwd(),
     }
 }
 
@@ -254,6 +268,7 @@ async fn handshake(
     host: &str,
     descriptor: ServerDescriptor,
     credential: &str,
+    client: &ClientInfo,
 ) -> Result<RemoteConnection, ConnectError> {
     use tokio_tungstenite::tungstenite::Message;
 
@@ -264,14 +279,7 @@ async fn handshake(
     let (mut writer, mut reader) = ws.split();
 
     writer
-        .send(Message::Text(
-            ClientMessage::Auth {
-                code: credential.to_owned(),
-                cwd: auth_cwd(),
-            }
-            .to_json()
-            .into(),
-        ))
+        .send(Message::Text(auth_message(credential, client).to_json().into()))
         .await
         .map_err(|error| ConnectError::Unreachable(error.to_string()))?;
 
@@ -338,6 +346,7 @@ async fn handshake(
     host: &str,
     descriptor: ServerDescriptor,
     credential: &str,
+    client: &ClientInfo,
 ) -> Result<RemoteConnection, ConnectError> {
     use futures::future::{Either, select};
     use gloo_net::websocket::Message;
@@ -349,13 +358,7 @@ async fn handshake(
         .map_err(|error| ConnectError::Unreachable(format!("连接 {url} 失败: {error}")))?;
 
     socket
-        .send(Message::Text(
-            ClientMessage::Auth {
-                code: credential.to_owned(),
-                cwd: auth_cwd(),
-            }
-            .to_json(),
-        ))
+        .send(Message::Text(auth_message(credential, client).to_json()))
         .await
         .map_err(|error| ConnectError::Unreachable(error.to_string()))?;
 
@@ -423,25 +426,30 @@ async fn handshake(
 }
 
 /// 认证应答：`Ok(None)` 表示「不是 AuthResult」，继续等。
+///
+/// 失败时按 server 给的分类转成 [`ConnectError::Rejected`]（R6：可区分、不泄密）；
+/// 成功时返回 (client_id, client_token)——`client_token` 是该客户端自己的长期凭据。
 fn auth_result(message: &HostMessage) -> Result<Option<(String, String)>, ConnectError> {
     let HostMessage::AuthResult {
         ok,
         reason,
         client_id,
-        access_token,
+        client_token,
         ..
     } = message
     else {
         return Ok(None);
     };
     if !*ok {
-        return Err(ConnectError::Rejected(format!(
-            "认证失败: {}",
-            reason.clone().unwrap_or_default()
-        )));
+        return Err(ConnectError::Rejected(
+            reason
+                .clone()
+                .unwrap_or(AuthFailure::InvalidPairingCode)
+                .message(),
+        ));
     }
     Ok(Some((
         client_id.clone().unwrap_or_default(),
-        access_token.clone().unwrap_or_default(),
+        client_token.clone().unwrap_or_default(),
     )))
 }

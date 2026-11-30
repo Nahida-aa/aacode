@@ -6,7 +6,7 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, prompt_editor,
+    Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, message_editor,
 };
 use iced::widget::text_editor;
 use iced::{Element, Length};
@@ -17,6 +17,9 @@ pub struct UiModel {
     pub value: String,
     pub name: String,
     pub current: bool,
+    /// 该模型专属的 thought_level 候选（ACP `SessionConfigOptionCategory::ThoughtLevel`）。
+    /// 空表示 agent 没为这个模型声明思考档位选项。
+    pub thought_levels: Vec<String>,
 }
 
 /// agent 面板抛给宿主的消息。
@@ -277,8 +280,18 @@ impl AgentPanel {
                     );
                 } else {
                     for model in &self.models {
+                        let hint = if model.thought_levels.is_empty() {
+                            String::new()
+                        } else if model.thought_levels.len() <= 3 {
+                            model.thought_levels.join(" · ")
+                        } else {
+                            format!("{} levels", model.thought_levels.len())
+                        };
                         menu = menu.entry(
-                            ContextMenuEntry::new(model.name.clone()).on_press(Message::SelectModel(model.value.clone())),
+                            ContextMenuEntry::new(model.name.clone())
+                                .selected(model.current)
+                                .end_slot(hint)
+                                .on_press(Message::SelectModel(model.value.clone())),
                         );
                     }
                 }
@@ -432,7 +445,7 @@ impl AgentPanel {
                     .into_element(theme),
             );
         }
-        editor_lines = editor_lines.push(prompt_editor(
+        editor_lines = editor_lines.push(message_editor(
             self.editor_id.clone(),
             &self.draft,
             "",

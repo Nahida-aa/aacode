@@ -16,7 +16,7 @@ pub use catalog::{CATALOG_KEY, ConnectionCatalog, ConnectionEntry};
 pub use credentials::{CREDENTIALS_KEY, Credentials};
 pub use manager::{
     ClientConnector, ConnectTarget, ConnectionHandle, ConnectionManager, ConnectionState, Connector,
-    Event, RetryPolicy, Started,
+    Event, RetryPolicy, Started, local_client,
 };
 
 #[cfg(feature = "native")]

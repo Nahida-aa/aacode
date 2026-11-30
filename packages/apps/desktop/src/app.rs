@@ -135,7 +135,7 @@ impl App {
         // 免配对码也不会连错端口）；否则用目录里保存的远端长效凭据。
         let auto = match aacode_runtime::local_bootstrap(&crate::home()) {
             Some(bootstrap) => Some(
-                aacode_runtime::ConnectTarget::new(
+                crate::connection::desktop_target(
                     aacode_client::Route::primary(bootstrap.host),
                     bootstrap.token,
                 )
@@ -149,7 +149,7 @@ impl App {
                 .find_map(|entry| {
                     let credential = credentials.token(&entry.server_id)?;
                     Some(
-                        aacode_runtime::ConnectTarget::new(
+                        crate::connection::desktop_target(
                             aacode_client::Route::bearer(entry.host),
                             credential,
                         )
@@ -569,6 +569,7 @@ mod tests {
             version: "0.1.0".into(),
             channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: 1,
+            auth: aacode_protocol::AuthPolicy::RemoteReachable,
             capabilities: ServerCapabilities {
                 agents: true,
                 session_import: true,
@@ -857,6 +858,7 @@ mod tests {
             version: "0.1".into(),
             channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: 1,
+            auth: aacode_protocol::AuthPolicy::RemoteReachable,
             capabilities: ServerCapabilities {
                 agents: true,
                 session_import: false,

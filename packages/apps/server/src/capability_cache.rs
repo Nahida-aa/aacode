@@ -4,8 +4,10 @@
 //! 带 TTL + single-flight + 磁盘水合（冷启动不用重新 probe 所有 agent）。
 //! 签名变化（命令/参数/env 改了）= 能力可能变，强制重探。
 //!
-//! 只缓存 initialize 声明的事实（协议、list/load/resume/close/delete/fork），
-//! 不推断、不伪造；agent 实际能不能跑仍由运行时决定。
+//! 缓存的是 agent 通过 ACP 声明/探测出的事实：initialize 的能力
+//! （协议、list/load/resume/close/delete/fork）与一次临时 session 探测出的
+//! 模型列表、每个模型各自的 config options。不推断、不伪造；
+//! agent 实际能不能跑仍由运行时决定。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -64,14 +66,20 @@ fn model_options_file_name(binding: &str) -> String {
     format!("acp-model-options-{:016x}.json", hasher.finish())
 }
 
-/// spec 签名：命令 + 参数 + env（按 key 排序）。同一条命令不同 env 算不同 agent。
+/// spec 签名：命令 + 参数 + env（key 明文 + 值的哈希）。
+///
+/// env 可能含 API key（见 packages/agents/src/config.rs），**绝不写明文_value**；
+/// 只写 key 和值的短哈希，既能检测 env 变化又不会泄露密钥。
 fn signature(spec: &AcpAgentSpec) -> String {
+    use std::hash::{Hash, Hasher};
     let mut parts = vec![spec.command.clone()];
     parts.extend(spec.args.iter().cloned());
     let mut env: Vec<_> = spec.env.iter().collect();
     env.sort_by_key(|(key, _)| *key);
     for (key, value) in env {
-        parts.push(format!("{key}={value}"));
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        value.hash(&mut hasher);
+        parts.push(format!("{key}={:016x}", hasher.finish()));
     }
     parts.join("\n")
 }
@@ -119,7 +127,7 @@ impl CapabilityCache {
         let previous = self
             .entries
             .lock()
-            .expect("能力缓存锁被污染")
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(name)
             .map(|(cached, _)| cached.capabilities.clone())
             .or_else(|| self.read_main(name, &sig).map(|cached| cached.capabilities));
@@ -135,7 +143,7 @@ impl CapabilityCache {
 
     /// 读主缓存 + 独立的每模型 options 缓存。
     fn cached(&self, name: &str, sig: &str) -> Option<AgentCapabilitiesSummary> {
-        let mut entries = self.entries.lock().expect("能力缓存锁被污染");
+        let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut capabilities = if let Some((cached, checked)) = entries.get(name) {
             if cached.signature != sig || checked.elapsed() >= TTL {
                 return None;
@@ -177,6 +185,8 @@ impl CapabilityCache {
         Some(stored.models)
     }
 
+    /// 原子写：临时文件 + rename，避免读到半截 JSON；unix 下收紧到 0600
+    /// （缓存可能含 agent 配置派生的信息，对齐 settings / storage 的做法）。
     fn write_json<T: serde::Serialize>(&self, path: &Path, value: &T) -> Result<(), String> {
         if !self.dir.exists() {
             std::fs::create_dir_all(&self.dir)
@@ -184,8 +194,16 @@ impl CapabilityCache {
         }
         let text = serde_json::to_string_pretty(value)
             .map_err(|error| format!("序列化缓存失败: {error}"))?;
-        std::fs::write(path, text)
-            .map_err(|error| format!("写入 {} 失败: {error}", path.display()))
+        let temp = path.with_extension("tmp");
+        std::fs::write(&temp, text)
+            .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&temp, path)
+            .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))
     }
 
     /// 写两个文件：主缓存（能力+模型列表）和每模型 options（独立失效）。
@@ -213,7 +231,7 @@ impl CapabilityCache {
             }
         }
 
-        self.entries.lock().expect("能力缓存锁被污染").insert(
+        self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(
             name.to_owned(),
             (Cached { signature: sig.to_owned(), capabilities: capabilities.clone() }, Instant::now()),
         );

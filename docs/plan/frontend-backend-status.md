@@ -39,12 +39,12 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_protocol) ─→ aa
 
 | 模块 | 能力 | 关键位置 |
 |---|---|---|
-| 传输 / 认证 | axum 三端点、6 位配对码 **或** 长效 token、`client_id` / `origin` 广播归属 | `server/src/main.rs:36-37,120-200` |
+| 传输 / 认证 | axum 三端点；认证强度按监听地址分档（`remote-reachable` 需一次性配对码），每客户端一份可列出/撤销的凭据（只存摘要）、`client_id` / `origin` 广播归属 | `server/src/main.rs`、`server/src/auth/` |
 | agent 管理 | 多 agent 配置（文件/命令行/PATH 自动探测）、运行时 `AgentAdd` 持久化、能力探测、跨 agent 会话发现与导入、**惰性登记** | `server/src/agents.rs:20-126,160-245` |
 | 会话生命周期 | 每 session 独立 agent 进程 + 五通道；fork、导入、取消、steering、权限/elicitation 闭环、subagent 路由、config options 缓存与重放、`SessionEnded` | `server/src/session_registry.rs:15-344` |
 | 项目注册表 | `sequence` 增量 + 断线续传快照、Add/Update/Remove/Browse、按 cwd 自动建项目、原子落盘 | `server/src/project_registry.rs:20-205` |
 | 身份 / 设备 | 稳定 server_id、`/environment` descriptor、环境名与设备类型探测、同机引导文件（权限均 0600） | `server/src/environment.rs:21-378` |
-| 连接可靠性 | desktop 自动连同机 server（引导文件）或目录里的远端长效 token，1s→300s 退避重连 | `remote_client/src/lib.rs:111-250`、`desktop/src/server_client.rs:30-115` |
+| 连接可靠性 | desktop 自动连同机 server（引导文件零输入）或目录里的远端凭据；退避/重连全仓只有一份 | `packages/runtime/src/manager.rs`、`desktop/src/server_client.rs` |
 
 `server` / `protocol` / `remote_client` 中 TODO/FIXME/todo!/not implemented **零命中**，不是半成品骨架。
 
