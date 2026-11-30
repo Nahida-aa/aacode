@@ -564,6 +564,11 @@ App 持有 `pane: pane::Pane`，`view()` 在 `base.push(main)` 之后、`sidebar
 **Changes / Project 两个面板按钮**：侧边栏打开时必须至少有一个高亮——默认 `Project`
 （不再有 Placeholder 空态），点另一个切换；`IconButton::toggle_state` + `selected_icon_color(colors.text_accent)`
 ——高亮是**强调色**（用户纠正，不是普通底色）。
+**切换右侧 dock 不判断 worktree 是否存在**：Zed `toggle_dock` 直接 `set_open`，
+`ProjectPanel::enabled()` 是默认实现恒 true；没有项目时 Panel 自己渲染
+`ProjectEmptyState`（`project_panel.rs:8178`）：提示文案 + Open Project / Clone Repository。
+我们也在无 `root` 时渲染空状态 + Open Project（接 `projects::OpenLocalFolder`），
+Clone Repository 暂未实现，不要伪造。
 **空目录也要渲染**：项目根目录本身是一条树节点，不是「（空目录）」占位文本；
 Zed 有文件夹图标时空目录**隐藏 chevron**（`project_panel.rs:7159` `empty_dir_ids`），
 所以我们的树行 = [chevron(仅非空目录)] + [文件夹图标] + [名字]，空目录显示文件夹图标无箭头。
@@ -714,6 +719,7 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 编辑器列 width(Fill)，修复长行后半截被裁 | 用户观察；aacode 本次 |
 | 2026-11-29 | 输入区限宽从 agent.max_content_width 读（默认 850，对齐 Zed 左边距） | Zed `default.json:1218`；aacode 本次 |
 | 2026-11-30 | max_content_width 改为 Option<usize>，默认空=不限宽；显式填值才限宽 | 用户要求；aacode 本次 |
+| 2026-11-30 | 右侧栏无项目时渲染 ProjectEmptyState（不再空白），不预判 worktree | Zed `toggle_dock`/`project_panel.rs:8178`；aacode 本次 |
 | 2026-11-30 | 面板按钮高亮用 text_accent；空目录显示文件夹图标且隐藏 chevron | Zed `project_panel.rs:7159`；iced_test 截图验证；aacode 本次 |
 | 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
 | 2026-11-29 | 长行不换行：显式 WordOrGlyph wrapping + iced advanced feature | iced Wrapping 默认值；aa-stack 本次 |

@@ -177,6 +177,8 @@ pub enum Message {
     Toggle,
     /// Project Panel 图标按钮（对应 Zed FileTree 图标）。
     ProjectPanel,
+    /// 空项目状态里的 Open Project（Zed `ProjectEmptyState`）。
+    OpenProject,
     /// Changes Panel 图标按钮（用 Diff 的正负号图标）。
     ChangesPanel,
     /// 展开/收起文件树条目。
@@ -333,33 +335,57 @@ pub fn view<'a, Message: Clone + 'a>(
         .color(colors.border)
         .into_element::<Message>(theme);
 
-    let body: Element<'a, Message> = if state.content == PanelContent::Project {
-        // 根目录是一条普通树节点（可折叠），空目录也有这一行；Zed 同款。
-        let rows = state
-            .root
-            .as_ref()
-            .map(|root| render_entries(std::slice::from_ref(root), 0, theme, &on_message))
-            .unwrap_or_default();
-        let mut column = iced::widget::column![];
-        for (index, row) in rows.into_iter().enumerate() {
-            // 根节点挂 Id：iced_test 可以断言空目录也真的有一行布局。
-            let row = if index == 0 {
-                container(row).id("aacode-project-root").into()
-            } else {
-                row
-            };
-            column = column.push(row);
-        }
-        container(column)
+    let body: Element<'a, Message> =
+        if state.content == PanelContent::Project && state.root.is_none() {
+            // Zed `ProjectPanel::render` 在没有 worktree 时渲染 ProjectEmptyState，
+            // 不是空白；切换 dock 本身不判断工作目录是否存在。
+            let open_project = Rc::clone(&on_message);
+            container(
+                iced::widget::column![
+                    iced::widget::text("Choose one of the options below to use the Project Panel")
+                        .size(13.)
+                        .color(colors.text_muted),
+                    aa_ui_iced::Button::new(
+                        "Open Project",
+                        Some(open_project(self::Message::OpenProject)),
+                    )
+                    .into_element(theme),
+                ]
+                .spacing(8)
+                .align_x(iced::Alignment::Center),
+            )
             .width(Length::Fill)
             .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
             .into()
-    } else {
-        container(text("Changes Panel（待接入）").color(colors.text_muted))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    };
+        } else if state.content == PanelContent::Project {
+            // 根目录是一条普通树节点（可折叠），空目录也有这一行；Zed 同款。
+            let rows = state
+                .root
+                .as_ref()
+                .map(|root| render_entries(std::slice::from_ref(root), 0, theme, &on_message))
+                .unwrap_or_default();
+            let mut column = iced::widget::column![];
+            for (index, row) in rows.into_iter().enumerate() {
+                // 根节点挂 Id：iced_test 可以断言空目录也真的有一行布局。
+                let row = if index == 0 {
+                    container(row).id("aacode-project-root").into()
+                } else {
+                    row
+                };
+                column = column.push(row);
+            }
+            container(column)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            container(text("Changes Panel（待接入）").color(colors.text_muted))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        };
 
     // 背景必须包住整列（含 header），否则 header 露出窗口底色。
     let content = container(

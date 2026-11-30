@@ -299,6 +299,9 @@ impl App {
                 }
                 Task::none()
             }
+            SidebarMessage::OpenProject => {
+                self.update_projects(crate::projects::Message::OpenLocalFolder)
+            }
             SidebarMessage::ChangesPanel => {
                 if let Some(right) = self.workspace.right_mut() {
                     right.show_changes();
