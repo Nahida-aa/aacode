@@ -316,9 +316,14 @@ impl App {
                 else {
                     return Task::none();
                 };
+                // TODO(routes)：按 RouteKind 顺序选路；这里先用第一条带地址的路由。
+                let Some(route) = entry.routes.iter().find(|route| route.host.is_some()) else {
+                    return Task::none();
+                };
+                let host = route.host.clone().unwrap_or_default();
                 // 存档直连：地址从接入配置取，凭据按同一个 connection_id 取；
                 // 没有可用配置时按目录里的地址临时配对。
-                let request = match entry.connection_id.clone() {
+                let request = match route.target.connection_id().map(str::to_owned) {
                     Some(connection_id)
                         if self
                             .connection
@@ -350,13 +355,13 @@ impl App {
                             self.connection.status = message.clone();
                             return self.show_error_toast(message);
                         };
-                        crate::connection::desktop_pairing(entry.host.clone(), credential)
+                        crate::connection::desktop_pairing(host.clone(), credential)
                     }
                 };
                 self.overlays.connect_menu = None;
                 self.connection.active = Some(request.expecting(entry.server_id.clone()));
-                self.connection.connected_host = entry.host.clone();
-                self.connection.status = format!("连接 {}…", entry.host);
+                self.connection.connected_host = host.clone();
+                self.connection.status = format!("连接 {host}…");
                 self.active_panel_mut().clear_chat();
                 Task::none()
             }
@@ -371,7 +376,12 @@ impl App {
                     .entries()
                     .into_iter()
                     .find(|entry| entry.server_id == server_id)
-                    .and_then(|entry| entry.connection_id)
+                    .and_then(|entry| {
+                        entry
+                            .routes
+                            .into_iter()
+                            .find_map(|route| route.target.connection_id().map(str::to_owned))
+                    })
                     .unwrap_or_else(|| server_id.clone());
                 Task::perform(
                     async move {
@@ -409,7 +419,7 @@ impl App {
             .into_iter()
             .map(|entry| {
                 let connected = self.connection.server.is_some()
-                    && self.connection.connected_host == entry.host;
+                    && self.connection.connected_host == entry.primary_host();
                 // 当前连接以握手拿到的设备类型/版本为准，其余用目录里上次记录的值。
                 let machine = if connected {
                     self.connection
@@ -430,7 +440,7 @@ impl App {
                 settings_ui::ServerEntry {
                     server_id: entry.server_id.clone(),
                     label: entry.label.clone(),
-                    host: entry.host.clone(),
+                    host: entry.primary_host().to_owned(),
                     machine,
                     version,
                     connected,

@@ -122,19 +122,23 @@ fn resolve_target(
     let (host, credential, expected) = match (host, code) {
         (Some(host), Some(code)) => (host, code, None),
         (Some(host), None) => {
-            let entry = catalog
+            let environment = catalog
                 .entries()
                 .into_iter()
-                .find(|entry| entry.host == host)
+                .find(|entry| entry.direct_hosts().any(|saved| saved == host))
                 .ok_or_else(|| {
                     format!("{host} 没有保存的凭据：请加 --code <配对码> 再试一次")
                 })?;
             // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
-            let key = entry.connection_id.clone().unwrap_or(entry.server_id.clone());
+            let key = environment
+                .route_for_host(&host)
+                .and_then(|route| route.target.connection_id())
+                .map(str::to_owned)
+                .unwrap_or_else(|| environment.server_id.clone());
             let credential = credentials.token(&key).ok_or_else(|| {
                 format!("{host} 没有保存的凭据：请加 --code <配对码> 再试一次")
             })?;
-            (host, credential, Some(entry.server_id))
+            (host, credential, Some(environment.server_id))
         }
         (None, Some(code)) => {
             let bootstrap = bootstrap.ok_or("没有本机引导文件：请用 --host 指定地址")?;

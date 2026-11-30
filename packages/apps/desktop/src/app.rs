@@ -155,29 +155,38 @@ impl App {
             None => catalog
                 .entries()
                 .into_iter()
-                .filter(|entry| std::net::TcpStream::connect(&entry.host).is_ok())
-                .find_map(|entry| {
+                .find_map(|environment| {
+                    // TODO(routes)：按 RouteKind 顺序探测（loopback → lan → tailnet → …），
+                    // 现在只尝试已知地址的直连路由；relay / SSH 实现后再加入。
+                    let route = environment.routes.iter().find(|route| {
+                        route
+                            .host
+                            .as_deref()
+                            .is_some_and(|host| std::net::TcpStream::connect(host).is_ok())
+                    })?;
+                    let host = route.host.clone()?;
                     // 存档直连：地址从接入配置取、凭据按同一个 connection_id 取。
-                    if let Some(connection_id) = entry.connection_id.clone() {
+                    if let Some(connection_id) = route.target.connection_id() {
                         if profiles
-                            .get(&aacode_connection::ConnectionId::new(connection_id.clone()))
+                            .get(&aacode_connection::ConnectionId::new(
+                                connection_id.to_owned(),
+                            ))
                             .is_some()
                         {
-                            let credential = credentials.token(&connection_id)?;
+                            let credential = credentials.token(connection_id)?;
                             let request = crate::connection::desktop_target(
                                 aacode_connection::ConnectionTarget::bearer(connection_id),
                                 credential,
                             )
-                            .expecting(entry.server_id);
-                            return Some((request, entry.host));
+                            .expecting(environment.server_id);
+                            return Some((request, host));
                         }
                     }
-                    // 目录条目没有可用接入配置：按地址临时配对（凭据按落库的键取）。
-                    let credential = credentials
-                        .token(entry.connection_id.as_deref().unwrap_or(&entry.server_id))?;
-                    let request = crate::connection::desktop_pairing(entry.host.clone(), credential)
-                        .expecting(entry.server_id);
-                    Some((request, entry.host))
+                    // 目录里没有可用接入配置：按地址临时配对（凭据按落库的键取）。
+                    let credential = credentials.token(&environment.server_id)?;
+                    let request = crate::connection::desktop_pairing(host.clone(), credential)
+                        .expecting(environment.server_id);
+                    Some((request, host))
                 }),
         };
         let connected_host = auto
@@ -193,7 +202,7 @@ impl App {
                 .entries()
                 .into_iter()
                 .next()
-                .map(|entry| entry.host)
+                .map(|entry| entry.primary_host().to_owned())
                 .unwrap_or_default()
         };
         let initial_status = if auto.is_some() {

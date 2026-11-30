@@ -184,6 +184,11 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - 会话导入不是 ACP 能力，是 server 行为：`ThreadImport { selections }` 一次覆盖
   多个 agent，每个 agent 可带多条（`opencode:*` / `*`）；能否导入由目标 agent 的
   `list`（发现）与 `load`/`resume`（续聊）决定，没有独立的能力位。
+- 连接目录按 t3code 的 environment 模型：`ConnectionCatalog` 存 `Environment`
+  （`server_id` + 展示字段 + `routes`），一条路由是 `ConnectionTarget` +
+  最近地址 + `RouteKind`；同一 server 的直连 / SSH / relay 不再互相覆盖。
+  `RouteKind` 顺序 `Loopback < Lan < Tailnet < Public < Ssh < Relay`，
+  自动选路（按顺序探测）仍是 `TODO(routes)`。
   `cargo check -p aacode-server --all-targets`、`cargo test -p aacode-server`（39 项）通过。
 
 ## 5. 删除清单（不做兼容）

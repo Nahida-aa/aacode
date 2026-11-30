@@ -15,13 +15,15 @@
 //! 这里不碰 UI、不碰平台 API，也不认识任何具体 agent 的类型。
 
 mod catalog;
+mod environment;
 mod clock;
 mod credentials;
 mod manager;
 mod profile;
 mod target;
 
-pub use catalog::{CATALOG_KEY, ConnectionCatalog, ConnectionEntry};
+pub use catalog::{CATALOG_KEY, ConnectionCatalog};
+pub use environment::{Environment, EnvironmentRoute};
 pub use credentials::{CREDENTIALS_KEY, Credentials};
 pub use profile::{
     PROFILES_KEY, ConnectionId, ConnectionProfile, ConnectionProfiles, ConnectionRegistration,
@@ -31,7 +33,7 @@ pub use manager::{
     ClientConnector, ConnectRequest, ConnectionHandle, ConnectionManager, ConnectionState, Connector,
     Event, RetryPolicy, Started, local_client,
 };
-pub use target::ConnectionTarget;
+pub use target::{ConnectionTarget, RouteKind, classify_host};
 
 #[cfg(feature = "native")]
 pub mod bootstrap;

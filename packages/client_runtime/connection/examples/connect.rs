@@ -27,10 +27,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let entry = catalog
                 .entries()
                 .into_iter()
-                .find(|entry| entry.host == host)
+                .find(|entry| entry.direct_hosts().any(|saved| saved == host))
                 .ok_or("连接目录里没有该 server")?;
             // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
-            let key = entry.connection_id.clone().unwrap_or(entry.server_id.clone());
+            let key = entry
+                .route_for_host(&host)
+                .and_then(|route| route.target.connection_id())
+                .map(str::to_owned)
+                .unwrap_or_else(|| entry.server_id.clone());
             let credential = credentials
                 .token(&key)
                 .ok_or("该 server 没有保存的凭据：请用配对码连接一次")?;

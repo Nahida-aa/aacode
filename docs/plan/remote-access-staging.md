@@ -113,15 +113,21 @@ Cloudflare Tunnel 本身：每个账号 **前 1,000 条 tunnel 免费**，超出
 profile / 凭据里的哪几样」。`Primary` 的语义按 t3code 定义为**主环境**（地址与凭据由宿主
 或页面提供，不承诺 loopback），今天唯一的来源是同机 `local_server.json`。
 
-**目录与凭据已按 `connection_id` 组织**（`Primary` 不落凭据：地址与凭据每次由宿主 /
-引导文件提供）；剩 TODO 是 relay / SSH 的解析与建连：
+**目录已按环境 + 路由组织**：`ConnectionCatalog` 存的是 `Environment`（`server_id` +
+展示字段 + `routes: Vec<EnvironmentRoute>`），一条路由 = `ConnectionTarget` + 最近解析出的
+地址 + `RouteKind` + 最近成功时间；同一台 server 的主环境 / 存档直连 / SSH / relay 落在
+同一条环境下的不同路由，互不覆盖（`packages/client_runtime/connection/src/environment.rs`）。
+`RouteKind` 按 t3code 的顺序分类：`Loopback < Lan < Tailnet < Public < Ssh < Relay`，
+`classify_host` 负责从地址/域名判断（`.ts.net` → tailnet，私有网段 → lan）。
+
+剩 TODO 是 relay / SSH 的解析与建连：
 
 1. **凭据索引**：`Credentials` 按 `connection_id` 存（Bearer / Ssh 各一份）。relay 与 SSH
    可能用不同凭据（直连用 server 下发的客户端令牌，SSH 用主机密钥/profile，relay 用中转侧
    DPoP 授权）。
-2. **目录索引**：`ConnectionCatalog::remember(descriptor, connection_id, host)` 按
-   `connection_id` 匹配，`Primary` 传 `None` 时退回按 `server_id` 匹配；同一 server 的多条
-   路由目前仍会合并成一条，`TODO(relay/ssh)` 里再按路由拆条。
+2. **选路**：目录已能容纳多条路由，但自动连接仍只取「第一条带地址的路由」；按 `RouteKind`
+   顺序探测（loopback → lan → tailnet → public → ssh → relay）与健康探测尚未实现
+   （`TODO(routes)`）。
 
 原因（为什么 t3code 用 `connectionId`，而不是只用身份做键）：
 
