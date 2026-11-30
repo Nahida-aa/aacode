@@ -81,17 +81,41 @@ T3 Code 把"实例清单"和"实例状态"分成两条通道：
 只是它们的模型列表可能还是上次缓存的，等 picker 打开时触发一次刷新（见
 [model-cache-freshness.md](model-cache-freshness.md)）。
 
-## 4. 与 aacode 对照
+## 4. 与 aacode 对照：**列表即时相同，状态模型不同**
 
-aacode 的时序相同：
-- server `AgentRegistry::load()`（`agents.rs:60-79`）启动时读配置 + 扫 PATH + registry 缓存 →
-  合并出列表；
-- 客户端连接时 `HostMessage::Agents { agents, revision }` 立即下发列表
-  （`connection.rs:239-259`）；
-- 请求驱动的 `refresh()` 带 TTL + single-flight，变化后再广播更大 revision。
+"客户端一连上就拿到列表"这一点两边一样：
+- aacode server `AgentRegistry::load()`（`agents.rs:60-79`）启动时读配置 + 扫 PATH + registry
+  缓存 → 合并出列表；客户端连接时 `HostMessage::Agents { agents, revision }` 立即下发
+  （`connection.rs:239-259`）。
 
-差异只在"列表怎么来"：aacode 有 PATH 自动发现，T3 靠静态 slot + 用户配置
-（见 [agent-instance-discovery.md](agent-instance-discovery.md)）。
+但 **"状态是缓存优先 + 异步补的"这句话对 aacode 不成立**，差别在"状态"指的是什么：
+
+| | T3 Code | aacode |
+|---|---|---|
+| 实例"状态"字段 | `installed`/`version`/`models`/`nativeSessions`/`auth`/`checkedAt` | 只有 `status` + `status_detail` |
+| 状态来源 | **probe 结果**（磁盘缓存水合 + 周期 probe） | **`resolve()` 本地静态计算**（找可执行文件、registry 索引、runner） |
+| 状态缓存 | 有（`caches/<instanceId>.json`） | **无**（`AgentDescriptor` 无 models/capabilities/version 字段） |
+| 动态能力 | `nativeSessions.canList` 等随快照下发 | 需单独 `Capabilities` 命令 probe；模型来自 `session/new` |
+| 异步更新状态 | `providerStatuses` / `deltas` 事件 | 只有 `Agents` 列表变更（revision），无逐实例状态事件 |
+
+证据：
+- `AgentDescriptor`（`packages/acp_client/src/agent_info.rs:116-138`）字段只有 name/command/args/
+  label/source/agent_id/env/status/status_detail/discovered——**没有 models、version、capabilities**；
+- `status` 由 `resolve()`（`packages/agents/src/resolve.rs:26-48`）本地算出：
+  `NotFound`（找不到可执行文件 / registry 索引不可用）、`MissingRunner`（npx/uvx 不在 PATH）、
+  `Unprepared`（配置不完整）；默认 `Ready`（`agent_info.rs:155`）；
+- 能力是按需 `probe_capabilities()`（`agents.rs:181-185`），只 initialize 读声明；
+- 模型来自 `session/new` 响应的 configOptions（`session_loop.rs:383-396`），
+  不在 `Agents` 事件里（见 [model-selection-timing.md](model-selection-timing.md)）。
+
+**所以对用户的准确回答**：aacode 是"列表即时（配置 + PATH + registry 缓存），
+但**没有 T3 那种逐实例动态状态的缓存/异步补齐机制**"。aacode 把状态压到最小
+（只能指出"这个 agent 起不来、为什么"），能力和模型按需在会话初始化时获取。
+这是更轻的设计，代价就是前面讨论的"必须先初始化才知道模型列表"。
+
+差异根源在 [agent-instance-discovery.md](agent-instance-discovery.md)：T3 的静态 slot
+需要 probe 才知道可用性和模型；aacode 的 PATH 发现本身就是"发现即知道能不能启动"，
+不需要额外缓存状态。
 
 ## 参考
 
