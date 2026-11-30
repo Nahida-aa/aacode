@@ -91,7 +91,7 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_protocol) ─→ aa
 
 ```sh
 cargo check -p aacode-desktop -p aacode-server -p aacode_protocol \
-  -p aacode_client -p aacode_worktree -p acp_client -p aacode-cli
+  -p aacode_client -p aacode_worktree -p acp_types -p acp_runtime -p aacode-cli
 # Finished —— 核心链路与 CLI 全部通过
 ```
 

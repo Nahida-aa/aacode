@@ -3,11 +3,12 @@ name = "aacode-server"
 version = "0.1.0"
 edition = "2024"
 
-# 远程最小版的 host：独立进程，内部跑 acp_client 连外部 agent，
+# 远程最小版的 host：独立进程，内部跑 acp_runtime 连外部 agent，
 # 对外 WebSocket + 配对码。不依赖 iced。
 
 [dependencies]
-acp_client.workspace = true
+acp_runtime.workspace = true
+acp_types.workspace = true
 aacode_agents.workspace = true
 aacode_config.workspace = true
 aacode_protocol.workspace = true

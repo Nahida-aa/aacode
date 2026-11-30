@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["packages/acp_ui", "packages/acp_client", "packages/agents", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/apps/mobile", "packages/config", "packages/protocol", "packages/client", "packages/apps/server", "packages/settings", "packages/workspace", "packages/worktree", "packages/acp_ui"]
+members = ["packages/acp_ui", "packages/acp_types", "packages/acp_runtime", "packages/agents", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/apps/mobile", "packages/config", "packages/protocol", "packages/client", "packages/apps/server", "packages/settings", "packages/workspace", "packages/worktree", "packages/acp_ui"]
 # `cargo run` 在 workspace 根默认跑桌面端；要跑别的用 `cargo run -p aacode-cli`。
 default-members = ["packages/apps/desktop"]
 
@@ -31,7 +31,8 @@ aa_icons = { path = "../../lib_ls/aa-stack/packages/ui/icons" }
 aa_ui_iced = { path = "../../lib_ls/aa-stack/packages/ui/aa_ui_iced" }
 aa_theme_iced = { path = "../../lib_ls/aa-stack/packages/theme/aa_theme_iced" }
 iced = { version = "0.14.0", features = ["tokio"] }
-acp_client = { path = "packages/acp_client" }
+acp_types = { path = "packages/acp_types" }
+acp_runtime = { path = "packages/acp_runtime" }
 aacode_protocol = { path = "packages/protocol" }
 aacode_client = { path = "packages/client" }
 tokio-tungstenite = "0.29"

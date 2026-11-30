@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use acp_client::{AcpAgentSpec, AgentCapabilitiesSummary, probe_capabilities};
+use acp_runtime::{AcpAgentSpec, probe_capabilities};
+use acp_types::AgentCapabilitiesSummary;
 
 /// 缓存有效期。能力随 agent 版本变，但版本不会每分钟变；
 /// 10 分钟足够避免重复 spawn，又不会长期用旧能力。

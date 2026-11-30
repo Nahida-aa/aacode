@@ -10,8 +10,9 @@ use agent_client_protocol::v2::{ConnectionTo, Responder, schema};
 use agent_client_protocol::{Client, Error};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use crate::entries::{ThreadEntry, ThreadProjection};
-use crate::permission::{PermissionClient, PermissionDecision, PermissionPrompt};
+use acp_types::{PermissionDecision, PermissionPrompt, ThreadEntry, ThreadProjection};
+
+use crate::permission::PermissionClient;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 
 #[derive(Debug, thiserror::Error)]

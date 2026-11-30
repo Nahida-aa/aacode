@@ -389,7 +389,7 @@ impl App {
                 );
             }
             sessions::PendingRequest::Input(prompt) => {
-                use acp_client::ElicitationMode;
+                use acp_types::ElicitationMode;
                 let message = match &prompt.mode {
                     ElicitationMode::Form { message, .. }
                     | ElicitationMode::Url { message, .. } => message.as_str(),
@@ -531,7 +531,7 @@ mod tests {
     fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_protocol::ClientMessage>)
     {
         use aacode_protocol::{ServerCapabilities, ServerDescriptor};
-        use acp_client::AgentDescriptor;
+        use acp_types::AgentDescriptor;
 
         let (mut app, _) = App::boot();
         let (outgoing, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -738,7 +738,7 @@ mod tests {
     #[test]
     fn permission_request_waits_for_user_decision() {
         use aacode_protocol::HostMessage;
-        use acp_client::{PermissionOptionInfo, PermissionPrompt};
+        use acp_types::{PermissionOptionInfo, PermissionPrompt};
 
         let (mut app, mut outgoing) = connect_test_server();
         let prompt = PermissionPrompt {
@@ -788,7 +788,7 @@ mod tests {
     #[test]
     fn acp_state_updates_thread_status() {
         use aacode_protocol::HostMessage;
-        use acp_client::{ThreadEntry, ThreadState};
+        use acp_types::{ThreadEntry, ThreadState};
 
         let (mut app, _) = connect_test_server();
         let send = |app: &mut App, entry: ThreadEntry| {

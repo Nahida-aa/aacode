@@ -13,7 +13,7 @@ mod session_file;
 
 use std::path::PathBuf;
 
-use acp_client::AcpAgentSpec;
+use acp_runtime::AcpAgentSpec;
 
 const USAGE: &str = "\
 aacode-cli — ACP 客户端

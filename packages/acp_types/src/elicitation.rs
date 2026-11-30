@@ -2,10 +2,7 @@
 //!
 //! 领域类型与协议 schema 解耦；UI 只看这里。当前支持 v2 的 Form / Url 两种模式。
 
-use std::sync::Arc;
-
 use agent_client_protocol::v2::schema as v2;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// 一个表单字段（从 JSON Schema 属性翻译来）。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -154,31 +151,6 @@ impl ElicitationDecision {
         };
         v2::CreateElicitationResponse::new(action)
     }
-}
-
-/// 交互通道：调用方消费 prompt_rx 展示表单，回送 decision_tx。
-#[derive(Debug)]
-pub struct ElicitationChannels {
-    pub prompt_rx: UnboundedReceiver<ElicitationPrompt>,
-    pub decision_tx: UnboundedSender<ElicitationDecision>,
-}
-
-pub fn elicitation_channels() -> (ElicitationChannels, ElicitationClient) {
-    let (prompt_tx, prompt_rx) = unbounded_channel();
-    let (decision_tx, decision_rx) = unbounded_channel();
-    (
-        ElicitationChannels { prompt_rx, decision_tx },
-        ElicitationClient {
-            prompt_tx,
-            decision_rx: Arc::new(tokio::sync::Mutex::new(decision_rx)),
-        },
-    )
-}
-
-#[derive(Debug, Clone)]
-pub struct ElicitationClient {
-    pub(crate) prompt_tx: UnboundedSender<ElicitationPrompt>,
-    pub(crate) decision_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<ElicitationDecision>>>,
 }
 
 impl ElicitationPrompt {

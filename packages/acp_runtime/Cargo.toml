@@ -1,0 +1,23 @@
+[package]
+name = "acp_runtime"
+version = "0.1.0"
+edition = "2024"
+
+# ACP agent 运行时：spawn 外部 agent 进程、协议握手、session 生命周期、
+# 能力与会话探测、权限 / elicitation 交互通道。
+# 领域类型在 acp_types；这一层认识子进程与 tokio runtime，不被协议层依赖。
+
+[dependencies]
+acp_types = { path = "../acp_types" }
+agent-client-protocol = { version = "5.5.1", features = ["process", "stdio", "unstable_protocol_v2", "unstable_session_fork"] }
+blocking = "1"
+libc = "0.2"
+thiserror = "2"
+# 只用 tokio::spawn / select / channel；不写 rt-multi-thread（需要多线程的是调用方）。
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
+
+[dev-dependencies]
+# 示例与测试用 #[tokio::main]，默认要多线程 runtime；
+# permission_agent 示例还用到 timeout（time）。
+indexmap = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

@@ -1,0 +1,37 @@
+//! ACP 领域类型：纯数据与纯投影，不认识进程、stdio、tokio runtime。
+//!
+//! 协议层（`aacode_protocol`）只依赖这一层；需要 spawn agent、跑 session 循环、
+//! 探测能力的部分在 `acp_runtime`。
+
+pub mod agent_info;
+pub mod compat;
+pub mod config_options;
+pub mod discovery;
+pub mod elicitation;
+pub mod entries;
+pub mod permission;
+
+// ACP schema 的对外门面：运行时与 server 需要直接命名这些类型，
+// 但不该各自直接依赖 agent-client-protocol。
+pub use agent_client_protocol::schema::MaybeUndefined;
+pub use agent_client_protocol::v2::schema::AgentCapabilities as V2AgentCapabilities;
+pub use agent_client_protocol::v2::schema::ElicitationContentValue;
+pub use agent_client_protocol::v2::schema::SessionUpdate as V2Update;
+pub use agent_client_protocol::v2::schema::UpdateSessionNotification as V2SessionNotification;
+
+pub use agent_info::{
+    AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, AgentSource, AgentStatus,
+    DiscoveredAgentSession, DistributionPreference, ImportedSession, ImportSelection,
+    SessionSummary,
+};
+pub use config_options::{
+    ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,
+    ConfigOptionValueChoice, from_v2 as config_options_from_v2,
+};
+pub use discovery::DiscoveredSession;
+pub use elicitation::{
+    ElicitationDecision, ElicitationMode, ElicitationPrompt, Field as ElicitationField,
+    FieldKind as ElicitationFieldKind,
+};
+pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
+pub use permission::{PermissionDecision, PermissionOptionInfo, PermissionPrompt};

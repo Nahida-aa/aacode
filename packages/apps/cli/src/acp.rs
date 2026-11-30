@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use acp_client::{
-    AcpAgentSpec, ElicitationDecision, ElicitationFieldKind, ElicitationMode, ElicitationPrompt,
-    PermissionDecision, PermissionPrompt, SessionInput, ThreadEntry, ThreadState, ToolStatus,
-    elicitation_channels, permission_channels,
+use acp_runtime::{AcpAgentSpec, SessionInput, elicitation_channels, permission_channels};
+use acp_types::{
+    ElicitationDecision, ElicitationFieldKind, ElicitationMode, ElicitationPrompt,
+    PermissionDecision, PermissionPrompt, ThreadEntry, ThreadState, ToolStatus,
 };
 use std::path::PathBuf;
 use tokio::sync::mpsc::unbounded_channel;
@@ -99,7 +99,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
     let callback_printed = Arc::clone(&printed);
 
     let (_config_dummy_tx, config_dummy_rx) = tokio::sync::mpsc::unbounded_channel();
-    let result = acp_client::run_session_auto(
+    let result = acp_runtime::run_session_auto(
         spec,
         effective_cwd,
         std::sync::Arc::new(tokio::sync::Mutex::new(input_rx)),
@@ -185,7 +185,7 @@ async fn read_stdin_lines(tx: tokio::sync::mpsc::UnboundedSender<String>) {
 }
 
 fn show_elicitation(prompt: &ElicitationPrompt) -> ElicitationDecision {
-    use acp_client::v2_content_value::ElicitationContentValue;
+    use acp_types::ElicitationContentValue;
     match &prompt.mode {
         ElicitationMode::Url { message, url } => {
             eprintln!("\n信息请求: {message}");

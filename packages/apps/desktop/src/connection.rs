@@ -310,7 +310,7 @@ impl App {
                     // 优先选能启动的：配置里可能有 registry 没解析成功的条目。
                     self.sessions.selected_agent = agents
                         .iter()
-                        .find(|agent| agent.status == acp_client::AgentStatus::Ready)
+                        .find(|agent| agent.status == acp_types::AgentStatus::Ready)
                         .or_else(|| agents.first())
                         .map(|agent| agent.name.clone());
                 }
@@ -380,8 +380,8 @@ impl App {
             }
             HostMessage::Entry { session_id, entry } => {
                 // 状态更新不塞进聊天区，而是驱动侧边栏的状态/计时。
-                if let acp_client::ThreadEntry::State(state) = &entry {
-                    use acp_client::ThreadState;
+                if let acp_types::ThreadEntry::State(state) = &entry {
+                    use acp_types::ThreadState;
                     let status = match state {
                         ThreadState::Running => Some(ThreadStatus::Working),
                         ThreadState::RequiresAction => Some(ThreadStatus::Input),
@@ -392,7 +392,7 @@ impl App {
                         self.set_thread_status(session_id.clone(), status);
                     }
                 } else {
-                    if matches!(entry, acp_client::ThreadEntry::UserText(_)) {
+                    if matches!(entry, acp_types::ThreadEntry::UserText(_)) {
                         self.set_thread_status(session_id.clone(), ThreadStatus::Working);
                     }
                     self.active_panel_mut().push_entry(events::chat_entry(&entry));

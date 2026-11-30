@@ -13,9 +13,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use acp_client::{
-    AcpAgentSpec, AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, AgentStatus,
-    DiscoveredAgentSession, ImportSelection, list_agent_sessions, probe_capabilities,
+use acp_runtime::{AcpAgentSpec, list_agent_sessions, probe_capabilities};
+use acp_types::{
+    AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, AgentStatus,
+    DiscoveredAgentSession, ImportSelection,
 };
 use aacode_agents::{
     RegistryIndex, discover_local, load_cached_index, load_index, load_instances, resolve,
@@ -175,7 +176,7 @@ impl AgentRegistry {
                 .unwrap_or_else(|| status_label(agent.status).to_owned());
             return Err(format!("agent {name} 不可用: {reason}"));
         }
-        Ok(agent.spec())
+        Ok(AcpAgentSpec::from_descriptor(&agent))
     }
 
     /// 查询能力：连上 agent 只做 initialize，不启动回合。
@@ -206,7 +207,7 @@ impl AgentRegistry {
         let mut all = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for agent in selected {
-            let sessions = list_agent_sessions(&agent.spec())
+            let sessions = list_agent_sessions(&AcpAgentSpec::from_descriptor(agent))
                 .await
                 .map_err(|error| format!("{}: {error}", agent.name))?;
             for session in sessions {
@@ -270,7 +271,7 @@ impl AgentRegistry {
             .lock()
             .expect("agents 配置锁被污染")
             .iter()
-            .any(|instance| instance.enabled && instance.source == acp_client::AgentSource::Registry)
+            .any(|instance| instance.enabled && instance.source == acp_types::AgentSource::Registry)
     }
 
     /// 用当前配置 + 探测 + 索引重算列表；内容没变就不动 revision。
@@ -353,7 +354,7 @@ fn status_label(status: AgentStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::merge;
-    use acp_client::AgentProviderInstance;
+    use acp_types::AgentProviderInstance;
 
     /// 用户配置已经指定了同一个可执行文件：PATH 探测的重复条目不出现。
     #[test]

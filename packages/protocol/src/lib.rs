@@ -1,7 +1,7 @@
 //! client↔server 的 UI 同步协议。
-//! 载荷直接复用 acp_client 领域类型；server / CLI / GUI 共用这一份。
+//! 载荷直接复用 acp_types 领域类型；server / CLI / GUI 共用这一份。
 
-use acp_client::{
+use acp_types::{
     AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, ConfigOption,
     ConfigOptionValueChoice, DiscoveredAgentSession, ImportedSession, ImportSelection,
     SessionSummary, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,

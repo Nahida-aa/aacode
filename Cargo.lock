@@ -123,7 +123,8 @@ version = "0.1.0"
 dependencies = [
  "aacode_client",
  "aacode_protocol",
- "acp_client",
+ "acp_runtime",
+ "acp_types",
  "dirs",
  "serde",
  "serde_json",
@@ -141,7 +142,7 @@ dependencies = [
  "aacode_config",
  "aacode_protocol",
  "aacode_settings",
- "acp_client",
+ "acp_types",
  "acp_ui",
  "iced",
  "iced_test",
@@ -176,7 +177,8 @@ dependencies = [
  "aacode_config",
  "aacode_protocol",
  "aacode_worktree",
- "acp_client",
+ "acp_runtime",
+ "acp_types",
  "axum",
  "futures",
  "libc",
@@ -194,7 +196,7 @@ dependencies = [
  "aa_http_client",
  "aa_reqwest_client",
  "aacode_config",
- "acp_client",
+ "acp_types",
  "serde",
  "serde_json",
  "tempfile",
@@ -234,7 +236,7 @@ dependencies = [
 name = "aacode_protocol"
 version = "0.1.0"
 dependencies = [
- "acp_client",
+ "acp_types",
  "serde",
  "serde_json",
 ]
@@ -285,18 +287,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
-name = "acp_client"
+name = "acp_runtime"
 version = "0.1.0"
 dependencies = [
+ "acp_types",
  "agent-client-protocol",
  "blocking",
  "indexmap 2.14.2",
  "libc",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "uuid",
+]
+
+[[package]]
+name = "acp_types"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "indexmap 2.14.2",
+ "serde",
 ]
 
 [[package]]

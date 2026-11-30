@@ -9,51 +9,14 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
-use crate::spawn::{AcpAgentSpec, SpawnedAgent};
+use acp_types::DiscoveredSession;
+
 use crate::session::{SessionError, is_v1_only};
-
-/// agent 上一个可连接的会话元信息。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct DiscoveredSession {
-    pub id: String,
-    /// 会话工作目录（Zed 把它作为 work_dirs 第一项）。
-    pub cwd: String,
-    pub additional_directories: Vec<String>,
-    pub title: Option<String>,
-    pub updated_at: Option<String>,
-}
-
-impl From<acp_v2::SessionInfo> for DiscoveredSession {
-    fn from(info: acp_v2::SessionInfo) -> Self {
-        Self {
-            id: info.session_id.to_string(),
-            cwd: info.cwd.into_inner().to_string_lossy().into_owned(),
-            additional_directories: info.additional_directories.into_iter()
-                .map(|path| path.into_inner().to_string_lossy().into_owned())
-                .collect(),
-            title: info.title,
-            updated_at: info.updated_at,
-        }
-    }
-}
-
-impl From<acp_v1::SessionInfo> for DiscoveredSession {
-    fn from(info: acp_v1::SessionInfo) -> Self {
-        Self {
-            id: info.session_id.to_string(),
-            cwd: info.cwd.to_string_lossy().into_owned(),
-            additional_directories: info.additional_directories.into_iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect(),
-            title: info.title.map(|title| title.to_string()),
-            updated_at: info.updated_at,
-        }
-    }
-}
+use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 
 /// 连上 agent，列出它的全部会话，然后断开。
 ///
-/// 先试 v1；agent 只支持 v2 时重启走 v2。两者都不支持时返回明确错误——不伪造列表。
+/// 先试 v2；agent 只支持 v1 时重启走 v1。两者都不支持时返回明确错误——不伪造列表。
 pub async fn list_agent_sessions(spec: &AcpAgentSpec) -> Result<Vec<DiscoveredSession>, SessionError> {
     // 先 v2：v2-only agent 对 v1 initialize 会报 "Unsupported protocol version"，
     // 与「v1-only agent 拒绝 v2」的报错形状不同，不能靠后者识别。

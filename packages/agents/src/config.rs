@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use acp_client::{AgentProviderInstance, AgentSource};
+use acp_types::{AgentProviderInstance, AgentSource};
 
 /// 设置文件里的顶层段名。
 pub const SECTION: &str = "agent_provider_instances";
@@ -155,7 +155,7 @@ fn is_executable_meta(path: &Path, _meta: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{load_instances, save_instances, validate_instances};
-    use acp_client::{AgentProviderInstance, AgentSource};
+    use acp_types::{AgentProviderInstance, AgentSource};
 
     fn temp_path() -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();

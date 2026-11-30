@@ -3,7 +3,7 @@
 //! 用于验证 aacode-cli 的权限交互路径，不连任何真实模型、不产生费用。
 //!
 //! ```bash
-//! cargo run -p acp_client --example permission_agent
+//! cargo run -p acp_runtime --example permission_agent
 //! # 另一个终端：
 //! aacode-cli acp ./target/debug/examples/permission_agent "test"
 //! ```

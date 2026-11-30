@@ -15,18 +15,18 @@ use crate::thread_status::ThreadStatus;
 #[derive(Debug, Clone)]
 pub enum PendingRequest {
     /// `session/request_permission`：标题 + 若干 allow/reject 选项。
-    Approval(acp_client::PermissionPrompt),
+    Approval(acp_types::PermissionPrompt),
     /// `session/elicitation`（v2）：表单或 URL。
-    Input(acp_client::ElicitationPrompt),
+    Input(acp_types::ElicitationPrompt),
 }
 
 /// 应用状态：会话与 agent。
 pub struct Sessions {
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
-    pub server_sessions: Vec<acp_client::SessionSummary>,
+    pub server_sessions: Vec<acp_types::SessionSummary>,
     /// 每个 session 的 config options（agent 上报，整体替换）。
-    pub config_options: HashMap<String, Vec<acp_client::ConfigOption>>,
-    pub agents: Vec<acp_client::AgentDescriptor>,
+    pub config_options: HashMap<String, Vec<acp_types::ConfigOption>>,
+    pub agents: Vec<acp_types::AgentDescriptor>,
     /// agent 列表的版本号：后台探测完成会再推一版，旧版本直接丢。
     pub agents_revision: u64,
     pub selected_agent: Option<String>,
@@ -284,7 +284,7 @@ impl App {
                             .outgoing
                             .send(aacode_protocol::ClientMessage::PermissionDecision {
                                 session_id,
-                                decision: acp_client::PermissionDecision { option_id },
+                                decision: acp_types::PermissionDecision { option_id },
                             });
                 }
                 Task::none()
@@ -293,9 +293,9 @@ impl App {
                 self.sessions.pending.remove(&session_id);
                 self.set_thread_status(session_id.clone(), ThreadStatus::Working);
                 let decision = if cancel {
-                    acp_client::ElicitationDecision::Cancel
+                    acp_types::ElicitationDecision::Cancel
                 } else {
-                    acp_client::ElicitationDecision::Decline
+                    acp_types::ElicitationDecision::Decline
                 };
                 if let Some(server) = &self.connection.server {
                     let _ =

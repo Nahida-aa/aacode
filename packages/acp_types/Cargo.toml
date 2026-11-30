@@ -1,0 +1,18 @@
+[package]
+name = "acp_types"
+version = "0.1.0"
+edition = "2024"
+
+# ACP 领域类型：纯 serde DTO、thread 投影、permission / elicitation 提示结构。
+# 刻意不依赖进程、stdio、tokio runtime：协议层（aacode_protocol）与浏览器端
+# 只依赖这一层，agent 进程相关的一切在 acp_runtime。
+
+[dependencies]
+agent-client-protocol = { version = "5.5.1", features = ["unstable_protocol_v2"] }
+indexmap = "2"
+serde = { version = "1", features = ["derive"] }
+
+# v2 schema 用 uuid 生成协议 id（需要随机源），wasm32-unknown-unknown 上没有
+# 默认实现，用 SDK 自带的 wasm_js（= uuid/js）补上；native 构建不受影响。
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+agent-client-protocol = { version = "5.5.1", features = ["unstable_protocol_v2", "wasm_js"] }

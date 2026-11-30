@@ -13,9 +13,12 @@ use agent_client_protocol::v2::schema as v2;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use crate::config_options::{ConfigOption, ConfigOptionChoice, ConfigOptionValueChoice, from_v2 as config_options_from_v2};
-use crate::entries::ThreadEntry;
-use crate::permission::{PermissionClient, PermissionDecision, PermissionPrompt};
+use acp_types::{
+    ConfigOption, ConfigOptionChoice, ConfigOptionValueChoice, PermissionDecision,
+    PermissionPrompt, ThreadEntry, config_options_from_v2,
+};
+
+use crate::permission::PermissionClient;
 use crate::session::SessionError;
 use crate::session_v1::apply_v1;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
@@ -64,7 +67,7 @@ where
     F: FnMut(ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let projection = Arc::new(Mutex::new(crate::entries::ThreadProjection::new()));
+    let projection = Arc::new(Mutex::new(acp_types::ThreadProjection::new()));
     let on_entry = Arc::new(Mutex::new(on_entry));
 
     let projection_for_handler = Arc::clone(&projection);
@@ -128,7 +131,7 @@ where
                         responder: agent_client_protocol::v1::Responder<v1::CreateElicitationResponse>,
                         _conn: ConnectionTo<agent_client_protocol::Agent>| {
                 if let Some(client) = &elicitation_client {
-                    let prompt = crate::elicitation::ElicitationPrompt::from_v1(&request);
+                    let prompt = acp_types::ElicitationPrompt::from_v1(&request);
                     if client.prompt_tx.send(prompt).is_ok() {
                         let decision = client.decision_rx.lock().await.recv().await;
                         if let Some(decision) = decision {
@@ -247,7 +250,7 @@ where
     F: FnMut(ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let projection = Arc::new(Mutex::new(crate::entries::ThreadProjection::new()));
+    let projection = Arc::new(Mutex::new(acp_types::ThreadProjection::new()));
     let on_entry = Arc::new(Mutex::new(on_entry));
     let (idle_tx, mut idle_rx) = unbounded_channel::<Option<String>>();
     let (other_tx, mut other_rx) = unbounded_channel::<v2::UpdateSessionNotification>();
@@ -353,7 +356,7 @@ where
                         responder: agent_client_protocol::v2::Responder<v2::CreateElicitationResponse>,
                         _conn: V2ConnectionTo<agent_client_protocol::Agent>| {
                 if let Some(client) = &elicitation_client {
-                    let prompt = crate::elicitation::ElicitationPrompt::from_v2(&request);
+                    let prompt = acp_types::ElicitationPrompt::from_v2(&request);
                     if client.prompt_tx.send(prompt).is_ok() {
                         let decision = client.decision_rx.lock().await.recv().await;
                         if let Some(decision) = decision {

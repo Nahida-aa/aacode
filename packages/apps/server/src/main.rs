@@ -1,6 +1,6 @@
 //! aacode-server：远程最小版的独立 server 进程。
 //!
-//! 内部跑多个 acp_client 会话；对外 WebSocket + 配对码。
+//! 内部跑多个 acp_runtime 会话；对外 WebSocket + 配对码。
 //! 最小版：LAN/Tailscale 直连、不做公网/后台服务。
 
 mod agents;
@@ -14,7 +14,8 @@ mod session_registry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use acp_client::{ConfigOptionChoice, SessionInput};
+use acp_runtime::SessionInput;
+use acp_types::ConfigOptionChoice;
 use aacode_worktree::{create_linked_worktree, repository_summary};
 use agents::{AgentRegistry, AgentsSnapshot};
 use capability_cache::CapabilityCache;
@@ -119,12 +120,12 @@ async fn run() -> Result<(), String> {
         agents: Arc::new(agents),
         capabilities: Arc::new(CapabilityCache::load(Some({
             let tx = broadcast_tx.clone();
-            Arc::new(move |agent: &str, capabilities: &acp_client::AgentCapabilitiesSummary| {
+            Arc::new(move |agent: &str, capabilities: &acp_types::AgentCapabilitiesSummary| {
                 let _ = tx.send(HostMessage::CapabilitiesResult {
                     agent: agent.to_owned(),
                     capabilities: capabilities.clone(),
                 });
-            }) as Arc<dyn Fn(&str, &acp_client::AgentCapabilitiesSummary) + Send + Sync>
+            }) as Arc<dyn Fn(&str, &acp_types::AgentCapabilitiesSummary) + Send + Sync>
         })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
         broadcast_tx,
         cwd,
@@ -440,7 +441,7 @@ async fn handle_client(
                                 origin: Some(client_id.clone()),
                                 summary: summary.clone(),
                             });
-                            imported.push(acp_client::ImportedSession {
+                            imported.push(acp_types::ImportedSession {
                                 agent: item.agent,
                                 agent_session_id: item.session.id,
                                 session_id: id,

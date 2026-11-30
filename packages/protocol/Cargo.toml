@@ -6,6 +6,6 @@ edition = "2024"
 # client↔server 的 UI 同步协议：server / CLI / GUI 共用一份，避免三份拷贝漂移。
 
 [dependencies]
-acp_client.workspace = true
+acp_types.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,8 +1,6 @@
 //! 权限请求的客户端表示：从 ACP schema 翻译来的纯数据，UI 只看这一层。
 
 use agent_client_protocol::v2::schema as acp;
-use std::sync::Arc;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// 展示给用户的一条权限选项。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -51,35 +49,6 @@ impl PermissionDecision {
     pub fn cancelled() -> Self {
         Self { option_id: None }
     }
-}
-
-/// 权限交互通道。调用方消费 `prompt_rx` 展示，用户选择后往 `decision_tx` 回送。
-#[derive(Debug)]
-pub struct PermissionChannels {
-    pub prompt_rx: UnboundedReceiver<PermissionPrompt>,
-    pub decision_tx: UnboundedSender<PermissionDecision>,
-}
-
-pub fn permission_channels() -> (PermissionChannels, PermissionClient) {
-    let (prompt_tx, prompt_rx) = unbounded_channel();
-    let (decision_tx, decision_rx) = unbounded_channel();
-    (
-        PermissionChannels {
-            prompt_rx,
-            decision_tx,
-        },
-        PermissionClient {
-            prompt_tx,
-            decision_rx: Arc::new(tokio::sync::Mutex::new(decision_rx)),
-        },
-    )
-}
-
-/// 协议 handler 侧持有的句柄。
-#[derive(Debug, Clone)]
-pub struct PermissionClient {
-    pub(crate) prompt_tx: UnboundedSender<PermissionPrompt>,
-    pub(crate) decision_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<PermissionDecision>>>,
 }
 
 impl PermissionPrompt {

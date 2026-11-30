@@ -4,9 +4,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use acp_client::{
-    AcpAgentSpec, ConfigOption, ConfigOptionChoice, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
-    SessionInput, SessionSummary, ThreadEntry, elicitation_channels, permission_channels,
+use acp_runtime::{
+    AcpAgentSpec, SessionInput, elicitation_channels, permission_channels,
+};
+use acp_types::{
+    ConfigOption, ConfigOptionChoice, ElicitationDecision, ElicitationPrompt, PermissionDecision,
+    PermissionPrompt, SessionSummary, ThreadEntry,
 };
 use tokio::sync::{Mutex, broadcast, mpsc};
 
@@ -261,18 +264,17 @@ impl SessionRegistry {
         let entry_tx = self.broadcast_tx.clone();
         let subagent_tx = self.broadcast_tx.clone();
         let id_for_subagent = id.clone();
-        let on_other: Arc<dyn Fn(acp_client::V2SessionNotification) + Send + Sync> =
+        let on_other: Arc<dyn Fn(acp_types::V2SessionNotification) + Send + Sync> =
             Arc::new(move |notification| {
-                use acp_client::v2_content_value as _v2cv;
                 let title = match &notification.update {
-                    acp_client::V2Update::SubagentUpdate(update) => match &update.title {
-                        acp_client::MaybeUndefined::Value(value) => Some(value.clone()),
+                    acp_types::V2Update::SubagentUpdate(update) => match &update.title {
+                        acp_types::MaybeUndefined::Value(value) => Some(value.clone()),
                         _ => None,
                     },
                     _ => None,
                 };
                 let state = match &notification.update {
-                    acp_client::V2Update::StateUpdate(state) => Some(format!("{state:?}")),
+                    acp_types::V2Update::StateUpdate(state) => Some(format!("{state:?}")),
                     other => Some(format!("{other:?}")),
                 };
                 let _ = subagent_tx.send(HostMessage::SubagentUpdate {
@@ -285,7 +287,7 @@ impl SessionRegistry {
         let config_broadcast_tx = self.broadcast_tx.clone();
         let registry_for_options = Arc::clone(self);
         tokio::spawn(async move {
-            let result = acp_client::run_session_auto(
+            let result = acp_runtime::run_session_auto(
                 &spec,
                 &cwd,
                 Arc::new(Mutex::new(input_rx)),
@@ -303,7 +305,7 @@ impl SessionRegistry {
                 Some({
                     let tx = config_broadcast_tx.clone();
                     let id = id.clone();
-                    Arc::new(move |options: Vec<acp_client::ConfigOption>| {
+                    Arc::new(move |options: Vec<acp_types::ConfigOption>| {
                         let mut store = registry_for_options.config_options
                             .lock().expect("config options 锁被污染");
                         store.insert(id.clone(), options.clone());

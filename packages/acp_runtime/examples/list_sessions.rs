@@ -1,6 +1,6 @@
 //! 列出某个 ACP agent 设备上的会话。
-//! cargo run -p acp_client --example list_sessions -- "opencode acp"
-use acp_client::{AcpAgentSpec, list_agent_sessions};
+//! cargo run -p acp_runtime --example list_sessions -- "opencode acp"
+use acp_runtime::{AcpAgentSpec, list_agent_sessions};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

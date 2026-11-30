@@ -77,13 +77,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut pending_project: Option<String> = None;
     let mut stdin_open = true;
     let mut current_session: Option<String> = None;
-    let mut config_options: std::collections::HashMap<String, Vec<acp_client::ConfigOption>> =
+    let mut config_options: std::collections::HashMap<String, Vec<acp_types::ConfigOption>> =
         std::collections::HashMap::new();
-    let mut known_sessions: Vec<acp_client::SessionSummary> = Vec::new();
-    let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
+    let mut known_sessions: Vec<acp_types::SessionSummary> = Vec::new();
+    let mut agents: Vec<acp_types::AgentDescriptor> = Vec::new();
     let mut projects: Vec<Project> = Vec::new();
     let mut recent_projects: Vec<String> = Vec::new();
-    let mut agent_sessions: Vec<acp_client::DiscoveredAgentSession> = Vec::new();
+    let mut agent_sessions: Vec<acp_types::DiscoveredAgentSession> = Vec::new();
     let mut importing = false;
     let mut pending_prompts: Vec<String> = Vec::new();
     loop {
@@ -138,14 +138,14 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             option_id.as_deref().unwrap_or("取消"));
                         send(ClientMessage::PermissionDecision {
                             session_id,
-                            decision: acp_client::PermissionDecision { option_id },
+                            decision: acp_types::PermissionDecision { option_id },
                         })?;
                     }
                     HostMessage::ElicitationRequest { session_id, prompt } => {
                         eprintln!("信息请求: {:?} -> 拒绝", prompt.mode);
                         send(ClientMessage::ElicitationDecision {
                             session_id,
-                            decision: acp_client::ElicitationDecision::Decline,
+                            decision: acp_types::ElicitationDecision::Decline,
                         })?;
                     }
                     HostMessage::TurnEnd { stop_reason, .. } => {
@@ -162,7 +162,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             .filter(|option| option.category == "model")
                             .collect();
                         for option in &models {
-                            if let acp_client::ConfigOptionKind::Select { current_value, options } = &option.kind {
+                            if let acp_types::ConfigOptionKind::Select { current_value, options } = &option.kind {
                                 eprintln!("会话 {session_id} 模型 {} 当前 {:?}: {}",
                                     option.name, current_value,
                                     options.iter().map(|item| item.name.as_str())
@@ -352,7 +352,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 send(ClientMessage::ConfigOptionSelect {
                                     session_id: session_id.clone(),
                                     config_id: option.config_id.clone(),
-                                    value: acp_client::ConfigOptionValueChoice::Id {
+                                    value: acp_types::ConfigOptionValueChoice::Id {
                                         value: value.trim().to_owned(),
                                     },
                                 })?;
@@ -500,11 +500,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn render_entry(entry: acp_client::ThreadEntry) -> String {
+fn render_entry(entry: acp_types::ThreadEntry) -> String {
     match entry {
-        acp_client::ThreadEntry::UserText(text) => format!("you> {text}"),
-        acp_client::ThreadEntry::Assistant { text, .. } => format!("agent> {text}"),
-        acp_client::ThreadEntry::ToolCall { id, title, status } => {
+        acp_types::ThreadEntry::UserText(text) => format!("you> {text}"),
+        acp_types::ThreadEntry::Assistant { text, .. } => format!("agent> {text}"),
+        acp_types::ThreadEntry::ToolCall { id, title, status } => {
             format!("tool[{status:?}] {}", if title.is_empty() { id } else { title })
         }
         other => format!("{other:?}"),
@@ -512,7 +512,7 @@ fn render_entry(entry: acp_client::ThreadEntry) -> String {
 }
 
 /// 没指定 agent 时用第一个；agent 列表还没到就明确报错，不猜。
-fn pick_agent(agents: &[acp_client::AgentDescriptor], requested: Option<&str>) -> Result<String, String> {
+fn pick_agent(agents: &[acp_types::AgentDescriptor], requested: Option<&str>) -> Result<String, String> {
     if let Some(name) = requested {
         return agents
             .iter()
@@ -534,9 +534,9 @@ fn pick_agent(agents: &[acp_client::AgentDescriptor], requested: Option<&str>) -
 /// - `*`：所有 agent 的全部会话（Zed 的选择方式）
 fn parse_import_selection(
     input: &str,
-    listed: &[acp_client::DiscoveredAgentSession],
-    agents: &[acp_client::AgentDescriptor],
-) -> Result<Vec<acp_client::ImportSelection>, String> {
+    listed: &[acp_types::DiscoveredAgentSession],
+    agents: &[acp_types::AgentDescriptor],
+) -> Result<Vec<acp_types::ImportSelection>, String> {
     use std::collections::BTreeMap;
 
     let input = input.trim();
@@ -588,12 +588,12 @@ fn parse_import_selection(
         }
     }
     Ok(grouped.into_iter()
-        .map(|(agent, session_ids)| acp_client::ImportSelection { agent, session_ids })
+        .map(|(agent, session_ids)| acp_types::ImportSelection { agent, session_ids })
         .collect())
 }
 
 /// 活跃与归档分开显示；归档会话不会被自动选中，要用 /use。
-fn print_sessions(sessions: &[acp_client::SessionSummary]) {
+fn print_sessions(sessions: &[acp_types::SessionSummary]) {
     let active: Vec<_> = sessions.iter().filter(|item| !item.archived).collect();
     let archived: Vec<_> = sessions.iter().filter(|item| item.archived).collect();
     if active.is_empty() && archived.is_empty() {

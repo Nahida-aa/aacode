@@ -10,15 +10,15 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::Client;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::entries::{ThreadEntry, ThreadProjection};
-use crate::permission::{
-    PermissionClient, PermissionDecision, PermissionPrompt,
-};
+use acp_types::compat::from_v1;
+use acp_types::{PermissionDecision, PermissionPrompt, ThreadEntry, ThreadProjection};
+
+use crate::permission::PermissionClient;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use crate::session::{PromptOutcome, SessionError};
 
 pub(crate) fn apply_v1(projection: &mut ThreadProjection, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
-    match crate::compat::from_v1(update) {
+    match from_v1(update) {
         Some(v2_update) => projection.apply_with_changes(v2_update),
         None => Vec::new(),
     }

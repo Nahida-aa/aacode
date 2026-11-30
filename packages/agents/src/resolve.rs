@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use acp_client::{
+use acp_types::{
     AgentProviderInstance, AgentDescriptor, AgentSource, AgentStatus, DistributionPreference,
 };
 
@@ -220,7 +220,7 @@ fn executable(command: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::resolve;
-    use acp_client::{AgentProviderInstance, AgentSource, AgentStatus, DistributionPreference};
+    use acp_types::{AgentProviderInstance, AgentSource, AgentStatus, DistributionPreference};
     use std::collections::BTreeMap;
 
     fn registry_index() -> crate::registry::RegistryIndex {
