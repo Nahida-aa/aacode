@@ -3,7 +3,7 @@
 //! 模型不是独立概念，而是 `category: "model"` + `type: "select"` 的 option。
 //! 同一套类型也能表达 ThoughtLevel / Mode / Speed 等 agent 声明的选项。
 
-use agent_client_protocol::v2::schema as acp;
+use agent_client_protocol_schema::v2 as acp;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ConfigOptionValue {

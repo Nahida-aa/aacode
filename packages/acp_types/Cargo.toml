@@ -8,11 +8,10 @@ edition = "2024"
 # 只依赖这一层，agent 进程相关的一切在 acp_runtime。
 
 [dependencies]
-agent-client-protocol = { version = "5.5.1", features = ["unstable_protocol_v2"] }
+# 只依赖 wire 类型（schema crate），不经过 agent-client-protocol：
+# SDK 的 unstable_protocol_v2 会强制打开 schema 的 uuid feature，而 uuid 的 v4
+# 在 wasm32-unknown-unknown 上需要显式随机源。纯类型层不该为此付出代价。
+# default-features = false 与 SDK 保持一致（不拉 schemars）。
+agent-client-protocol-schema = { version = "1", default-features = false, features = ["unstable_protocol_v2"] }
 indexmap = "2"
 serde = { version = "1", features = ["derive"] }
-
-# v2 schema 用 uuid 生成协议 id（需要随机源），wasm32-unknown-unknown 上没有
-# 默认实现，用 SDK 自带的 wasm_js（= uuid/js）补上；native 构建不受影响。
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-agent-client-protocol = { version = "5.5.1", features = ["unstable_protocol_v2", "wasm_js"] }

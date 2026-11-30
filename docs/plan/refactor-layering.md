@@ -87,14 +87,14 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 
 - `acp_types`（`packages/acp_types`）：`entries` / `config_options` / `compat`、permission 与
   elicitation 的提示结构、`agent_info` 的 DTO、`DiscoveredSession`。只依赖
-  `agent-client-protocol` 的 schema（不开 `process` / `stdio`）、`serde`、`indexmap`。
+  `agent-client-protocol-schema`（wire 类型，不经过 SDK）、`serde`、`indexmap`。
 - `acp_runtime`（`packages/acp_runtime`）：`spawn`、`session`、`session_v1`、`session_loop`、
   `probe_capabilities`、`list_agent_sessions`、权限 / elicitation 交互通道；
   `AcpAgentSpec::from_descriptor` 取代 `AgentDescriptor::spec()`。
 - `aacode_protocol` 只依赖 `acp_types`；desktop / agents / CLI / server 按需分别依赖两个包。
 - 验收：`cargo check --workspace --all-targets`、`cargo test --workspace` 通过；
   `cargo tree -p aacode_protocol --target wasm32-unknown-unknown` 里没有
-  `blocking` / `async-process` / `tokio` / `libc`——协议层已完全脱离进程栈。
+  `blocking` / `async-process` / `tokio` / `libc` / `uuid`——协议层已完全脱离进程栈与随机源。
 
 ### P2 拆 `aacode_storage` / `aacode_runtime`
 
@@ -137,8 +137,8 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - `ConnectionCatalog` 的同步接口与 `aacode_client` 里的目录代码。
 - `HostMessage::AuthResult.access_token`（全局 token 回显）。
 - desktop 的 `backoff` 与 CLI 的伪连接状态。
-- 浏览器端对 `uuid` 的直接依赖（P1 已改为 SDK 自带的 `wasm_js` feature，只出现在
-  `acp_types`；v2 协议 id 需要随机源，wasm32 上这一项无法完全去掉）。
+- 浏览器端对 `uuid` 的依赖与 wasm 随机源补丁（P1 已删：`acp_types` 只依赖 schema crate，
+  SDK 的 `unstable_protocol_v2 → schema/uuid` 不会再被打开，`IdempotencyKey` 在线上只是字符串）。
 
 ## 6. 顺序理由
 

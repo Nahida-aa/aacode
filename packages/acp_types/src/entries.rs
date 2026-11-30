@@ -1,6 +1,6 @@
 //! UI 可读的 thread 条目：协议级、append-only、与任何 agent 内部消息无关。
 
-use agent_client_protocol::v2::schema as acp;
+use agent_client_protocol_schema::v2 as acp;
 
 /// 一条 thread 条目。对应 Zed `AcpThread.entries` / rig TUI 的 ShownEntry。
 ///
@@ -145,13 +145,13 @@ impl ThreadProjection {
             acp::SessionUpdate::AgentMessage(message) => {
                 let at = self.message_slot(&message.message_id.to_string());
                 match message.content {
-                    agent_client_protocol::schema::MaybeUndefined::Undefined => {}
-                    agent_client_protocol::schema::MaybeUndefined::Null => {
+                    agent_client_protocol_schema::MaybeUndefined::Undefined => {}
+                    agent_client_protocol_schema::MaybeUndefined::Null => {
                         if let ThreadEntry::Assistant { text, .. } = &mut self.entries[at] {
                             text.clear();
                         }
                     }
-                    agent_client_protocol::schema::MaybeUndefined::Value(blocks) => {
+                    agent_client_protocol_schema::MaybeUndefined::Value(blocks) => {
                         if let ThreadEntry::Assistant { text, .. } = &mut self.entries[at] {
                             *text = blocks.iter().map(content_text).collect();
                         }
@@ -161,11 +161,11 @@ impl ThreadProjection {
             acp::SessionUpdate::ToolCallUpdate(call) => {
                 let id = call.tool_call_id.to_string();
                 let title = match call.title {
-                    agent_client_protocol::schema::MaybeUndefined::Value(value) => value,
+                    agent_client_protocol_schema::MaybeUndefined::Value(value) => value,
                     _ => String::new(),
                 };
                 let status = match call.status {
-                    agent_client_protocol::schema::MaybeUndefined::Value(value) => tool_status(value),
+                    agent_client_protocol_schema::MaybeUndefined::Value(value) => tool_status(value),
                     _ => ToolStatus::Pending,
                 };
                 if let Some(entry) = self.entries.iter_mut().find_map(|entry| match entry {

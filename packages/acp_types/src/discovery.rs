@@ -3,8 +3,8 @@
 //! 这里只有 DTO 与 schema 适配；真正连 agent 拉列表在
 //! `acp_runtime::list_agent_sessions`。会话内容始终归 agent 所有。
 
-use agent_client_protocol::v1::schema as acp_v1;
-use agent_client_protocol::v2::schema as acp_v2;
+use agent_client_protocol_schema::v1 as acp_v1;
+use agent_client_protocol_schema::v2 as acp_v2;
 
 /// agent 上一个可连接的会话元信息。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

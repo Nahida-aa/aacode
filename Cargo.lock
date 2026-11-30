@@ -183,6 +183,7 @@ dependencies = [
  "futures",
  "libc",
  "rand 0.9.5",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -303,7 +304,7 @@ dependencies = [
 name = "acp_types"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
+ "agent-client-protocol-schema",
  "indexmap 2.14.2",
  "serde",
 ]

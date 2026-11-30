@@ -13,11 +13,11 @@ pub mod permission;
 
 // ACP schema 的对外门面：运行时与 server 需要直接命名这些类型，
 // 但不该各自直接依赖 agent-client-protocol。
-pub use agent_client_protocol::schema::MaybeUndefined;
-pub use agent_client_protocol::v2::schema::AgentCapabilities as V2AgentCapabilities;
-pub use agent_client_protocol::v2::schema::ElicitationContentValue;
-pub use agent_client_protocol::v2::schema::SessionUpdate as V2Update;
-pub use agent_client_protocol::v2::schema::UpdateSessionNotification as V2SessionNotification;
+pub use agent_client_protocol_schema::MaybeUndefined;
+pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabilities;
+pub use agent_client_protocol_schema::v2::ElicitationContentValue;
+pub use agent_client_protocol_schema::v2::SessionUpdate as V2Update;
+pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2SessionNotification;
 
 pub use agent_info::{
     AgentCapabilitiesSummary, AgentDescriptor, AgentModelInfo, AgentProviderInstance, AgentSource,

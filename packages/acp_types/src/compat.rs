@@ -2,7 +2,7 @@
 //!
 //! 这样将来出 v3 只需要再加一个 `from_v2` 适配器，不用给每种协议写一套投影。
 
-use agent_client_protocol::{v1::schema as acp_v1, v2::schema as acp_v2};
+use agent_client_protocol_schema::{v1 as acp_v1, v2 as acp_v2};
 
 /// 把 v1 的 SessionUpdate 转成 v2。
 /// 无法表达的更新返回 `None`（UI 可以忽略），不会污染领域模型。

@@ -1,6 +1,6 @@
 //! 权限请求的客户端表示：从 ACP schema 翻译来的纯数据，UI 只看这一层。
 
-use agent_client_protocol::v2::schema as acp;
+use agent_client_protocol_schema::v2 as acp;
 
 /// 展示给用户的一条权限选项。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -52,7 +52,7 @@ impl PermissionDecision {
 }
 
 impl PermissionPrompt {
-    pub fn from_v1(request: &agent_client_protocol::v1::schema::RequestPermissionRequest) -> Self {
+    pub fn from_v1(request: &agent_client_protocol_schema::v1::RequestPermissionRequest) -> Self {
         Self {
             title: request.tool_call.fields.title.clone().unwrap_or_else(|| "Permission".into()),
             description: None,

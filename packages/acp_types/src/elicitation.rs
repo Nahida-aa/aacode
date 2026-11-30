@@ -2,7 +2,7 @@
 //!
 //! 领域类型与协议 schema 解耦；UI 只看这里。当前支持 v2 的 Form / Url 两种模式。
 
-use agent_client_protocol::v2::schema as v2;
+use agent_client_protocol_schema::v2 as v2;
 
 /// 一个表单字段（从 JSON Schema 属性翻译来）。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -154,8 +154,8 @@ impl ElicitationDecision {
 }
 
 impl ElicitationPrompt {
-    pub fn from_v1(request: &agent_client_protocol::v1::schema::CreateElicitationRequest) -> Self {
-        use agent_client_protocol::v1::schema as acp_v1;
+    pub fn from_v1(request: &agent_client_protocol_schema::v1::CreateElicitationRequest) -> Self {
+        use agent_client_protocol_schema::v1 as acp_v1;
         let mode = match &request.mode {
             acp_v1::ElicitationMode::Form(form) => {
                 let required = form.requested_schema.required.clone().unwrap_or_default();
@@ -197,8 +197,8 @@ impl ElicitationPrompt {
 }
 
 impl ElicitationDecision {
-    pub fn into_v1_response(self) -> agent_client_protocol::v1::schema::CreateElicitationResponse {
-        use agent_client_protocol::v1::schema as acp_v1;
+    pub fn into_v1_response(self) -> agent_client_protocol_schema::v1::CreateElicitationResponse {
+        use agent_client_protocol_schema::v1 as acp_v1;
         let action = match self {
             Self::Accept(content) => {
                 let map: std::collections::BTreeMap<_, _> = content.into_iter()
@@ -213,8 +213,8 @@ impl ElicitationDecision {
     }
 }
 
-fn from_v2_value(value: v2::ElicitationContentValue) -> agent_client_protocol::v1::schema::ElicitationContentValue {
-    use agent_client_protocol::v1::schema as acp_v1;
+fn from_v2_value(value: v2::ElicitationContentValue) -> agent_client_protocol_schema::v1::ElicitationContentValue {
+    use agent_client_protocol_schema::v1 as acp_v1;
     match value {
         v2::ElicitationContentValue::String(s) => acp_v1::ElicitationContentValue::String(s),
         v2::ElicitationContentValue::Integer(i) => acp_v1::ElicitationContentValue::Integer(i),
