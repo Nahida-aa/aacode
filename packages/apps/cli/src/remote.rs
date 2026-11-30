@@ -232,9 +232,17 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         eprintln!("项目已删除: {project_id}");
                     }
                     HostMessage::CapabilitiesResult { agent, capabilities } => {
-                        eprintln!("{agent} 能力: protocol={} fork={}",
+                        let yes = |v: bool| if v { "是" } else { "否" };
+                        eprintln!(
+                            "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={}",
                             capabilities.protocol,
-                            if capabilities.fork { "支持" } else { "不支持" });
+                            yes(capabilities.load),
+                            yes(capabilities.list),
+                            yes(capabilities.resume),
+                            yes(capabilities.close),
+                            yes(capabilities.delete),
+                            yes(capabilities.fork),
+                        );
                     }
                     HostMessage::SessionEnded { session_id, reason } => {
                         eprintln!("会话 {session_id} 已结束: {}", reason.unwrap_or_else(|| "正常".into()));

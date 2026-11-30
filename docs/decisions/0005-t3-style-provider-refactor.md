@@ -1,6 +1,6 @@
 # 0005. 是否重构成 T3 Code 那样的 provider 模型（提案）
 
-> 状态：proposed（待决策）
+> 状态：proposed（第 1 步已实现；第 2 步待决策）
 > 日期：2026-11-30
 > 关联：[0001](0001-pure-acp-client.md)、[0002](0002-agent-is-session-source-of-truth.md)、
 > [`../compare/agent-instance-discovery.md`](../compare/agent-instance-discovery.md)、
@@ -134,3 +134,22 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
    还是也包括 registry agent 的实际启动结果？
 4. 是否有具体 agent 的专有能力是 ACP 不暴露、必须专用 driver 才能拿到？
    （若有，应按 0001 的触发条件单独评审，而不是整体重构。）
+
+## 附录：第 1 步实现记录（2026-11-30）
+
+第 1 步已落地，未做整体重构：
+
+- `acp_client::AgentCapabilitiesSummary` 扩展为完整能力字段
+  （protocol/load/list/resume/close/delete/fork）；v1 读顶层 `loadSession` +
+  `sessionCapabilities` 子字段，v2 读 `session` baseline + `delete`/`fork` 子能力
+  （`packages/acp_client/src/agent_info.rs:214-...`）；
+- `packages/apps/server/src/capability_cache.rs`：TTL（10min）+ single-flight +
+  磁盘水合（`{home}/capabilities/<sig-hash>.json`）+ spec 签名失效
+  （command+args+env）；探测到变化时通过回调广播 `CapabilitiesResult`；
+- server `Capabilities` 命令改走缓存（`main.rs:289-...`），不再每次现场 spawn；
+- CLI 显示完整能力字段（`remote.rs:234-...`）；
+- 单测：签名变化、文件名安全、磁盘水合（`capability_cache.rs::tests`）；
+- 端到端实测：fake-agent（`--fork`）返回 `protocol=v2 list=是 resume=是 close=是 fork=是`，
+  首次探测广播一次、两次命令直发两次；缓存文件写入正确。
+
+第 2 步（模型目录 + deferred session）仍未做，需要单独决策。

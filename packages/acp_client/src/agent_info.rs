@@ -211,21 +211,41 @@ pub struct ImportedSession {
     pub title: Option<String>,
 }
 
-/// agent 声明的能力摘要。只透传，不推断、不伪造。
+/// agent 声明的能力摘要。只透传 initialize 的声明，不推断、不伪造。
+///
+/// v1/v2 字段名对齐 ACP schema：v1 的 `loadSession` 是顶层 bool，
+/// `list/delete/fork/resume/close` 是 `sessionCapabilities` 子字段；
+/// v2 的 `session` 整体存在即表示 baseline（含 list/resume/close），`delete` 是子能力。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentCapabilitiesSummary {
     pub protocol: String,
+    pub load: bool,
+    pub list: bool,
+    pub resume: bool,
+    pub close: bool,
+    pub delete: bool,
     pub fork: bool,
+}
+
+impl Default for AgentCapabilitiesSummary {
+    fn default() -> Self {
+        Self {
+            protocol: String::new(),
+            load: false,
+            list: false,
+            resume: false,
+            close: false,
+            delete: false,
+            fork: false,
+        }
+    }
 }
 
 /// 连上 agent 只做 initialize，读出它声明的能力后断开。
 pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
     match probe_v2(spec).await {
         Ok(summary) => Ok(summary),
-        Err(error) if is_v1_only(&error) => Ok(AgentCapabilitiesSummary {
-            protocol: "v1".into(),
-            fork: false,
-        }),
+        Err(error) if is_v1_only(&error) => probe_v1(spec).await,
         Err(error) => Err(error),
     }
 }
@@ -242,18 +262,26 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
                 schema::ProtocolVersion::V2,
                 acp_v2::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
             )).block_task().await?;
-            let fork = init.capabilities.session.as_ref()
-                .and_then(|session| session.fork.as_ref())
-                .is_some();
-            Ok(AgentCapabilitiesSummary { protocol: "v2".into(), fork })
+            let mut summary = AgentCapabilitiesSummary {
+                protocol: "v2".into(),
+                ..Default::default()
+            };
+            if let Some(session) = init.capabilities.session.as_ref() {
+                // v2 baseline: session/new, list, resume, close, prompt, cancel, update.
+                summary.list = true;
+                summary.resume = true;
+                summary.close = true;
+                summary.delete = session.delete.is_some();
+                summary.fork = session.fork.is_some();
+            }
+            Ok(summary)
         })
         .await
         .map_err(SessionError::from)
 }
 
-/// 只为确认 v1 agent 能正常 initialize（能力全按不支持处理）。
-#[allow(dead_code)]
-async fn probe_v1(spec: &AcpAgentSpec) -> Result<(), SessionError> {
+/// v1 agent：initialize 后读顶层 loadSession 与 sessionCapabilities 子能力。
+async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
     use agent_client_protocol::v1::schema as acp_v1;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
@@ -261,10 +289,21 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<(), SessionError> {
         .v1()
         .name("aacode-acp-client")
         .connect_with(agent.transport, async move |connection: ConnectionTo<agent_client_protocol::Agent>| {
-            connection.send_request(acp_v1::InitializeRequest::new(
+            let init = connection.send_request(acp_v1::InitializeRequest::new(
                 schema::ProtocolVersion::V1,
             )).block_task().await?;
-            Ok(())
+            let mut summary = AgentCapabilitiesSummary {
+                protocol: "v1".into(),
+                ..Default::default()
+            };
+            summary.load = init.agent_capabilities.load_session;
+            let session = &init.agent_capabilities.session_capabilities;
+            summary.list = session.list.is_some();
+            summary.delete = session.delete.is_some();
+            summary.fork = session.fork.is_some();
+            summary.resume = session.resume.is_some();
+            summary.close = session.close.is_some();
+            Ok(summary)
         })
         .await
         .map_err(SessionError::from)

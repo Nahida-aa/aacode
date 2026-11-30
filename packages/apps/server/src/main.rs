@@ -4,6 +4,7 @@
 //! 最小版：LAN/Tailscale 直连、不做公网/后台服务。
 
 mod agents;
+mod capability_cache;
 mod environment;
 mod lock;
 mod project_registry;
@@ -16,6 +17,7 @@ use std::sync::Arc;
 use acp_client::{ConfigOptionChoice, SessionInput};
 use aacode_worktree::{create_linked_worktree, repository_summary};
 use agents::{AgentRegistry, AgentsSnapshot};
+use capability_cache::CapabilityCache;
 use environment::{ServerDescriptor, descriptor, load_or_create_access_token, write_local_bootstrap};
 use axum::{
     Router,
@@ -115,6 +117,15 @@ async fn run() -> Result<(), String> {
         projects,
         registry: Arc::new(SessionRegistry::new(broadcast_tx.clone())),
         agents: Arc::new(agents),
+        capabilities: Arc::new(CapabilityCache::load(Some({
+            let tx = broadcast_tx.clone();
+            Arc::new(move |agent: &str, capabilities: &acp_client::AgentCapabilitiesSummary| {
+                let _ = tx.send(HostMessage::CapabilitiesResult {
+                    agent: agent.to_owned(),
+                    capabilities: capabilities.clone(),
+                });
+            }) as Arc<dyn Fn(&str, &acp_client::AgentCapabilitiesSummary) + Send + Sync>
+        })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
         broadcast_tx,
         cwd,
     });
@@ -173,6 +184,8 @@ struct ServerState {
     projects: Arc<ProjectRegistry>,
     registry: Arc<SessionRegistry>,
     agents: Arc<AgentRegistry>,
+    /// 能力探测缓存：避免每次 Capabilities 都 spawn agent。
+    capabilities: Arc<CapabilityCache>,
     broadcast_tx: broadcast::Sender<HostMessage>,
     cwd: std::path::PathBuf,
 }
@@ -287,7 +300,12 @@ async fn handle_client(
                         }
                     }
                     ClientMessage::Capabilities { agent } => {
-                        match state.agents.capabilities(&agent).await {
+                        // 走缓存：命中（签名一致 + TTL 内）直接回，否则 probe 并写回。
+                        let result = match state.agents.spec(&agent) {
+                            Ok(spec) => state.capabilities.get(&agent, &spec).await,
+                            Err(error) => Err(error),
+                        };
+                        match result {
                             Ok(capabilities) => {
                                 writer.send(WsMessage::Text(
                                     HostMessage::CapabilitiesResult { agent, capabilities }
