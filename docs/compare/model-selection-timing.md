@@ -38,7 +38,9 @@
    把它转成 `ServerProvider.models` 注入快照（如 `CodexDriver.ts:275-287`）；
 2. **后台 probe 学到的 catalog**（上面那段，ACP Registry 适用）；
 3. **磁盘缓存的 per-model options**：`learnedModelOptions.ts:56-127`，按 agent version 绑定，
-   agent 版本变化即失效，用于初始化前展示 option 元数据。
+   agent 版本变化即失效，用于初始化前展示 option 元数据。关键：`:56-58` 注释
+   "Live sessions replace an entry; discovery only fills models nothing has reported yet"
+   ——**真实会话中学到的会覆盖缓存，discovery 只填缺口**，所以不需要每次全量 probe。
 
 即**添加/检查 provider 时就已知模型列表**，与用户当前会话无关。
 
