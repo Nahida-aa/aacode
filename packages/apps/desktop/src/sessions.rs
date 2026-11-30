@@ -119,7 +119,7 @@ impl App {
 
     pub(crate) fn send_prompt_text(&mut self, text: String) -> Task<AppMessage> {
         if self.connection.server.is_some() && self.sessions.current.is_some() {
-            self.active_panel_mut().push_line(format!("you> {text}"));
+            self.active_panel_mut().push_user(text.clone());
             let session = self.connection.server.as_ref().unwrap();
             let id = self.sessions.current.clone().unwrap();
             let _ = session

@@ -35,6 +35,21 @@ pub enum Message {
     HoverExpand(bool),
 }
 
+/// 一条会话条目。对应 Zed `acp_thread::ThreadEntry` 的类型化设计，
+/// 不再用字符串前缀（"you>" / "agent>"）分辨角色。
+/// UI 形态按 t3code：用户是右对齐气泡，助手是纯文本，工具是独立行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatEntry {
+    /// 用户发的消息。
+    User(String),
+    /// agent 的文本输出。
+    Assistant(String),
+    /// 工具调用（标题 + 状态），单独成行。
+    ToolCall { title: String, status: String },
+    /// 系统/子 agent 提示。
+    System(String),
+}
+
 /// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
 pub fn context_category_menu(position: iced::Point) -> ContextMenu<Message> {
     let entries: [(&str, aa_icons::IconName, Option<&str>); 6] = [
@@ -136,7 +151,7 @@ pub struct AgentPanel {
 impl AgentPanel {
     pub fn new(session_id: &str) -> Self {
         Self {
-            chat_lines: Vec::new(),
+            entries: Vec::new(),
             draft: text_editor::Content::new(),
             editor_id: iced::widget::Id::from(format!("agent-prompt-{session_id}")),
             mention_menu: None,
@@ -148,12 +163,16 @@ impl AgentPanel {
         }
     }
 
-    pub fn push_line(&mut self, line: String) {
-        self.chat_lines.push(line);
+    pub fn push_entry(&mut self, entry: ChatEntry) {
+        self.entries.push(entry);
+    }
+
+    pub fn push_user(&mut self, text: impl Into<String>) {
+        self.push_entry(ChatEntry::User(text.into()));
     }
 
     pub fn clear_chat(&mut self) {
-        self.chat_lines.clear();
+        self.entries.clear();
     }
 
     pub fn draft_text(&self) -> String {
@@ -273,54 +292,89 @@ impl AgentPanel {
     ) -> Element<'a, Message> {
         let colors = theme.colors();
 
-        // 消息气泡：用户右对齐带底色，助手左对齐透明。
+        // 用户：右对齐气泡、最长 4/5、Zed 的 12px buffer 字体 + editor_background。
+        // 助手：t3code 式纯文本（无背景/边框、左对齐通栏、14px UI 字体、宽松行距）。
+        // 工具/系统：独立成行，不塞进助手正文。
         let chat = iced::widget::scrollable(
-            iced::widget::column(self.chat_lines.iter().map(|line| {
-                let is_user = line.starts_with("you>");
-                // Zed 用户消息卡片：editor_background 填充 + 1px border + rounded_md。
-                // 助手消息保持透明无边框，两者一眼能分开。
-                let bubble = iced::widget::container(
-                    iced::widget::text(line.clone())
-                        .size(13.)
+            iced::widget::column(self.entries.iter().map(|entry| match entry {
+                ChatEntry::User(text) => {
+                    let bubble = iced::widget::container(
+                        iced::widget::text(text.clone())
+                            .size(12.)
+                            .font(aa_ui_iced::buffer_font())
+                            .color(colors.text),
+                    )
+                    .padding(iced::Padding {
+                        top: 12.0,
+                        right: 8.0,
+                        bottom: 12.0,
+                        left: 8.0,
+                    })
+                    .style(move |_| iced::widget::container::Style {
+                        background: Some(iced::Background::Color(colors.editor_background)),
+                        border: iced::Border {
+                            color: colors.border,
+                            width: 1.0,
+                            radius: 6.0.into(),
+                        },
+                        ..iced::widget::container::Style::default()
+                    })
+                    .id(iced::widget::Id::from("aacode-user-message"));
+                    // 左侧 padding 吃掉 1/5 视口宽 => 气泡最长 4/5，靠右。
+                    iced::widget::container(bubble)
+                        .width(Length::Fill)
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .padding(iced::Padding {
+                            top: 0.0,
+                            right: 16.0,
+                            bottom: 0.0,
+                            left: viewport_width * 0.2,
+                        })
+                        .into()
+                }
+                ChatEntry::Assistant(text) => iced::widget::container(
+                    iced::widget::text(text.clone())
+                        .size(14.)
+                        .line_height(iced::widget::text::LineHeight::Relative(1.625))
                         .color(colors.text),
                 )
+                .width(Length::Fill)
                 .padding(iced::Padding {
-                    top: 12.0,
-                    right: 8.0,
-                    bottom: 12.0,
-                    left: 8.0,
+                    top: 2.0,
+                    right: 4.0,
+                    bottom: 2.0,
+                    left: 4.0,
                 })
-                .style(move |_| iced::widget::container::Style {
-                    background: is_user.then(|| iced::Background::Color(colors.editor_background)),
-                    border: iced::Border {
-                        color: colors.border,
-                        width: if is_user { 1.0 } else { 0.0 },
-                        radius: 6.0.into(),
-                    },
-                    ..iced::widget::container::Style::default()
+                .id(iced::widget::Id::from("aacode-assistant-message"))
+                .into(),
+                ChatEntry::ToolCall { title, status } => iced::widget::container(
+                    iced::widget::row![
+                        iced::widget::text("⚙").size(12).color(colors.icon_muted),
+                        iced::widget::text(format!("{title} · {status}"))
+                            .size(12)
+                            .color(colors.text_muted),
+                    ]
+                    .spacing(6),
+                )
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 16.0,
+                    bottom: 2.0,
+                    left: 16.0,
                 })
-                .id(if is_user {
-                    iced::widget::Id::from("aacode-user-message")
-                } else {
-                    iced::widget::Id::from("aacode-assistant-message")
-                });
-                // 用户消息靠右、最长占内容区 4/5：左侧 padding 吃掉 1/5，
-                // 文本默认按词折行，所以长消息会自动换行而不是溢出。
-                let user_gutter = if is_user { viewport_width * 0.2 } else { 0.0 };
-                iced::widget::container(bubble)
-                    .width(Length::Fill)
-                    .align_x(if is_user {
-                        iced::alignment::Horizontal::Right
-                    } else {
-                        iced::alignment::Horizontal::Left
-                    })
-                    .padding(iced::Padding {
-                        top: 0.0,
-                        right: if is_user { 16.0 } else { 0.0 },
-                        bottom: 0.0,
-                        left: if is_user { user_gutter } else { 16.0 },
-                    })
-                    .into()
+                .into(),
+                ChatEntry::System(text) => iced::widget::container(
+                    iced::widget::text(text.clone()).size(12).color(colors.text_muted),
+                )
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 16.0,
+                    bottom: 2.0,
+                    left: 16.0,
+                })
+                .into(),
             }))
             .spacing(12)
             .padding([16, 20]),
@@ -547,7 +601,7 @@ mod bounds_tests {
     fn user_message_is_right_aligned_and_capped_at_four_fifths() {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = AgentPanel::new("test");
-        panel.push_line("you> hello".to_owned());
+        panel.push_user("hello");
         let width = 1000.0_f32;
         let element = panel.view(&theme, None, 4, None, width);
         let mut simulator = iced_test::Simulator::with_size(

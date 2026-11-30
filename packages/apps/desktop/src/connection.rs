@@ -248,8 +248,7 @@ impl App {
                     if matches!(entry, acp_client::ThreadEntry::UserText(_)) {
                         self.set_thread_status(session_id.clone(), ThreadStatus::Working);
                     }
-                    self.active_panel_mut()
-                        .push_line(events::render_entry(&entry));
+                    self.active_panel_mut().push_entry(events::chat_entry(&entry));
                 }
             }
             HostMessage::Projects {
@@ -352,10 +351,10 @@ impl App {
                 title,
                 ..
             } => {
-                self.active_panel_mut().push_line(format!(
+                self.active_panel_mut().push_entry(acp_ui::ChatEntry::System(format!(
                     "[subagent {child_session_id}] {}",
                     title.unwrap_or_default()
-                ));
+                )));
             }
             _ => {}
         }

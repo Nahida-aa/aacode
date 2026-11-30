@@ -47,12 +47,48 @@ pub fn on_event(
     }
 }
 
-/// 把一条 ACP 线程条目渲染成 agent 面板的一行文本。
-pub fn render_entry(entry: &acp_client::ThreadEntry) -> String {
+/// 把 ACP 线程条目映射成 UI 的结构化条目（对应 Zed `ThreadEntry` 的类型化设计）。
+/// 不再拍平成带前缀的字符串：角色由变体决定，工具调用单独成行。
+pub fn chat_entry(entry: &acp_client::ThreadEntry) -> acp_ui::ChatEntry {
+    use acp_client::ThreadEntry;
     match entry {
-        acp_client::ThreadEntry::UserText(text) => format!("you> {text}"),
-        acp_client::ThreadEntry::Assistant { text, .. } => format!("agent> {text}"),
-        acp_client::ThreadEntry::ToolCall { title, .. } => format!("tool> {title}"),
-        other => format!("{other:?}"),
+        ThreadEntry::UserText(text) => acp_ui::ChatEntry::User(text.clone()),
+        ThreadEntry::Assistant { text, .. } => acp_ui::ChatEntry::Assistant(text.clone()),
+        ThreadEntry::ToolCall { title, status, .. } => acp_ui::ChatEntry::ToolCall {
+            title: title.clone(),
+            status: format!("{status:?}"),
+        },
+        ThreadEntry::ContextCompaction => {
+            acp_ui::ChatEntry::System("上下文已压缩".to_owned())
+        }
+        ThreadEntry::State(_) => acp_ui::ChatEntry::System(String::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acp_entries_keep_their_type() {
+        assert!(matches!(
+            chat_entry(&acp_client::ThreadEntry::UserText("hi".into())),
+            acp_ui::ChatEntry::User(text) if text == "hi"
+        ));
+        assert!(matches!(
+            chat_entry(&acp_client::ThreadEntry::Assistant {
+                message_id: "m".into(),
+                text: "hello".into(),
+            }),
+            acp_ui::ChatEntry::Assistant(text) if text == "hello"
+        ));
+        assert!(matches!(
+            chat_entry(&acp_client::ThreadEntry::ToolCall {
+                id: "t".into(),
+                title: "Read file".into(),
+                status: acp_client::ToolStatus::Completed,
+            }),
+            acp_ui::ChatEntry::ToolCall { title, .. } if title == "Read file"
+        ));
     }
 }
