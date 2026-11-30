@@ -75,6 +75,7 @@ pub async fn ensure_local_server() -> Result<StartedServer, String> {
                 "[desktop] 复用已有的本机 server: {} pid={:?}",
                 bootstrap.host, bootstrap.pid
             );
+            log_web_url(&bootstrap.host);
             return Ok(StartedServer {
                 bootstrap,
                 reused: true,
@@ -138,6 +139,7 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
         {
             *CHILD.lock().expect("server child 锁被污染") = Some(child);
             *SPAWNED.lock().expect("spawned 锁被污染") = true;
+            log_web_url(&bootstrap.host);
             return Ok(StartedServer {
                 bootstrap,
                 reused: false,
@@ -149,9 +151,30 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
     Err("本机 server 启动超时（15s 内没有写出可用的引导文件）".into())
 }
 
+/// 打一行 Web 客户端的地址。
+///
+/// 页面由 server 托管，地址 = 引导文件里的 host；桌面端丢掉了子进程的
+/// stdout/stderr（见 [`spawn`]），不在这里说一声，用户就无从知道浏览器该开哪个地址。
+fn log_web_url(host: &str) {
+    if web_dist_built() {
+        eprintln!("[desktop] web: http://{host}/");
+    } else {
+        eprintln!("[desktop] web: 未构建（cd packages/apps/web && trunk build）");
+    }
+}
+
+/// Web 构建产物在不在：规则与 server 一致（`AACODE_WEB_DIST`，否则源码树默认位置）。
+fn web_dist_built() -> bool {
+    if let Some(dir) = std::env::var_os("AACODE_WEB_DIST") {
+        return std::path::Path::new(&dir).is_dir();
+    }
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../web/dist")
+        .is_dir()
+}
+
 /// 应用退出时调用：杀掉我们拉起的 server（static 里的 Child 不会自动 Drop）。
-pub fn stop_local_server() {
-    if let Some(mut child) = CHILD.lock().expect("server child 锁被污染").take() {
+pub fn stop_local_server() {    if let Some(mut child) = CHILD.lock().expect("server child 锁被污染").take() {
         let _ = child.start_kill();
     }
     if std::mem::replace(&mut *SPAWNED.lock().expect("spawned 锁被污染"), false) {
