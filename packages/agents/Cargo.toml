@@ -1,0 +1,18 @@
+[package]
+name = "aacode_agents"
+version = "0.1.0"
+edition = "2024"
+
+# ACP agent provider 实例与解析：settings.jsonc 的 agent_provider_instances 段（local / registry）。
+# 只做「配置 → 可启动命令」的翻译，不依赖 server / 协议传输 / UI。
+
+[dependencies]
+acp_client.workspace = true
+aacode_config.workspace = true
+aa_http_client.workspace = true
+aa_reqwest_client.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

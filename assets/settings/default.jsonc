@@ -37,4 +37,20 @@
       "base_url": "http://localhost:11434",
     },
   },
+  // 主题（对齐 Zed `theme` section）：默认 dynamic —— 跟随系统明暗切换；
+  // static 时用 `name` 这一套，dynamic 时 light/dark 各用对应主题名。
+  "theme": {
+    "selection": "dynamic",
+    "mode": "system",
+    "light": "Catppuccin Latte",
+    "dark": "Catppuccin Macchiato",
+  },
+  // ACP agent provider 实例：server 读这一段启动 agent，桌面端 / CLI 通过协议全量写回。
+  // 只放用户显式配置的实例（PATH 探测到的 agent 只是运行态兜底，不落盘）。
+  // `id` 是会话里记的稳定标识；`source` 缺省按 `local`；`enabled: false` 只停用不删配置。
+  // 例：
+  // "agent_provider_instances": [
+  //   { "id": "opencode", "command": "opencode", "args": ["acp"] },
+  //   { "id": "devin", "source": "registry", "agent_id": "devin", "label": "Devin" }
+  // ]
 }

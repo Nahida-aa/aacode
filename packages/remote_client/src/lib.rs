@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aacode_protocol::{
-    ClientMessage, HostMessage, LocalBootstrap, PROTOCOL_VERSION, ServerDescriptor,
+    ClientMessage, HostMessage, LocalBootstrap, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_MIN,
+    ServerDescriptor, protocol_compatible,
 };
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,13 @@ pub struct ConnectionEntry {
     pub label: String,
     /// 认证成功后 server 下发的长效令牌；有它才能在启动时自动连接。
     pub access_token: Option<String>,
+    /// 设备类型（t3code EnvironmentMachineKind），设置页用来画环境图标。
+    /// 老目录文件没有这个字段，按 None 处理。
+    #[serde(default)]
+    pub machine: Option<String>,
+    /// 上次连上时 server 的版本号。
+    #[serde(default)]
+    pub version: Option<String>,
     pub last_connected_at: Option<String>,
 }
 
@@ -29,9 +37,7 @@ fn catalog_path() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_CONNECTIONS") {
         return Ok(PathBuf::from(path));
     }
-    dirs::config_dir()
-        .map(|dir| dir.join("aacode").join("connections.json"))
-        .ok_or_else(|| "无法定位配置目录".into())
+    Ok(aacode_config::home().join("connections.json"))
 }
 
 /// 客户端本地的连接目录；不是 source of truth，只记「连过哪些 server」。
@@ -53,6 +59,14 @@ impl ConnectionCatalog {
         Ok(Self { path, entries })
     }
 
+    /// 空目录（文件损坏时的兜底）：只丢连接记录，不该让整个应用起不来。
+    pub fn empty() -> Self {
+        Self {
+            path: catalog_path().unwrap_or_else(|_| PathBuf::from("connections.json")),
+            entries: Vec::new(),
+        }
+    }
+
     pub fn entries(&self) -> &[ConnectionEntry] {
         &self.entries
     }
@@ -66,6 +80,8 @@ impl ConnectionCatalog {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.server_id == descriptor.server_id) {
             entry.host = host.to_owned();
             entry.label = descriptor.label.clone();
+            entry.machine = descriptor.machine.clone();
+            entry.version = Some(descriptor.version.clone());
             if access_token.is_some() {
                 entry.access_token = access_token.clone();
             }
@@ -76,9 +92,17 @@ impl ConnectionCatalog {
                 host: host.to_owned(),
                 label: descriptor.label.clone(),
                 access_token,
+                machine: descriptor.machine.clone(),
+                version: Some(descriptor.version.clone()),
                 last_connected_at: Some(now()),
             });
         }
+        self.persist()
+    }
+
+    /// 从目录里删掉某个 server（设置页 Environments 的移除按钮）。
+    pub fn remove(&mut self, server_id: &str) -> Result<(), String> {
+        self.entries.retain(|entry| entry.server_id != server_id);
         self.persist()
     }
 
@@ -89,7 +113,12 @@ impl ConnectionCatalog {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
         }
-        let temp = self.path.with_extension("tmp");
+        // 临时文件必须每进程唯一：固定名字会让并发写入（多实例/并行测试）
+        // 互相截断，rename 之后得到一个半截的 JSON。
+        let temp = self.path.with_file_name(format!(
+            ".connections.{}.tmp",
+            std::process::id()
+        ));
         std::fs::write(&temp, text)
             .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
         std::fs::rename(&temp, &self.path)
@@ -131,10 +160,11 @@ pub async fn fetch_descriptor(host: &str) -> Result<ServerDescriptor, String> {
         .map_err(|error| format!(
             "server 不兼容: {url} 返回的不是 aacode-server 描述（{error}）"
         ))?;
-    if descriptor.protocol_version != PROTOCOL_VERSION {
+    if !protocol_compatible(descriptor.protocol_version) {
         return Err(format!(
-            "server {} 的协议版本 {} 与客户端 {} 不兼容",
-            descriptor.server_id, descriptor.protocol_version, PROTOCOL_VERSION
+            "server {} 的协议版本 {} 不在客户端支持区间 {}..={}",
+            descriptor.server_id, descriptor.protocol_version, SUPPORTED_PROTOCOL_MIN,
+            PROTOCOL_VERSION
         ));
     }
     Ok(descriptor)
@@ -243,8 +273,13 @@ pub fn local_bootstrap() -> Option<LocalBootstrap> {
     let path = if let Some(path) = std::env::var_os("AACODE_LOCAL_SERVER") {
         std::path::PathBuf::from(path)
     } else {
-        dirs::config_dir()?.join("aacode").join("local_server.json")
+        aacode_config::home().join("local_server.json")
     };
+    read_bootstrap(&path)
+}
+
+/// 读指定路径的引导文件。dev 模式用独立文件，避免和稳定版/上一次运行的 server 串台。
+pub fn read_bootstrap(path: &std::path::Path) -> Option<LocalBootstrap> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str::<LocalBootstrap>(&text).ok()
 }

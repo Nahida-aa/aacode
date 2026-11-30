@@ -5,11 +5,11 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, Divider, Icon, IconButton, IconSize, KeybindingHint, Label, LabelSize,
-    Scrollable, SettingItem, SettingsInputField, SettingsSectionHeader, TitleBar, TreeViewItem,
-    WindowButtonLayout, WindowControl, theme_picker,
+    Button, ContextMenu, Divider, Icon, IconButton, IconButtonShape, IconSize, KeybindingHint,
+    Label, LabelSize, Scrollable, SettingItem, SettingsInputField, SettingsSectionHeader,
+    SettingsSubSection, TitleBar, TreeViewItem, WindowButtonLayout, WindowControl, theme_picker,
 };
-use iced::widget::{container, text, text_input};
+use iced::widget::{container, text_input};
 use iced::{Alignment, Element, Fill};
 
 /// 设置界面的分类（左侧列表）。
@@ -18,6 +18,22 @@ pub enum Category {
     #[default]
     General,
     Appearance,
+    /// 远端环境（对应 Zed 的 Network → Environments）。
+    Network,
+}
+
+/// 设置页「Environments」里的一行（来自连接目录 + 当前连接状态）。
+#[derive(Debug, Clone)]
+pub struct Environment {
+    pub server_id: String,
+    pub label: String,
+    pub host: String,
+    /// 设备类型（server / desktop / laptop / mac-mini…），用来选图标。
+    pub machine: Option<String>,
+    /// 上次连上时 server 的版本号。
+    pub version: Option<String>,
+    /// 是否就是当前已连接的环境。
+    pub connected: bool,
 }
 
 /// 导航当前选中的是哪一条（Zed `navbar_entry` 是单个索引，不是按页高亮）。
@@ -26,6 +42,9 @@ enum SelectedNav {
     Root(Category),
     Section(Category),
 }
+
+/// 内置主题名（aa_theme_iced 只有 Catppuccin 深浅两套）。
+pub const THEMES: [&str; 2] = ["Catppuccin Latte", "Catppuccin Macchiato"];
 
 /// 设置界面自己的应用状态（窗口开没开由宿主的 settings_window id 决定）。
 ///
@@ -38,13 +57,21 @@ pub struct SettingsUi {
     pub theme_menu: Option<ContextMenu<Message>>,
     /// dynamic 下的 Mode 菜单。
     pub appearance_menu: Option<ContextMenu<Message>>,
+    /// static 下的 Theme Name 选择器菜单。
+    pub theme_name_menu: Option<ContextMenu<Message>>,
+    /// dynamic 下的 Light Theme 选择器菜单。
+    pub light_theme_menu: Option<ContextMenu<Message>>,
+    /// dynamic 下的 Dark Theme 选择器菜单。
+    pub dark_theme_menu: Option<ContextMenu<Message>>,
     selected_nav: SelectedNav,
     /// 根分类的展开态（子项 = 该页的 SectionHeader）。
-    pub expanded: [bool; 2],
+    pub expanded: [bool; 3],
     /// 导航栏搜索框（Zed 设置窗口顶部同款）。
     pub search: String,
     /// 当前按钮布局字符串（platform_default / standard / 自定义 GNOME 字符串）。
     pub button_layout_value: String,
+    /// 顶层 `proxy`（空串 = 跟随环境变量）。
+    pub proxy_value: String,
 }
 
 impl SettingsUi {
@@ -67,15 +94,19 @@ impl SettingsUi {
         self.expanded[category as usize] = !self.expanded[category as usize];
     }
 
-    pub fn new(button_layout_value: String) -> Self {
+    pub fn new(button_layout_value: String, proxy_value: String) -> Self {
         Self {
             category: Category::General,
             theme_menu: None,
             appearance_menu: None,
+            theme_name_menu: None,
+            light_theme_menu: None,
+            dark_theme_menu: None,
             selected_nav: SelectedNav::Root(Category::General),
-            expanded: [false, false],
+            expanded: [false, false, false],
             search: String::new(),
             button_layout_value,
+            proxy_value,
         }
     }
 }
@@ -92,9 +123,22 @@ pub enum Message {
     ThemeMode(String),
     ThemeSelection(String),
     ThemeName(String),
+    /// dynamic 下的浅色主题名。
+    ThemeLight(String),
+    /// dynamic 下的深色主题名。
+    ThemeDark(String),
     OpenThemeMenu,
     OpenAppearanceMenu,
+    OpenThemeNameMenu,
+    OpenLightThemeMenu,
+    OpenDarkThemeMenu,
     CloseThemeMenu,
+    /// 顶层 proxy 输入。
+    ProxyInput(String),
+    /// 连接目录里的某个环境（参数是 server_id）。
+    EnvironmentConnect(String),
+    /// 从连接目录里移除某个环境（参数是 server_id）。
+    EnvironmentRemove(String),
     /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
     WindowControl(WindowControl),
     DragWindow,
@@ -112,6 +156,8 @@ pub fn window_view<'a>(
     state: &'a SettingsUi,
     theme_settings: &'a crate::theme::ThemeSettings,
     palette: &'a AppTheme,
+    // 按值传入：行内容（label/host/server_id）会克隆进 widget，返回值不借用它。
+    environments: Vec<Environment>,
     button_layout: WindowButtonLayout,
     focused: bool,
 ) -> Element<'a, Message> {
@@ -140,20 +186,26 @@ pub fn window_view<'a>(
         .color(colors.border)
         .into_element(palette);
 
-    let page = container(settings_page(state, theme_settings, palette))
-        .width(Fill)
-        .height(Fill)
-        .padding(iced::Padding {
-            top: 24.0,  // Zed pt_6
-            right: 8.0, // px_8
-            bottom: 8.0,
-            left: 8.0,
-        })
-        .style(move |_| container::Style {
-            // Zed render_page 用 editor_background（外层窗口才用 background）。
-            background: Some(iced::Background::Color(colors.editor_background)),
-            ..container::Style::default()
-        });
+    let page = container(settings_page(
+        state,
+        theme_settings,
+        &environments,
+        palette,
+    ))
+    .width(Fill)
+    .height(Fill)
+    .padding(iced::Padding {
+        top: 24.0, // Zed pt_6
+        // Zed 的页内容项各自 px_8（32px），页面容器本身不再左右留白。
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    })
+    .style(move |_| container::Style {
+        // Zed render_page 用 editor_background（外层窗口才用 background）。
+        background: Some(iced::Background::Color(colors.editor_background)),
+        ..container::Style::default()
+    });
 
     // Zed 设置窗口（非 macOS）用自绘 PlatformTitleBar：除了窗口按钮没有别的
     // （菜单/标题文本都不加），且按钮布局走全局 title_bar.button_layout。
@@ -175,10 +227,16 @@ pub fn window_view<'a>(
     .height(Fill)
     .into();
     let mut layers: Vec<Element<'a, Message>> = vec![content];
-    if let Some(menu) = &state.theme_menu {
-        layers.push(menu.overlay(palette, Message::CloseThemeMenu));
-    }
-    if let Some(menu) = &state.appearance_menu {
+    for menu in [
+        &state.theme_menu,
+        &state.appearance_menu,
+        &state.theme_name_menu,
+        &state.light_theme_menu,
+        &state.dark_theme_menu,
+    ]
+    .into_iter()
+    .flatten()
+    {
         layers.push(menu.overlay(palette, Message::CloseThemeMenu));
     }
     if layers.len() == 1 {
@@ -266,6 +324,7 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
     for (category, label, section) in [
         (Category::General, "General", "General Settings"),
         (Category::Appearance, "Appearance", "Theme"),
+        (Category::Network, "Network", "Environments"),
     ] {
         if !query.is_empty()
             && !label.to_lowercase().contains(&query)
@@ -298,24 +357,37 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
 fn settings_page<'a>(
     state: &'a SettingsUi,
     theme_settings: &'a crate::theme::ThemeSettings,
+    environments: &[Environment],
     palette: &'a AppTheme,
 ) -> Element<'a, Message> {
     let colors = palette.colors();
-    let mut column = iced::widget::column![].spacing(12);
+    // Zed render_page：页标题 Large + mt_2（8）+ mb_3（12）+ px_8（32）；
+    // 内容项各自带 px_8，列本身不再加间距。
+    let mut column = iced::widget::column![].spacing(0);
     column = column.push(
-        Label::new(match state.category {
-            Category::General => "General",
-            Category::Appearance => "Appearance",
-        })
-        .size(LabelSize::Large)
-        .into_element(palette),
+        container(
+            Label::new(match state.category {
+                Category::General => "General",
+                Category::Appearance => "Appearance",
+                Category::Network => "Network",
+            })
+            .size(LabelSize::Large)
+            .into_element(palette),
+        )
+        .width(Fill)
+        .padding(iced::Padding {
+            top: 8.0,
+            right: 32.0,
+            bottom: 12.0,
+            left: 32.0,
+        }),
     );
 
     match state.category {
         Category::General => {
             // Zed 设置页用 SectionHeader 分组；第一页先放 General Settings。
-            column =
-                column.push(SettingsSectionHeader::new("General Settings").into_element(palette));
+            let mut items = iced::widget::column![].spacing(0);
+            items = items.push(SettingsSectionHeader::new("General Settings").into_element(palette));
             let control = iced::widget::column![
                 iced::widget::row![
                     Button::new(
@@ -336,40 +408,50 @@ fn settings_page<'a>(
             ]
             .spacing(8)
             .into();
-            column = column.push(
+            items = items.push(
                 SettingItem::new(
                     "Window Button Layout",
                     "Choose the built-in layout or enter a GNOME-style string.",
                     control,
                 )
+                .last_in_section(true)
                 .into_element(palette),
             );
+            column = column.push(items);
         }
         Category::Appearance => {
-            column = column.push(SettingsSectionHeader::new("Theme").into_element(palette));
+            let mut items = iced::widget::column![].spacing(0);
+            items = items.push(SettingsSectionHeader::new("Theme").into_element(palette));
             let selection_label = if theme_settings.selection == "static" {
                 "Static"
             } else {
                 "Dynamic"
             };
-            column = column.push(SettingItem::new(
-                "Theme Mode",
-                "Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.",
-                theme_picker(selection_label, Message::OpenThemeMenu, palette),
-            ).into_element(palette));
+            // Zed 的 Theme Mode 是 DynamicItem：判别项之后紧跟虚线框里的子字段
+            // （static → Theme Name；dynamic → Mode / Light Theme / Dark Theme）。
+            items = items.push(
+                SettingItem::new(
+                    "Theme Mode",
+                    "Choose a static, fixed theme or dynamically select themes based on appearance and light/dark modes.",
+                    theme_picker(selection_label, Message::OpenThemeMenu, palette),
+                )
+                .bottom_padding(32.0)
+                .into_element(palette),
+            );
 
+            let mut sub_section = SettingsSubSection::new();
             if theme_settings.selection == "static" {
-                column = column.push(
+                sub_section = sub_section.row(
                     SettingItem::new(
                         "Theme Name",
                         "The name of your selected theme.",
-                        SettingsInputField::new(
+                        theme_picker(
                             theme_settings.name.clone(),
-                            "Theme name",
-                            Message::ThemeName,
-                        )
-                        .into_element(palette),
+                            Message::OpenThemeNameMenu,
+                            palette,
+                        ),
                     )
+                    .sub_field()
                     .into_element(palette),
                 );
             } else {
@@ -378,30 +460,152 @@ fn settings_page<'a>(
                     "dark" => "Dark",
                     _ => "System",
                 };
-                column = column.push(SettingItem::new(
-                    "Mode",
-                    "Choose whether to use the selected light or dark theme or to follow your OS appearance configuration.",
-                    theme_picker(appearance, Message::OpenAppearanceMenu, palette),
-                ).into_element(palette));
-                column = column.push(SettingItem::new(
-                    "Light Theme",
-                    "The theme to use when mode is set to light, or when mode is set to system and it is in light mode.",
-                    text("Catppuccin Latte").size(14.).color(colors.text).into(),
-                ).into_element(palette));
-                column = column.push(SettingItem::new(
-                    "Dark Theme",
-                    "The theme to use when mode is set to dark, or when mode is set to system and it is in dark mode.",
-                    text("Catppuccin Macchiato").size(14.).color(colors.text).into(),
-                ).into_element(palette));
+                sub_section = sub_section
+                    .row(
+                        SettingItem::new(
+                            "Mode",
+                            "Choose whether to use the selected light or dark theme or to follow your OS appearance configuration.",
+                            theme_picker(appearance, Message::OpenAppearanceMenu, palette),
+                        )
+                        .sub_field()
+                        .into_element(palette),
+                    )
+                    .row(
+                        SettingItem::new(
+                            "Light Theme",
+                            "The theme to use when mode is set to light, or when mode is set to system and it is in light mode.",
+                            theme_picker(
+                                theme_settings.light.clone(),
+                                Message::OpenLightThemeMenu,
+                                palette,
+                            ),
+                        )
+                        .sub_field()
+                        .into_element(palette),
+                    )
+                    .row(
+                        SettingItem::new(
+                            "Dark Theme",
+                            "The theme to use when mode is set to dark, or when mode is set to system and it is in dark mode.",
+                            theme_picker(
+                                theme_settings.dark.clone(),
+                                Message::OpenDarkThemeMenu,
+                                palette,
+                            ),
+                        )
+                        .sub_field()
+                        .into_element(palette),
+                    );
             }
+            items = items.push(
+                sub_section
+                    .last_in_section(true)
+                    .into_element(palette),
+            );
+            column = column.push(items);
+        }
+        Category::Network => {
+            let mut items = iced::widget::column![].spacing(0);
+            items =
+                items.push(SettingsSectionHeader::new("Environments").into_element(palette));
+
+            if environments.is_empty() {
+                // 空列表：Zed 的项占位一样带 px_8 + pt_4 + pb_10。
+                items = items.push(
+                    container(
+                        Label::new(
+                            "No environments yet. Connect to a server to save it here.",
+                        )
+                        .size(LabelSize::Small)
+                        .color(colors.text_muted)
+                        .into_element(palette),
+                    )
+                    .width(Fill)
+                    .padding(iced::Padding {
+                        top: 16.0,
+                        right: 32.0,
+                        bottom: 40.0,
+                        left: 32.0,
+                    }),
+                );
+            } else {
+                let last_index = environments.len() - 1;
+                for (index, environment) in environments.iter().enumerate() {
+                    let mut control = iced::widget::row![].spacing(8).align_y(Alignment::Center);
+                    if environment.connected {
+                        control = control.push(
+                            Label::new("Connected")
+                                .size(LabelSize::Small)
+                                .color(colors.text_muted)
+                                .into_element(palette),
+                        );
+                    } else {
+                        control = control.push(
+                            Button::new(
+                                "Connect",
+                                Some(Message::EnvironmentConnect(
+                                    environment.server_id.clone(),
+                                )),
+                            )
+                            .into_element(palette),
+                        );
+                    }
+                    control = control.push(
+                        IconButton::new(
+                            aa_icons::IconName::GenericClose,
+                            Some(Message::EnvironmentRemove(environment.server_id.clone())),
+                        )
+                        .icon_size(IconSize::Small)
+                        .icon_color(colors.text_muted)
+                        .shape(IconButtonShape::Square)
+                        .into_element(palette),
+                    );
+
+                    // 第二行：host + 上次连上时的 server 版本号（对齐线程行的环境信息）。
+                    let description = match &environment.version {
+                        Some(version) => format!("{}  ·  v{version}", environment.host),
+                        None => environment.host.clone(),
+                    };
+                    items = items.push(
+                        SettingItem::new(
+                            environment.label.clone(),
+                            description,
+                            control.into(),
+                        )
+                        .icon(crate::thread_status::environment_icon(
+                            environment.machine.as_deref(),
+                        ))
+                        .divider(index != last_index)
+                        .last_in_section(index == last_index)
+                        .into_element(palette),
+                    );
+                }
+            }
+            column = column.push(items);
+
+            // Zed network_page 的 Network 分组：Proxy（顶层 `proxy` 设置）。
+            let mut network_items = iced::widget::column![].spacing(0);
+            network_items =
+                network_items.push(SettingsSectionHeader::new("Network").into_element(palette));
+            network_items = network_items.push(
+                SettingItem::new(
+                    "Proxy",
+                    "The proxy to use for network requests.",
+                    SettingsInputField::new(
+                        state.proxy_value.clone(),
+                        "http://127.0.0.1:8080",
+                        Message::ProxyInput,
+                    )
+                    .into_element(palette),
+                )
+                .last_in_section(true)
+                .into_element(palette),
+            );
+            column = column.push(network_items);
         }
     }
 
-    container(column)
-        .width(Fill)
-        .height(Fill)
-        .padding([16, 20])
-        .into()
+    Scrollable::new(column).into_element(palette)
 }
 
 #[cfg(test)]
@@ -410,7 +614,7 @@ mod tests {
 
     #[test]
     fn toggle_category_expands_and_search_forces_expanded() {
-        let mut ui = SettingsUi::new("standard".into());
+        let mut ui = SettingsUi::new("standard".into(), String::new());
         assert!(!ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(ui.is_expanded(Category::General));
@@ -421,8 +625,23 @@ mod tests {
     }
 
     #[test]
+    fn network_category_uses_its_own_nav_slot() {
+        let mut ui = SettingsUi::new("standard".into(), String::new());
+        ui.select_section(Category::Network);
+        assert_eq!(ui.category, Category::Network);
+        assert!(matches!(
+            ui.selected_nav,
+            SelectedNav::Section(Category::Network)
+        ));
+        assert!(!ui.is_expanded(Category::Network));
+        ui.toggle_expanded(Category::Network);
+        assert!(ui.is_expanded(Category::Network));
+        assert!(!ui.is_expanded(Category::General));
+    }
+
+    #[test]
     fn selecting_section_does_not_select_root() {
-        let mut ui = SettingsUi::new("standard".into());
+        let mut ui = SettingsUi::new("standard".into(), String::new());
         ui.select_section(Category::Appearance);
         assert_eq!(ui.category, Category::Appearance);
         assert!(matches!(

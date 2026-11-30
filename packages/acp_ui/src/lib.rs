@@ -53,7 +53,11 @@ pub enum ChatEntry {
 /// Zed AddContextMenu 的分类外观（`thread_view.rs:7005`）。
 pub fn context_category_menu(position: iced::Point) -> ContextMenu<Message> {
     let entries: [(&str, aa_icons::IconName, Option<&str>); 6] = [
-        ("Files & Directories", aa_icons::IconName::File, Some("@file")),
+        (
+            "Files & Directories",
+            aa_icons::IconName::File,
+            Some("@file"),
+        ),
         ("Symbols", aa_icons::IconName::Code, Some("@symbol")),
         ("Threads", aa_icons::IconName::Thread, Some("@thread")),
         ("Image", aa_icons::IconName::Image, Some("@image")),
@@ -113,11 +117,7 @@ pub fn mention_menu(position: iced::Point, options: Vec<String>) -> ContextMenu<
 
 /// 按可用宽度估算折行后的行数（12px 等宽字符约 7.2px/字）。
 /// Zed 的 Editor 自己处理 wrap 和 min/max lines；iced 需要宿主算高度。
-fn wrapped_lines(
-    text: &str,
-    viewport_width: f32,
-    max_content_width: Option<usize>,
-) -> usize {
+fn wrapped_lines(text: &str, viewport_width: f32, max_content_width: Option<usize>) -> usize {
     let width = max_content_width
         .map(|max| (max as f32).min(viewport_width))
         .unwrap_or(viewport_width);
@@ -136,7 +136,7 @@ fn wrapped_lines(
 
 /// 一个会话的 agent 面板（Zed `ConversationView` 同款：每会话一份状态）。
 pub struct AgentPanel {
-    pub chat_lines: Vec<String>,
+    pub entries: Vec<ChatEntry>,
     draft: text_editor::Content,
     /// 每个会话独立的 editor id，焦点/光标互不干扰。
     editor_id: iced::widget::Id,
@@ -204,7 +204,8 @@ impl AgentPanel {
                 self.draft.perform(action);
                 match trigger {
                     Some(true) => {
-                        self.mention_menu = Some(context_category_menu(iced::Point::new(400.0, 600.0)));
+                        self.mention_menu =
+                            Some(context_category_menu(iced::Point::new(400.0, 600.0)));
                     }
                     Some(false) => {
                         self.mention_menu = Some(slash_menu(iced::Point::new(400.0, 600.0)));
@@ -215,9 +216,8 @@ impl AgentPanel {
             }
             Message::PromptEnter(newline) => {
                 if newline {
-                    self.draft.perform(text_editor::Action::Edit(
-                        text_editor::Edit::Insert('\n'),
-                    ));
+                    self.draft
+                        .perform(text_editor::Action::Edit(text_editor::Edit::Insert('\n')));
                     None
                 } else {
                     self.take_draft()
@@ -230,9 +230,10 @@ impl AgentPanel {
                 None
             }
             Message::InsertMention(text) => {
-                self.draft.perform(text_editor::Action::Edit(
-                    text_editor::Edit::Paste(std::sync::Arc::new(text)),
-                ));
+                self.draft
+                    .perform(text_editor::Action::Edit(text_editor::Edit::Paste(
+                        std::sync::Arc::new(text),
+                    )));
                 self.mention_menu = None;
                 None
             }
@@ -453,33 +454,39 @@ impl AgentPanel {
         };
         // Zed 动作行：左侧组 gap_0p5(2px)，右侧发送单独，整体 justify_between。
         let left_actions = iced::widget::row![
-            iced::widget::container(Tooltip::new(
-                IconButton::new(
-                    aa_icons::IconName::Plus,
-                    Some(Message::PromptEdit(text_editor::Action::Edit(
-                        text_editor::Edit::Insert('@')
-                    ))),
-                )
-                .icon_size(IconSize::Small)
-                .icon_color(colors.text_muted)
-                .into_element(theme),
-                "Add Context",
-            )
-            .into_element(theme)).id("aacode-plus"),
-            iced::widget::container(Tooltip::new(
-                IconButton::new(aa_icons::IconName::Crosshair, Some(Message::ToggleFollow))
+            iced::widget::container(
+                Tooltip::new(
+                    IconButton::new(
+                        aa_icons::IconName::Plus,
+                        Some(Message::PromptEdit(text_editor::Action::Edit(
+                            text_editor::Edit::Insert('@')
+                        ))),
+                    )
                     .icon_size(IconSize::Small)
                     .icon_color(colors.text_muted)
-                    .toggle_state(self.following)
-                    .selected_icon_color(colors.text_accent)
                     .into_element(theme),
-                if self.following {
-                    "Stop Following"
-                } else {
-                    "Follow Agent"
-                },
+                    "Add Context",
+                )
+                .into_element(theme)
             )
-            .into_element(theme)).id("aacode-follow"),
+            .id("aacode-plus"),
+            iced::widget::container(
+                Tooltip::new(
+                    IconButton::new(aa_icons::IconName::Crosshair, Some(Message::ToggleFollow))
+                        .icon_size(IconSize::Small)
+                        .icon_color(colors.text_muted)
+                        .toggle_state(self.following)
+                        .selected_icon_color(colors.text_accent)
+                        .into_element(theme),
+                    if self.following {
+                        "Stop Following"
+                    } else {
+                        "Follow Agent"
+                    },
+                )
+                .into_element(theme)
+            )
+            .id("aacode-follow"),
         ]
         .spacing(2);
         let action_row = iced::widget::row![
@@ -498,24 +505,27 @@ impl AgentPanel {
                 .id("aacode-model"),
             ]
             .spacing(0),
-            iced::widget::container(Tooltip::new(
-                IconButton::new(aa_icons::IconName::Send, send_message)
-                    .style(aa_ui_iced::IconButtonStyle::Filled)
-                    // Zed render_send_button: 有内容时 icon_color(Color::Accent)。
-                    .icon_color(if self.draft.is_empty() {
-                        // Zed 空草稿是 disabled + Muted，比 + 号暗。
-                        iced::Color {
-                            a: 0.5,
-                            ..colors.text_muted
-                        }
-                    } else {
-                        colors.text_accent
-                    })
-                    .into_element(theme),
-                "Send Message",
+            iced::widget::container(
+                Tooltip::new(
+                    IconButton::new(aa_icons::IconName::Send, send_message)
+                        .style(aa_ui_iced::IconButtonStyle::Filled)
+                        // Zed render_send_button: 有内容时 icon_color(Color::Accent)。
+                        .icon_color(if self.draft.is_empty() {
+                            // Zed 空草稿是 disabled + Muted，比 + 号暗。
+                            iced::Color {
+                                a: 0.5,
+                                ..colors.text_muted
+                            }
+                        } else {
+                            colors.text_accent
+                        })
+                        .into_element(theme),
+                    "Send Message",
+                )
+                .meta("Enter")
+                .into_element(theme)
             )
-            .meta("Enter")
-            .into_element(theme)).id("aacode-send"),
+            .id("aacode-send"),
         ]
         // Zed 动作行右组 gap_1 = 4px（模型按钮 ↔ 发送按钮）。
         .spacing(4);
@@ -553,14 +563,13 @@ impl AgentPanel {
             background: Some(iced::Background::Color(colors.editor_background)),
             ..iced::widget::container::Style::default()
         });
-        let top_rule = iced::widget::rule::horizontal(1.0).style(move |_| {
-            iced::widget::rule::Style {
+        let top_rule =
+            iced::widget::rule::horizontal(1.0).style(move |_| iced::widget::rule::Style {
                 color: colors.border,
                 radius: 0.0.into(),
                 fill_mode: iced::widget::rule::FillMode::Full,
                 snap: true,
-            }
-        });
+            });
 
         // Zed AgentPanel / ConversationView 根都用 panel_background（侧边栏同色）；
         // 只有输入区 strip 用 editor_background。这里显式给根上色，

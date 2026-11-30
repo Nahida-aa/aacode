@@ -34,6 +34,16 @@ pub struct Connection {
     pub environment_label: Option<String>,
     /// 设备类型（EnvironmentMachineKind），用来选侧边栏环境图标。
     pub environment_machine: Option<String>,
+    /// server 版本（ServerDescriptor.version），用于和桌面端自己的版本比对。
+    pub environment_version: Option<String>,
+    /// server 发布通道：dev 构建之间版本串天然不同，不做版本不一致提示。
+    pub environment_channel: Option<aacode_protocol::ServerChannel>,
+    /// 本机 server 进程 pid（dev 下用来确认连的是哪一个）。
+    pub local_server_pid: Option<u32>,
+    /// 是否复用了已经在跑的 server（而不是本次拉起的）。
+    pub local_server_reused: bool,
+    /// 正在自动重启本机 server（防重复触发）。
+    pub recovery_in_progress: bool,
     pub status: String,
     pub catalog: aacode_remote_client::ConnectionCatalog,
 }
@@ -47,7 +57,9 @@ pub enum Message {
         code: String,
     },
     /// 启动本机 server 的结果（t3code DesktopBackend 同款流程）。
-    LocalServerStarted(Result<aacode_protocol::LocalBootstrap, String>),
+    LocalServerStarted(Result<crate::local_server::StartedServer, String>),
+    /// 本机 server 崩溃后的自动重启结果。
+    LocalServerRecovered(Result<crate::local_server::StartedServer, String>),
     Event(server_client::Event),
 }
 
@@ -73,10 +85,18 @@ impl App {
                 Task::none()
             }
             Message::LocalServerStarted(result) => match result {
-                Ok(bootstrap) => {
+                Ok(started) => {
+                    let bootstrap = started.bootstrap;
                     self.connection.expected_server_id = Some(bootstrap.server_id);
                     self.connection.connected_host = bootstrap.host.clone();
-                    eprintln!("[desktop] 本机 server 已启动: {}", bootstrap.host);
+                    self.connection.local_server_pid = bootstrap.pid;
+                    self.connection.local_server_reused = started.reused;
+                    eprintln!(
+                        "[desktop] 本机 server {}: {} pid={:?}",
+                        if started.reused { "复用" } else { "已启动" },
+                        bootstrap.host,
+                        bootstrap.pid
+                    );
                     self.connection.active = Some((bootstrap.host, bootstrap.token));
                     self.connection.status = "本机 server 已启动，正在连接…".to_owned();
                     Task::none()
@@ -87,6 +107,33 @@ impl App {
                     self.show_error_toast(format!("本机 server 未启动: {error}"))
                 }
             },
+            Message::LocalServerRecovered(result) => {
+                self.connection.recovery_in_progress = false;
+                match result {
+                    Ok(started) => {
+                        let bootstrap = started.bootstrap;
+                        self.connection.expected_server_id = Some(bootstrap.server_id);
+                        self.connection.connected_host = bootstrap.host.clone();
+                        self.connection.local_server_pid = bootstrap.pid;
+                        self.connection.local_server_reused = started.reused;
+                        eprintln!(
+                            "[desktop] 本机 server 已重启: {} pid={:?}",
+                            bootstrap.host, bootstrap.pid
+                        );
+                        // active 变了（新端口/令牌）→ 订阅按新地址重建。
+                        self.connection.active = Some((bootstrap.host, bootstrap.token));
+                        self.connection.status = "本机 server 已重启，正在连接…".to_owned();
+                        Task::none()
+                    }
+                    Err(error) => {
+                        eprintln!("[desktop] 本机 server 重启失败: {error}");
+                        self.connection.status = format!("本机 server 已退出，重启失败: {error}");
+                        self.show_error_toast(
+                            "本机 server 已退出且重启失败：请用 `just dev` 重新启动".to_owned(),
+                        )
+                    }
+                }
+            }
             Message::Event(event) => match event {
                 server_client::Event::Connected {
                     descriptor,
@@ -98,8 +145,49 @@ impl App {
                     // 环境名/平台随握手拿到，线程列表第二行用（t3code 同款来源）。
                     self.connection.environment_label = Some(descriptor.label.clone());
                     self.connection.environment_machine = descriptor.machine.clone();
-                    self.connection.status =
-                        format!("已连接 {} ({})", descriptor.label, descriptor.server_id);
+                    self.connection.environment_version = Some(descriptor.version.clone());
+                    self.connection.environment_channel = Some(descriptor.channel);
+                    // 版本不一致只在 stable 之间提示：dev 版本串带各自的编译时刻，永远不会相等。
+                    // 兼容性不看版本号（那是 protocol_version 的活），这里只回答「谁更新」。
+                    let client_version = crate::version::app_version();
+                    let version_note =
+                        if descriptor.channel == aacode_protocol::ServerChannel::Dev
+                            || crate::version::channel() == aacode_protocol::ServerChannel::Dev
+                        {
+                            format!(" · v{} · dev", descriptor.version)
+                        } else {
+                            match aacode_protocol::compare_versions(
+                                &descriptor.version,
+                                &client_version,
+                            ) {
+                                Some(std::cmp::Ordering::Less) => format!(
+                                    " · v{}（server 较旧，客户端 {}）",
+                                    descriptor.version, client_version
+                                ),
+                                Some(std::cmp::Ordering::Greater) => format!(
+                                    " · v{}（server 较新，客户端 {}）",
+                                    descriptor.version, client_version
+                                ),
+                                _ => format!(" · v{}", descriptor.version),
+                            }
+                        };
+                    // dev 下把「连的是哪个本机进程」也显示出来：手动起的和桌面端起的很容易混。
+                    let local_note = if crate::version::channel()
+                        == aacode_protocol::ServerChannel::Dev
+                    {
+                        match (self.connection.local_server_reused, self.connection.local_server_pid)
+                        {
+                            (true, Some(pid)) => format!(" · 复用本机 server pid {pid}"),
+                            (false, Some(pid)) => format!(" · 本机 server pid {pid}"),
+                            _ => String::new(),
+                        }
+                    } else {
+                        String::new()
+                    };
+                    self.connection.status = format!(
+                        "已连接 {} ({}){}{}",
+                        descriptor.label, descriptor.server_id, version_note, local_note
+                    );
                     eprintln!(
                         "[desktop] 已连接 server {} ({})",
                         descriptor.label, descriptor.server_id
@@ -146,6 +234,24 @@ impl App {
                         self.connection.active = None;
                         self.connection.expected_server_id = None;
                     }
+                    // 自己拉起的 dev server 退出：自动重启（t3code DesktopBackend 同款）。
+                    // 复用/attach 的 server 不重启——那可能是用户手动起的，不该抢。
+                    if retryable
+                        && !self.connection.recovery_in_progress
+                        && crate::version::channel() == aacode_protocol::ServerChannel::Dev
+                        && !self.connection.local_server_reused
+                        && self.connection.local_server_pid.is_some()
+                        && crate::local_server::owned_server_exited()
+                    {
+                        self.connection.recovery_in_progress = true;
+                        self.connection.status = "本机 server 已退出，正在重启…".to_owned();
+                        return Task::perform(
+                            crate::local_server::restart_owned_server(),
+                            |result| {
+                                AppMessage::Connection(Message::LocalServerRecovered(result))
+                            },
+                        );
+                    }
                     let status = if retryable {
                         format!("{message} 后台重试中…")
                     } else {
@@ -179,32 +285,36 @@ impl App {
                 }
                 self.connection.status = format!("会话 {} 个", self.sessions.server_sessions.len());
             }
-            HostMessage::Agents { agents } => {
+            HostMessage::Agents { agents, revision } => {
+                // 后台探测完成会再推一版：旧版本直接丢，别把界面刷回去。
+                if revision < self.sessions.agents_revision {
+                    return Task::none();
+                }
+                self.sessions.agents_revision = revision;
+                // 用户当前选择的 agent 还在就保留；只有它消失了才回退。
+                let keep_selection = self
+                    .sessions
+                    .selected_agent
+                    .as_deref()
+                    .is_some_and(|name| agents.iter().any(|agent| agent.name == name));
+                if !keep_selection {
+                    // 优先选能启动的：配置里可能有 registry 没解析成功的条目。
+                    self.sessions.selected_agent = agents
+                        .iter()
+                        .find(|agent| agent.status == acp_client::AgentStatus::Ready)
+                        .or_else(|| agents.first())
+                        .map(|agent| agent.name.clone());
+                }
                 self.sessions.agents = agents;
-                self.sessions.selected_agent =
-                    self.sessions.agents.first().map(|agent| agent.name.clone());
                 self.connection.status = if self.sessions.agents.is_empty() {
-                    "server 已连接，但没有 ACP agent：请添加或用 agents.json 配置".to_owned()
+                    "server 已连接，但没有 ACP agent：请添加或在 settings.jsonc 的 agent_provider_instances 配置"
+                        .to_owned()
                 } else {
                     format!(
                         "当前 agent: {}",
                         self.sessions.selected_agent.as_deref().unwrap_or("无")
                     )
                 };
-            }
-            HostMessage::AgentAdded { agent } => {
-                if !self
-                    .sessions
-                    .agents
-                    .iter()
-                    .any(|item| item.name == agent.name)
-                {
-                    self.sessions.agents.push(agent.clone());
-                }
-                if self.sessions.selected_agent.is_none() {
-                    self.sessions.selected_agent = Some(agent.name.clone());
-                }
-                self.connection.status = format!("已添加 agent: {}", agent.name);
             }
             HostMessage::SessionConfigOptions {
                 session_id,

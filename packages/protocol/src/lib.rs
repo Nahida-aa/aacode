@@ -2,9 +2,10 @@
 //! 载荷直接复用 acp_client 领域类型；server / CLI / GUI 共用这一份。
 
 use acp_client::{
-    AgentCapabilitiesSummary, ConfigOption, ConfigOptionValueChoice, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
-    ImportSelection, SessionSummary,
-    ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt, ThreadEntry,
+    AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, ConfigOption,
+    ConfigOptionValueChoice, DiscoveredAgentSession, ImportedSession, ImportSelection,
+    SessionSummary, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
+    ThreadEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,8 +55,13 @@ pub enum ClientMessage {
     SessionList,
     /// 列出 server 配置的 agent。
     AgentList,
-    /// 运行时添加一个 ACP agent（command + args）。
+    /// 运行时添加一个未注册的 ACP agent（command + args）。
     AgentAdd { command: String, args: Vec<String>, name: Option<String> },
+    /// 全量替换 server 的 agent provider 实例
+    /// （写回 settings.jsonc 的 `agent_provider_instances` 段并重新解析）。
+    AgentProviderInstancesSet {
+        instances: Vec<AgentProviderInstance>,
+    },
     /// 查询某个 agent 声明的 ACP 能力。
     Capabilities { agent: String },
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
@@ -122,10 +128,9 @@ pub enum HostMessage {
     },
     /// 会话列表。
     SessionListed { sessions: Vec<SessionSummary> },
-    /// server 配置的 agent 列表。
-    Agents { agents: Vec<AgentDescriptor> },
-    /// 运行时新增了 agent。
-    AgentAdded { agent: AgentDescriptor },
+    /// server 的 agent 列表（配置变更 / 后台探测完成后整体广播一次）。
+    /// `revision` 单调递增：客户端丢弃比已收到的更旧的结果（先旧后新）。
+    Agents { agents: Vec<AgentDescriptor>, revision: u64 },
     /// agent 声明的能力。
     CapabilitiesResult { agent: String, capabilities: AgentCapabilitiesSummary },
     /// 一个或多个 agent 设备上的会话列表。
@@ -196,12 +201,90 @@ impl ClientMessage {
 /// client↔server 协议版本；不兼容时客户端应明确报错。
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// 客户端支持的最低协议版本（含）。
+///
+/// 用区间而不是等值判断：只要协议改动是向后兼容的（加字段、加可选消息），
+/// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 1;
+
+/// server 声明的协议版本是否在客户端支持区间内。
+pub fn protocol_compatible(server_protocol: u32) -> bool {
+    (SUPPORTED_PROTOCOL_MIN..=PROTOCOL_VERSION).contains(&server_protocol)
+}
+
+/// 比较两个应用版本（`YYYY.M.D` 或 `YYYY.M.D-dev.H.M`）。
+///
+/// 返回 `None` 表示不是本项目的版本格式（调用方据此不提示，而不是猜）。
+/// 与协议兼容性无关：版本只回答「谁更新」。
+pub fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    let (left_core, left_clock) = parse_app_version(left)?;
+    let (right_core, right_clock) = parse_app_version(right)?;
+    Some(match left_core.cmp(&right_core) {
+        std::cmp::Ordering::Equal => match (left_clock, right_clock) {
+            (None, None) => std::cmp::Ordering::Equal,
+            // 同一天的 dev 构建早于正式发布（semver 的预发布语义）。
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(left), Some(right)) => left.cmp(&right),
+        },
+        other => other,
+    })
+}
+
+/// `YYYY.M.D[-dev.H.M]` → (年, 月, 日, dev 的 (时, 分))。
+fn parse_app_version(text: &str) -> Option<((u64, u64, u64), Option<(u64, u64)>)> {
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    let mut parts = core.split('.');
+    let year = parts.next()?.parse().ok()?;
+    let month = parts.next()?.parse().ok()?;
+    let day = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    // 只认日期形状：`0.1.0` 这类旧 semver 不能被误当成 0000 年。
+    if !(2000..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let clock = match pre {
+        None => None,
+        Some(pre) => {
+            // 只认自家 dev 形式；别的后缀（例如未来的 -beta）不参与新旧比较。
+            let mut segments = pre.split('.');
+            if segments.next()? != "dev" {
+                return None;
+            }
+            let hour = segments.next()?.parse().ok()?;
+            let minute = segments.next()?.parse().ok()?;
+            if segments.next().is_some() || hour > 23 || minute > 59 {
+                return None;
+            }
+            Some((hour, minute))
+        }
+    };
+    Some(((year, month, day), clock))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerCapabilities {
     pub agents: bool,
     pub session_import: bool,
     pub session_fork: bool,
     pub steering: bool,
+}
+
+/// server 的发布通道：`dev` = 本地/开发构建，`stable` = 正式发布。
+///
+/// 版本号里也带通道信息（dev 是 `x.y.z-dev.<构建时间戳>`），这里单列是为了让
+/// 客户端不必解析版本串就能决定「要不要提示版本不一致」。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerChannel {
+    #[default]
+    Stable,
+    Dev,
 }
 
 /// 未认证的 server 描述（GET /environment）。
@@ -216,6 +299,9 @@ pub struct ServerDescriptor {
     #[serde(default)]
     pub machine: Option<String>,
     pub version: String,
+    /// 缺省按 stable 处理（老 server 不带这个字段）。
+    #[serde(default)]
+    pub channel: ServerChannel,
     pub protocol_version: u32,
     pub capabilities: ServerCapabilities,
 }
@@ -227,4 +313,74 @@ pub struct LocalBootstrap {
     /// 实际监听的本机地址（含端口），避免连错端口上的其它服务。
     pub host: String,
     pub token: String,
+    /// 该 server 进程的 pid：dev 用来停掉旧实例、以及显示「连的是哪一个」。
+    /// 老文件没有这个字段，按 None 处理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ServerChannel, ServerDescriptor, compare_versions, protocol_compatible};
+
+    fn descriptor_json() -> serde_json::Value {
+        serde_json::json!({
+            "server_id": "s",
+            "label": "l",
+            "platform": "linux",
+            "version": "2027.11.5",
+            "protocol_version": 1,
+            "capabilities": {
+                "agents": true,
+                "session_import": true,
+                "session_fork": true,
+                "steering": true
+            }
+        })
+    }
+
+    /// 不带 channel 的老描述按 stable 解析，避免握手直接失败。
+    #[test]
+    fn missing_channel_defaults_to_stable() {
+        let descriptor: ServerDescriptor = serde_json::from_value(descriptor_json()).unwrap();
+        assert_eq!(descriptor.channel, ServerChannel::Stable);
+    }
+
+    #[test]
+    fn protocol_version_must_be_in_supported_range() {
+        assert!(protocol_compatible(1));
+        assert!(!protocol_compatible(0));
+        assert!(!protocol_compatible(super::PROTOCOL_VERSION + 1));
+    }
+
+    /// 日期版本按数值比较；同日 dev 早于正式发布，dev 之间按时刻比较。
+    #[test]
+    fn compares_date_versions() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_versions("2027.11.5", "2027.11.5"), Some(Ordering::Equal));
+        assert_eq!(compare_versions("2027.11.5", "2027.11.4"), Some(Ordering::Greater));
+        assert_eq!(
+            compare_versions("2027.11.5", "2028.1.1"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions("2027.11.5-dev.5.33", "2027.11.5"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions("2027.11.5-dev.5.33", "2027.11.5-dev.13.1"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions("2027.11.5-dev.5.4", "2027.11.5-dev.5.33"),
+            Some(Ordering::Less)
+        );
+    }
+
+    /// 不是我们的版本格式就返回 None，调用方不做提示。
+    #[test]
+    fn unparsable_versions_are_not_compared() {
+        assert_eq!(compare_versions("0.1.0", "0.1.0"), None);
+        assert_eq!(compare_versions("2027.11.5-beta.1", "2027.11.5"), None);
+    }
 }

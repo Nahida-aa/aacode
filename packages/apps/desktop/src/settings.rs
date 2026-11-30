@@ -24,9 +24,9 @@ pub struct SettingsState {
 }
 
 impl SettingsState {
-    pub fn new(button_layout_value: String) -> Self {
+    pub fn new(button_layout_value: String, proxy_value: String) -> Self {
         Self {
-            ui: SettingsUi::new(button_layout_value),
+            ui: SettingsUi::new(button_layout_value, proxy_value),
             window: None,
             focused: true,
             pending_drag: false,
@@ -65,6 +65,24 @@ fn activate_window(id: window::Id) -> Task<AppMessage> {
 }
 
 impl App {
+    /// 主题名选择器菜单（Zed `theme_picker`：列出内置主题，当前项打勾）。
+    fn theme_names_menu(
+        &self,
+        position: iced::Point,
+        current: &str,
+        message: fn(String) -> Message,
+    ) -> aa_ui_iced::ContextMenu<Message> {
+        let mut menu = aa_ui_iced::ContextMenu::new(position);
+        for name in settings_ui::THEMES {
+            menu = menu.entry(
+                aa_ui_iced::ContextMenuEntry::new(name)
+                    .selected(name == current)
+                    .on_press(message(name.to_owned())),
+            );
+        }
+        menu
+    }
+
     pub(crate) fn update_settings(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::Open => {
@@ -159,18 +177,74 @@ impl App {
             Message::CloseThemeMenu => {
                 self.settings.ui.theme_menu = None;
                 self.settings.ui.appearance_menu = None;
+                self.settings.ui.theme_name_menu = None;
+                self.settings.ui.light_theme_menu = None;
+                self.settings.ui.dark_theme_menu = None;
+                Task::none()
+            }
+            Message::OpenThemeNameMenu => {
+                let position = self
+                    .settings
+                    .cursor
+                    .unwrap_or(iced::Point::new(300.0, 220.0));
+                let menu =
+                    self.theme_names_menu(position, &self.theme.name, Message::ThemeName);
+                self.settings.ui.theme_name_menu = Some(menu);
+                Task::none()
+            }
+            Message::OpenLightThemeMenu => {
+                let position = self
+                    .settings
+                    .cursor
+                    .unwrap_or(iced::Point::new(300.0, 300.0));
+                let menu =
+                    self.theme_names_menu(position, &self.theme.light, Message::ThemeLight);
+                self.settings.ui.light_theme_menu = Some(menu);
+                Task::none()
+            }
+            Message::OpenDarkThemeMenu => {
+                let position = self
+                    .settings
+                    .cursor
+                    .unwrap_or(iced::Point::new(300.0, 360.0));
+                let menu =
+                    self.theme_names_menu(position, &self.theme.dark, Message::ThemeDark);
+                self.settings.ui.dark_theme_menu = Some(menu);
+                Task::none()
+            }
+            Message::ThemeLight(value) => {
+                self.settings.ui.light_theme_menu = None;
+                self.theme.set_light(value.clone());
+                self.apply_theme();
+                if let Err(error) = aacode_settings::set_theme_string(
+                    &crate::settings_file_path(),
+                    "light",
+                    &value,
+                ) {
+                    eprintln!("写回浅色主题失败：{error}");
+                }
+                Task::none()
+            }
+            Message::ThemeDark(value) => {
+                self.settings.ui.dark_theme_menu = None;
+                self.theme.set_dark(value.clone());
+                self.apply_theme();
+                if let Err(error) = aacode_settings::set_theme_string(
+                    &crate::settings_file_path(),
+                    "dark",
+                    &value,
+                ) {
+                    eprintln!("写回深色主题失败：{error}");
+                }
                 Task::none()
             }
             Message::ThemeMode(value) => {
                 self.settings.ui.theme_menu = None;
                 self.theme.set_mode(value.clone());
                 self.apply_theme();
-                if let Err(error) = aacode_settings::set_string(
-                    &crate::settings_file_path(),
-                    "theme",
-                    "mode",
-                    &value,
-                ) {
+                if let Err(error) =
+                    aacode_settings::set_theme_string(&crate::settings_file_path(), "mode", &value)
+                {
                     eprintln!("写回主题设置失败：{error}");
                 }
                 Task::none()
@@ -179,9 +253,8 @@ impl App {
                 self.settings.ui.theme_menu = None;
                 self.theme.set_selection(value.clone());
                 self.apply_theme();
-                if let Err(error) = aacode_settings::set_string(
+                if let Err(error) = aacode_settings::set_theme_string(
                     &crate::settings_file_path(),
-                    "theme",
                     "selection",
                     &value,
                 ) {
@@ -190,14 +263,30 @@ impl App {
                 Task::none()
             }
             Message::ThemeName(value) => {
+                self.settings.ui.theme_name_menu = None;
                 self.theme.set_name(value.clone());
                 self.apply_theme();
-                let _ = aacode_settings::set_string(
+                let _ = aacode_settings::set_theme_string(
                     &crate::settings_file_path(),
-                    "theme",
                     "name",
                     &value,
                 );
+                Task::none()
+            }
+            Message::ProxyInput(value) => {
+                self.settings.ui.proxy_value = value.clone();
+                let trimmed = value.trim();
+                // 空串 = 跟随环境变量；非空只接受 http/https（socks 未启用）。
+                if !trimmed.is_empty()
+                    && !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+                {
+                    return Task::none();
+                }
+                if let Err(error) =
+                    aacode_settings::set_proxy(&crate::settings_file_path(), trimmed)
+                {
+                    eprintln!("写回 proxy 失败：{error}");
+                }
                 Task::none()
             }
             Message::UsePreset(value) | Message::ButtonLayoutInput(value) => {
@@ -216,6 +305,39 @@ impl App {
                 }
                 Task::none()
             }
+            Message::EnvironmentConnect(server_id) => {
+                // 目录里的环境用保存的长效令牌连接（与启动时自动连接同一条路径）。
+                let Some(entry) = self
+                    .connection
+                    .catalog
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.server_id == server_id)
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                let Some(token) = entry.access_token.clone() else {
+                    let message =
+                        format!("{} 没有保存的令牌：请用配对码重新连接一次", entry.label);
+                    self.connection.status = message.clone();
+                    return self.show_error_toast(message);
+                };
+                self.overlays.connect_menu = None;
+                self.connection.active = Some((entry.host.clone(), token));
+                self.connection.connected_host = entry.host.clone();
+                // 目录里记录过 server_id，连接后仍要校验地址上的服务是不是它。
+                self.connection.expected_server_id = Some(entry.server_id.clone());
+                self.connection.status = format!("连接 {}…", entry.host);
+                self.active_panel_mut().clear_chat();
+                Task::none()
+            }
+            Message::EnvironmentRemove(server_id) => {
+                if let Err(error) = self.connection.catalog.remove(&server_id) {
+                    return self.show_error_toast(format!("移除环境失败: {error}"));
+                }
+                Task::none()
+            }
         }
     }
 
@@ -229,10 +351,47 @@ impl App {
         &self,
         window_id: window::Id,
     ) -> iced::Element<'_, AppMessage> {
+        // Environments 页的数据源：连接目录 + 当前连接状态（目录只读，不改配置）。
+        let environments: Vec<settings_ui::Environment> = self
+            .connection
+            .catalog
+            .entries()
+            .iter()
+            .map(|entry| {
+                let connected = self.connection.server.is_some()
+                    && self.connection.connected_host == entry.host;
+                // 当前连接以握手拿到的设备类型/版本为准，其余用目录里上次记录的值。
+                let machine = if connected {
+                    self.connection
+                        .environment_machine
+                        .clone()
+                        .or_else(|| entry.machine.clone())
+                } else {
+                    entry.machine.clone()
+                };
+                let version = if connected {
+                    self.connection
+                        .environment_version
+                        .clone()
+                        .or_else(|| entry.version.clone())
+                } else {
+                    entry.version.clone()
+                };
+                settings_ui::Environment {
+                    server_id: entry.server_id.clone(),
+                    label: entry.label.clone(),
+                    host: entry.host.clone(),
+                    machine,
+                    version,
+                    connected,
+                }
+            })
+            .collect();
         let content = settings_ui::window_view(
             &self.settings.ui,
             &self.theme,
             &self.theme_palette,
+            environments,
             self.chrome.button_layout,
             self.settings.focused,
         )
@@ -276,11 +435,17 @@ mod tests {
     #[test]
     fn theme_selection_has_a_single_source() {
         let (mut app, _) = App::boot();
-        assert_eq!(app.theme.selection, "dynamic");
+        // 初始值来自开发者本机的 settings.jsonc，不能假设成某个固定值；
+        // 这里只验证「切换后两处读到的是同一份」。
+        let target = if app.theme.selection == "static" {
+            "dynamic"
+        } else {
+            "static"
+        };
         let _ = app.update(AppMessage::Settings(Message::ThemeSelection(
-            "static".into(),
+            target.into(),
         )));
-        assert_eq!(app.theme.selection, "static");
+        assert_eq!(app.theme.selection, target);
         assert_eq!(app.theme.palette(), app.theme_palette);
     }
 

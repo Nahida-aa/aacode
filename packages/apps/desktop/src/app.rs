@@ -72,20 +72,42 @@ pub enum Message {
     Tick,
 }
 
+/// 测试不要写用户的真实连接目录：并行测试会互相覆盖，也会污染真实配置。
+#[cfg(test)]
+fn isolate_test_catalog() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let dir = std::env::temp_dir().join(format!("aacode-desktop-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: Once 保证只设置一次，且发生在任何连接目录读写之前。
+        unsafe {
+            std::env::set_var("AACODE_CONNECTIONS", dir.join("connections.json"));
+        }
+    });
+}
+
 impl App {
     pub fn boot() -> (Self, Task<Message>) {
+        #[cfg(test)]
+        isolate_test_catalog();
         let settings =
             aacode_settings::Settings::load(&crate::settings_file_path()).unwrap_or_default();
         // 窗口按钮布局只在这里从设置解析一次，标题栏和两侧 sidebar 共用同一份。
         let layout_value = settings.title_bar.button_layout.clone();
+        // 顶层 proxy（空串 = 跟随环境变量），设置页 Network → Proxy 可改。
+        let proxy_value = settings.proxy.clone().unwrap_or_default();
         let button_layout = chrome::button_layout_from_setting(&layout_value);
         let theme = ThemeSettings::from_settings(settings.theme.clone());
         let theme_palette = theme.palette();
         let message_editor_min_lines = settings.agent.message_editor_min_lines;
         let max_content_width = settings.agent.max_content_width;
 
-        let catalog = aacode_remote_client::ConnectionCatalog::load()
-            .unwrap_or_else(|_| unreachable!("连接目录读取失败"));
+        // 连接目录损坏时不阻断启动：丢掉连接记录即可（下次连接会重新写入）。
+        let catalog = aacode_remote_client::ConnectionCatalog::load().unwrap_or_else(|error| {
+            eprintln!("[desktop] 连接目录不可用，按空目录启动: {error}");
+            aacode_remote_client::ConnectionCatalog::empty()
+        });
         // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
         // 免配对码也不会连错端口）；否则用目录里保存的远端长效令牌。
         let (auto, expected_server_id) = match aacode_remote_client::local_bootstrap() {
@@ -137,7 +159,7 @@ impl App {
                 pane: pane::Pane::new(),
                 chrome: chrome::Chrome::new(button_layout),
                 overlays: Overlays::default(),
-                settings: SettingsState::new(layout_value),
+                settings: SettingsState::new(layout_value, proxy_value),
                 projects: Projects::default(),
                 sessions: Sessions::default(),
                 connection: Connection {
@@ -150,6 +172,11 @@ impl App {
                     my_client_id: None,
                     environment_label: None,
                     environment_machine: None,
+                    environment_version: None,
+                    environment_channel: None,
+                    local_server_pid: None,
+                    local_server_reused: false,
+                    recovery_in_progress: false,
                     status: initial_status,
                     catalog,
                 },
@@ -511,6 +538,7 @@ mod tests {
             platform: "linux".into(),
             machine: None,
             version: "0.1.0".into(),
+            channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: 1,
             capabilities: ServerCapabilities {
                 agents: true,
@@ -527,14 +555,11 @@ mod tests {
                 outgoing,
             },
         )));
-        let agent = AgentDescriptor {
-            name: "fake".into(),
-            command: "aacode-fake-agent".into(),
-            args: vec![],
-        };
+        let agent = AgentDescriptor::local("fake", "aacode-fake-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Host(aacode_protocol::HostMessage::Agents {
                 agents: vec![agent],
+                revision: 1,
             }),
         )));
         (app, rx)
@@ -802,6 +827,7 @@ mod tests {
             platform: "linux".into(),
             machine: None,
             version: "0.1".into(),
+            channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: 1,
             capabilities: ServerCapabilities {
                 agents: true,

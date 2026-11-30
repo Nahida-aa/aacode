@@ -169,12 +169,6 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         recent_projects = recent;
                         print_projects(&projects, &recent_projects);
                     }
-                    HostMessage::AgentAdded { agent } => {
-                        eprintln!("已添加 agent {} — {} {:?}", agent.name, agent.command, agent.args);
-                        if !agents.iter().any(|item| item.name == agent.name) {
-                            agents.push(agent);
-                        }
-                    }
                     HostMessage::SessionConfigOptions { session_id, options } => {
                         config_options.insert(session_id.clone(), options);
                         let models: Vec<_> = config_options[&session_id].iter()
@@ -203,7 +197,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             eprintln!("  ... 结果已截断");
                         }
                     }
-                    HostMessage::Agents { agents: listed } => {
+                    HostMessage::Agents { agents: listed, .. } => {
                         eprintln!("可用 agent：");
                         for agent in &listed {
                             eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);

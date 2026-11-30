@@ -81,7 +81,9 @@ const DEFAULT_SETTINGS: &str = include_str!("../../../assets/settings/default.js
 
 /// 整份 `settings.jsonc`。
 ///
-/// 现在只有 LLM 配置；以后的主题、工具白名单等可以并列加在这里。
+/// 这里只解析本 crate 用到的 section（LLM 配置、压缩、标题栏、主题）。
+/// `agent_provider_instances` 由 `aacode_agents` 直接读同一份文件：server 不依赖
+/// LLM provider，agent 类型也就不能塞进这个结构里。
 #[derive(Clone, Default, serde::Deserialize)]
 pub struct Settings {
     /// 出站 HTTP/HTTPS 代理。形状与语义对齐 Zed 的顶层 `proxy` 设置：
@@ -154,126 +156,10 @@ impl Default for TitleBarSettings {
     }
 }
 
-/// 就地改写 JSONC 里某个字符串字段，保留注释和其它内容。
-///
-/// 只替换 `"key": "旧值"` 的旧值部分；找不到 key 或值不是字符串就返回 `None`
-/// （调用方报错，不静默降级）。
-fn patch_string_field(text: &str, key: &str, value: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let key_pos = text.find(&needle)?;
-    let after_key = key_pos + needle.len();
-    let colon = after_key + text[after_key..].find(':')?;
-    let bytes = text.as_bytes();
-    let mut cursor = colon + 1;
-    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-        cursor += 1;
-    }
-    if bytes.get(cursor) != Some(&b'\"') {
-        return None;
-    }
-    // cursor 指向开引号本身；从它之后找闭引号，替换「引号+值+引号」整段。
-    let mut end = cursor + 1;
-    while end < bytes.len() {
-        match bytes[end] {
-            b'\\' => end += 2,
-            b'\"' => break,
-            _ => end += 1,
-        }
-    }
-    if end >= bytes.len() {
-        return None;
-    }
-    let escaped = value.replace('\\', "\\\\").replace('\"', "\\\"");
-    Some(format!("{}\"{}\"{}", &text[..cursor], escaped, &text[end + 1..]))
-}
-
-/// 找 `"section": { ... }` 的花括号范围（跳过字符串与注释里的括号）。
-fn section_bounds(text: &str, section: &str) -> Option<(usize, usize)> {
-    let needle = format!("\"{section}\"");
-    let pos = text.find(&needle)?;
-    let open = pos + needle.len() + text[pos + needle.len()..].find('{')?;
-    let bytes = text.as_bytes();
-    let mut depth = 0usize;
-    let (mut in_str, mut escaped, mut line_comment, mut block_comment) =
-        (false, false, false, false);
-    let mut i = open;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if line_comment {
-            if byte == b'\n' {
-                line_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-        if block_comment {
-            if byte == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                block_comment = false;
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if in_str {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'\"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
-        }
-        match byte {
-            b'\"' => in_str = true,
-            b'/' if bytes.get(i + 1) == Some(&b'/') => {
-                line_comment = true;
-                i += 2;
-                continue;
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                block_comment = true;
-                i += 2;
-                continue;
-            }
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((open, i));
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-/// 在某个 section 内替换字符串字段；section 不存在则在根对象末尾插入。
-fn patch_string_in_section(
-    text: &str,
-    section: &str,
-    key: &str,
-    value: &str,
-) -> Option<String> {
-    if let Some((open, close)) = section_bounds(text, section) {
-        let inner = patch_string_field(&text[open + 1..close], key, value)?;
-        return Some(format!("{}{}{}", &text[..open + 1], inner, &text[close..]));
-    }
-    let end = text.rfind('}')?;
-    let prefix = &text[..end];
-    let comma = if prefix.trim_end().ends_with('{') { "" } else { "," };
-    let escaped = value.replace('\\', "\\\\").replace('\"', "\\\"");
-    Some(format!(
-        "{}{}\n  \"{}\": {{\n    \"{}\": \"{}\"\n  }}\n{}}}",
-        prefix, comma, section, key, escaped, &text[end..]
-    ))
-}
-
 /// 写回 `section.key` 字符串字段（保留注释和其它字段）。
+///
+/// 文本补丁实现在 `aacode_config`（server 侧也要用，不能依赖 LLM provider）；
+/// 这里只加业务规则：设置项不允许写成空串。
 pub fn set_string(path: &Path, section: &str, key: &str, value: &str) -> Result<(), SettingsError> {
     if value.trim().is_empty() {
         return Err(SettingsError::Invalid {
@@ -281,25 +167,54 @@ pub fn set_string(path: &Path, section: &str, key: &str, value: &str) -> Result<
             message: format!("{section}.{key} 不能为空"),
         });
     }
-    let text = std::fs::read_to_string(path).map_err(|source| SettingsError::Read {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let patched = patch_string_in_section(&text, section, key, value).ok_or_else(|| {
-        SettingsError::Invalid {
-            path: path.to_path_buf(),
-            message: format!("无法写回 {section}.{key}"),
-        }
-    })?;
-    std::fs::write(path, patched).map_err(|source| SettingsError::Write {
-        path: path.to_path_buf(),
-        source,
-    })
+    aacode_config::set_string(path, section, key, value)?;
+    Ok(())
 }
 
 /// 把 `title_bar.button_layout` 写回设置文件（保留注释和其它字段）。
 pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> {
     set_string(path, "title_bar", "button_layout", value)
+}
+
+/// 写回 `theme.<key>`。
+///
+/// 先按 [`set_string`] 就地替换（保留注释）；当用户文件里 `theme` 已存在但
+/// 没有这个键时（常见：只写了 `{"theme":{"selection":"dynamic"}}`），合并成
+/// 完整对象后整体替换 `theme`，与 Zed「读写整个 theme 对象」的模型一致。
+pub fn set_theme_string(path: &Path, key: &str, value: &str) -> Result<(), SettingsError> {
+    if aacode_config::set_string(path, "theme", key, value).is_ok() {
+        return Ok(());
+    }
+    let mut root = aacode_config::load_jsonc(path)?;
+    let object = root.as_object_mut().ok_or_else(|| SettingsError::Invalid {
+        path: path.to_path_buf(),
+        message: "设置文件根必须是对象".to_owned(),
+    })?;
+    let theme = object
+        .entry("theme")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let theme_object = theme.as_object_mut().ok_or_else(|| SettingsError::Invalid {
+        path: path.to_path_buf(),
+        message: "theme 必须是对象".to_owned(),
+    })?;
+    theme_object.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
+    let theme = serde_json::Value::Object(theme_object.clone());
+    aacode_config::set_json_value(path, "theme", &theme)?;
+    Ok(())
+}
+
+/// 写回顶层 `proxy`（对齐 Zed 同名设置）。
+///
+/// 空串 = 不显式设置（跟随环境变量），因此可以写成空串；非空必须在
+/// [`normalize_proxy`] 接受的范围内，否则不写盘。
+pub fn set_proxy(path: &Path, value: &str) -> Result<(), SettingsError> {
+    let proxy = normalize_proxy(Some(value.to_owned()), path)?;
+    let json = match proxy {
+        Some(proxy) => serde_json::Value::String(proxy),
+        None => serde_json::Value::String(String::new()),
+    };
+    aacode_config::set_json_value(path, "proxy", &json)?;
+    Ok(())
 }
 
 /// agent 设置（Zed `agent.message_editor_min_lines`）。
@@ -573,15 +488,10 @@ impl Settings {
 /// 默认设置文件路径：`$AACODE_SETTINGS`，否则 `{config_dir}/aacode/settings.jsonc`。
 ///
 /// 与库层不同，**读哪个文件**是应用自己的约定（见 aa-ai
-/// `docs/design/library-api.md`）。
+/// `docs/design/library-api.md`）。定位逻辑在 `aacode_config`，
+/// 保证 server（agent 配置）和桌面端看到的是同一份文件。
 pub fn default_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("AACODE_SETTINGS") {
-        return PathBuf::from(path);
-    }
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("aacode")
-        .join("settings.jsonc")
+    aacode_config::default_path()
 }
 
 fn parse_jsonc(
@@ -780,6 +690,57 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("socks"), "{error}");
+    }
+
+    #[test]
+    fn set_proxy_writes_top_level_and_empty_clears_it() {
+        let dir =
+            std::env::temp_dir().join(format!("aacode-set-proxy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.jsonc");
+        std::fs::write(&path, r#"{"theme":{"selection":"static"}}"#).unwrap();
+
+        set_proxy(&path, "  http://127.0.0.1:8080  ").unwrap();
+        assert_eq!(
+            Settings::load(&path).unwrap().proxy.as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+
+        // 空串 = 不显式设置，写盘后应读回 None。
+        set_proxy(&path, "").unwrap();
+        assert_eq!(Settings::load(&path).unwrap().proxy, None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 文件里完全没写 `theme` 时走代码默认值：dynamic / system，
+    /// 不会因为「没写」而变成 static。
+    #[test]
+    fn theme_defaults_to_dynamic_when_unset() {
+        let settings = parse("{}");
+        assert_eq!(settings.theme.selection, "dynamic");
+        assert_eq!(settings.theme.mode, "system");
+        assert_eq!(settings.theme.light, "Catppuccin Latte");
+        assert_eq!(settings.theme.dark, "Catppuccin Macchiato");
+
+        // 只写了 selection，其余字段仍是各自的反序列化默认值。
+        let settings = parse(r#"{"theme":{"selection":"static"}}"#);
+        assert_eq!(settings.theme.mode, "system");
+        assert_eq!(settings.theme.dark, "Catppuccin Macchiato");
+    }
+
+    #[test]
+    fn set_theme_string_fills_missing_key_in_existing_section() {
+        let dir =
+            std::env::temp_dir().join(format!("aacode-set-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.jsonc");
+        std::fs::write(&path, r#"{"theme":{"selection":"dynamic"}}"#).unwrap();
+
+        set_theme_string(&path, "light", "Catppuccin Latte").unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!(settings.theme.light, "Catppuccin Latte");
+        assert_eq!(settings.theme.selection, "dynamic");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -1338,38 +1299,3 @@ mod tests {
 }
 
 
-#[cfg(test)]
-mod button_layout_write_tests {
-    use super::*;
-
-    #[test]
-    fn patch_preserves_comments_and_other_fields() {
-        let text = "{\n  // 注释\n  \"title_bar\": {\n    \"button_layout\": \"standard\"\n  },\n  \"proxy\": null\n}\n";
-        let out = patch_string_field(text, "button_layout", "platform_default").unwrap();
-        assert!(out.contains("// 注释"));
-        assert!(out.contains("\"proxy\": null"));
-        assert!(out.contains("\"button_layout\": \"platform_default\""));
-    }
-
-    #[test]
-    fn patch_in_section_inserts_missing_section() {
-        let text = "{\n  \"title_bar\": { \"button_layout\": \"standard\" }\n}\n";
-        let out = patch_string_in_section(text, "theme", "mode", "light").unwrap();
-        assert!(out.contains("\"theme\": {"));
-        assert!(out.contains("\"mode\": \"light\""));
-        assert!(out.contains("\"button_layout\": \"standard\""));
-    }
-
-    #[test]
-    fn patch_in_section_replaces_existing_key() {
-        let text = "{\n  \"theme\": {\n    \"mode\": \"system\"\n  }\n}\n";
-        let out = patch_string_in_section(text, "theme", "mode", "dark").unwrap();
-        assert!(out.contains("\"mode\": \"dark\""));
-        assert!(!out.contains("\"system\""));
-    }
-
-    #[test]
-    fn patch_returns_none_when_key_missing() {
-        assert!(patch_string_field("{\n}", "button_layout", "standard").is_none());
-    }
-}

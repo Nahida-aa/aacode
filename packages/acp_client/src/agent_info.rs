@@ -8,18 +8,160 @@ use crate::discovery::DiscoveredSession;
 use crate::session::{SessionError, is_v1_only};
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 
-/// server 配置的一个 agent。name 是给用户选的稳定标识。
+/// agent 的来源：`local` = 本机命令（未在 ACP Registry 登记），
+/// `registry` = ACP Registry 里登记的 agent。对齐 t3code 的 `source`。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentSource {
+    #[default]
+    Local,
+    Registry,
+}
+
+/// agent 当前能不能用。对齐 t3code `inspect()` 的状态机，收敛成启动前可判定的几种。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStatus {
+    #[default]
+    Ready,
+    /// 找不到可执行文件，或 registry 里没有这个 agent_id。
+    NotFound,
+    /// 分发方式需要的启动器（npx / uvx）不在 PATH 里。
+    MissingRunner,
+    /// 配置不完整，或当前平台无法按该分发方式启动。
+    Unprepared,
+}
+
+/// registry agent 的分发方式偏好（对齐 t3code 的 `distribution`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DistributionPreference {
+    /// 优先 npx，其次 uvx。
+    #[default]
+    Auto,
+    Binary,
+    Npx,
+    Uvx,
+}
+
+/// `settings.jsonc` 的 `agent_provider_instances` 段里的一条 agent provider 实例：
+/// server 侧的唯一来源。
+///
+/// 只放用户显式配置的实例；PATH 探测 / 默认值只是运行态兜底，不落盘。
+/// 兼容旧写法（只有 `id` / `command` / `args`）：字段缺省时按 `local` 处理。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentProviderInstance {
+    /// 稳定标识（会话与协议里都记它）。
+    pub id: String,
+    /// 展示名（缺省时用 id）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// `false` = 保留配置但不启动、不上报（方便临时停用）。
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub source: AgentSource,
+    /// registry 的 agent id（`source` 为 registry 时必填）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent_id: String,
+    /// local 的启动命令；registry 时作为可执行文件覆盖（保留 registry 的 args / env）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub distribution: DistributionPreference,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+impl Default for AgentProviderInstance {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: None,
+            enabled: true,
+            source: AgentSource::Local,
+            agent_id: String::new(),
+            command: String::new(),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+            distribution: DistributionPreference::Auto,
+        }
+    }
+}
+
+impl AgentProviderInstance {
+    /// 未注册的 ACP：一条命令 + 参数。
+    pub fn local(
+        id: impl Into<String>,
+        command: impl Into<String>,
+        args: Vec<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            command: command.into(),
+            args,
+            ..Self::default()
+        }
+    }
+}
+
+/// server 解析出的一个可启动 agent。`name` 来自实例的 `id`，是给用户选的稳定标识。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentDescriptor {
     pub name: String,
+    /// 实际启动命令（registry agent 解析后是 npx / uvx 或覆盖的可执行文件）。
     pub command: String,
     pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub source: AgentSource,
+    /// registry agent id；local 为空。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub status: AgentStatus,
+    /// `status` 不是 ready 时的原因，直接展示给用户。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_detail: Option<String>,
+    /// 是否由 server 从 PATH 自动探测得到（不是用户配置，不会写回设置）。
+    #[serde(default)]
+    pub discovered: bool,
 }
 
 impl AgentDescriptor {
+    /// 未注册的 ACP（状态默认 ready）。
+    pub fn local(
+        name: impl Into<String>,
+        command: impl Into<String>,
+        args: Vec<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            command: command.into(),
+            args,
+            label: None,
+            source: AgentSource::Local,
+            agent_id: String::new(),
+            env: std::collections::BTreeMap::new(),
+            status: AgentStatus::Ready,
+            status_detail: None,
+            discovered: false,
+        }
+    }
+
     pub fn spec(&self) -> AcpAgentSpec {
         let mut spec = AcpAgentSpec::from_command(&self.command);
         spec.args = self.args.clone();
+        spec.env = self.env.clone();
         spec
     }
 }

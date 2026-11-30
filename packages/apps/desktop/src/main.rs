@@ -23,6 +23,7 @@ mod sidebar_header;
 mod theme;
 mod thread_status;
 mod toast;
+mod version;
 
 use app::{App, Message};
 
@@ -90,11 +91,10 @@ fn main() -> Result<(), iced_winit::Error> {
     // 编辑器字体目前没有随包资源，先注册 iced 默认字体作为 buffer_font；
     // SettingsSectionHeader 的 Label 会走这个抽象（Zed buffer_font）。
     aa_ui_iced::set_buffer_font(iced::Font::DEFAULT);
-    // 解析 --user-data-dir（Zed 同名参数）：所有状态放进隔离目录。
-    // 设置文件路径优先级：AACODE_SETTINGS > <user-data-dir>/settings.jsonc > 默认路径。
-    let settings_path = parse_user_data_dir(std::env::args().skip(1).collect())
-        .map(|dir| dir.join("settings.jsonc"));
-    SETTINGS_PATH.set(settings_path).ok();
+    // 解析 --user-data-dir（Zed 同名参数）：所有状态（settings、server_id、
+    // 引导文件、连接目录）都放进这个隔离目录，由 server 子进程共用。
+    let home = parse_user_data_dir(std::env::args().skip(1).collect());
+    HOME_DIR.set(home).ok();
 
     iced_winit::run(AacodeProgram)
 }
@@ -110,15 +110,25 @@ fn parse_user_data_dir(args: Vec<String>) -> Option<std::path::PathBuf> {
     None
 }
 
-/// CLI 指定的设置路径（一次性写入，boot 时读）。
-static SETTINGS_PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+/// CLI 指定的 home（--user-data-dir），一次性写入，boot 时读。
+static HOME_DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
 
-/// 设置文件路径（与 boot 同源）。
-pub(crate) fn settings_file_path() -> std::path::PathBuf {
-    SETTINGS_PATH
+/// 当前 home：`--user-data-dir` > `$AACODE_HOME` > `{config_dir}/aacode`。
+///
+/// 拉起 server 时通过 `AACODE_HOME` 传下去，保证两端看到同一份数据。
+pub(crate) fn home() -> std::path::PathBuf {
+    HOME_DIR
         .get()
-        .and_then(|path| path.clone())
-        .unwrap_or_else(aacode_settings::default_path)
+        .and_then(|home| home.clone())
+        .unwrap_or_else(aacode_config::home)
+}
+
+/// 设置文件路径：`$AACODE_SETTINGS` > `{home}/settings.jsonc`。
+pub(crate) fn settings_file_path() -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os("AACODE_SETTINGS") {
+        return std::path::PathBuf::from(path);
+    }
+    home().join("settings.jsonc")
 }
 
 /// 自绘标题栏（CSD）必须关掉窗口管理器的装饰，否则会出现两层标题栏。

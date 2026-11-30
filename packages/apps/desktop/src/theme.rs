@@ -13,6 +13,10 @@ pub struct ThemeSettings {
     pub selection: String,
     /// static 时的主题名。
     pub name: String,
+    /// dynamic 时浅色用的主题名。
+    pub light: String,
+    /// dynamic 时深色用的主题名。
+    pub dark: String,
     /// light / dark / system。
     pub mode: String,
     /// 系统当前明暗（mode = system 时用）。
@@ -24,26 +28,33 @@ impl ThemeSettings {
         Self {
             selection: settings.selection,
             name: settings.name,
+            light: settings.light,
+            dark: settings.dark,
             mode: settings.mode,
             system_mode: iced::theme::Mode::Dark,
         }
     }
 
+    /// 主题名 → 调色板。aa_theme_iced 只有 Catppuccin 深浅两套。
+    fn palette_for(name: &str) -> AppTheme {
+        let name = name.to_lowercase();
+        if name.contains("latte") || name.contains("light") {
+            AppTheme::light()
+        } else {
+            AppTheme::dark()
+        }
+    }
+
     pub fn palette(&self) -> AppTheme {
         if self.selection == "static" {
-            let name = self.name.to_lowercase();
-            if name.contains("latte") || name.contains("light") {
-                AppTheme::light()
-            } else {
-                AppTheme::dark()
-            }
+            Self::palette_for(&self.name)
         } else {
             match self.mode.as_str() {
-                "light" => AppTheme::light(),
-                "dark" => AppTheme::dark(),
+                "light" => Self::palette_for(&self.light),
+                "dark" => Self::palette_for(&self.dark),
                 _ => match self.system_mode {
-                    iced::theme::Mode::Light => AppTheme::light(),
-                    _ => AppTheme::dark(),
+                    iced::theme::Mode::Light => Self::palette_for(&self.light),
+                    _ => Self::palette_for(&self.dark),
                 },
             }
         }
@@ -61,6 +72,14 @@ impl ThemeSettings {
         self.name = value;
     }
 
+    pub fn set_light(&mut self, value: String) {
+        self.light = value;
+    }
+
+    pub fn set_dark(&mut self, value: String) {
+        self.dark = value;
+    }
+
     pub fn set_mode(&mut self, value: String) {
         self.mode = value;
     }
@@ -74,6 +93,8 @@ mod tests {
         ThemeSettings {
             selection: selection.into(),
             name: name.into(),
+            light: "Catppuccin Latte".into(),
+            dark: "Catppuccin Macchiato".into(),
             mode: mode.into(),
             system_mode: iced::theme::Mode::Dark,
         }
@@ -85,6 +106,17 @@ mod tests {
         assert_eq!(light.palette(), AppTheme::light());
         let dark = settings("static", "Catppuccin Macchiato", "light");
         assert_eq!(dark.palette(), AppTheme::dark());
+    }
+
+    #[test]
+    fn dynamic_selection_uses_light_and_dark_names() {
+        // 与 Zed 一致：dynamic 下 light/dark 各自是独立主题名，而不是固定色板。
+        let mut settings = settings("dynamic", "x", "light");
+        settings.set_light("Catppuccin Macchiato".into());
+        assert_eq!(settings.palette(), AppTheme::dark());
+        settings.set_mode("dark".into());
+        settings.set_dark("Catppuccin Latte".into());
+        assert_eq!(settings.palette(), AppTheme::light());
     }
 
     #[test]

@@ -27,6 +27,8 @@ pub struct Sessions {
     /// 每个 session 的 config options（agent 上报，整体替换）。
     pub config_options: HashMap<String, Vec<acp_client::ConfigOption>>,
     pub agents: Vec<acp_client::AgentDescriptor>,
+    /// agent 列表的版本号：后台探测完成会再推一版，旧版本直接丢。
+    pub agents_revision: u64,
     pub selected_agent: Option<String>,
     /// 每个会话一个 AgentPanel 实例（Zed ConversationView 同款）。
     pub panels: HashMap<String, acp_ui::AgentPanel>,
@@ -48,6 +50,7 @@ impl Default for Sessions {
             server_sessions: Vec::new(),
             config_options: HashMap::new(),
             agents: Vec::new(),
+            agents_revision: 0,
             selected_agent: None,
             panels: HashMap::new(),
             fallback_panel: acp_ui::AgentPanel::new("none"),

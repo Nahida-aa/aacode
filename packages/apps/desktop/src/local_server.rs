@@ -1,16 +1,20 @@
 //! 桌面端自己拉起本机 aacode-server（t3code DesktopBackend 的 ACP-only 版本）。
 //!
 //! 只支持 ACP：不内置任何 agent 实现，也不猜用哪个 agent。
-//! 必须显式提供 agent 配置（`~/.config/aacode/agents.json` 或 `AACODE_AGENT`），
-//! 否则明确报错，让用户配置。
+//! 数据根目录由 home 决定（`--user-data-dir` / `$AACODE_HOME`，见 `crate::home`），
+//! 拉起子进程时通过 `AACODE_HOME` 传下去，两端共用同一份 settings / server_id / 引导文件。
+//! 同一个 home 只允许一个 server：由 server 侧的 flock 保证，这里只负责给出处置提示。
 
 use std::path::PathBuf;
 
 use aacode_protocol::LocalBootstrap;
-use aacode_remote_client::local_bootstrap;
+use aacode_remote_client::read_bootstrap;
 
 /// 我们拉起的 server 子进程，进程存活期间必须持有（kill_on_drop 在 Drop 时杀掉）。
 static CHILD: std::sync::Mutex<Option<tokio::process::Child>> = std::sync::Mutex::new(None);
+
+/// 是否由我们拉起：只有自己起的才能在退出时删引导文件（复用的那个不能删）。
+static SPAWNED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 
 /// server 可执行文件：优先环境变量，其次桌面端同目录（开发时是 target/debug），最后 PATH。
 fn server_binary() -> PathBuf {
@@ -28,45 +32,90 @@ fn server_binary() -> PathBuf {
     PathBuf::from("aacode-server")
 }
 
-fn agents_args() -> Result<Vec<String>, String> {
-    if let Some(path) = std::env::var_os("AACODE_AGENTS") {
-        let path = PathBuf::from(path);
-        if !path.exists() {
-            return Err(format!("AACODE_AGENTS 指向的文件不存在: {}", path.display()));
-        }
-        return Ok(vec![format!("--agents={}", path.display())]);
-    }
-    let default = dirs::config_dir()
-        .map(|dir| dir.join("aacode").join("agents.json"))
-        .ok_or("无法定位配置目录")?;
-    if default.exists() {
-        return Ok(vec![format!("--agents={}", default.display())]);
-    }
-    if let Ok(command) = std::env::var("AACODE_AGENT") {
-        let args: Vec<String> = command.split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        if !args.is_empty() {
-            return Ok(args);
-        }
-    }
-    // 没有显式配置也 OK：server 会从 PATH 探测常见 ACP agent。
-    // 这里保留 default 变量只为上面的默认路径判断。
-    let _ = default;
-    Ok(Vec::new())
+/// dev 构建：默认自己起一份，避免连到上一次构建的旧进程。
+fn is_dev() -> bool {
+    crate::version::channel() == aacode_protocol::ServerChannel::Dev
+}
+
+/// `AACODE_ATTACH_LOCAL=1`：dev 下改为连已有 server（手动在另一个终端起的那个）。
+fn attach_requested() -> bool {
+    matches!(
+        std::env::var("AACODE_ATTACH_LOCAL").ok().as_deref(),
+        Some("1") | Some("true")
+    )
+}
+
+/// 本机 server 的来源：新拉起的，还是复用了已有进程。
+#[derive(Debug, Clone)]
+pub struct StartedServer {
+    pub bootstrap: LocalBootstrap,
+    /// true = 连的是已经在跑的 server（稳定版默认 / dev 的 attach 模式）。
+    pub reused: bool,
+}
+
+/// 引导文件位置：`$AACODE_LOCAL_SERVER` 优先，否则 `{home}/local_server.json`。
+fn bootstrap_path() -> PathBuf {
+    std::env::var_os("AACODE_LOCAL_SERVER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::home().join("local_server.json"))
+}
+
+/// 本 home 里已经在跑的 server（引导文件有效且端口可达）。
+fn existing_server() -> Option<LocalBootstrap> {
+    read_bootstrap(&bootstrap_path()).filter(|bootstrap| probe_reachable(&bootstrap.host))
 }
 
 /// 若本机 server 已在跑（引导文件有效），直接返回；否则拉起并等它写出引导文件。
-pub async fn ensure_local_server() -> Result<LocalBootstrap, String> {
-    if let Some(bootstrap) = local_bootstrap().filter(|b| probe_reachable(&b.host)) {
-        return Ok(bootstrap);
+///
+/// dev 默认例外：自己起一份（随机端口），因为「已在跑的那个」可能不是这次构建的；
+/// 想连手动启动的 server 时用 `AACODE_ATTACH_LOCAL=1`（`just dev-attach`）。
+pub async fn ensure_local_server() -> Result<StartedServer, String> {
+    let existing = existing_server();
+    if !is_dev() || attach_requested() {
+        if let Some(bootstrap) = existing {
+            eprintln!(
+                "[desktop] 复用已有的本机 server: {} pid={:?}",
+                bootstrap.host, bootstrap.pid
+            );
+            return Ok(StartedServer {
+                bootstrap,
+                reused: true,
+            });
+        }
+        if is_dev() {
+            // 显式要求 attach 却找不到：报错，而不是悄悄起一个新的让你以为连上了。
+            return Err(
+                "AACODE_ATTACH_LOCAL=1 但没有可用的本机 server：先在另一个终端启动 aacode-server"
+                    .into(),
+            );
+        }
+        return spawn(false).await;
     }
 
-    let args = agents_args()?;
+    // dev 默认：自己起。同一 home 已有 server 时不抢锁，直接给出处置办法。
+    if let Some(bootstrap) = existing {
+        let pid = bootstrap
+            .pid
+            .map(|pid| pid.to_string())
+            .unwrap_or_else(|| "未知".to_owned());
+        return Err(format!(
+            "{} 已有本机 server 在运行（pid {pid}）。\n\
+             复用它：`just dev-attach`；停掉它：`just stop`",
+            crate::home().display()
+        ));
+    }
+    spawn(true).await
+}
+
+/// 拉起 server 并等它写出引导文件。
+async fn spawn(dev: bool) -> Result<StartedServer, String> {
     let binary = server_binary();
-    let mut child = tokio::process::Command::new(&binary)
-        .arg("--port=19999")
-        .args(&args)
+    let mut command = tokio::process::Command::new(&binary);
+    // dev 用 0 端口：和同机稳定版 server 的 19999 不冲突。
+    command.arg(if dev { "--port=0" } else { "--port=19999" });
+    // 子进程与桌面端共用 home：settings / server_id / 引导文件都在这里推导。
+    command.env("AACODE_HOME", crate::home());
+    let mut child = command
         // 不继承桌面端的 stdout/stderr：否则子进程会让测试/终端一直等管道 EOF。
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -81,9 +130,15 @@ pub async fn ensure_local_server() -> Result<LocalBootstrap, String> {
             Ok(None) => {}
             Err(error) => return Err(format!("检查 server 状态失败: {error}")),
         }
-        if let Some(bootstrap) = local_bootstrap().filter(|b| probe_reachable(&b.host)) {
+        if let Some(bootstrap) = read_bootstrap(&bootstrap_path())
+            .filter(|bootstrap| probe_reachable(&bootstrap.host))
+        {
             *CHILD.lock().expect("server child 锁被污染") = Some(child);
-            return Ok(bootstrap);
+            *SPAWNED.lock().expect("spawned 锁被污染") = true;
+            return Ok(StartedServer {
+                bootstrap,
+                reused: false,
+            });
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
@@ -96,6 +151,41 @@ pub fn stop_local_server() {
     if let Some(mut child) = CHILD.lock().expect("server child 锁被污染").take() {
         let _ = child.start_kill();
     }
+    if std::mem::replace(&mut *SPAWNED.lock().expect("spawned 锁被污染"), false) {
+        let _ = std::fs::remove_file(bootstrap_path());
+    }
+}
+
+/// 我们拉起的 server 是否已经退出（决定要不要自动重启）。
+pub fn owned_server_exited() -> bool {
+    let mut child = CHILD.lock().expect("server child 锁被污染");
+    match child.as_mut() {
+        Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+        // 没持有 child = 复用了别人的 server，不归我们重启。
+        None => false,
+    }
+}
+
+/// 重启我们拉起的 dev server：退避重试，最多 3 次（对齐 t3code 的启动失败策略）。
+///
+/// 只处理「我们拉起、进程自己没了」的情况；复用/attach 的 server 由用户决定是否重启。
+pub async fn restart_owned_server() -> Result<StartedServer, String> {
+    // 已退出的 child 不再持有锁和引导文件，但句柄要丢掉，避免 try_wait 反复命中。
+    *CHILD.lock().expect("server child 锁被污染") = None;
+
+    let mut last = String::new();
+    for attempt in 0..3u32 {
+        if attempt > 0 {
+            // 500ms → 1s：太密会和端口/锁竞争，太慢则用户感觉卡死。
+            tokio::time::sleep(std::time::Duration::from_millis(500 * 2u64.pow(attempt - 1)))
+                .await;
+        }
+        match spawn(true).await {
+            Ok(started) => return Ok(started),
+            Err(error) => last = error,
+        }
+    }
+    Err(format!("已尝试 3 次：{last}"))
 }
 
 /// 引导文件可能陈旧：先确认那个地址真的能拿到描述，再当作「已在运行」。
@@ -105,39 +195,50 @@ fn probe_reachable(host: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::agents_args;
-
-    #[test]
-    fn missing_agent_config_falls_back_to_discovery() {
-        // 测试环境不应设置这些变量；若设置了就跳过，避免误判。
-        if std::env::var_os("AACODE_AGENTS").is_some()
-            || std::env::var_os("AACODE_AGENT").is_some()
-        {
-            return;
-        }
-        let default = dirs::config_dir()
-            .map(|dir| dir.join("aacode").join("agents.json"))
-            .unwrap_or_default();
-        if default.exists() {
-            return;
-        }
-        assert!(agents_args().unwrap().is_empty());
-    }
-}
-
-#[cfg(test)]
 mod spawn_tests {
-    use super::ensure_local_server;
+    use super::{ensure_local_server, owned_server_exited, restart_owned_server};
 
-    /// 手工跑：先设置 AACODE_SERVER_BIN / AACODE_AGENTS / AACODE_LOCAL_SERVER /
-    /// AACODE_SERVER_TOKEN，再 `cargo test -p aacode-desktop -- --ignored`。
+    /// 手工跑：先设置 AACODE_HOME（建议临时目录）/ AACODE_SETTINGS / AACODE_SERVER_BIN，
+    /// 再 `cargo test -p aacode-desktop -- --ignored`。
     #[tokio::test]
-    #[ignore = "需要外部环境变量和空闲的 19999 端口"]
+    #[ignore = "需要外部环境变量和可用的 aacode-server 二进制"]
     async fn spawns_local_server_and_reads_bootstrap() {
-        let bootstrap = ensure_local_server().await.expect("应能拉起本机 server");
+        let started = ensure_local_server().await.expect("应能拉起本机 server");
+        let bootstrap = started.bootstrap;
         assert!(!bootstrap.host.is_empty());
         assert!(!bootstrap.token.is_empty());
         eprintln!("bootstrap = {bootstrap:?}");
+    }
+
+    /// 崩溃恢复：杀掉自己拉起的 server 后能重启出新的 pid。
+    #[tokio::test]
+    #[ignore = "需要外部环境变量和可用的 aacode-server 二进制"]
+    async fn restarts_after_owned_server_exits() {
+        let first = ensure_local_server().await.expect("应能拉起本机 server");
+        let pid = first.bootstrap.pid.expect("dev server 应带 pid");
+        // 用 kill 命令模拟崩溃（不为此给桌面端加 libc 依赖）。
+        let killed = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .expect("执行 kill 失败");
+        assert!(killed.success(), "kill 未成功");
+        for _ in 0..50 {
+            if owned_server_exited() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(owned_server_exited(), "子进程应已退出");
+
+        let second = restart_owned_server().await.expect("应能自动重启");
+        assert_ne!(second.bootstrap.pid, Some(pid), "pid 应该不同");
+        assert!(!second.bootstrap.host.is_empty());
+        eprintln!("restarted = {second:?}");
+
+        if let Some(pid) = second.bootstrap.pid {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .status();
+        }
     }
 }

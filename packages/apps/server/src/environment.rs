@@ -5,16 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use aacode_protocol::{PROTOCOL_VERSION, ServerCapabilities, ServerDescriptor};
+pub use aacode_protocol::{PROTOCOL_VERSION, ServerCapabilities, ServerChannel, ServerDescriptor};
 
-/// 身份文件路径：`$AACODE_SERVER_ID` 或 `{config_dir}/aacode/server_id`。
+/// 身份文件路径：`$AACODE_SERVER_ID` 或 `{home}/server_id`。
 fn id_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_SERVER_ID") {
         return Ok(std::path::PathBuf::from(path));
     }
-    dirs::config_dir()
-        .map(|dir| dir.join("aacode").join("server_id"))
-        .ok_or_else(|| "无法定位配置目录".into())
+    Ok(aacode_config::home().join("server_id"))
 }
 
 /// 读已有 id；不存在则生成并用「写临时文件 + rename」原子落盘。
@@ -218,13 +216,42 @@ fn detect_machine() -> Option<String> {
     }
 }
 
+/// 发布通道：`AACODE_CHANNEL=stable|dev` 显式指定，否则 debug 构建按 dev、release 按 stable。
+fn channel() -> ServerChannel {
+    match std::env::var("AACODE_CHANNEL").ok().as_deref() {
+        Some("stable") => ServerChannel::Stable,
+        Some("dev") => ServerChannel::Dev,
+        _ if cfg!(debug_assertions) => ServerChannel::Dev,
+        _ => ServerChannel::Stable,
+    }
+}
+
+/// 版本串：`YYYY.M.D`（UTC），dev 追加 `-dev.H.M`；`AACODE_VERSION` 可整体覆盖。
+///
+/// 版本戳由 `build.rs` 生成（见 `build-support/stamp.rs`），同一个二进制报告的版本稳定。
+/// 它只表示「这是哪一次构建」，**不参与兼容性判断**——那由 `protocol_version` 决定；
+/// 也**不要求**与桌面端版本相等：两端各自发布、各自升级。
+fn version(channel: ServerChannel) -> String {
+    if let Ok(version) = std::env::var("AACODE_VERSION") {
+        return version;
+    }
+    match channel {
+        ServerChannel::Stable => env!("AACODE_BUILD_DATE").to_owned(),
+        ServerChannel::Dev => {
+            format!("{}-dev.{}", env!("AACODE_BUILD_DATE"), env!("AACODE_BUILD_CLOCK"))
+        }
+    }
+}
+
 pub fn descriptor() -> Result<ServerDescriptor, String> {
+    let channel = channel();
     Ok(ServerDescriptor {
         server_id: load_or_create_server_id()?,
         label: environment_label(),
         platform: std::env::consts::OS.to_owned(),
         machine: detect_machine(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: version(channel),
+        channel,
         protocol_version: PROTOCOL_VERSION,
         capabilities: ServerCapabilities {
             agents: true,
@@ -296,9 +323,7 @@ fn token_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_SERVER_TOKEN") {
         return Ok(std::path::PathBuf::from(path));
     }
-    dirs::config_dir()
-        .map(|dir| dir.join("aacode").join("server_token"))
-        .ok_or_else(|| "无法定位配置目录".into())
+    Ok(aacode_config::home().join("server_token"))
 }
 
 /// 读已有令牌；没有就生成并原子落盘。客户端拿到后可保存用于自动重连。
@@ -346,9 +371,7 @@ fn local_bootstrap_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_LOCAL_SERVER") {
         return Ok(std::path::PathBuf::from(path));
     }
-    dirs::config_dir()
-        .map(|dir| dir.join("aacode").join("local_server.json"))
-        .ok_or_else(|| "无法定位配置目录".into())
+    Ok(aacode_config::home().join("local_server.json"))
 }
 
 /// server 启动成功后写引导文件：GUI 同机自动连接只读这里，
@@ -361,6 +384,8 @@ pub fn write_local_bootstrap(server_id: &str, host: &str, token: &str) -> Result
         server_id: server_id.to_owned(),
         host: host.to_owned(),
         token: token.to_owned(),
+        // 客户端（尤其 dev）据此停掉旧实例、显示连的是哪个进程。
+        pid: Some(std::process::id()),
     };
     let text = serde_json::to_string_pretty(&bootstrap)
         .map_err(|error| format!("序列化引导文件失败: {error}"))?;

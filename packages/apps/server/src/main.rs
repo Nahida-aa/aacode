@@ -5,6 +5,7 @@
 
 mod agents;
 mod environment;
+mod lock;
 mod project_registry;
 mod protocol;
 mod session_registry;
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use acp_client::{ConfigOptionChoice, SessionInput};
 use aacode_worktree::{create_linked_worktree, repository_summary};
-use agents::AgentRegistry;
+use agents::{AgentRegistry, AgentsSnapshot};
 use environment::{ServerDescriptor, descriptor, load_or_create_access_token, write_local_bootstrap};
 use axum::{
     Router,
@@ -45,12 +46,8 @@ async fn main() {
 }
 
 async fn run() -> Result<(), String> {
-    let all: Vec<String> = std::env::args().skip(1).collect();
     let mut port = DEFAULT_PORT;
-    let mut agents_file: Option<String> = None;
-    let mut agent_args: Vec<String> = Vec::new();
-    let mut iter = all.into_iter();
-    while let Some(arg) = iter.next() {
+    for arg in std::env::args().skip(1) {
         if arg == "--lan" {
             continue;
         }
@@ -58,20 +55,18 @@ async fn run() -> Result<(), String> {
             port = value.parse().map_err(|_| format!("非法端口 {value}"))?;
             continue;
         }
-        if let Some(value) = arg.strip_prefix("--agents=") {
-            agents_file = Some(value.to_owned());
-            continue;
-        }
-        if arg == "--agents" {
-            agents_file = Some(iter.next().ok_or("--agents 缺少文件路径")?);
-            continue;
-        }
-        agent_args.push(arg);
+        // agent 配置只来自 settings.jsonc 的 agent_provider_instances（客户端用
+        // AgentProviderInstancesSet 改），不再有 --agents。
+        return Err(format!("未知参数 {arg}"));
     }
-    let agents = match agents_file {
-        Some(path) => AgentRegistry::from_config_file(Path::new(&path))?,
-        None => AgentRegistry::from_command_args(agent_args)?,
-    };
+    // 同一 home 只允许一个 server：先拿锁，再读配置/绑定端口。
+    // 锁跟着进程走（flock），崩溃也不会留下陈旧锁。
+    let home = aacode_config::home();
+    let _lock = lock::ServerLock::acquire(&home)?;
+
+    // 配置读不到也照常启动：空列表是合法状态，客户端可随时下发配置。
+    // 只读本地（含 registry 缓存），不在这里联网等索引。
+    let agents = AgentRegistry::load()?;
 
     let code = generate_code();
     let listener = TcpListener::bind(format!("0.0.0.0:{port}"))
@@ -87,10 +82,15 @@ async fn run() -> Result<(), String> {
     eprintln!("监听: 0.0.0.0:{port}");
     let configured = agents.list();
     if configured.is_empty() {
-        eprintln!("没有 ACP agent：server 正常启动，可在客户端用 AgentAdd 添加");
+        eprintln!(
+            "没有 ACP agent：server 正常启动，可在客户端用 AgentProviderInstancesSet 配置"
+        );
     }
     for agent in configured {
-        eprintln!("agent: {} -> {} {:?}", agent.name, agent.command, agent.args);
+        match agent.status_detail {
+            None => eprintln!("agent: {} -> {} {:?}", agent.name, agent.command, agent.args),
+            Some(detail) => eprintln!("agent: {} 不可用：{detail}", agent.name),
+        }
     }
 
     // 写完引导文件，同机 GUI 才知道真实 host 和身份，不会去猜默认端口。
@@ -103,6 +103,8 @@ async fn run() -> Result<(), String> {
         &format!("127.0.0.1:{actual_port}"),
         &access_token,
     )?;
+    // 运行态文件：给「同 home 已有 server」的报错和排查提供 pid/端口/版本。
+    write_server_runtime(&home, &descriptor, actual_port)?;
 
     let (broadcast_tx, _) = broadcast::channel::<HostMessage>(256);
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
@@ -131,6 +133,26 @@ async fn run() -> Result<(), String> {
         .map_err(|error| format!("server 运行失败: {error}"))
 }
 
+/// 写 `{home}/server.json`：pid / 端口 / 版本 / 通道。
+/// 只是诊断信息（锁才是权威），所以失败不致命。
+fn write_server_runtime(
+    home: &Path,
+    descriptor: &ServerDescriptor,
+    port: u16,
+) -> Result<(), String> {
+    let runtime = serde_json::json!({
+        "pid": std::process::id(),
+        "port": port,
+        "version": descriptor.version,
+        "channel": descriptor.channel,
+        "server_id": descriptor.server_id,
+    });
+    let text = serde_json::to_string_pretty(&runtime)
+        .map_err(|error| format!("序列化运行态失败: {error}"))?;
+    std::fs::write(home.join("server.json"), text)
+        .map_err(|error| format!("写入运行态文件失败: {error}"))
+}
+
 /// 未认证的 server 描述：客户端配对前就能识别身份与协议版本。
 async fn environment_handler(State(state): State<Arc<ServerState>>) -> axum::Json<ServerDescriptor> {
     axum::Json(state.descriptor.clone())
@@ -153,6 +175,32 @@ struct ServerState {
     agents: Arc<AgentRegistry>,
     broadcast_tx: broadcast::Sender<HostMessage>,
     cwd: std::path::PathBuf,
+}
+
+/// 广播一版 agent 列表；内容没变（`None`）就不发。
+fn broadcast_agents(state: &ServerState, changed: Option<AgentsSnapshot>) {
+    if let Some(snapshot) = changed {
+        let _ = state.broadcast_tx.send(HostMessage::Agents {
+            agents: snapshot.agents,
+            revision: snapshot.revision,
+        });
+    }
+}
+
+/// 后台刷新 agents：PATH 探测 + registry 索引，有变化时广播新一版。
+///
+/// 不阻塞当前请求：客户端先拿到旧快照，刷新完成后再收到 revision 更大的列表。
+fn spawn_agent_refresh(state: &Arc<ServerState>) {
+    let agents = Arc::clone(&state.agents);
+    let broadcast_tx = state.broadcast_tx.clone();
+    tokio::spawn(async move {
+        if let Some(snapshot) = agents.refresh().await {
+            let _ = broadcast_tx.send(HostMessage::Agents {
+                agents: snapshot.agents,
+                revision: snapshot.revision,
+            });
+        }
+    });
 }
 
 async fn handle_client(
@@ -199,16 +247,37 @@ async fn handle_client(
                         )).await;
                     }
                     ClientMessage::AgentList => {
+                        // 先回当前快照（可能是启动时探测的旧结果），再后台刷新；
+                        // 探测有变化时会广播一个 revision 更大的列表。
+                        let snapshot = state.agents.snapshot();
                         writer.send(WsMessage::Text(
-                            HostMessage::Agents { agents: state.agents.list() }.to_json().into()
+                            HostMessage::Agents {
+                                agents: snapshot.agents,
+                                revision: snapshot.revision,
+                            }.to_json().into()
                         )).await?;
+                        spawn_agent_refresh(&state);
                     }
                     ClientMessage::AgentAdd { command, args, name } => {
-                        match state.agents.add(command, args, name) {
-                            Ok(agent) => {
-                                let _ = state.broadcast_tx.send(HostMessage::AgentAdded {
-                                    agent,
-                                });
+                        match state.agents.add_local(command, args, name) {
+                            Ok(changed) => {
+                                broadcast_agents(&state, changed);
+                                spawn_agent_refresh(&state);
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::AgentProviderInstancesSet { instances } => {
+                        // 全量替换：校验 + 写回 settings.jsonc，然后整体广播。
+                        match state.agents.set(instances) {
+                            Ok(changed) => {
+                                broadcast_agents(&state, changed);
+                                // registry 索引可能还没拉过：后台补齐后可能新增可启动条目。
+                                spawn_agent_refresh(&state);
                             }
                             Err(error) => {
                                 writer.send(WsMessage::Text(

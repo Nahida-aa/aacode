@@ -21,3 +21,5 @@ __pycache__/
 .cursor/rules/skill-context.md
 .windsurf/rules/skill-context.md
 .claude/commands/
+# dev home（just dev 的隔离数据目录）
+.aacode-dev/

@@ -21,8 +21,9 @@ pub mod session_loop;
 pub mod session;
 
 pub use agent_info::{
-    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportedSession,
-    ImportSelection, SessionSummary, probe_capabilities,
+    AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, AgentSource, AgentStatus,
+    DiscoveredAgentSession, DistributionPreference, ImportedSession, ImportSelection,
+    SessionSummary, probe_capabilities,
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,

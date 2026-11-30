@@ -34,9 +34,7 @@ fn store_path() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_PROJECTS") {
         return Ok(PathBuf::from(path));
     }
-    dirs::config_dir()
-        .map(|dir| dir.join("aacode").join("projects.json"))
-        .ok_or_else(|| "无法定位配置目录".into())
+    Ok(aacode_config::home().join("projects.json"))
 }
 
 impl ProjectRegistry {

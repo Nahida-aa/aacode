@@ -8,6 +8,8 @@ edition = "2024"
 
 [dependencies]
 acp_client.workspace = true
+aacode_agents.workspace = true
+aacode_config.workspace = true
 aacode_protocol.workspace = true
 aacode_worktree.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time"] }
@@ -16,5 +18,5 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rand = "0.9"
-dirs.workspace = true
 tracing.workspace = true
+libc.workspace = true

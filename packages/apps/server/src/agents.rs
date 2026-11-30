@@ -1,160 +1,181 @@
-//! server 配置的多个 ACP agent。
+//! server 侧的 agent 配置与运行态列表。
 //!
-//! 每个 agent 是独立进程；会话可以选任意 agent 启动。
+//! 两条来源，读时合并、写时只写前者：
+//! - `configured`：`settings.jsonc` 的 `agent_provider_instances` 段（用户意图，落盘）；
+//! - `discovered`：server 从 PATH 探测到的常见 ACP（只存内存，永不写回设置）。
+//!
+//! 探测由客户端请求驱动（`AgentList` / 改配置后），带 TTL 与 single-flight：
+//! 先回当前快照，后台探测完成且有变化时再广播一版 `revision` 更大的列表。
 //! 严格 ACP：不按 agent 名写能力分支，能力只从 initialize 声明读。
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use acp_client::{
-    AgentCapabilitiesSummary, AgentDescriptor, DiscoveredAgentSession, ImportSelection,
-    list_agent_sessions, probe_capabilities,
+    AcpAgentSpec, AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, AgentStatus,
+    DiscoveredAgentSession, ImportSelection, list_agent_sessions, probe_capabilities,
+};
+use aacode_agents::{
+    RegistryIndex, discover_local, load_cached_index, load_index, load_instances, resolve,
+    save_instances, settings_path, validate_instances,
 };
 
+/// PATH 探测的最小间隔（对齐 t3code 的 10s 缓存）：探测本身很便宜，
+/// 但 PATH 里可能有网络盘，不能每个请求都扫。
+const PROBE_TTL: Duration = Duration::from_secs(10);
+/// registry 索引是网络请求，刷新间隔长得多。
+const INDEX_TTL: Duration = Duration::from_secs(600);
+
+/// 发给客户端的一版 agent 列表；`revision` 单调递增，客户端丢弃旧版本。
+#[derive(Debug, Clone)]
+pub struct AgentsSnapshot {
+    pub agents: Vec<AgentDescriptor>,
+    pub revision: u64,
+}
+
+struct Current {
+    agents: Vec<AgentDescriptor>,
+    revision: u64,
+}
+
 pub struct AgentRegistry {
-    agents: std::sync::Mutex<Vec<AgentDescriptor>>,
-    /// 显式配置或默认路径；add 时写回，让配置跨重启保留。
-    config_path: Option<std::path::PathBuf>,
+    /// 用户配置：增删改都在它上面做，再整体落盘。
+    configured: Mutex<Vec<AgentProviderInstance>>,
+    /// PATH 探测结果：只存内存，不落盘。
+    discovered: Mutex<Vec<AgentProviderInstance>>,
+    /// ACP Registry 索引；启动时先用本地缓存，后台刷新再替换。
+    index: Mutex<Option<RegistryIndex>>,
+    current: Mutex<Current>,
+    last_probe: Mutex<Option<Instant>>,
+    last_index: Mutex<Option<Instant>>,
+    /// 并发请求合并成一次探测。
+    refresh_lock: tokio::sync::Mutex<()>,
+    /// settings.jsonc 路径：`agent_provider_instances` 段落盘在这里。
+    settings_path: PathBuf,
 }
 
 impl AgentRegistry {
-    /// `--agents FILE`：JSON 数组 `[{"name":"...","command":"...","args":[]}]`
-    pub fn from_config_file(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| format!("读取 agent 配置 {} 失败: {error}", path.display()))?;
-        let agents: Vec<AgentDescriptor> = serde_json::from_str(&text)
-            .map_err(|error| format!("解析 agent 配置失败: {error}"))?;
-        // 空列表是合法的：server 不依赖 agent 存在（对齐 t3code 的空状态）。
-        Self::new(agents, Some(path.to_owned()))
+    /// 启动加载：只读本地（设置文件 + registry 缓存），不联网、不阻塞监听端口。
+    pub fn load() -> Result<Self, String> {
+        let settings_path = settings_path();
+        let configured = load_instances(&settings_path)?;
+        let discovered = discover_local();
+        let index = load_cached_index();
+        let agents = merge(&configured, &discovered, index.as_ref());
+        Ok(Self {
+            configured: Mutex::new(configured),
+            discovered: Mutex::new(discovered),
+            index: Mutex::new(index),
+            current: Mutex::new(Current { agents, revision: 1 }),
+            // 启动时刚扫过，短时间内不必再扫。
+            last_probe: Mutex::new(Some(Instant::now())),
+            // 缓存索引可能过期：第一次请求时联网校验一次。
+            last_index: Mutex::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            settings_path,
+        })
     }
 
-    /// 命令行形式；没给命令时从 PATH 探测常见 ACP agent（agents.json 是可选覆盖）。
-    pub fn from_command_args(args: Vec<String>) -> Result<Self, String> {
-        if args.is_empty() {
-            let discovered = Self::discover_local();
-            let config_path = dirs::config_dir().map(|dir| dir.join("aacode").join("agents.json"));
-            return Self::new(discovered, config_path);
-        }
-        let command = args.first().cloned().unwrap_or_default();
-        let name = Path::new(&command)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| command.clone());
-        Self::new(vec![AgentDescriptor {
-            name,
-            command,
-            args: args.into_iter().skip(1).collect(),
-        }], None)
+    /// 全量替换用户配置：校验 → 落盘 → 重新合并。
+    ///
+    /// 返回值只在列表真的变化时非空（调用方据此决定是否广播）。
+    pub fn set(&self, instances: Vec<AgentProviderInstance>) -> Result<Option<AgentsSnapshot>, String> {
+        validate_instances(&instances)?;
+        // 先落盘再换内存：写失败时运行态保持原样，不会「看着生效了，重启就丢」。
+        save_instances(&self.settings_path, &instances)?;
+        *self.configured.lock().expect("agents 配置锁被污染") = instances;
+        Ok(self.rebuild())
     }
 
-    fn new(agents: Vec<AgentDescriptor>, config_path: Option<std::path::PathBuf>) -> Result<Self, String> {
-        let agents = Self::validate_agents(agents)?;
-        Ok(Self { agents: std::sync::Mutex::new(agents), config_path })
-    }
-
-    /// 运行时添加一个 ACP agent（GUI/CLI 的「Add agent」，对齐 t3code Settings → Providers）。
-    pub fn add(&self, command: String, args: Vec<String>, name: Option<String>) -> Result<AgentDescriptor, String> {
-        let name = name.unwrap_or_else(|| {
-            Path::new(&command)
+    /// 运行时添加一个未注册的 ACP agent（CLI `/agent add`、GUI 的 Add agent）。
+    ///
+    /// 只追加到用户配置：PATH 探测出来的条目永远不会因为一次 Add 被写进设置。
+    pub fn add_local(
+        &self,
+        command: String,
+        args: Vec<String>,
+        id: Option<String>,
+    ) -> Result<Option<AgentsSnapshot>, String> {
+        let id = id.unwrap_or_else(|| {
+            std::path::Path::new(&command)
                 .file_name()
                 .map(|value| value.to_string_lossy().into_owned())
                 .unwrap_or_else(|| command.clone())
         });
-        let agent = AgentDescriptor { name, command, args };
-        let mut agents = self.agents.lock().expect("agents 锁被污染");
-        // validate 的完整检查通过 clone 做，避免持锁时再调 list()。
-        Self::validate_agents({
-            let mut all = agents.clone();
-            all.push(agent.clone());
-            all
-        })?;
-        if agents.iter().any(|item| item.name == agent.name) {
-            return Err(format!("agent 名字已存在: {}", agent.name));
-        }
-        agents.push(agent.clone());
-        let snapshot = agents.clone();
-        drop(agents);
-        if let Err(error) = self.persist(&snapshot) {
-            eprintln!("保存 agent 配置失败: {error}");
-        }
-        Ok(agent)
+        let mut configured = self
+            .configured
+            .lock()
+            .expect("agents 配置锁被污染")
+            .clone();
+        configured.push(AgentProviderInstance::local(id, command, args));
+        self.set(configured)
     }
 
-    fn persist(&self, agents: &[AgentDescriptor]) -> Result<(), String> {
-        let Some(path) = &self.config_path else { return Ok(()) };
-        let text = serde_json::to_string_pretty(agents)
-            .map_err(|error| format!("序列化 agent 配置失败: {error}"))?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
-        }
-        let temp = path.with_extension("tmp");
-        std::fs::write(&temp, text)
-            .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
-        std::fs::rename(&temp, path)
-            .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(())
-    }
+    /// 请求驱动的刷新：PATH 探测（10s TTL）+ registry 索引（10min TTL）。
+    ///
+    /// 变化时返回新快照；没有变化返回 `None`（调用方不必广播）。
+    pub async fn refresh(&self) -> Option<AgentsSnapshot> {
+        // single-flight：并发请求共用一次探测，后到者拿锁后 TTL 已刷新就直接返回。
+        let _guard = self.refresh_lock.lock().await;
 
-    /// 从 PATH 探测本机可用的 ACP agent。只登记启动命令，不按名字写任何协议分支。
-    fn discover_local() -> Vec<AgentDescriptor> {
-        // (可执行文件名, 启动 ACP 需要的子命令)。这只是启动配置，不是能力特判。
-        const CANDIDATES: &[(&str, &[&str])] = &[
-            ("opencode", &["acp"]),
-            ("glm-acp-agent", &[]),
-            ("codex-acp", &[]),
-            ("claude-acp", &[]),
-            ("gemini-acp", &[]),
-            ("auggie", &["acp"]),
-            ("pi-acp", &[]),
-        ];
-        let mut found = Vec::new();
-        for (command, args) in CANDIDATES {
-            if let Some(path) = find_in_path(command) {
-                found.push(AgentDescriptor {
-                    name: (*command).to_owned(),
-                    command: path.to_string_lossy().into_owned(),
-                    args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-                });
-            }
+        let probe_due = ttl_expired(&self.last_probe, PROBE_TTL);
+        let index_due = self.has_registry_instances()
+            && ttl_expired(&self.last_index, INDEX_TTL);
+        if !probe_due && !index_due {
+            return None;
         }
-        found
-    }
 
-    fn validate_agents(agents: Vec<AgentDescriptor>) -> Result<Vec<AgentDescriptor>, String> {
-        let mut seen = std::collections::HashSet::new();
-        for agent in &agents {
-            if agent.name.is_empty() {
-                return Err("agent name 不能为空".into());
-            }
-            if agent.command.is_empty() {
-                return Err(format!("agent {} 的 command 不能为空", agent.name));
-            }
-            if !seen.insert(&agent.name) {
-                return Err(format!("重复的 agent name: {}", agent.name));
-            }
+        if probe_due {
+            *self.discovered.lock().expect("探测锁被污染") = discover_local();
+            *self.last_probe.lock().expect("探测时间锁被污染") = Some(Instant::now());
         }
-        Ok(agents)
+        if index_due {
+            match load_index().await {
+                Ok(index) => *self.index.lock().expect("registry 索引锁被污染") = Some(index),
+                Err(error) => {
+                    // 保持旧索引，让已解析的 agent 继续可用；失败也记时间，别每个请求都打网络。
+                    eprintln!("刷新 ACP Registry 失败: {error}");
+                }
+            }
+            *self.last_index.lock().expect("索引时间锁被污染") = Some(Instant::now());
+        }
+        self.rebuild()
     }
 
     pub fn list(&self) -> Vec<AgentDescriptor> {
-        self.agents.lock().expect("agents 锁被污染").clone()
+        self.current.lock().expect("agents 锁被污染").agents.clone()
+    }
+
+    /// 当前快照（列表与 revision 一起取，避免读到半新半旧的状态）。
+    pub fn snapshot(&self) -> AgentsSnapshot {
+        let current = self.current.lock().expect("agents 锁被污染");
+        AgentsSnapshot {
+            agents: current.agents.clone(),
+            revision: current.revision,
+        }
     }
 
     pub fn names(&self) -> Vec<String> {
         self.list().into_iter().map(|agent| agent.name).collect()
     }
 
-    pub fn spec(&self, name: &str) -> Result<acp_client::AcpAgentSpec, String> {
-        self.list()
+    /// 取启动配置；解析失败（找不到可执行文件等）时明确报错，不静默降级。
+    pub fn spec(&self, name: &str) -> Result<AcpAgentSpec, String> {
+        let agent = self
+            .list()
             .into_iter()
             .find(|agent| agent.name == name)
-            .map(|agent| agent.spec())
-            .ok_or_else(|| format!("未知 agent: {name}"))
+            .ok_or_else(|| format!("未知 agent: {name}"))?;
+        if agent.status != AgentStatus::Ready {
+            let reason = agent
+                .status_detail
+                .clone()
+                .unwrap_or_else(|| status_label(agent.status).to_owned());
+            return Err(format!("agent {name} 不可用: {reason}"));
+        }
+        Ok(agent.spec())
     }
 
     /// 查询能力：连上 agent 只做 initialize，不启动回合。
@@ -244,28 +265,121 @@ impl AgentRegistry {
         Ok(resolved)
     }
 
-}
-
-fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&paths) {
-        let candidate = dir.join(name);
-        if candidate.is_file() && is_executable(&candidate) {
-            return Some(candidate);
-        }
+    fn has_registry_instances(&self) -> bool {
+        self.configured
+            .lock()
+            .expect("agents 配置锁被污染")
+            .iter()
+            .any(|instance| instance.enabled && instance.source == acp_client::AgentSource::Registry)
     }
-    None
+
+    /// 用当前配置 + 探测 + 索引重算列表；内容没变就不动 revision。
+    fn rebuild(&self) -> Option<AgentsSnapshot> {
+        let configured = self
+            .configured
+            .lock()
+            .expect("agents 配置锁被污染")
+            .clone();
+        let discovered = self.discovered.lock().expect("探测锁被污染").clone();
+        let index = self.index.lock().expect("registry 索引锁被污染");
+        let agents = merge(&configured, &discovered, index.as_ref());
+
+        let mut current = self.current.lock().expect("agents 锁被污染");
+        if current.agents == agents {
+            return None;
+        }
+        current.revision += 1;
+        current.agents = agents;
+        Some(AgentsSnapshot {
+            agents: current.agents.clone(),
+            revision: current.revision,
+        })
+    }
 }
 
-#[cfg(unix)]
-fn is_executable(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .map(|meta| meta.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+fn ttl_expired(last: &Mutex<Option<Instant>>, ttl: Duration) -> bool {
+    match *last.lock().expect("时间锁被污染") {
+        None => true,
+        Some(at) => at.elapsed() >= ttl,
+    }
 }
 
-#[cfg(not(unix))]
-fn is_executable(path: &std::path::Path) -> bool {
-    path.extension().is_some()
+/// 用户配置优先：同 id 或同一个可执行文件的探测结果不再重复上报。
+///
+/// 停用的配置只保留在磁盘里，不解析、不上报。
+fn merge(
+    configured: &[AgentProviderInstance],
+    discovered: &[AgentProviderInstance],
+    index: Option<&RegistryIndex>,
+) -> Vec<AgentDescriptor> {
+    let mut agents: Vec<AgentDescriptor> = configured
+        .iter()
+        .filter(|instance| instance.enabled)
+        .map(|instance| resolve(instance, index))
+        .collect();
+    let mut names: HashSet<String> = agents.iter().map(|agent| agent.name.clone()).collect();
+    let mut executables: HashSet<String> = agents
+        .iter()
+        .filter(|agent| !agent.command.is_empty())
+        .map(|agent| agent.command.clone())
+        .collect();
+
+    for instance in discovered {
+        let mut descriptor = resolve(instance, index);
+        if names.contains(&descriptor.name)
+            || (!descriptor.command.is_empty() && executables.contains(&descriptor.command))
+        {
+            continue;
+        }
+        descriptor.discovered = true;
+        names.insert(descriptor.name.clone());
+        if !descriptor.command.is_empty() {
+            executables.insert(descriptor.command.clone());
+        }
+        agents.push(descriptor);
+    }
+    agents
+}
+
+fn status_label(status: AgentStatus) -> &'static str {
+    match status {
+        AgentStatus::Ready => "ready",
+        AgentStatus::NotFound => "not_found",
+        AgentStatus::MissingRunner => "missing_runner",
+        AgentStatus::Unprepared => "unprepared",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge;
+    use acp_client::AgentProviderInstance;
+
+    /// 用户配置已经指定了同一个可执行文件：PATH 探测的重复条目不出现。
+    #[test]
+    fn discovered_duplicate_of_configured_is_hidden() {
+        let configured = vec![AgentProviderInstance::local("my-shell", "/bin/sh", vec![])];
+        let discovered = vec![AgentProviderInstance::local("sh", "/bin/sh", vec![])];
+        let agents = merge(&configured, &discovered, None);
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].name, "my-shell");
+        assert!(!agents[0].discovered);
+    }
+
+    /// 同 id 也不同重复；探测到的条目带 discovered 标记。
+    #[test]
+    fn discovered_entries_are_marked() {
+        let discovered = vec![AgentProviderInstance::local("sh", "/bin/sh", vec![])];
+        let agents = merge(&[], &discovered, None);
+        assert_eq!(agents.len(), 1);
+        assert!(agents[0].discovered);
+    }
+
+    /// 停用的配置不解析、不上报。
+    #[test]
+    fn disabled_configured_instances_are_skipped() {
+        let mut instance = AgentProviderInstance::local("sh", "/bin/sh", vec![]);
+        instance.enabled = false;
+        assert!(merge(&[instance], &[], None).is_empty());
+    }
 }
