@@ -4,7 +4,7 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
-use acp_types::AgentCapabilitiesSummary;
+use acp_types::{AgentCapabilitiesSummary, AgentModelInfo, config_options_from_v2};
 
 use crate::session::{SessionError, is_v1_only};
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
@@ -41,6 +41,37 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
                 summary.close = true;
                 summary.delete = session.delete.is_some();
                 summary.fork = session.fork.is_some();
+
+                // 开一个临时 session 读模型目录：configOptions 里 category="model" 的 select。
+                // 这是模型列表的唯一协议来源（initialize 不声明模型）。
+                if let Ok(cwd) = std::env::current_dir() {
+                    if let Ok(setup) = connection.build_session(&cwd).start_session().block_task().await {
+                        let options = config_options_from_v2(&setup.response.config_options);
+                        for option in options {
+                            if option.category == "model" {
+                                if let acp_types::ConfigOptionKind::Select { current_value, options } = option.kind {
+                                    summary.models = options.into_iter().map(|item| AgentModelInfo {
+                                        current: current_value.as_deref() == Some(item.value.as_str()),
+                                        value: item.value,
+                                        name: item.name,
+                                    }).collect();
+                                }
+                                break;
+                            }
+                        }
+                        // 清理探测 session：优先 delete（若声明），否则 close（只释放不删）。
+                        let sid = setup.session.session_id().clone();
+                        if summary.delete {
+                            let _ = connection
+                                .send_request(acp_v2::DeleteSessionRequest::new(sid))
+                                .block_task().await;
+                        } else {
+                            let _ = connection
+                                .send_request(acp_v2::CloseSessionRequest::new(sid))
+                                .block_task().await;
+                        }
+                    }
+                }
             }
             Ok(summary)
         })
@@ -48,7 +79,43 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
         .map_err(SessionError::from)
 }
 
-/// v1 agent：initialize 后读顶层 loadSession 与 sessionCapabilities 子能力。
+/// 从 v1 config options 中提取 category="model" 的 select 选项。
+fn models_from_v1(
+    options: &[agent_client_protocol::v1::schema::SessionConfigOption],
+) -> Vec<AgentModelInfo> {
+    use agent_client_protocol::v1::schema as acp_v1;
+    for option in options {
+        let is_model = matches!(
+            option.category,
+            Some(acp_v1::SessionConfigOptionCategory::Model)
+        );
+        if !is_model {
+            continue;
+        }
+        if let acp_v1::SessionConfigKind::Select(select) = &option.kind {
+            let current = select.current_value.to_string();
+            let items: Vec<&acp_v1::SessionConfigSelectOption> = match &select.options {
+                acp_v1::SessionConfigSelectOptions::Ungrouped(items) => items.iter().collect(),
+                acp_v1::SessionConfigSelectOptions::Grouped(groups) => {
+                    groups.iter().flat_map(|group| group.options.iter()).collect()
+                }
+                _ => Vec::new(),
+            };
+            return items
+                .into_iter()
+                .map(|item| AgentModelInfo {
+                    value: item.value.to_string(),
+                    name: item.name.clone(),
+                    current: item.value.to_string() == current,
+                })
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+/// v1 agent：initialize 后读顶层 loadSession 与 sessionCapabilities 子能力；
+/// 再开一个临时 session 读模型目录。
 async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
     use agent_client_protocol::v1::schema as acp_v1;
 
@@ -71,6 +138,24 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
             summary.fork = session.fork.is_some();
             summary.resume = session.resume.is_some();
             summary.close = session.close.is_some();
+
+            // 临时 session 读模型目录（initialize 不声明模型）。
+            if let Ok(cwd) = std::env::current_dir() {
+                if let Ok(opened) = connection
+                    .send_request(acp_v1::NewSessionRequest::new(cwd))
+                    .block_task().await
+                {
+                    if let Some(options) = &opened.config_options {
+                        summary.models = models_from_v1(options);
+                    }
+                    let sid = opened.session_id;
+                    if summary.delete {
+                        let _ = connection
+                            .send_request(acp_v1::DeleteSessionRequest::new(sid))
+                            .block_task().await;
+                    }
+                }
+            }
             Ok(summary)
         })
         .await

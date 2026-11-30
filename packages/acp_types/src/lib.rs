@@ -20,8 +20,8 @@ pub use agent_client_protocol::v2::schema::SessionUpdate as V2Update;
 pub use agent_client_protocol::v2::schema::UpdateSessionNotification as V2SessionNotification;
 
 pub use agent_info::{
-    AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, AgentSource, AgentStatus,
-    DiscoveredAgentSession, DistributionPreference, ImportedSession, ImportSelection,
+    AgentCapabilitiesSummary, AgentDescriptor, AgentModelInfo, AgentProviderInstance, AgentSource,
+    AgentStatus, DiscoveredAgentSession, DistributionPreference, ImportedSession, ImportSelection,
     SessionSummary,
 };
 pub use config_options::{

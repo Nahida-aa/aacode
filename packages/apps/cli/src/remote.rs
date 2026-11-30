@@ -221,7 +221,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::CapabilitiesResult { agent, capabilities } => {
                         let yes = |v: bool| if v { "是" } else { "否" };
                         eprintln!(
-                            "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={}",
+                            "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={} models={}",
                             capabilities.protocol,
                             yes(capabilities.load),
                             yes(capabilities.list),
@@ -229,6 +229,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             yes(capabilities.close),
                             yes(capabilities.delete),
                             yes(capabilities.fork),
+                            capabilities.models.len(),
                         );
                     }
                     HostMessage::SessionEnded { session_id, reason } => {

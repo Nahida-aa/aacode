@@ -198,11 +198,26 @@ pub struct ImportedSession {
     pub title: Option<String>,
 }
 
-/// agent 声明的能力摘要。只透传 initialize 的声明，不推断、不伪造。
+/// agent 声明的一个可选模型（来自 config option category="model" 的 select）。
+/// 只存协议给的事实，不推断、不伪造。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentModelInfo {
+    /// 模型 ID（传给 set_config_option 的 value）。
+    pub value: String,
+    /// UI 显示名。
+    pub name: String,
+    /// 当前模型（session/new 响应里的 currentValue）。
+    pub current: bool,
+}
+
+/// agent 声明的能力摘要。只透传 initialize / session/new 的声明，不推断、不伪造。
 ///
 /// v1/v2 字段名对齐 ACP schema：v1 的 `loadSession` 是顶层 bool，
 /// `list/delete/fork/resume/close` 是 `sessionCapabilities` 子字段；
 /// v2 的 `session` 整体存在即表示 baseline（含 list/resume/close），`delete` 是子能力。
+///
+/// `models` 来自一次探测 session 的 configOptions（category="model"），
+/// 为空表示 agent 没声明模型选择，不代表没有模型。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentCapabilitiesSummary {
     pub protocol: String,
@@ -212,6 +227,8 @@ pub struct AgentCapabilitiesSummary {
     pub close: bool,
     pub delete: bool,
     pub fork: bool,
+    #[serde(default)]
+    pub models: Vec<AgentModelInfo>,
 }
 
 impl Default for AgentCapabilitiesSummary {
@@ -224,6 +241,7 @@ impl Default for AgentCapabilitiesSummary {
             close: false,
             delete: false,
             fork: false,
+            models: Vec::new(),
         }
     }
 }
