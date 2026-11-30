@@ -11,6 +11,14 @@ use aa_ui_iced::{
 use iced::widget::text_editor;
 use iced::{Element, Length};
 
+/// 一个可选模型（UI 层简单结构，由宿主从 capabilities 转换而来）。
+#[derive(Debug, Clone)]
+pub struct UiModel {
+    pub value: String,
+    pub name: String,
+    pub current: bool,
+}
+
 /// agent 面板抛给宿主的消息。
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -144,6 +152,8 @@ pub struct AgentPanel {
     expanded: bool,
     following: bool,
     model: String,
+    /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
+    models: Vec<UiModel>,
     model_menu: Option<ContextMenu<Message>>,
     expand_hovered: bool,
 }
@@ -158,9 +168,18 @@ impl AgentPanel {
             expanded: false,
             following: false,
             model: "Select a Model".to_owned(),
+            models: Vec::new(),
             model_menu: None,
             expand_hovered: false,
         }
+    }
+
+    /// server 下发 capabilities 后更新可选模型。保留当前选中的模型名。
+    pub fn set_models(&mut self, models: Vec<UiModel>) {
+        if let Some(current) = models.iter().find(|model| model.current) {
+            self.model = current.name.clone();
+        }
+        self.models = models;
     }
 
     pub fn push_entry(&mut self, entry: ChatEntry) {
@@ -252,10 +271,16 @@ impl AgentPanel {
             Message::ToggleModelMenu => {
                 let position = iced::Point::new(400.0, 700.0);
                 let mut menu = ContextMenu::new(position);
-                for name in ["Default", "GPT-4o", "Claude"] {
+                if self.models.is_empty() {
                     menu = menu.entry(
-                        ContextMenuEntry::new(name).on_press(Message::SelectModel(name.to_owned())),
+                        ContextMenuEntry::new("No models reported").on_press(Message::SelectModel("Select a Model".to_owned())),
                     );
+                } else {
+                    for model in &self.models {
+                        menu = menu.entry(
+                            ContextMenuEntry::new(model.name.clone()).on_press(Message::SelectModel(model.value.clone())),
+                        );
+                    }
                 }
                 self.model_menu = Some(menu);
                 None

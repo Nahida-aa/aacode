@@ -27,6 +27,8 @@ pub struct Sessions {
     /// 每个 session 的 config options（agent 上报，整体替换）。
     pub config_options: HashMap<String, Vec<acp_types::ConfigOption>>,
     pub agents: Vec<acp_types::AgentDescriptor>,
+    /// 每个 agent 的可选模型（capabilities 探测结果）。
+    pub agent_models: HashMap<String, Vec<acp_ui::UiModel>>,
     /// agent 列表的版本号：后台探测完成会再推一版，旧版本直接丢。
     pub agents_revision: u64,
     pub selected_agent: Option<String>,
@@ -50,6 +52,7 @@ impl Default for Sessions {
             server_sessions: Vec::new(),
             config_options: HashMap::new(),
             agents: Vec::new(),
+            agent_models: HashMap::new(),
             agents_revision: 0,
             selected_agent: None,
             panels: HashMap::new(),

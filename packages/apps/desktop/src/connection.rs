@@ -314,7 +314,20 @@ impl App {
                         .or_else(|| agents.first())
                         .map(|agent| agent.name.clone());
                 }
+                let ready_agents: Vec<String> = agents
+                    .iter()
+                    .filter(|agent| agent.status == acp_types::AgentStatus::Ready)
+                    .map(|agent| agent.name.clone())
+                    .collect();
                 self.sessions.agents = agents;
+                // 拉一次能力/模型列表：server 侧有缓存，重复请求代价低。
+                if let Some(session) = self.connection.server.as_ref() {
+                    for agent in ready_agents {
+                        let _ = session
+                            .outgoing
+                            .send(aacode_protocol::ClientMessage::Capabilities { agent });
+                    }
+                }
                 self.connection.status = if self.sessions.agents.is_empty() {
                     "server 已连接，但没有 ACP agent：请添加或在 settings.jsonc 的 agent_provider_instances 配置"
                         .to_owned()
@@ -324,6 +337,25 @@ impl App {
                         self.sessions.selected_agent.as_deref().unwrap_or("无")
                     )
                 };
+            }
+            HostMessage::CapabilitiesResult { agent, capabilities } => {
+                // 模型列表来自 agent 的 configOptions（capability probe）；
+                // UI 层只存显示需要的三个字段。
+                let models: Vec<acp_ui::UiModel> = capabilities
+                    .models
+                    .into_iter()
+                    .map(|model| acp_ui::UiModel {
+                        value: model.value,
+                        name: model.name,
+                        current: model.current,
+                    })
+                    .collect();
+                // 已打开的面板立即更新模型菜单。
+                for panel in self.sessions.panels.values_mut() {
+                    panel.set_models(models.clone());
+                }
+                self.sessions.fallback_panel.set_models(models.clone());
+                self.sessions.agent_models.insert(agent, models);
             }
             HostMessage::SessionConfigOptions {
                 session_id,

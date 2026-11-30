@@ -318,12 +318,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if let Some(rest) = line.strip_prefix("/new ") {
-                            // 一次性传两个：`/new <agent> <project_id>`
+                            // 一次性传：`/new <agent> <project_id> [model]`
                             let rest = rest.trim();
-                            let (agent, project_id) = match rest.split_once(char::is_whitespace) {
-                                Some((agent, id)) => (agent, id.trim()),
-                                None => {
-                                    eprintln!("用法: /new <agent> <project_id>；或直接 /new 交互选择");
+                            let mut parts = rest.split_whitespace();
+                            let (agent, project_id, model) = match (parts.next(), parts.next()) {
+                                (Some(agent), Some(id)) => (agent, id, parts.next().map(str::to_owned)),
+                                _ => {
+                                    eprintln!("用法: /new <agent> <project_id> [model]；或直接 /new 交互选择");
                                     continue;
                                 }
                             };
@@ -337,7 +338,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     send(ClientMessage::SessionNew {
                                         agent,
                                         project_id: project_id.to_owned(),
-                                        model: None,
+                                        model,
                                     })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
@@ -426,7 +427,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if line == "/help" {
                             eprintln!("{}", concat!(
                                 "/agents 列 agent；/import [agent1,agent2] 查会话；选择: 1,3 多条 / agent:* 全部 / * 全部 agent；",
-                                "/model <value> 切换模型；/agent add <command> [args...]；/projects /project add <path> /project rename <id> <title> /project remove <id> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id>；/capabilities [agent]；/fork <agent> <parent_id>；",
+                                "/model <value> 切换模型；/agent add <command> [args...]；/projects /project add <path> /project rename <id> <title> /project remove <id> /project browse <path>；/new 交互选项目→agent 或 /new <agent> <project_id> [model]；/capabilities [agent]；/fork <agent> <parent_id>；",
                                 "/sessions /archive /use <id> /close /exit"
                             ));
                             continue;
