@@ -69,16 +69,50 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
                     if let Ok(setup) = connection.build_session(&cwd).start_session().block_task().await {
                         let options = config_options_from_v2(&setup.response.config_options);
                         let (model_option, other_options) = split_options(options);
-                        if let Some((_config_id, choices, current_value)) = model_option {
+                        if let Some((config_id, choices, current_value)) = model_option {
                             let current = current_value.clone();
-                            summary.models = choices.iter().map(|item| AgentModelInfo {
+                            let models: Vec<AgentModelInfo> = choices.iter().map(|item| AgentModelInfo {
                                 current: current.as_deref() == Some(item.value.as_str()),
                                 value: item.value.clone(),
                                 name: item.name.clone(),
                             }).collect();
-                            // 初始 options 属于当前模型；先归档，后续可逐模型切换补齐。
-                            if let Some(current_id) = current {
-                                summary.model_options.insert(current_id, other_options);
+                            summary.models = models.clone();
+                            // 初始 options 属于当前模型。
+                            if let Some(current_id) = &current {
+                                summary.model_options.insert(current_id.clone(), other_options);
+                            }
+                            // 逐模型切换读取专属 options（响应自带完整 options，无需通知）。
+                            let sid = setup.session.session_id().clone();
+                            if let Some(original) = current {
+                                const MAX_MODELS: usize = 24;
+                                for model in models.iter().take(MAX_MODELS) {
+                                    if model.value == original {
+                                        continue;
+                                    }
+                                    if let Ok(response) = connection
+                                        .send_request(acp_v2::SetSessionConfigOptionRequest::new(
+                                            sid.clone(),
+                                            config_id.clone(),
+                                            model.value.as_str(),
+                                        ))
+                                        .block_task().await
+                                    {
+                                        let projected = config_options_from_v2(&response.config_options);
+                                        let other: Vec<ConfigOption> = projected
+                                            .into_iter()
+                                            .filter(|option| option.category != "model")
+                                            .collect();
+                                        summary.model_options.insert(model.value.clone(), other);
+                                    }
+                                }
+                                // 恢复原模型。
+                                let _ = connection
+                                    .send_request(acp_v2::SetSessionConfigOptionRequest::new(
+                                        sid.clone(),
+                                        config_id,
+                                        original.as_str(),
+                                    ))
+                                    .block_task().await;
                             }
                         }
                         // 清理探测 session：优先 delete（若声明），否则 close（只释放不删）。
@@ -169,20 +203,64 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
                     .send_request(acp_v1::NewSessionRequest::new(cwd))
                     .block_task().await
                 {
+                    let sid = opened.session_id.clone();
                     if let Some(raw_options) = &opened.config_options {
                         let (models, current) = models_from_v1(raw_options);
-                        summary.models = models;
+                        // model select 的 config id，用于逐模型切换。
+                        let model_config_id = raw_options.iter().find_map(|option| {
+                            if matches!(option.category, Some(acp_v1::SessionConfigOptionCategory::Model))
+                                && matches!(option.kind, acp_v1::SessionConfigKind::Select(_))
+                            {
+                                Some(option.id.clone())
+                            } else {
+                                None
+                            }
+                        });
+                        summary.models = models.clone();
                         // 初始 options 属于当前模型，归档供 picker 显示。
-                        if let Some(current_id) = current {
+                        if let Some(current_id) = &current {
                             let projected = config_options_from_v1(raw_options);
                             let other: Vec<ConfigOption> = projected
                                 .into_iter()
                                 .filter(|option| option.category != "model")
                                 .collect();
-                            summary.model_options.insert(current_id, other);
+                            summary.model_options.insert(current_id.clone(), other);
+                        }
+                        // 逐模型切换读取专属 options：v1 的 set_config_option 响应直接带完整 options，
+                        // 不需要通知。单个失败忽略；最后恢复原模型。
+                        if let (Some(config_id), Some(original)) = (model_config_id, current) {
+                            const MAX_MODELS: usize = 24;
+                            for model in models.iter().take(MAX_MODELS) {
+                                if model.value == original {
+                                    continue;
+                                }
+                                if let Ok(response) = connection
+                                    .send_request(acp_v1::SetSessionConfigOptionRequest::new(
+                                        sid.clone(),
+                                        config_id.clone(),
+                                        model.value.as_str(),
+                                    ))
+                                    .block_task().await
+                                {
+                                    let projected = config_options_from_v1(&response.config_options);
+                                    let other: Vec<ConfigOption> = projected
+                                        .into_iter()
+                                        .filter(|option| option.category != "model")
+                                        .collect();
+                                    summary.model_options.insert(model.value.clone(), other);
+                                }
+                            }
+                            // 恢复原模型，避免 probe 改掉 agent 的默认选择。
+                            let _ = connection
+                                .send_request(acp_v1::SetSessionConfigOptionRequest::new(
+                                    sid.clone(),
+                                    config_id,
+                                    original.as_str(),
+                                ))
+                                .block_task().await;
                         }
                     }
-                    let sid = opened.session_id;
+                    let sid = sid;
                     if summary.delete {
                         let _ = connection
                             .send_request(acp_v1::DeleteSessionRequest::new(sid))
