@@ -72,18 +72,81 @@ TTL 门控 + single-flight + 先回快照 + 变化时广播 + 版本号（这里
   （`agents.rs:182-245`）：能力只从 initialize 声明读
   （`probe_capabilities`，`agents.rs:181-185`），严格 ACP、不按名字分支。
 
-## 2. T3 Code 的对照（待子代理复核补充）
+## 2. T3 Code：静态预置 slot + 用户显式配置（不扫 PATH 建实例）
 
-> 待补：T3 的 Registry 安装 / 专用 provider 预置 / ServerProvider 快照同步链路。
-> 已知线索：`docs/user/providers-acp.md:8-10` 说 Codex/Claude/Cursor/Grok/OpenCode/Pi/
-> Antigravity 是专用 provider、不在 Registry 列表，需在 Settings → Providers 启用；
-> `docs/user/welcome-page.md:85-91` 的首次导入覆盖 Claude/Codex/Pi。
+**根本差异**：T3 Code **没有**"扫描 PATH 找到 opencode/glm-acp-agent 就自动注册实例"的机制。
+PATH 只用于**健康探测**（某个已知 slot 的可执行文件是否存在、版本），不用于发现新实例。
 
-## 3. 关键结论
+### 2.1 两条路径
+
+**路径 A：内置/专用 provider（编译期静态 slot）**
+- `apps/server/src/provider/builtInDrivers.ts:33-45`：`BUILT_IN_DRIVERS` 静态表
+  （Codex/Claude/Cursor/Grok/Fx/OpenCode/Antigravity/Kiro/Pi/Muse/AcpRegistry）；
+- `ProviderInstanceRegistryHydration.ts:55-87`：启动时从 `settings.providerInstances` 起步，
+  对 `hasDefaultInstance !== false` 的 driver，若没有默认 slot 就插入一个
+  （instanceId = driverKind，`providerInstance.ts:106-108`）；
+- 例外：**只有 acpRegistry 声明 `hasDefaultInstance: false`**
+  （`provider-acp-registry/src/server/driver.ts:617-621`），不会自动注入；
+- 默认启用状态：Codex/Claude 默认 enabled，其余（含 OpenCode）默认 disabled
+  （`contracts/src/settings.ts:1675-1689`）——用户要在 Settings → Providers 显式启用；
+- PATH 缺失只显示 warning/error（如 `provider-opencode/src/server/status.ts:133`），
+  **不新增也不删除实例**。
+
+**路径 B：ACP Registry（用户显式搜索 + Prepare/Add）**
+- 索引 CDN 同 aacode：`AcpRegistrySupport.ts:53`，缓存 5 分钟（`:66-67`）；
+- 搜索 RPC `server.searchAcpRegistry` / `prepareAcpRegistryAgent`（`contracts/src/rpc.ts:616-617`），
+  只返回"能在本机运行"的（平台 target + npx/uvx 可用性过滤，`:1922-1968`）；
+- UI：`AcpRegistrySearchStep.tsx:66-129`、`AddProviderInstanceDialog.tsx:317-344,385-442`；
+- **本地 ACP command 是同一个 acpRegistry driver 的 `source: "local"` 配置**
+  （`provider-acp-registry/src/settings.ts:8-69`，UI `AddProviderInstanceDialog.tsx:364-380`），
+  不是另一个发现机制。
+
+### 2.2 存储与同步
+
+- 实例清单：`userdata/settings.json` 的 `providerInstances`（`apps/server/src/config.ts:163`）；
+- 每实例状态缓存：`<baseDir>/caches/<instanceId>.json`（`config.ts:158,165`、
+  `providerStatusCache.ts:97-144`）——只是上次 probe 结果的冷启动缓存，**不是实例清单来源**；
+- probe：每实例一个 `ManagedServerProvider`（`provider-core/src/server/managedProvider.ts:56+`），
+  首次 probe + 周期性 probe（间隔由 settings 决定）+ settings 变化时即时 probe；
+- 同步：`ProviderRegistry.streamChanges` → WS 事件 `providerStatuses` /
+  `providerStatusDeltas`（`ws.ts:3593-3635`，debounce），初始快照也带 providers
+  （`:1885-1923`）；客户端投影到 `providersValueAtom`。
+
+### 2.3 能力字段与探测时机
+
+`ServerProvider`（`contracts/src/server.ts:230-308`）含 `nativeSessions.{canList,canLoad,canResume,canDelete}`、
+`setup.{canAuthenticate,canInstall}`、`enabled/installed/version/status/auth/checkedAt` 等。
+- **静态声明**（driver presentation）：`supportsConversationRollback` 等；
+- **probe 动态获得**（ACP Registry 最典型）：nativeSessions 来自 `initialize` 的
+  `agentCapabilities`（`probe.ts:336-367` → `driver.ts:318-334`）；
+- 时机：实例创建后首次 probe、周期性刷新、用户点 Refresh、`refreshInstance`。
+
+## 3. 对照总结
+
+| 维度 | aacode | T3 Code |
+|---|---|---|
+| 实例来源 | 用户配置 + **PATH 自动探测** + Registry 索引 | **静态预置 slot** + 用户显式配置/Registry 搜索 |
+| PATH 的作用 | **发现新实例**（discover_local 直接产出实例） | **只做健康探测**，不新增实例 |
+| 默认实例 | 无（server 不依赖 agent 存在） | 每个内置 driver 有默认 slot（Codex/Claude 默认开，其余默认关） |
+| 第三方 agent | Registry 索引解析 + `/agent add` | Registry 搜索 + Prepare/Add + local command |
+| 实例清单存储 | `settings.jsonc` 的 `agent_provider_instances` | `userdata/settings.json` 的 `providerInstances` |
+| 状态缓存 | 内存 `discovered`（10s TTL） | `caches/<instanceId>.json`（冷启动水合） |
+| 同步协议 | `HostMessage::Agents { agents, revision }` | WS `providerStatuses` / `providerStatusDeltas` |
+| 变更检测 | revision 单调递增，客户端丢弃旧版 | `serverProviderDeltas` 增量 + debounce |
+| 能力探测 | `probe_capabilities()`，只 initialize 读声明 | ACP Registry probe 开临时 session 读能力/模型 |
+
+**一个值得注意的点**：aacode 的 `agents.rs:25` 注释写"PATH 探测的最小间隔（对齐 t3code 的
+10s 缓存）"——但 T3 的 PATH 缓存只服务健康探测，**不用于发现新实例**。所以"对齐 t3code"
+在这里只对 TTL 数值成立，语义不同：aacode 把 PATH 探测当作实例发现来源，T3 当作已知
+实例的可用性检查。这是有意差异（aacode 更自动、更省配置），不是 bug。
+
+## 4. 关键结论
 
 1. **客户端不是"自己知道"agent 实例的**——它由 server 通过 `Agents` 事件下发快照，
    客户端只持有投影；
-2. 实例的来源是"用户配置 + 本机 PATH 探测 + ACP Registry 索引"三者的合并，
-   且严格区分 `local` / `registry` 两种 source；
-3. 探测是请求驱动的，带 TTL + single-flight，先回旧快照、变化再广播（revision）；
+2. aacode 实例的来源是"用户配置 + 本机 PATH 探测 + ACP Registry 索引"三者合并，
+   严格区分 `local` / `registry` 两种 source；T3 Code 则是"静态预置 slot + 用户显式配置"，
+   **PATH 只做健康探测、不发现新实例**；
+3. 两边探测都是请求驱动、带 TTL、先回快照、变化再推新版本
+   （aacode `revision` / T3 `updatedAt` + delta），是项目内一致的缓存模式；
 4. 模型列表、会话列表都建立在这份实例列表之上——所以发现机制是整个能力链条的第一步。
