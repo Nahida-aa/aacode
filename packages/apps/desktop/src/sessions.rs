@@ -86,7 +86,9 @@ pub enum Message {
     ToggleExpand,
     ToggleFollow,
     ToggleModelMenu,
+    ToggleThoughtLevelMenu,
     SelectModel(String),
+    SelectThoughtLevel(String),
     HoverExpand(bool),
     /// 用户对权限请求做出选择（option_id=None = 拒绝）。
     PermissionDecision {
@@ -265,9 +267,19 @@ impl App {
                     .update(acp_ui::Message::ToggleModelMenu);
                 Task::none()
             }
+            Message::ToggleThoughtLevelMenu => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::ToggleThoughtLevelMenu);
+                Task::none()
+            }
             Message::SelectModel(name) => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::SelectModel(name));
+                Task::none()
+            }
+            Message::SelectThoughtLevel(level) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::SelectThoughtLevel(level));
                 Task::none()
             }
             Message::HoverExpand(hovered) => {

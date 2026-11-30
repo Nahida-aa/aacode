@@ -43,6 +43,9 @@ pub enum Message {
     ToggleFollow,
     ToggleModelMenu,
     SelectModel(String),
+    /// 打开/选择思考档位（Zed 消息编辑器左组 response control）。
+    ToggleThoughtLevelMenu,
+    SelectThoughtLevel(String),
     HoverExpand(bool),
 }
 
@@ -154,10 +157,16 @@ pub struct AgentPanel {
     mention_menu: Option<ContextMenu<Message>>,
     expanded: bool,
     following: bool,
+    /// 当前模型的显示名（不是 id）。
     model: String,
+    /// 当前选中的模型 id，用于发送 ConfigOptionSelect。
+    selected_model_id: Option<String>,
     /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
     models: Vec<UiModel>,
     model_menu: Option<ContextMenu<Message>>,
+    /// 当前思考档位与菜单（Zed thought_level response control）。
+    selected_thought_level: Option<String>,
+    thought_level_menu: Option<ContextMenu<Message>>,
     expand_hovered: bool,
 }
 
@@ -171,18 +180,36 @@ impl AgentPanel {
             expanded: false,
             following: false,
             model: "Select a Model".to_owned(),
+            selected_model_id: None,
             models: Vec::new(),
             model_menu: None,
+            selected_thought_level: None,
+            thought_level_menu: None,
             expand_hovered: false,
         }
     }
 
-    /// server 下发 capabilities 后更新可选模型。保留当前选中的模型名。
+    /// server 下发 capabilities / config options 后更新可选模型与思考档位。
+    /// `self.model` 始终是显示名，`selected_model_id` 是发给 server 的 id。
     pub fn set_models(&mut self, models: Vec<UiModel>) {
         if let Some(current) = models.iter().find(|model| model.current) {
             self.model = current.name.clone();
+            self.selected_model_id = Some(current.value.clone());
         }
         self.models = models;
+    }
+
+    /// 更新当前思考档位（候选从当前模型的 UiModel.thought_levels 读）。
+    pub fn set_thought_level(&mut self, current: Option<String>) {
+        self.selected_thought_level = current;
+    }
+
+    /// server 回流 config options 后按模型 id 更新选中态与显示名。
+    pub fn set_current_model(&mut self, id: &str) {
+        if let Some(model) = self.models.iter().find(|model| model.value == id) {
+            self.model = model.name.clone();
+            self.selected_model_id = Some(id.to_owned());
+        }
     }
 
     pub fn push_entry(&mut self, entry: ChatEntry) {
@@ -298,9 +325,38 @@ impl AgentPanel {
                 self.model_menu = Some(menu);
                 None
             }
-            Message::SelectModel(name) => {
-                self.model = name;
+            Message::SelectModel(model_id) => {
+                // 从 UiModel 里查显示名，避免把 id 当显示名。
+                if let Some(model) = self.models.iter().find(|m| m.value == model_id) {
+                    self.model = model.name.clone();
+                    self.selected_model_id = Some(model_id.clone());
+                    // 切换模型后思考档位候选会变，清掉旧档位。
+                    self.selected_thought_level = None;
+                }
                 self.model_menu = None;
+                None
+            }
+            Message::ToggleThoughtLevelMenu => {
+                let levels = self
+                    .models
+                    .iter()
+                    .find(|m| Some(&m.value) == self.selected_model_id.as_ref())
+                    .map(|m| m.thought_levels.clone())
+                    .unwrap_or_default();
+                let mut menu = ContextMenu::new(iced::Point::new(400.0, 700.0));
+                for level in &levels {
+                    menu = menu.entry(
+                        ContextMenuEntry::new(level.clone())
+                            .selected(self.selected_thought_level.as_deref() == Some(level.as_str()))
+                            .on_press(Message::SelectThoughtLevel(level.clone())),
+                    );
+                }
+                self.thought_level_menu = Some(menu);
+                None
+            }
+            Message::SelectThoughtLevel(level) => {
+                self.selected_thought_level = Some(level);
+                self.thought_level_menu = None;
                 None
             }
             Message::HoverExpand(hovered) => {
@@ -491,7 +547,7 @@ impl AgentPanel {
             Some(Message::SendPrompt)
         };
         // Zed 动作行：左侧组 gap_0p5(2px)，右侧发送单独，整体 justify_between。
-        let left_actions = iced::widget::row![
+        let mut left_actions = iced::widget::row![
             iced::widget::container(
                 Tooltip::new(
                     IconButton::new(
@@ -525,12 +581,36 @@ impl AgentPanel {
                 .into_element(theme)
             )
             .id("aacode-follow"),
-        ]
-        .spacing(2);
-        let action_row = iced::widget::row![
-            left_actions,
-            iced::widget::Space::new().width(Length::Fill),
-            iced::widget::row![
+        ];
+        // Zed 的 thought_level 是左组 response control：仅当前模型声明了档位时才渲染。
+        let current_has_thought_levels = self
+            .models
+            .iter()
+            .find(|m| Some(&m.value) == self.selected_model_id.as_ref())
+            .is_some_and(|m| !m.thought_levels.is_empty());
+        if current_has_thought_levels {
+            let label = self
+                .selected_thought_level
+                .clone()
+                .unwrap_or_else(|| "Thought Level".to_owned());
+            left_actions = left_actions.push(
+                iced::widget::container(
+                    Tooltip::new(
+                        Button::new(label, Some(Message::ToggleThoughtLevelMenu))
+                            .end_icon(aa_icons::IconName::ChevronDown)
+                            .into_element(theme),
+                        "Change Thinking Effort",
+                    )
+                    .into_element(theme),
+                )
+                .id("aacode-thought-level"),
+            );
+        }
+        let left_actions = left_actions.spacing(2);
+        // 右组：模型按钮条件渲染（agent 没声明模型时 Zed 不显示）。
+        let mut right_actions = iced::widget::row![];
+        if !self.models.is_empty() {
+            right_actions = right_actions.push(
                 iced::widget::container(
                     Tooltip::new(
                         Button::new(self.model.clone(), Some(Message::ToggleModelMenu))
@@ -541,8 +621,9 @@ impl AgentPanel {
                     .into_element(theme),
                 )
                 .id("aacode-model"),
-            ]
-            .spacing(0),
+            );
+        }
+        right_actions = right_actions.push(
             iced::widget::container(
                 Tooltip::new(
                     IconButton::new(aa_icons::IconName::Send, send_message)
@@ -564,9 +645,15 @@ impl AgentPanel {
                 .into_element(theme)
             )
             .id("aacode-send"),
-        ]
-        // Zed 动作行右组 gap_1 = 4px（模型按钮 ↔ 发送按钮）。
-        .spacing(4);
+        );
+        let right_actions = right_actions
+            // Zed 动作行右组 gap_1 = 4px（模型按钮 ↔ 发送按钮）。
+            .spacing(4);
+        let action_row = iced::widget::row![
+            left_actions,
+            iced::widget::Space::new().width(Length::Fill),
+            right_actions,
+        ];
         let editor_row = iced::widget::container(editor_row)
             .width(Length::Fill)
             .id("aacode-editor-row");
@@ -628,6 +715,14 @@ impl AgentPanel {
         let mut layers: Vec<Element<'a, Message>> = vec![content];
         if let Some(menu) = &self.model_menu {
             layers.push(menu.overlay(theme, Message::SelectModel(self.model.clone())));
+        }
+        if let Some(menu) = &self.thought_level_menu {
+            layers.push(menu.overlay(
+                theme,
+                Message::SelectThoughtLevel(
+                    self.selected_thought_level.clone().unwrap_or_default(),
+                ),
+            ));
         }
         if let Some(menu) = &self.mention_menu {
             layers.push(menu.overlay(theme, Message::DismissMention));

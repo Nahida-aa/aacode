@@ -380,6 +380,31 @@ impl App {
                 session_id,
                 options,
             } => {
+                // agent 切模型/档位后会回传完整 options，更新面板显示。
+                let thought_level = options
+                    .iter()
+                    .find(|option| option.category == "thought_level")
+                    .and_then(|option| match &option.kind {
+                        acp_types::ConfigOptionKind::Select { current_value, .. } => {
+                            current_value.clone()
+                        }
+                        _ => None,
+                    });
+                let model_id = options
+                    .iter()
+                    .find(|option| option.category == "model")
+                    .and_then(|option| match &option.kind {
+                        acp_types::ConfigOptionKind::Select { current_value, .. } => {
+                            current_value.clone()
+                        }
+                        _ => None,
+                    });
+                if let Some(panel) = self.sessions.panels.get_mut(&session_id) {
+                    panel.set_thought_level(thought_level);
+                    if let Some(id) = model_id {
+                        panel.set_current_model(&id);
+                    }
+                }
                 self.sessions.config_options.insert(session_id, options);
             }
             HostMessage::ProjectAdded {

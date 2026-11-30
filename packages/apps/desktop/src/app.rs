@@ -262,6 +262,29 @@ impl App {
         }
     }
 
+    /// 把 UI 的 config option 选择发给 server：从当前会话的 options 里按 category 找 config_id。
+    fn send_config_select(&self, category: &str, value: String) {
+        let Some(session_id) = self.sessions.current.clone() else {
+            return;
+        };
+        let Some(config_id) = self
+            .sessions
+            .config_options
+            .get(&session_id)
+            .and_then(|options| options.iter().find(|option| option.category == category))
+            .map(|option| option.config_id.clone())
+        else {
+            return;
+        };
+        if let Some(server) = &self.connection.server {
+            let _ = server.outgoing.send(aacode_protocol::ClientMessage::ConfigOptionSelect {
+                session_id,
+                config_id,
+                value: acp_types::ConfigOptionValueChoice::Id { value },
+            });
+        }
+    }
+
     fn update_agent_panel(&mut self, message: acp_ui::Message) -> Task<Message> {
         use sessions::Message as SessionsMessage;
         match message {
@@ -288,8 +311,18 @@ impl App {
             acp_ui::Message::ToggleModelMenu => {
                 self.update_sessions(SessionsMessage::ToggleModelMenu)
             }
+            acp_ui::Message::ToggleThoughtLevelMenu => {
+                self.update_sessions(SessionsMessage::ToggleThoughtLevelMenu)
+            }
             acp_ui::Message::SelectModel(name) => {
-                self.update_sessions(SessionsMessage::SelectModel(name))
+                let task = self.update_sessions(SessionsMessage::SelectModel(name.clone()));
+                self.send_config_select("model", name);
+                task
+            }
+            acp_ui::Message::SelectThoughtLevel(level) => {
+                let task = self.update_sessions(SessionsMessage::SelectThoughtLevel(level.clone()));
+                self.send_config_select("thought_level", level);
+                task
             }
             acp_ui::Message::HoverExpand(hovered) => {
                 self.update_sessions(SessionsMessage::HoverExpand(hovered))
