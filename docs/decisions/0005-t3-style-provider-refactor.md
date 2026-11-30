@@ -44,17 +44,33 @@ T3 不扫 PATH 建实例，PATH 只用于已知 slot 的健康探测。而我们
 且"发现即知道能不能启动"（`resolve()` 本地算出 status）。去掉它等于让用户必须手动
 Add 每一个 agent，体验倒退。
 
-### 第 3 部分（逐实例状态缓存 + 异步推送）：**有条件借鉴**
+### 第 3 部分（逐实例状态缓存 + 异步推送）：**值得借鉴，范围需修正**
+
+> 2026-11-30 修正：初稿只建议"能力缓存"，低估了这部分价值。重新分析如下。
 
 T3 有 `installed`/`version`/`models`/`nativeSessions`/`auth`/`checkedAt` 等逐实例状态，
 通过磁盘缓存水合 + 周期 probe + `providerStatuses` 事件异步推。
 我们 `AgentDescriptor` 只有 `status`/`status_detail`（本地静态计算），能力靠
 `Capabilities` 命令**每次现场 probe**（`server/src/main.rs:293`，无缓存）。
 
-值得借鉴的只是"**能力探测结果缓存**"（避免每次 `Capabilities` 都 spawn agent），
-不是整套 provider 状态机——后者会引入大量与 ACP 无关的模型。
-缓存时要注意：能力随 agent 版本变化，需按 spec + version 做失效（T3 的
-`learnedModelOptions.ts:56-127` 就是按 agent version 绑定的）。
+**不需要照搬的部分**：`installed`/`version` 这类"装没装"的状态——
+aacode 的 PATH 发现让这本地就能判定（`resolve()` 算 status），
+不像 T3 的静态 slot 必须 probe 才知道可执行文件在不在。
+
+**确实有价值的部分**（初稿漏掉的）：
+
+1. **registry agent 的实际可用性预判**：registry agent 不在 PATH，`resolve()` 只能判断
+   "索引里有没有、npx/uvx 在不在 PATH"，但"能不能真启动、协议 v1/v2、支持哪些能力"
+   要等用户选它 spawn 才知道。T3 的 probe 缓存提前回答这些；aacode 现在每次
+   `Capabilities` 都现场 spawn，既浪费又不预判；
+2. **按版本失效**：T3 把缓存按 agent version 绑定（`learnedModelOptions.ts:56-127`），
+   agent 升级自动失效。只做"能力缓存"而不做版本绑定，会用过期能力；
+3. **它是第 4 步的基础设施**：模型目录缓存本身就需要 probe + 版本号 + 异步推送这套骨架。
+   把第 3 和第 4 拆成"只做能力缓存、不做状态推送"逻辑上不自洽。
+
+所以修正为：**能力缓存 + 磁盘水合 + 版本号失效 + 异步推送整套骨架都值得借鉴**，
+只是推送的状态字段应限于 ACP 相关（能力、模型、协议版本、可用性），
+不引入 T3 那套非 ACP 的 provider 私有权属状态。
 
 ### 第 4 部分（模型目录缓存）：**这是真正值得做的**
 
@@ -70,21 +86,35 @@ T3 有 `installed`/`version`/`models`/`nativeSessions`/`auth`/`checkedAt` 等逐
 ## 决策（建议）
 
 **不做整体重构。** 按 ADR 0001 的规则，不引入专用 driver / 静态 slot，不去掉 PATH 发现。
-**分两步局部借鉴**：
+**分两步局部借鉴**（修正后，第 1 步范围扩大）：
 
-- **第 1 步（低风险，先做）**：能力探测缓存 —— 把 `probe_capabilities()` 的结果
-  按 agent spec + version 缓存（TTL + single-flight，复用我们已有的模式，见
-  `agents.rs:116-145`），避免每次 `Capabilities` 都 spawn agent；
-- **第 2 步（需用户确认再做）**：模型目录缓存 —— 静态 manifest + TTL 门控 probe +
+- **第 1 步（先做）**：probe 状态骨架 —— 把 `probe_capabilities()` 的结果按
+  agent spec + version 缓存（TTL + single-flight + 磁盘水合，复用 `agents.rs:116-145`
+  的模式），并通过连接的状态流异步推送变化；字段限于 ACP 相关
+  （能力、协议版本、可用性、模型），不引入 provider 私有权属状态；
+- **第 2 步（需用户确认再做）**：模型目录 —— 静态 manifest + TTL 门控 probe +
   版本号失效，并把模型作为 `SessionNew` 的输入、session 起来后由 server 应用已选值
   （对应 [model-selection-timing.md](../compare/model-selection-timing.md) 的改动清单）。
-  这一步才真正解决"选模型后才初始化"，也才需要"打开 picker 时刷新"
-  （[model-cache-freshness.md](../compare/model-cache-freshness.md) 的机制）。
+  这一步才真正解决"选模型后才初始化"，且依赖第 1 步的骨架。
 
 明确**不做**：
 - 专用 driver / 静态 slot（违反 0001）；
 - 去掉 PATH 自动发现（体验倒退）；
-- 整套 T3 式 provider 状态机（与 ACP-only 边界无关，收益不明确）。
+- T3 那套非 ACP 的 provider 私有权属状态（账号/installed/version 之外的编排元数据）。
+
+### probe 清理 session 的准确性（问题 4 的回答）
+
+T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`（`probe.ts:653-657`），
+不是按标题/列表猜，所以**不会误删别的会话**。但有边界：
+
+- 只有 agent 声明 `session/delete` 才真发；删失败或 5s 超时就 `Effect.ignore`，
+  **会留下空 session**（OpenCode 这类持久化 agent 的情况）；
+- 对不声明 delete 又持久化 session 的 agent（DeepSeek `dsh`），T3 用临时目录 +
+  `--patch` 把 session 存储重定向，scoped 清理（`probe.ts:499-512`）——
+  不污染真实会话，但只对支持该 patch 的 agent 有效。
+
+我们若引入第 2 步，必须同样处理：优先按精确 id 删除，其次用工作目录隔离兜底，
+且**在 UI 上不承诺"探测不留痕"**。
 
 ## 后果
 
@@ -97,7 +127,10 @@ T3 有 `installed`/`version`/`models`/`nativeSessions`/`auth`/`checkedAt` 等逐
 
 ## 待决策问题
 
-1. 第 1 步（能力缓存）现在做吗？
-2. 第 2 步（模型目录缓存 + deferred session）做吗？它的 probe 成本与维护成本是否可接受？
-3. 是否有具体 agent 的专有能力是 ACP 不暴露、必须专用 driver 才能拿到？
+1. 第 1 步（probe 状态骨架：缓存 + 磁盘水合 + 版本失效 + 异步推送）现在做吗？
+2. 第 2 步（模型目录 + deferred session）做吗？它的 probe 成本（临时 session、可能留痕）
+   与静态 manifest 维护成本是否可接受？
+3. 推送状态的字段边界划在哪——只推 ACP 相关（能力/协议版本/模型/可用性），
+   还是也包括 registry agent 的实际启动结果？
+4. 是否有具体 agent 的专有能力是 ACP 不暴露、必须专用 driver 才能拿到？
    （若有，应按 0001 的触发条件单独评审，而不是整体重构。）
