@@ -87,17 +87,17 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     });
 
     let mut my_client_id: Option<String> = None;
-    // 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
+    // 只有 /new、/fork 发起的 ThreadCreated 才切换当前会话；导入是纯登记。
     let mut select_next_created = false;
     // `/new` 交互流程：先选项目，再选 agent。
     let mut awaiting_project = false;
     let mut awaiting_new_agent = false;
     let mut pending_project: Option<String> = None;
     let mut stdin_open = true;
-    let mut current_session: Option<String> = None;
+    let mut current_thread: Option<String> = None;
     let mut config_options: std::collections::HashMap<String, Vec<acp_types::ConfigOption>> =
         std::collections::HashMap::new();
-    let mut known_sessions: Vec<acp_types::SessionSummary> = Vec::new();
+    let mut known_threads: Vec<acp_types::ThreadSummary> = Vec::new();
     let mut agents: Vec<acp_types::AgentDescriptor> = Vec::new();
     let mut projects: Vec<Project> = Vec::new();
     let mut recent_projects: Vec<String> = Vec::new();
@@ -129,7 +129,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         for message in [
                             ClientMessage::AgentList,
                             ClientMessage::ProjectList { after_sequence: None },
-                            ClientMessage::SessionList,
+                            ClientMessage::ThreadList,
                         ] {
                             send(message)?;
                         }
@@ -151,34 +151,34 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     HostMessage::AuthResult { .. } => {}
                     // 客户端管理只在 `aacode-cli clients` 里用。
                     HostMessage::ClientsListed { .. } => {}
-                    HostMessage::SessionListed { sessions } => {
-                        known_sessions = sessions;
-                        print_sessions(&known_sessions);
+                    HostMessage::ThreadListed { threads } => {
+                        known_threads = threads;
+                        print_threads(&known_threads);
                         // 不自动选中归档会话；没有活跃会话时就不设当前会话。
-                        if current_session.is_none() {
-                            current_session = known_sessions.iter()
+                        if current_thread.is_none() {
+                            current_thread = known_threads.iter()
                                 .find(|session| !session.archived)
-                                .map(|session| session.session_id.clone());
+                                .map(|session| session.thread_id.clone());
                         }
-                        if let Some(id) = &current_session {
+                        if let Some(id) = &current_thread {
                             eprintln!("当前: {id}");
                         }
                     }
-                    HostMessage::SessionCreated { session_id, origin, summary } => {
-                        let _ = session_id;
+                    HostMessage::ThreadCreated { thread_id, origin, summary } => {
+                        let _ = thread_id;
                         eprintln!("已创建会话 {} ({} / {}){}",
-                            summary.session_id, summary.agent, summary.cwd,
+                            summary.thread_id, summary.agent, summary.cwd,
                             if summary.archived { " [归档]" } else { "" });
-                        if !known_sessions.iter().any(|item| item.session_id == summary.session_id) {
-                            known_sessions.push(summary.clone());
+                        if !known_threads.iter().any(|item| item.thread_id == summary.thread_id) {
+                            known_threads.push(summary.clone());
                         }
                         let mine = origin.is_some() && origin == my_client_id;
                         if mine && select_next_created {
                             select_next_created = false;
-                            current_session = Some(session_id.clone());
+                            current_thread = Some(thread_id.clone());
                             for prompt in pending_prompts.drain(..) {
                                 send(ClientMessage::Prompt {
-                                    session_id: session_id.clone(),
+                                    thread_id: thread_id.clone(),
                                     text: prompt,
                                     steer: true,
                                 })?;
@@ -186,7 +186,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                     }
                     HostMessage::Entry { entry, .. } => println!("{}", render_entry(entry)),
-                    HostMessage::PermissionRequest { session_id, prompt } => {
+                    HostMessage::PermissionRequest { thread_id, prompt } => {
                         // 远端最小版没有交互 UI：允许 Allow* 选项，否则取消。
                         // 必须明确回答，否则 agent 会一直等决策。
                         let option_id = prompt.options.iter()
@@ -195,14 +195,14 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         eprintln!("权限请求: {} -> {}", prompt.title,
                             option_id.as_deref().unwrap_or("取消"));
                         send(ClientMessage::PermissionDecision {
-                            session_id,
+                            thread_id,
                             decision: acp_types::PermissionDecision { option_id },
                         })?;
                     }
-                    HostMessage::ElicitationRequest { session_id, prompt } => {
+                    HostMessage::ElicitationRequest { thread_id, prompt } => {
                         eprintln!("信息请求: {:?} -> 拒绝", prompt.mode);
                         send(ClientMessage::ElicitationDecision {
-                            session_id,
+                            thread_id,
                             decision: acp_types::ElicitationDecision::Decline,
                         })?;
                     }
@@ -214,14 +214,14 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         recent_projects = recent;
                         print_projects(&projects, &recent_projects);
                     }
-                    HostMessage::SessionConfigOptions { session_id, options } => {
-                        config_options.insert(session_id.clone(), options);
-                        let models: Vec<_> = config_options[&session_id].iter()
+                    HostMessage::ThreadConfigOptions { thread_id, options } => {
+                        config_options.insert(thread_id.clone(), options);
+                        let models: Vec<_> = config_options[&thread_id].iter()
                             .filter(|option| option.category == "model")
                             .collect();
                         for option in &models {
                             if let acp_types::ConfigOptionKind::Select { current_value, options } = &option.kind {
-                                eprintln!("会话 {session_id} 模型 {} 当前 {:?}: {}",
+                                eprintln!("会话 {thread_id} 模型 {} 当前 {:?}: {}",
                                     option.name, current_value,
                                     options.iter().map(|item| item.name.as_str())
                                         .collect::<Vec<_>>().join(", "));
@@ -265,12 +265,12 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         agent_sessions = sessions;
                         eprintln!("输入序号导入，其它输入取消：");
                     }
-                    HostMessage::SessionsImported { sessions } => {
-                        eprintln!("已导入 {} 个会话:", sessions.len());
-                        for item in &sessions {
+                    HostMessage::ThreadsImported { threads } => {
+                        eprintln!("已导入 {} 个会话:", threads.len());
+                        for item in &threads {
                             eprintln!("  {} / {} -> {} ({})", item.agent,
                                 item.title.as_deref().unwrap_or("(无标题)"),
-                                item.session_id, item.cwd);
+                                item.thread_id, item.cwd);
                         }
                     }
                     HostMessage::ProjectRemoved { project_id, origin: _, sequence: _ } => {
@@ -290,17 +290,17 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             capabilities.models.len(),
                         );
                     }
-                    HostMessage::SessionEnded { session_id, reason } => {
-                        eprintln!("会话 {session_id} 已结束: {}", reason.unwrap_or_else(|| "正常".into()));
-                        known_sessions.retain(|item| item.session_id != session_id);
-                        if current_session.as_deref() == Some(session_id.as_str()) {
-                            current_session = None;
+                    HostMessage::ThreadEnded { thread_id, reason } => {
+                        eprintln!("会话 {thread_id} 已结束: {}", reason.unwrap_or_else(|| "正常".into()));
+                        known_threads.retain(|item| item.thread_id != thread_id);
+                        if current_thread.as_deref() == Some(thread_id.as_str()) {
+                            current_thread = None;
                         }
                     }
                     HostMessage::SubagentUpdate {
-                        parent_session_id, child_session_id, title, state
+                        parent_thread_id, child_thread_id, title, state
                     } => {
-                        eprintln!("[subagent {parent_session_id} -> {child_session_id}] {}: {}",
+                        eprintln!("[subagent {parent_thread_id} -> {child_thread_id}] {}: {}",
                             title.unwrap_or_else(|| "?".into()),
                             state.unwrap_or_else(|| "?".into()));
                     }
@@ -359,7 +359,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(&agents, Some(requested)) {
                                 Ok(agent) => {
                                     select_next_created = true;
-                                    send(ClientMessage::SessionNew { agent, project_id, model: None })?;
+                                    send(ClientMessage::ThreadNew { agent, project_id, model: None })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -393,7 +393,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(&agents, Some(agent)) {
                                 Ok(agent) => {
                                     select_next_created = true;
-                                    send(ClientMessage::SessionNew {
+                                    send(ClientMessage::ThreadNew {
                                         agent,
                                         project_id: project_id.to_owned(),
                                         model,
@@ -404,14 +404,14 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if let Some(value) = line.strip_prefix("/model ") {
-                            if let (Some(session_id), Some(option)) = (
-                                &current_session,
-                                config_options.get(current_session.as_deref().unwrap_or(""))
+                            if let (Some(thread_id), Some(option)) = (
+                                &current_thread,
+                                config_options.get(current_thread.as_deref().unwrap_or(""))
                                     .and_then(|options| options.iter()
                                         .find(|option| option.category == "model")),
                             ) {
                                 send(ClientMessage::ConfigOptionSelect {
-                                    session_id: session_id.clone(),
+                                    thread_id: thread_id.clone(),
                                     config_id: option.config_id.clone(),
                                     value: acp_types::ConfigOptionValueChoice::Id {
                                         value: value.trim().to_owned(),
@@ -466,7 +466,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             importing = false;
                             match parse_import_selection(&line, &agent_sessions, &agents) {
                                 Ok(selections) => {
-                                    send(ClientMessage::SessionImport { selections })?;
+                                    send(ClientMessage::ThreadImport { selections })?;
                                 }
                                 Err(error) => eprintln!("导入选择无效: {error}"),
                             }
@@ -512,9 +512,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(&agents, Some(requested)) {
                                 Ok(agent) => {
                                     select_next_created = true;
-                                    send(ClientMessage::SessionFork {
+                                    send(ClientMessage::ThreadFork {
                                         agent,
-                                        parent_session_id: parent,
+                                        parent_thread_id: parent,
                                     })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
@@ -522,25 +522,25 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if line == "/close" {
-                            if let Some(id) = current_session.clone() {
-                                send(ClientMessage::SessionClose { session_id: id })?;
+                            if let Some(id) = current_thread.clone() {
+                                send(ClientMessage::ThreadClose { thread_id: id })?;
                             }
                             continue;
                         }
                         if line == "/sessions" {
                             // 重新查询，拿到最新的元信息（含归档标记）。
-                            send(ClientMessage::SessionList)?;
+                            send(ClientMessage::ThreadList)?;
                             continue;
                         }
                         if line == "/archive" {
-                            print_sessions(&known_sessions.iter()
+                            print_threads(&known_threads.iter()
                                 .filter(|item| item.archived).cloned().collect::<Vec<_>>());
                             continue;
                         }
                         if let Some(id) = line.strip_prefix("/use ") {
                             let id = id.trim();
-                            if known_sessions.iter().any(|item| item.session_id == id) {
-                                current_session = Some(id.to_owned());
+                            if known_threads.iter().any(|item| item.thread_id == id) {
+                                current_thread = Some(id.to_owned());
                                 eprintln!("当前会话: {id}");
                             } else {
                                 eprintln!("未知会话: {id}（先用 /sessions 查看）");
@@ -548,11 +548,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if line.is_empty() { continue; }
-                        let Some(session_id) = current_session.clone() else {
+                        let Some(thread_id) = current_thread.clone() else {
                             eprintln!("没有会话：输入 /new 创建后再发消息。消息未发送：{line}");
                             continue;
                         };
-                        send(ClientMessage::Prompt { session_id, text: line, steer: true })?;
+                        send(ClientMessage::Prompt { thread_id, text: line, steer: true })?;
                     }
                 }
             }
@@ -654,7 +654,7 @@ fn parse_import_selection(
 }
 
 /// 活跃与归档分开显示；归档会话不会被自动选中，要用 /use。
-fn print_sessions(sessions: &[acp_types::SessionSummary]) {
+fn print_threads(sessions: &[acp_types::ThreadSummary]) {
     let active: Vec<_> = sessions.iter().filter(|item| !item.archived).collect();
     let archived: Vec<_> = sessions.iter().filter(|item| item.archived).collect();
     if active.is_empty() && archived.is_empty() {
@@ -664,14 +664,14 @@ fn print_sessions(sessions: &[acp_types::SessionSummary]) {
     if !active.is_empty() {
         eprintln!("活跃会话 ({}):", active.len());
         for item in &active {
-            eprintln!("  {} — {} ({}) {}", item.session_id,
+            eprintln!("  {} — {} ({}) {}", item.thread_id,
                 item.title.as_deref().unwrap_or("(无标题)"), item.agent, item.cwd);
         }
     }
     if !archived.is_empty() {
         eprintln!("归档会话 ({}):", archived.len());
         for item in archived.iter().take(20) {
-            eprintln!("  {} — {} ({}) {}", item.session_id,
+            eprintln!("  {} — {} ({}) {}", item.thread_id,
                 item.title.as_deref().unwrap_or("(无标题)"), item.agent, item.cwd);
         }
         if archived.len() > 20 {

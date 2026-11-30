@@ -19,7 +19,7 @@ pub fn on_event(
             key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
             modifiers,
             ..
-        }) => Some(AppMessage::Sessions(crate::sessions::Message::PromptEnter(
+        }) => Some(AppMessage::Threads(crate::threads::Message::PromptEnter(
             // Zed: Enter 发送；Shift/Ctrl/Cmd+Enter 换行。
             modifiers.shift() || modifiers.control() || modifiers.command(),
             window_id,

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use acp_types::SessionSummary;
+use acp_types::ThreadSummary;
 use aacode_contracts::{
     ClientInfo, ClientKind, ClientMessage, HostMessage, Project, ServerDescriptor,
 };
@@ -69,7 +69,7 @@ pub enum Message {
         generation: u64,
         event: RuntimeEvent,
     },
-    SelectSession(String),
+    SelectThread(String),
     NewSession,
     DraftChanged(String),
     SendPrompt,
@@ -86,7 +86,7 @@ pub struct App {
     server: Option<ServerDescriptor>,
     agents: Vec<String>,
     projects: Vec<Project>,
-    sessions: Vec<SessionSummary>,
+    sessions: Vec<ThreadSummary>,
     selected: Option<String>,
     /// 每个会话的行：本地投影（协议条目是快照，见 [`crate::thread`]）。
     lines: HashMap<String, Vec<Line>>,
@@ -203,10 +203,10 @@ impl App {
                 }
                 self.on_runtime(event)
             }
-            Message::SelectSession(session_id) => {
+            Message::SelectThread(thread_id) => {
                 if self
                     .lines
-                    .get(&session_id)
+                    .get(&thread_id)
                     .is_none_or(|lines| lines.is_empty())
                 {
                     // TODO(web)：server 协议里没有「取某会话已有条目」的请求，
@@ -214,7 +214,7 @@ impl App {
                     self.notice =
                         Some("该会话的历史消息不会从 server 拉取：只显示本次连接后的新消息".into());
                 }
-                self.selected = Some(session_id);
+                self.selected = Some(thread_id);
                 Task::none()
             }
             Message::NewSession => self.new_session(),
@@ -286,7 +286,7 @@ impl App {
                 if ready {
                     self.error = None;
                     return Task::batch(vec![
-                        self.send(ClientMessage::SessionList),
+                        self.send(ClientMessage::ThreadList),
                         self.send(ClientMessage::AgentList),
                         self.send(ClientMessage::ProjectList { after_sequence: None }),
                     ]);
@@ -310,51 +310,51 @@ impl App {
 
     fn on_host(&mut self, message: HostMessage) -> Task<Message> {
         match message {
-            HostMessage::SessionListed { sessions } => self.sessions = sessions,
+            HostMessage::ThreadListed { threads } => self.sessions = sessions,
             HostMessage::Agents { agents, .. } => {
                 self.agents = agents.into_iter().map(|agent| agent.name).collect();
             }
             HostMessage::Projects { projects, .. } => self.projects = projects,
-            HostMessage::SessionCreated {
-                session_id,
+            HostMessage::ThreadCreated {
+                thread_id,
                 summary,
                 ..
             } => {
                 if !self
                     .sessions
                     .iter()
-                    .any(|session| session.session_id == session_id)
+                    .any(|session| session.thread_id == thread_id)
                 {
                     self.sessions.push(summary);
                 }
-                self.selected = Some(session_id);
+                self.selected = Some(thread_id);
                 self.draft.clear();
                 self.notice = None;
             }
-            HostMessage::Entry { session_id, entry } => {
-                let lines = self.lines.entry(session_id).or_default();
+            HostMessage::Entry { thread_id, entry } => {
+                let lines = self.lines.entry(thread_id).or_default();
                 thread::upsert(lines, &entry);
             }
             HostMessage::TurnEnd { .. } => self.notice = None,
-            HostMessage::PermissionRequest { session_id, .. } => {
+            HostMessage::PermissionRequest { thread_id, .. } => {
                 // TODO(web)：权限弹层还没接（acp_ui 的确认组件是桌面端路径）。
                 // 先明确告知用户去桌面端处理，避免会话看起来「卡住」。
                 self.notice =
-                    Some(format!("会话 {session_id} 在等待权限确认：Web 端暂不支持，请用桌面端处理"));
+                    Some(format!("会话 {thread_id} 在等待权限确认：Web 端暂不支持，请用桌面端处理"));
             }
-            HostMessage::ElicitationRequest { session_id, .. } => {
+            HostMessage::ElicitationRequest { thread_id, .. } => {
                 // TODO(web)：elicitation 弹层同上。
                 self.notice = Some(format!(
-                    "会话 {session_id} 在等待补充信息：Web 端暂不支持，请用桌面端处理"
+                    "会话 {thread_id} 在等待补充信息：Web 端暂不支持，请用桌面端处理"
                 ));
             }
-            HostMessage::SessionEnded {
-                session_id,
+            HostMessage::ThreadEnded {
+                thread_id,
                 reason,
             } => {
                 self.notice = Some(match reason {
-                    Some(reason) => format!("会话 {session_id} 已结束：{reason}"),
-                    None => format!("会话 {session_id} 已结束"),
+                    Some(reason) => format!("会话 {thread_id} 已结束：{reason}"),
+                    None => format!("会话 {thread_id} 已结束"),
                 });
             }
             HostMessage::Error { message } => self.notice = Some(message),
@@ -373,7 +373,7 @@ impl App {
             self.notice = Some("server 上还没有项目：先在桌面端添加".into());
             return Task::none();
         };
-        self.send(ClientMessage::SessionNew {
+        self.send(ClientMessage::ThreadNew {
             agent,
             project_id: project.id,
             model: None,
@@ -381,7 +381,7 @@ impl App {
     }
 
     fn send_prompt(&mut self) -> Task<Message> {
-        let Some(session_id) = self.selected.clone() else {
+        let Some(thread_id) = self.selected.clone() else {
             return Task::none();
         };
         let text = self.draft.trim().to_owned();
@@ -389,13 +389,13 @@ impl App {
             return Task::none();
         }
         let task = self.send(ClientMessage::Prompt {
-            session_id: session_id.clone(),
+            thread_id: thread_id.clone(),
             text: text.clone(),
             steer: false,
         });
         self.draft.clear();
         // 用户输入不会由 server 广播回来（桌面端同样本地回显）。
-        self.lines.entry(session_id).or_default().push(Line::User(text));
+        self.lines.entry(thread_id).or_default().push(Line::User(text));
         task
     }
 
@@ -405,7 +405,7 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let body: Element<'_, Message> = match &self.selected {
-            Some(session_id) => self.view_thread(session_id),
+            Some(thread_id) => self.view_thread(thread_id),
             None if self.connected() => self.view_sessions(),
             None => self.view_pairing(),
         };
@@ -479,7 +479,7 @@ impl App {
             let title = session.title.clone().unwrap_or_else(|| session.cwd.clone());
             list = list.push(
                 button(text(format!("{title} · {}", session.agent)))
-                    .on_press(Message::SelectSession(session.session_id.clone()))
+                    .on_press(Message::SelectThread(session.thread_id.clone()))
                     .width(Length::Fill),
             );
         }
@@ -487,16 +487,16 @@ impl App {
         scrollable(list).height(Length::Fill).into()
     }
 
-    fn view_thread(&self, session_id: &str) -> Element<'_, Message> {
+    fn view_thread(&self, thread_id: &str) -> Element<'_, Message> {
         let title = self
             .sessions
             .iter()
-            .find(|session| session.session_id == session_id)
+            .find(|session| session.thread_id == thread_id)
             .and_then(|session| session.title.clone())
-            .unwrap_or_else(|| session_id.to_owned());
+            .unwrap_or_else(|| thread_id.to_owned());
 
         let mut messages = column![].spacing(6);
-        for line in self.lines.get(session_id).into_iter().flatten() {
+        for line in self.lines.get(thread_id).into_iter().flatten() {
             messages = messages.push(line_view(line));
         }
 

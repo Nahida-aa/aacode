@@ -193,7 +193,7 @@ async fn handle_client(
                             }
                         }
                     }
-                    ClientMessage::SessionFork { agent, parent_session_id } => {
+                    ClientMessage::ThreadFork { agent, parent_thread_id } => {
                         let capabilities = match state.agents.capabilities(&agent).await {
                             Ok(capabilities) => capabilities,
                             Err(error) => {
@@ -221,12 +221,12 @@ async fn handle_client(
                             }
                         };
                         // 客户端传的是我们内部 session id；ACP fork 要的是 agent 的 id。
-                        let parent = match state.registry.summary(&parent_session_id).await {
+                        let parent = match state.threads.summary(&parent_thread_id).await {
                             Some(summary) => summary,
                             None => {
                                 writer.send(WsMessage::Text(
                                     HostMessage::Error {
-                                        message: format!("未知会话: {parent_session_id}"),
+                                        message: format!("未知会话: {parent_thread_id}"),
                                     }.to_json().into()
                                 )).await?;
                                 continue;
@@ -237,20 +237,20 @@ async fn handle_client(
                             None => {
                                 writer.send(WsMessage::Text(
                                     HostMessage::Error {
-                                        message: format!("会话 {parent_session_id} 还没连上 agent，无法 fork"),
+                                        message: format!("会话 {parent_thread_id} 还没连上 agent，无法 fork"),
                                     }.to_json().into()
                                 )).await?;
                                 continue;
                             }
                         };
                         // fork 继承父会话的工作目录。
-                        let id = state.registry.create_fork(
+                        let id = state.threads.create_fork(
                             spec, &agent, parent_agent_id, parent.project_id.clone(),
                             PathBuf::from(&parent.cwd),
                         ).await;
-                        let summary = state.registry.summary(&id).await;
-                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
-                            session_id: id,
+                        let summary = state.threads.summary(&id).await;
+                        let _ = state.broadcast_tx.send(HostMessage::ThreadCreated {
+                            thread_id: id,
                             origin: client_id.clone(),
                             summary: summary.ok_or("缺失会话元信息")?,
                         });
@@ -269,7 +269,7 @@ async fn handle_client(
                             }
                         }
                     }
-                    ClientMessage::SessionImport { selections } => {
+                    ClientMessage::ThreadImport { selections } => {
                         let resolved = match state.agents.resolve_import(&selections).await {
                             Ok(resolved) => resolved,
                             Err(error) => {
@@ -298,7 +298,7 @@ async fn handle_client(
                                     sequence,
                                 });
                             }
-                            let id = state.registry.import(
+                            let id = state.threads.import(
                                 spec,
                                 &item.agent,
                                 item.session.id.clone(),
@@ -307,37 +307,37 @@ async fn handle_client(
                                 item.session.updated_at.clone(),
                                 &project.id,
                             ).await;
-                            let summary = state.registry.summary(&id).await
+                            let summary = state.threads.summary(&id).await
                                 .ok_or("缺失会话元信息")?;
-                            let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
-                                session_id: id.clone(),
+                            let _ = state.broadcast_tx.send(HostMessage::ThreadCreated {
+                                thread_id: id.clone(),
                                 origin: client_id.clone(),
                                 summary: summary.clone(),
                             });
-                            imported.push(acp_types::ImportedSession {
+                            imported.push(acp_types::ImportedThread {
                                 agent: item.agent,
                                 agent_session_id: item.session.id,
-                                session_id: id,
+                                thread_id: id,
                                 cwd: item.session.cwd,
                                 title: item.session.title,
                             });
                         }
                         writer.send(WsMessage::Text(
-                            HostMessage::SessionsImported { sessions: imported }.to_json().into()
+                            HostMessage::ThreadsImported { threads: imported }.to_json().into()
                         )).await?;
                     }
-                    ClientMessage::SessionList => {
-                        let sessions = state.registry.list().await;
+                    ClientMessage::ThreadList => {
+                        let sessions = state.threads.list().await;
                         writer.send(WsMessage::Text(
-                            HostMessage::SessionListed { sessions: sessions.clone() }.to_json().into()
+                            HostMessage::ThreadListed { threads: sessions.clone() }.to_json().into()
                         )).await?;
                         // 新客户端连上/刷新时重放 config options（模型列表等）。
                         for summary in &sessions {
-                            let options = state.registry.config_options(&summary.session_id).await;
+                            let options = state.threads.config_options(&summary.thread_id).await;
                             if !options.is_empty() {
                                 writer.send(WsMessage::Text(
-                                    HostMessage::SessionConfigOptions {
-                                        session_id: summary.session_id.clone(),
+                                    HostMessage::ThreadConfigOptions {
+                                        thread_id: summary.thread_id.clone(),
                                         options,
                                     }.to_json().into()
                                 )).await?;
@@ -354,12 +354,12 @@ async fn handle_client(
                                 project.repository =
                                     repository_summary(Path::new(&project.path)).await;
                             }
-                            let sessions = state.registry.list().await;
+                            let sessions = state.threads.list().await;
                             let mut recent: Vec<(u64, String)> = Vec::new();
                             for session in sessions {
                                 if let (Some(id), Ok(activity)) = (
                                     session.project_id.clone(),
-                                    session.session_id.trim_start_matches('s').parse::<u64>(),
+                                    session.thread_id.trim_start_matches('s').parse::<u64>(),
                                 ) {
                                     recent.push((activity, id));
                                 }
@@ -478,7 +478,7 @@ async fn handle_client(
                             }
                         }
                     }
-                    ClientMessage::SessionNew { agent, project_id, model } => {
+                    ClientMessage::ThreadNew { agent, project_id, model } => {
                         let spec = match state.agents.spec(&agent) {
                             Ok(spec) => spec,
                             Err(error) => {
@@ -501,16 +501,16 @@ async fn handle_client(
                             }
                         };
                         let cwd = PathBuf::from(&project.path);
-                        let id = state.registry.create(spec, &agent, &project.id, cwd, model).await;
-                        let summary = state.registry.summary(&id).await;
-                        let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
-                            session_id: id,
+                        let id = state.threads.create(spec, &agent, &project.id, cwd, model).await;
+                        let summary = state.threads.summary(&id).await;
+                        let _ = state.broadcast_tx.send(HostMessage::ThreadCreated {
+                            thread_id: id,
                             origin: client_id.clone(),
                             summary: summary.ok_or("缺失会话元信息")?,
                         });
                     }
-                    ClientMessage::Prompt { session_id, text, steer } => {
-                        if let Some(handle) = state.registry.handle(&session_id).await {
+                    ClientMessage::Prompt { thread_id, text, steer } => {
+                        if let Some(handle) = state.threads.handle(&thread_id).await {
                             let input = if steer {
                                 SessionInput::steer(text)
                             } else {
@@ -519,28 +519,28 @@ async fn handle_client(
                             let _ = handle.input_tx.send(input);
                         }
                     }
-                    ClientMessage::SessionClose { session_id } => {
+                    ClientMessage::ThreadClose { thread_id } => {
                         // drop handle（关闭 input_tx/decision_tx）→ session loop 退出 →
                         // terminal settlement 在 session task 里完成。
-                        state.registry.remove(&session_id).await;
+                        state.threads.remove(&thread_id).await;
                     }
-                    ClientMessage::ConfigOptionSelect { session_id, config_id, value } => {
-                        if let Some(handle) = state.registry.handle(&session_id).await {
+                    ClientMessage::ConfigOptionSelect { thread_id, config_id, value } => {
+                        if let Some(handle) = state.threads.handle(&thread_id).await {
                             let _ = handle.config_tx.send(ConfigOptionChoice { config_id, value });
                         }
                     }
-                    ClientMessage::Cancel { session_id } => {
-                        if let Some(handle) = state.registry.handle(&session_id).await {
+                    ClientMessage::Cancel { thread_id } => {
+                        if let Some(handle) = state.threads.handle(&thread_id).await {
                             let _ = handle.cancel_tx.send(());
                         }
                     }
-                    ClientMessage::PermissionDecision { session_id, decision } => {
-                        if let Some(handle) = state.registry.handle(&session_id).await {
+                    ClientMessage::PermissionDecision { thread_id, decision } => {
+                        if let Some(handle) = state.threads.handle(&thread_id).await {
                             let _ = handle.permission_tx.send(decision);
                         }
                     }
-                    ClientMessage::ElicitationDecision { session_id, decision } => {
-                        if let Some(handle) = state.registry.handle(&session_id).await {
+                    ClientMessage::ElicitationDecision { thread_id, decision } => {
+                        if let Some(handle) = state.threads.handle(&thread_id).await {
                             let _ = handle.elicitation_tx.send(decision);
                         }
                     }

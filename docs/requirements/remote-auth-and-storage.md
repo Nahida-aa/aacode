@@ -29,7 +29,7 @@ S1 与 S2/S3 的安全要求不同：前者是"本机自己的进程"，后者�
 
 当 server 监听在非 loopback 地址时，任何客户端在认证前不得收到会话/项目/agent 数据，也不得触发任何命令。
 
-**验收**：裸 WebSocket 不发 `Auth` 即发送 `SessionList` → 只收到明确的拒绝，且不产生任何副作用。
+**验收**：裸 WebSocket 不发 `Auth` 即发送 `ThreadList` → 只收到明确的拒绝，且不产生任何副作用。
 
 ### R3 配对凭据一次性、不进 URL query
 

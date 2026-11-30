@@ -15,14 +15,14 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
 
     // 恢复：用本地记录里的 session id 和 cwd；否则新建并在 agent 报告 id 后保存。
     let resume = match session_name {
-        Some(name) => crate::session_file::load(name)?,
+        Some(name) => crate::thread_file::load(name)?,
         None => None,
     };
-    let resume_id = resume.as_ref().map(|record| record.session_id.clone());
+    let resume_id = resume.as_ref().map(|record| record.thread_id.clone());
     let record_cwd = resume.as_ref().map(|record| PathBuf::from(&record.cwd));
     let effective_cwd = record_cwd.as_deref().unwrap_or(&cwd);
     if let Some(record) = &resume {
-        eprintln!("恢复会话 {}: {} ({})", session_name.unwrap_or("?"), record.session_id, record.cwd);
+        eprintln!("恢复会话 {}: {} ({})", session_name.unwrap_or("?"), record.thread_id, record.cwd);
     }
 
     eprintln!("连接 ACP agent: {} {:?}", spec.command, spec.args);
@@ -129,14 +129,14 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         session_name.map(|name| {
             let name = name.to_owned();
             let command = format!("{} {}", spec.command, spec.args.join(" "));
-            let cwd_string = crate::session_file::cwd_string(effective_cwd);
-            Arc::new(move |session_id: String| {
-                let record = crate::session_file::SessionRecord {
+            let cwd_string = crate::thread_file::cwd_string(effective_cwd);
+            Arc::new(move |thread_id: String| {
+                let record = crate::thread_file::ThreadRecord {
                     agent_command: command.clone(),
-                    session_id,
+                    thread_id,
                     cwd: cwd_string.clone(),
                 };
-                if let Err(error) = crate::session_file::save(&name, &record) {
+                if let Err(error) = crate::thread_file::save(&name, &record) {
                     eprintln!("保存 session 记录失败: {error}");
                 } else {
                     eprintln!("会话已保存为 {name}");
@@ -278,6 +278,7 @@ fn render(entry: ThreadEntry) -> String {
             format!("[idle: {}]", stop_reason.unwrap_or_else(|| "unknown".into()))
         }
         ThreadEntry::State(ThreadState::Other(state)) => format!("[state: {state}]"),
+        ThreadEntry::Usage(usage) => format!("[usage: {}/{}]", usage.used, usage.size),
     }
 }
 

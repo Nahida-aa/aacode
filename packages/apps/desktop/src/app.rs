@@ -13,7 +13,7 @@ use crate::overlays::{self, Overlays};
 use crate::pane;
 use crate::projects::{self, Projects};
 use crate::right_sidebar::RightSidebar;
-use crate::sessions::{self, Sessions};
+use crate::threads::{self, Threads};
 use crate::settings::SettingsState;
 use crate::sidebar::ThreadSidebar;
 use crate::theme::ThemeSettings;
@@ -36,7 +36,7 @@ pub struct App {
     pub overlays: Overlays,
     pub settings: SettingsState,
     pub projects: Projects,
-    pub sessions: Sessions,
+    pub sessions: Threads,
     pub connection: Connection,
     pub toast: ToastState,
 }
@@ -56,7 +56,7 @@ pub enum Message {
     Projects(projects::Message),
     /// Pane（Agent 主区与右侧边栏之间的区域）。
     Pane(pane::Message),
-    Sessions(sessions::Message),
+    Threads(threads::Message),
     Connection(connection::Message),
     Toast(toast::Message),
     /// 左侧栏自己抛出的消息（带窗口 id，窗口按钮/拖拽要用）。
@@ -214,7 +214,7 @@ impl App {
                 overlays: Overlays::default(),
                 settings: SettingsState::new(layout_value, proxy_value),
                 projects: Projects::default(),
-                sessions: Sessions::default(),
+                sessions: Threads::default(),
                 connection: Connection {
                     remote_host: remote_host_default,
                     remote_code: String::new(),
@@ -256,7 +256,7 @@ impl App {
                 self.pane.update(message);
                 Task::none()
             }
-            Message::Sessions(message) => self.update_sessions(message),
+            Message::Threads(message) => self.update_sessions(message),
             Message::Connection(message) => self.update_connection(message),
             Message::Toast(message) => self.update_toast(message),
             Message::LeftSidebar(window_id, message) => {
@@ -289,13 +289,13 @@ impl App {
 
     /// 把 UI 的 config option 选择发给 server：从当前会话的 options 里按 category 找 config_id。
     fn send_config_select(&self, category: &str, value: String) {
-        let Some(session_id) = self.sessions.current.clone() else {
+        let Some(thread_id) = self.sessions.current.clone() else {
             return;
         };
         let Some(config_id) = self
             .sessions
             .config_options
-            .get(&session_id)
+            .get(&thread_id)
             .and_then(|options| options.iter().find(|option| option.category == category))
             .map(|option| option.config_id.clone())
         else {
@@ -303,7 +303,7 @@ impl App {
         };
         if let Some(server) = &self.connection.server {
             let _ = server.outgoing.send(aacode_contracts::ClientMessage::ConfigOptionSelect {
-                session_id,
+                thread_id,
                 config_id,
                 value: acp_types::ConfigOptionValueChoice::Id { value },
             });
@@ -311,7 +311,7 @@ impl App {
     }
 
     fn update_agent_panel(&mut self, message: acp_ui::Message) -> Task<Message> {
-        use sessions::Message as SessionsMessage;
+        use threads::Message as SessionsMessage;
         match message {
             acp_ui::Message::PromptEdit(action) => {
                 self.update_sessions(SessionsMessage::PromptEdit(action))
@@ -350,25 +350,25 @@ impl App {
                 task
             }
             acp_ui::Message::StopGeneration => {
-                if let (Some(session_id), Some(server)) =
+                if let (Some(thread_id), Some(server)) =
                     (self.sessions.current.clone(), &self.connection.server)
                 {
                     let _ = server.outgoing.send(aacode_contracts::ClientMessage::Cancel {
-                        session_id,
+                        thread_id,
                     });
                 }
                 Task::none()
             }
             acp_ui::Message::ToggleFastMode => {
                 let task = self.update_sessions(SessionsMessage::ToggleFastMode);
-                if let Some(session_id) = self.sessions.current.clone() {
-                    if let Some(options) = self.sessions.config_options.get(&session_id) {
+                if let Some(thread_id) = self.sessions.current.clone() {
+                    if let Some(options) = self.sessions.config_options.get(&thread_id) {
                         if let Some(option) = options.iter().find(|o| o.category == "speed") {
                             if let acp_types::ConfigOptionKind::Boolean { current_value } = &option.kind {
                                 if let Some(server) = &self.connection.server {
                                     let _ = server.outgoing.send(
                                         aacode_contracts::ClientMessage::ConfigOptionSelect {
-                                            session_id,
+                                            thread_id,
                                             config_id: option.config_id.clone(),
                                             value: acp_types::ConfigOptionValueChoice::Boolean {
                                                 value: !current_value,
@@ -407,13 +407,13 @@ impl App {
             SidebarMessage::Search => self.update_chrome(chrome::Message::Search),
             SidebarMessage::AddProject => self.update_overlays(overlays::Message::OpenProjectMenu),
             SidebarMessage::ActivateThread(id) => {
-                self.update_sessions(sessions::Message::ActivateThread(id))
+                self.update_sessions(threads::Message::ActivateThread(id))
             }
             SidebarMessage::ActivateProject(id) => {
                 self.update_projects(projects::Message::ActivateProject(id))
             }
             SidebarMessage::NewThreadInProject(id) => {
-                self.update_sessions(sessions::Message::NewThreadInProject(id))
+                self.update_sessions(threads::Message::NewThreadInProject(id))
             }
             SidebarMessage::ProjectMore(id) => {
                 self.update_projects(projects::Message::ProjectMore(id))
@@ -467,14 +467,14 @@ impl App {
 
     /// 当前会话（或任意一个会话）在等 ACP 请求时，主区顶部显示决策条。
     fn view_pending_request(&self) -> Option<Element<'_, Message>> {
-        let session_id = self
+        let thread_id = self
             .sessions
             .current
             .as_ref()
             .filter(|id| self.sessions.pending.contains_key(*id))
             .cloned()
             .or_else(|| self.sessions.pending.keys().next().cloned())?;
-        let pending = self.sessions.pending.get(&session_id)?;
+        let pending = self.sessions.pending.get(&thread_id)?;
         let colors = self.theme_palette.colors();
 
         let mut line = iced::widget::row![]
@@ -482,29 +482,29 @@ impl App {
             .align_y(iced::Alignment::Center)
             .padding([6, 10]);
         match pending {
-            sessions::PendingRequest::Approval(prompt) => {
+            threads::PendingRequest::Approval(prompt) => {
                 line =
                     line.push(iced::widget::text(format!("需要批准: {}", prompt.title)).size(13));
                 for option in &prompt.options {
                     let id = option.id.clone();
                     line = line.push(
                         iced::widget::button(iced::widget::text(option.name.clone()).size(12))
-                            .on_press(Message::Sessions(sessions::Message::PermissionDecision {
-                                session_id: session_id.clone(),
+                            .on_press(Message::Threads(threads::Message::PermissionDecision {
+                                thread_id: thread_id.clone(),
                                 option_id: Some(id),
                             })),
                     );
                 }
                 line = line.push(
                     iced::widget::button(iced::widget::text("拒绝").size(12)).on_press(
-                        Message::Sessions(sessions::Message::PermissionDecision {
-                            session_id: session_id.clone(),
+                        Message::Threads(threads::Message::PermissionDecision {
+                            thread_id: thread_id.clone(),
                             option_id: None,
                         }),
                     ),
                 );
             }
-            sessions::PendingRequest::Input(prompt) => {
+            threads::PendingRequest::Input(prompt) => {
                 use acp_types::ElicitationMode;
                 let message = match &prompt.mode {
                     ElicitationMode::Form { message, .. }
@@ -514,16 +514,16 @@ impl App {
                 line = line
                     .push(
                         iced::widget::button(iced::widget::text("取消").size(12)).on_press(
-                            Message::Sessions(sessions::Message::ElicitationDecision {
-                                session_id: session_id.clone(),
+                            Message::Threads(threads::Message::ElicitationDecision {
+                                thread_id: thread_id.clone(),
                                 cancel: true,
                             }),
                         ),
                     )
                     .push(
                         iced::widget::button(iced::widget::text("拒绝").size(12)).on_press(
-                            Message::Sessions(sessions::Message::ElicitationDecision {
-                                session_id,
+                            Message::Threads(threads::Message::ElicitationDecision {
+                                thread_id,
                                 cancel: false,
                             }),
                         ),
@@ -694,7 +694,7 @@ mod tests {
             }),
         )));
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::SessionListed { sessions: vec![] }),
+            crate::server_client::Event::Host(HostMessage::ThreadListed { threads: vec![] }),
         )));
 
         // 真正的 GUI 视图里能看到项目标题和空态文案。
@@ -731,14 +731,14 @@ mod tests {
         assert!(app.overlays.new_thread_menu.is_none(), "选择后菜单应关闭");
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMessage::SessionNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMessage::ThreadNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p1");
                 found = true;
                 break;
             }
         }
-        assert!(found, "应发出 SessionNew");
+        assert!(found, "应发出 ThreadNew");
     }
 
     /// server 建好 worktree 后：切到新项目，并在当前 agent 下起一条新会话。
@@ -767,14 +767,14 @@ mod tests {
 
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMessage::SessionNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMessage::ThreadNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p2");
                 found = true;
                 break;
             }
         }
-        assert!(found, "应在 worktree 项目下发出 SessionNew");
+        assert!(found, "应在 worktree 项目下发出 ThreadNew");
     }
 
     #[test]
@@ -864,13 +864,13 @@ mod tests {
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Host(HostMessage::PermissionRequest {
-                session_id: "s1".into(),
+                thread_id: "s1".into(),
                 prompt,
             }),
         )));
         assert!(matches!(
             app.sessions.pending.get("s1"),
-            Some(sessions::PendingRequest::Approval(_))
+            Some(threads::PendingRequest::Approval(_))
         ));
         assert_eq!(
             app.sessions.statuses.get("s1"),
@@ -881,8 +881,8 @@ mod tests {
             assert!(ui.find("需要批准: Run command?").is_ok());
         }
 
-        let _ = app.update(Message::Sessions(sessions::Message::PermissionDecision {
-            session_id: "s1".into(),
+        let _ = app.update(Message::Threads(threads::Message::PermissionDecision {
+            thread_id: "s1".into(),
             option_id: Some("allow".into()),
         }));
         assert!(app.sessions.pending.is_empty());
@@ -906,7 +906,7 @@ mod tests {
         let send = |app: &mut App, entry: ThreadEntry| {
             let _ = app.update(Message::Connection(connection::Message::Event(
                 crate::server_client::Event::Host(HostMessage::Entry {
-                    session_id: "s1".into(),
+                    thread_id: "s1".into(),
                     entry,
                 }),
             )));
@@ -918,7 +918,7 @@ mod tests {
         );
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Host(HostMessage::TurnEnd {
-                session_id: "s1".into(),
+                thread_id: "s1".into(),
                 stop_reason: None,
             }),
         )));

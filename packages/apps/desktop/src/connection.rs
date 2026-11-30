@@ -15,7 +15,7 @@ use aacode_storage::FileStorage;
 use crate::app::{App, Message as AppMessage};
 use crate::events;
 use crate::server_client;
-use crate::sessions::PendingRequest;
+use crate::threads::PendingRequest;
 use crate::thread_status::ThreadStatus;
 
 /// 桌面端的连接目标：路由 + 凭据 + 自报身份（server 端「谁连过」列表用）。
@@ -244,7 +244,7 @@ impl App {
                         aacode_contracts::ClientMessage::ProjectList {
                             after_sequence: self.projects.sequence,
                         },
-                        aacode_contracts::ClientMessage::SessionList,
+                        aacode_contracts::ClientMessage::ThreadList,
                     ] {
                         let _ = session.outgoing.send(message);
                     }
@@ -295,8 +295,8 @@ impl App {
     fn handle_host_message(&mut self, message: aacode_contracts::HostMessage) -> Task<AppMessage> {
         use aacode_contracts::HostMessage;
         match message {
-            HostMessage::SessionListed { sessions } => {
-                self.sessions.server_sessions = sessions;
+            HostMessage::ThreadListed { threads } => {
+                self.sessions.server_sessions = threads;
                 self.rebuild_thread_groups();
                 if self.sessions.current.is_none() {
                     self.sessions.current = self
@@ -304,7 +304,7 @@ impl App {
                         .server_sessions
                         .iter()
                         .find(|session| !session.archived)
-                        .map(|session| session.session_id.clone());
+                        .map(|session| session.thread_id.clone());
                 }
                 self.connection.status = format!("会话 {} 个", self.sessions.server_sessions.len());
             }
@@ -390,8 +390,8 @@ impl App {
                 self.sessions.fallback_panel.set_models(models.clone());
                 self.sessions.agent_models.insert(agent, models);
             }
-            HostMessage::SessionConfigOptions {
-                session_id,
+            HostMessage::ThreadConfigOptions {
+                thread_id,
                 options,
             } => {
                 // agent 切模型/档位后会回传完整 options，更新面板显示。
@@ -423,14 +423,14 @@ impl App {
                         }
                         _ => None,
                     });
-                if let Some(panel) = self.sessions.panels.get_mut(&session_id) {
+                if let Some(panel) = self.sessions.panels.get_mut(&thread_id) {
                     panel.set_thought_level(thought_level);
                     if let Some(id) = model_id {
                         panel.set_current_model(&id);
                     }
                     panel.set_fast_mode(fast_mode);
                 }
-                self.sessions.config_options.insert(session_id, options);
+                self.sessions.config_options.insert(thread_id, options);
             }
             HostMessage::ProjectAdded {
                 project,
@@ -479,7 +479,7 @@ impl App {
                     ),
                 ]);
             }
-            HostMessage::Entry { session_id, entry } => {
+            HostMessage::Entry { thread_id, entry } => {
                 // 状态更新不塞进聊天区，而是驱动侧边栏的状态/计时。
                 if let acp_types::ThreadEntry::State(state) = &entry {
                     use acp_types::ThreadState;
@@ -490,11 +490,11 @@ impl App {
                         ThreadState::Other(_) => None,
                     };
                     if let Some(status) = status {
-                        self.set_thread_status(session_id.clone(), status);
+                        self.set_thread_status(thread_id.clone(), status);
                     }
                 } else if let acp_types::ThreadEntry::Usage(usage) = &entry {
                     // 用量更新驱动右组环形/百分比，不塞进聊天区。
-                    if let Some(panel) = self.sessions.panels.get_mut(&session_id) {
+                    if let Some(panel) = self.sessions.panels.get_mut(&thread_id) {
                         panel.set_usage(acp_ui::UiUsage {
                             used: usage.used,
                             size: usage.size,
@@ -503,7 +503,7 @@ impl App {
                     }
                 } else {
                     if matches!(entry, acp_types::ThreadEntry::UserText(_)) {
-                        self.set_thread_status(session_id.clone(), ThreadStatus::Working);
+                        self.set_thread_status(thread_id.clone(), ThreadStatus::Working);
                     }
                     self.active_panel_mut().push_entry(events::chat_entry(&entry));
                 }
@@ -558,28 +558,28 @@ impl App {
             HostMessage::AgentSessions { sessions } => {
                 self.connection.status = format!("agent 会话 {} 个", sessions.len());
             }
-            HostMessage::SessionCreated { session_id, .. } => {
-                self.set_thread_status(session_id.clone(), ThreadStatus::Ready);
-                self.connection.status = format!("已创建会话 {session_id}");
+            HostMessage::ThreadCreated { thread_id, .. } => {
+                self.set_thread_status(thread_id.clone(), ThreadStatus::Ready);
+                self.connection.status = format!("已创建会话 {thread_id}");
             }
-            HostMessage::SessionEnded { session_id, reason } => {
-                self.sessions.pending.remove(&session_id);
+            HostMessage::ThreadEnded { thread_id, reason } => {
+                self.sessions.pending.remove(&thread_id);
                 let failed = reason
                     .as_deref()
                     .is_some_and(|reason| reason.to_ascii_lowercase().contains("error"));
                 self.set_thread_status(
-                    session_id.clone(),
+                    thread_id.clone(),
                     if failed {
                         ThreadStatus::Failed
                     } else {
                         ThreadStatus::Ready
                     },
                 );
-                self.connection.status = format!("会话 {session_id} 已结束");
+                self.connection.status = format!("会话 {thread_id} 已结束");
             }
-            HostMessage::TurnEnd { session_id, .. } => {
-                self.sessions.pending.remove(&session_id);
-                self.set_thread_status(session_id, ThreadStatus::Waiting);
+            HostMessage::TurnEnd { thread_id, .. } => {
+                self.sessions.pending.remove(&thread_id);
+                self.set_thread_status(thread_id, ThreadStatus::Waiting);
             }
             HostMessage::Error { message } => {
                 let text = format!("错误: {message}");
@@ -589,27 +589,27 @@ impl App {
                 }
                 return self.show_error_toast(text);
             }
-            HostMessage::PermissionRequest { session_id, prompt } => {
+            HostMessage::PermissionRequest { thread_id, prompt } => {
                 // 不再自动批准：保留请求等用户决策，侧边栏显示 Approval。
                 self.sessions
                     .pending
-                    .insert(session_id.clone(), PendingRequest::Approval(prompt));
-                self.set_thread_status(session_id, ThreadStatus::Approval);
+                    .insert(thread_id.clone(), PendingRequest::Approval(prompt));
+                self.set_thread_status(thread_id, ThreadStatus::Approval);
             }
-            HostMessage::ElicitationRequest { session_id, prompt } => {
+            HostMessage::ElicitationRequest { thread_id, prompt } => {
                 // 同理，表单/URL 请求保留到用户处理，侧边栏显示 Input。
                 self.sessions
                     .pending
-                    .insert(session_id.clone(), PendingRequest::Input(prompt));
-                self.set_thread_status(session_id, ThreadStatus::Input);
+                    .insert(thread_id.clone(), PendingRequest::Input(prompt));
+                self.set_thread_status(thread_id, ThreadStatus::Input);
             }
             HostMessage::SubagentUpdate {
-                child_session_id,
+                child_thread_id,
                 title,
                 ..
             } => {
                 self.active_panel_mut().push_entry(acp_ui::ChatEntry::System(format!(
-                    "[subagent {child_session_id}] {}",
+                    "[subagent {child_thread_id}] {}",
                     title.unwrap_or_default()
                 )));
             }

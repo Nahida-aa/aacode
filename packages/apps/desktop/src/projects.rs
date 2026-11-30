@@ -1,7 +1,7 @@
 //! 项目状态：项目列表、最近项目、当前项目、本地目录与文件树加载。
 //!
 //! 对应 Zed 的 project / recent projects 部分。左栏的「项目 → 会话」分组也
-//! 在这里重建（会话数据来自 [`crate::sessions::Sessions`]）。
+//! 在这里重建（会话数据来自 [`crate::threads::Threads`]）。
 
 use std::path::{Path, PathBuf};
 
@@ -162,9 +162,9 @@ impl App {
                     .iter()
                     .filter(|session| session.project_id.as_deref() == Some(project.id.as_str()))
                     .map(|session| {
-                        let id = session.session_id.as_str();
+                        let id = session.thread_id.as_str();
                         let mut info = ThreadInfo::new(
-                            session.session_id.clone(),
+                            session.thread_id.clone(),
                             // 标题还没定的 Thread 显示 New Thread，不暴露内部 id。
                             session
                                 .title
@@ -176,10 +176,10 @@ impl App {
                         info.server_machine = self.connection.server_machine.clone();
                         // 待处理的 ACP 请求优先于普通状态（对齐 t3code 的派生顺序）。
                         info.status = match self.sessions.pending.get(id) {
-                            Some(crate::sessions::PendingRequest::Approval(_)) => {
+                            Some(crate::threads::PendingRequest::Approval(_)) => {
                                 crate::thread_status::ThreadStatus::Approval
                             }
-                            Some(crate::sessions::PendingRequest::Input(_)) => {
+                            Some(crate::threads::PendingRequest::Input(_)) => {
                                 crate::thread_status::ThreadStatus::Input
                             }
                             None => self

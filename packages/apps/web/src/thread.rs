@@ -65,6 +65,8 @@ pub fn upsert(lines: &mut Vec<Line>, entry: &ThreadEntry) {
         ThreadEntry::ContextCompaction => lines.push(Line::Notice("上下文已压缩".to_owned())),
         // 运行状态（idle / running）由输入框与 TurnEnd 表达，不进消息流。
         ThreadEntry::State(_) => {}
+        // TODO(web)：用量指示未接，先不渲染，避免整条流因未知条目卡住。
+        ThreadEntry::Usage(_) => {}
     }
 }
 

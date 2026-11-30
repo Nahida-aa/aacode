@@ -189,7 +189,7 @@ impl App {
                 self.sessions
                     .server_sessions
                     .iter()
-                    .find(|session| session.session_id == id)
+                    .find(|session| session.thread_id == id)
             })
             .and_then(|session| session.title.as_deref())
             .unwrap_or("New Thread")

@@ -23,8 +23,8 @@
 
 ## 可操作规则
 
-1. **协议层复用 `acp_types` 领域类型**（`SessionSummary` / `ThreadEntry` / `PermissionPrompt` / `ElicitationPrompt`），不另造第二套 DTO。
-2. **状态只从 ACP 事件推导**：`ThreadState`、`TurnEnd`、`PermissionRequest`、`ElicitationRequest`、`SessionEnded`。ACP 还在演进，提前空出枚举变体成本很低，是允许的；真正越界的是为参照物造数据源 / 字段 / 事件，或写死某家 agent 的语义。明显会被淘汰的东西不必进枚举。
+1. **协议层复用 `acp_types` 领域类型**（`ThreadSummary` / `ThreadEntry` / `PermissionPrompt` / `ElicitationPrompt`），不另造第二套 DTO。
+2. **状态只从 ACP 事件推导**：`ThreadState`、`TurnEnd`、`PermissionRequest`、`ElicitationRequest`、`ThreadEnded`。ACP 还在演进，提前空出枚举变体成本很低，是允许的；真正越界的是为参照物造数据源 / 字段 / 事件，或写死某家 agent 的语义。明显会被淘汰的东西不必进枚举。
 3. **交互基于 ACP 通用结构**：权限 UI 遍历 `PermissionPrompt.options`；elicitation 读 `ElicitationPrompt` 的 Form/Url。不针对具体 agent 名做定制。
 4. **环境信息来自 `ServerDescriptor.label / machine`**：label 是设备名（hostname），machine 是设备类型（`EnvironmentMachineKind`），不是 OS 类型（platform）。我们只连一个 server，所以没有 t3code 的 environment 表；将来做多 environment 再扩协议。
 5. **UI 组件复用 `aa_ui_iced` / `aa_icons`**：没有内嵌的 agent/设备图标资源时，用字形近似；不为了对齐 t3code 引入图标字体或新的资产管线。

@@ -164,8 +164,8 @@ pub struct DiscoveredAgentSession {
 /// 会话摘要：client 列会话/切换会话用的元信息。
 /// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct SessionSummary {
-    pub session_id: String,
+pub struct ThreadSummary {
+    pub thread_id: String,
     /// 所属项目（命名后的工作目录）。
     pub project_id: Option<String>,
     /// agent 自己的 session id（ACP 的 id），fork / resume 时需要。
@@ -190,10 +190,10 @@ pub struct ImportSelection {
 
 /// 导入结果。server 自动生成内部元数据并连接。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ImportedSession {
+pub struct ImportedThread {
     pub agent: String,
     pub agent_session_id: String,
-    pub session_id: String,
+    pub thread_id: String,
     pub cwd: String,
     pub title: Option<String>,
 }

@@ -92,9 +92,9 @@
 
 ```
 Add Project（server 元数据，不碰 agent）
-  → New Thread (SessionNew) → 立即 spawn agent（session_registry.rs:98-117 create→spawn）
+  → New Thread (ThreadNew) → 立即 spawn agent（session_registry.rs:98-117 create→spawn）
       → initialize + session/new → 响应带 configOptions
-      → server 广播 SessionConfigOptions（session_loop.rs:383-396 → session_registry.rs:306-315）
+      → server 广播 ThreadConfigOptions（session_loop.rs:383-396 → session_registry.rs:306-315）
   → 客户端这时才知道模型列表（desktop connection.rs:209-214）
   → 用户选模型 → ConfigOptionSelect → session/set_config_option
   → 发 prompt → session/prompt
@@ -126,9 +126,9 @@ Kiro 甚至放在 `config_option_update` 里）。
 | 维度 | T3 Code | aacode |
 |---|---|---|
 | 模型列表数据源 | provider 配置级：bundle manifest + probe 缓存 + 磁盘 learned options | `session/new` 响应 |
-| New Thread 做什么 | 纯客户端 draft、零 RPC、threadId 预分配 | 发 `SessionNew` → 立即 spawn agent |
-| 模型何时可选 | 首条消息前（draft 阶段，快照已就绪） | `SessionNew` 初始化**后** |
-| agent 何时启动 | 首条消息（`launchThread` → outbox → `openSession`） | `SessionNew` 立即 spawn |
+| New Thread 做什么 | 纯客户端 draft、零 RPC、threadId 预分配 | 发 `ThreadNew` → 立即 spawn agent |
+| 模型何时可选 | 首条消息前（draft 阶段，快照已就绪） | `ThreadNew` 初始化**后** |
+| agent 何时启动 | 首条消息（`launchThread` → outbox → `openSession`） | `ThreadNew` 立即 spawn |
 | `set_config_option` | session 开后**应用 draft 已选值** | 用户选完后单独发 |
 | 模型能否中途改 | 已开始 thread 不能改（"Start a new thread to use this model"） | 能（随时 `set_config_option`） |
 | 探测成本 | 中（一个临时 session 内逐模型切换，batch/超时/去重，结束恢复原模型） | 无独立探测（随会话初始化顺带拿到） |
@@ -144,7 +144,7 @@ Kiro 甚至放在 `config_option_update` 里）。
      （若 agent 声明 delete）；结果按 agent version 缓存到磁盘；
    - explicit refresh 更新远端 manifest；
 2. **server 缓存模型列表并下发**：随 `Agents` / `AgentAdded` 一起发给客户端；
-3. **模型作为 New Thread 的输入**：`SessionNew { agent, project_id, model? }`，
+3. **模型作为 New Thread 的输入**：`ThreadNew { agent, project_id, model? }`，
    客户端从快照里选；session 起来后由 server **应用已选值**
    （`session/new` → 校验 → `set_config_option`），不是让用户事后再点；
 4. **deferred session（draft）**：New Thread 只做客户端本地 draft（预分配 id）、

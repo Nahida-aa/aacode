@@ -191,11 +191,11 @@ pub struct AgentPanel {
 }
 
 impl AgentPanel {
-    pub fn new(session_id: &str) -> Self {
+    pub fn new(thread_id: &str) -> Self {
         Self {
             entries: Vec::new(),
             draft: text_editor::Content::new(),
-            editor_id: iced::widget::Id::from(format!("agent-prompt-{session_id}")),
+            editor_id: iced::widget::Id::from(format!("agent-prompt-{thread_id}")),
             mention_menu: None,
             expanded: false,
             following: false,

@@ -83,8 +83,8 @@ agent 决定，客户端按 `AgentCapabilitiesSummary` 逐 agent 降级。
 
 - 存储：`{config_dir}/aacode/projects.json`（`AACODE_PROJECTS` 可覆盖），原子写
 - 协议：`ProjectList` / `ProjectAdd { path, title }` / `ProjectBrowse { path }`
-- `SessionNew { agent, project_id }` —— cwd 从项目取，客户端不再裸传路径
-- `recent` 不存字段：从会话活跃度（内部 session id）推导，对齐 t3code
+- `ThreadNew { agent, project_id }` —— cwd 从项目取，客户端不再裸传路径
+- `recent` 不存字段：从会话活跃度（内部 thread id）推导，对齐 t3code
 - 导入会话时按 cwd 匹配项目，没有就自动建（t3code onboarding 扫描的简化版）
 - `ProjectBrowse` 是远程 GUI 选路径的必要端点；同机 GUI 也可用原生目录选择器
 
@@ -94,7 +94,7 @@ agent 决定，客户端按 `AgentCapabilitiesSummary` 逐 agent 降级。
 - 远端输入短码建立 WebSocket 连接，换一个 token
 - 后续消息带 token
 - 最小版不做设备审批 / 撤销
-- 客户端身份随 `AuthResult.client_id` 下发；`SessionCreated.origin` 让客户端只把
+- 客户端身份随 `AuthResult.client_id` 下发；`ThreadCreated.origin` 让客户端只把
   自己发起的 `/new` `/fork` 设为当前会话（导入只登记，不自动进入）
 - 认证时客户端把自己的 cwd 带上（`Auth.cwd`）：同设备时它就是默认目录；server
   校验绝对路径且真实存在后才采纳，否则回退到 server 启动目录。这样
@@ -104,11 +104,11 @@ agent 决定，客户端按 `AgentCapabilitiesSummary` 逐 agent 降级。
 
 ### 3.3 client↔host 协议（不用 ACP）
 
-会话元信息 `SessionSummary { session_id, agent, cwd, title, archived }` 随
-`SessionListed` / `SessionCreated` 下发。导入的会话 `archived = true`，CLI 分开列，
+会话元信息 `ThreadSummary { thread_id, agent, cwd, title, archived }` 随
+`ThreadListed` / `ThreadCreated` 下发。导入的会话 `archived = true`，CLI 分开列，
 用 `/use <id>` 切换当前会话（当前会话是客户端本地概念，server 不持有）。
 
-会话的 cwd 是一等参数：`SessionNew { agent, cwd }`，交互流程是**先选工作目录、再选
+会话的 cwd 是一等参数：`ThreadNew { agent, cwd }`，交互流程是**先选工作目录、再选
 agent**；也可 `/new <agent> <cwd>` 一次传入。server 校验 cwd 必须是绝对路径且真实存在，
 不静默回退到启动目录。导入的会话用 `SessionInfo.cwd`（该会话自己的工作目录）登记。
 
@@ -116,15 +116,15 @@ ACP 是 client↔agent 协议，这里需要 client↔host 的「UI 同步协议
 
 | 方向 | 消息 | 载荷 |
 |---|---|---|
-| client → host | `session.list` | — |
-| host → client | `session.listed` | session id / title / 状态 |
-| client → host | `session.prompt` | session id + prompt 文本 |
-| host → client | `entry.append` | session id + `ThreadEntry` |
-| host → client | `permission.request` | session id + `PermissionPrompt` |
-| client → host | `permission.decision` | session id + `PermissionDecision` |
-| host → client | `elicitation.request` | session id + `ElicitationPrompt` |
-| client → host | `elicitation.decision` | session id + `ElicitationDecision` |
-| client → host | `session.cancel` | session id |
+| client → host | `thread.list` | — |
+| host → client | `thread.listed` | thread id / title / 状态 |
+| client → host | `thread.prompt` | thread id + prompt 文本 |
+| host → client | `entry.append` | thread id + `ThreadEntry` |
+| host → client | `permission.request` | thread id + `PermissionPrompt` |
+| client → host | `permission.decision` | thread id + `PermissionDecision` |
+| host → client | `elicitation.request` | thread id + `ElicitationPrompt` |
+| client → host | `elicitation.decision` | thread id + `ElicitationDecision` |
+| client → host | `thread.cancel` | thread id |
 
 载荷**直接复用 `acp_client` 的领域类型**——「领域层只认 v2、边界做适配」的红利：
 本地 UI、远端 CLI、未来桌面端看到的东西完全一样。
@@ -144,7 +144,7 @@ aacode-cli remote --host 192.168.1.10:19999 --code K7QM2
 
 ```text
 远端 REPL 输入 prompt
-    → WebSocket session.prompt
+    → WebSocket thread.prompt
     → host 的 acp_client 发 ACP session/prompt
     → agent 推 session/update
     → acp_client 投影成 ThreadEntry
@@ -242,8 +242,8 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 左栏按 server 的项目分组渲染（Zed 式）：项目标题行 + 缩进的会话行。
 本地 Add Project 选目录后立即登记到左栏（未连 server 时是本地占位），
 连上 server 后补报 `ProjectAdd`，由 server 项目快照接管；会话按
-`SessionSummary.project_id` 归到对应项目。点项目标题可折叠/选中，
-New Thread 用当前项目 + 当前 agent 发 `SessionNew`。
+`ThreadSummary.project_id` 归到对应项目。点项目标题可折叠/选中，
+New Thread 用当前项目 + 当前 agent 发 `ThreadNew`。
 
 ### 项目增量协议（对齐 t3code 的 subscribeShell）
 
@@ -309,7 +309,7 @@ UI 显示「Set up an agent」空状态。我们现在也一样：
 - `acp_client/config_options.rs` 把 schema 的 select/boolean/分组投影成 serde 领域类型
 - `session/new` / `session/load` / `session/fork` 响应的 `configOptions` 立即回调；
   `session/update` 的 `config_option_update` 同样回调（整体替换，不 merge）
-- server 把每个 session 最新的 options 存在注册表，`SessionList` 时重放给新客户端
-- 协议：`SessionConfigOptions` 事件 + `ConfigOptionSelect` 命令；
+- server 把每个 session 最新的 options 存在注册表，`ThreadList` 时重放给新客户端
+- 协议：`ThreadConfigOptions` 事件 + `ConfigOptionSelect` 命令；
   acp_client 用 `session.set_config_option` 发出，响应/更新整体替换
 - 假 agent 声明 m1/m2 两个模型；实测重连重放 + `/model m2` 切换成功

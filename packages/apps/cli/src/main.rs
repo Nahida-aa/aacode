@@ -10,7 +10,7 @@
 mod acp;
 mod clients;
 mod remote;
-mod session_file;
+mod thread_file;
 
 use std::path::PathBuf;
 

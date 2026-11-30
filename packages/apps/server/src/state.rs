@@ -15,14 +15,14 @@ use crate::auth::Auth;
 use crate::capability_cache::CapabilityCache;
 use crate::environment::ServerDescriptor;
 use crate::project_registry::ProjectRegistry;
-use crate::session_registry::SessionRegistry;
+use crate::thread_store::ThreadStore;
 
 pub(crate) struct ServerState {
     /// 认证状态：策略、配对码、客户端登记表（凭据按客户端发放，R4）。
     pub(crate) auth: Arc<Auth>,
     pub(crate) descriptor: ServerDescriptor,
     pub(crate) projects: Arc<ProjectRegistry>,
-    pub(crate) registry: Arc<SessionRegistry>,
+    pub(crate) threads: Arc<ThreadStore>,
     pub(crate) agents: Arc<AgentRegistry>,
     /// 能力探测缓存：避免每次 Capabilities 都 spawn agent。
     pub(crate) capabilities: Arc<CapabilityCache>,

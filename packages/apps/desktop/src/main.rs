@@ -15,7 +15,7 @@ mod pane;
 mod projects;
 mod right_sidebar;
 mod server_client;
-mod sessions;
+mod threads;
 mod settings;
 mod settings_ui;
 mod sidebar;

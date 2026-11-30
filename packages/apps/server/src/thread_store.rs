@@ -9,7 +9,7 @@ use acp_runtime::{
 };
 use acp_types::{
     ConfigOption, ConfigOptionChoice, ElicitationDecision, ElicitationPrompt, PermissionDecision,
-    PermissionPrompt, SessionSummary, ThreadEntry,
+    PermissionPrompt, ThreadSummary, ThreadEntry,
 };
 use tokio::sync::{Mutex, broadcast, mpsc};
 
@@ -17,7 +17,7 @@ use aacode_contracts::HostMessage;
 
 /// 一个会话的所有入口。
 #[derive(Clone)]
-pub struct SessionHandle {
+pub struct ThreadHandle {
     pub input_tx: mpsc::UnboundedSender<SessionInput>,
     pub cancel_tx: mpsc::UnboundedSender<()>,
     pub permission_tx: mpsc::UnboundedSender<PermissionDecision>,
@@ -27,7 +27,7 @@ pub struct SessionHandle {
 
 /// 惰性导入的会话：只登记元信息，首次交互才连 agent。
 #[derive(Clone)]
-struct PendingSession {
+struct PendingThread {
     spec: AcpAgentSpec,
     resume_id: String,
     cwd: PathBuf,
@@ -36,26 +36,26 @@ struct PendingSession {
     model: Option<String>,
 }
 
-enum SessionEntry {
-    Live(SessionHandle),
-    Pending(PendingSession),
+enum ThreadSlot {
+    Live(ThreadHandle),
+    Pending(PendingThread),
 }
 
-pub struct SessionRegistry {
+pub struct ThreadStore {
     broadcast_tx: broadcast::Sender<HostMessage>,
-    sessions: Mutex<HashMap<String, SessionEntry>>,
+    sessions: Mutex<HashMap<String, ThreadSlot>>,
     /// 会话元信息（含归档标记），与 live handle 分离，便于列表/切换。
-    meta: Mutex<HashMap<String, SessionSummary>>,
+    meta: Mutex<HashMap<String, ThreadSummary>>,
     /// 我们内部 id → agent 的 session id；on_session 回调 / 导入登记时写入。
     agent_session_ids: std::sync::Mutex<HashMap<String, String>>,
     /// agent 上报的 config options，供新客户端连上后重放。
     config_options: std::sync::Mutex<HashMap<String, Vec<ConfigOption>>>,
-    /// 已导入的 agent 会话：`agent/session_id` → 我们内部的 session id。
+    /// 已导入的 agent 会话：`agent/thread_id` → 我们内部的 session id。
     imported: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
 }
 
-impl SessionRegistry {
+impl ThreadStore {
     pub fn new(broadcast_tx: broadcast::Sender<HostMessage>) -> Self {
         Self {
             broadcast_tx,
@@ -68,12 +68,12 @@ impl SessionRegistry {
         }
     }
 
-    pub async fn list(&self) -> Vec<SessionSummary> {
+    pub async fn list(&self) -> Vec<ThreadSummary> {
         let meta = self.meta.lock().await;
         let mut summaries: Vec<_> = meta.values().cloned().collect();
         // 活跃在前，归档在后；同组按内部 id 排，列表稳定。
         summaries.sort_by(|a, b| {
-            a.archived.cmp(&b.archived).then_with(|| a.session_id.cmp(&b.session_id))
+            a.archived.cmp(&b.archived).then_with(|| a.thread_id.cmp(&b.thread_id))
         });
         summaries
     }
@@ -83,7 +83,7 @@ impl SessionRegistry {
             .get(id).cloned().unwrap_or_default()
     }
 
-    pub async fn summary(&self, id: &str) -> Option<SessionSummary> {
+    pub async fn summary(&self, id: &str) -> Option<ThreadSummary> {
         let mut summary = self.meta.lock().await.get(id).cloned()?;
         summary.agent_session_id = self.agent_session_ids.lock().expect("agent session id 锁被污染").get(id).cloned();
         Some(summary)
@@ -108,15 +108,15 @@ impl SessionRegistry {
         model: Option<String>,
     ) -> String {
         let id = self.next_id().await;
-        self.sessions.lock().await.insert(id.clone(), SessionEntry::Pending(PendingSession {
+        self.sessions.lock().await.insert(id.clone(), ThreadSlot::Pending(PendingThread {
             spec,
             resume_id: String::new(),
             cwd: cwd.clone(),
             imported_key: String::new(),
             model,
         }));
-        self.meta.lock().await.insert(id.clone(), SessionSummary {
-            session_id: id.clone(),
+        self.meta.lock().await.insert(id.clone(), ThreadSummary {
+            thread_id: id.clone(),
             project_id: Some(project_id.to_owned()),
             agent_session_id: None,
             agent: agent.to_owned(),
@@ -136,9 +136,9 @@ impl SessionRegistry {
         let handle = self.spawn(
             id.clone(), spec, Some(parent_id.clone()), None, cwd.clone(), None, None,
         ).await;
-        self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
-        self.meta.lock().await.insert(id.clone(), SessionSummary {
-            session_id: id.clone(),
+        self.sessions.lock().await.insert(id.clone(), ThreadSlot::Live(handle));
+        self.meta.lock().await.insert(id.clone(), ThreadSummary {
+            thread_id: id.clone(),
             project_id,
             agent_session_id: None,
             agent: agent.to_owned(),
@@ -170,7 +170,7 @@ impl SessionRegistry {
             return id.clone();
         }
         let id = self.next_id().await;
-        sessions.insert(id.clone(), SessionEntry::Pending(PendingSession {
+        sessions.insert(id.clone(), ThreadSlot::Pending(PendingThread {
             spec,
             resume_id: agent_session_id.clone(),
             cwd: cwd.clone(),
@@ -179,8 +179,8 @@ impl SessionRegistry {
         }));
         self.imported.lock().await.insert(key, id.clone());
         self.agent_session_ids.lock().expect("agent session id 锁被污染").insert(id.clone(), agent_session_id.clone());
-        self.meta.lock().await.insert(id.clone(), SessionSummary {
-            session_id: id.clone(),
+        self.meta.lock().await.insert(id.clone(), ThreadSummary {
+            thread_id: id.clone(),
             project_id: Some(project_id.to_owned()),
             agent_session_id: None,
             agent: agent.to_owned(),
@@ -193,11 +193,11 @@ impl SessionRegistry {
     }
 
     /// 取会话入口；惰性导入的会话在这里首次连上 agent。
-    pub async fn handle(self: &Arc<Self>, id: &str) -> Option<SessionHandle> {
+    pub async fn handle(self: &Arc<Self>, id: &str) -> Option<ThreadHandle> {
         let mut sessions = self.sessions.lock().await;
         match sessions.get(id) {
-            Some(SessionEntry::Live(handle)) => Some(handle.clone()),
-            Some(SessionEntry::Pending(pending)) => {
+            Some(ThreadSlot::Live(handle)) => Some(handle.clone()),
+            Some(ThreadSlot::Pending(pending)) => {
                 let pending = pending.clone();
                 let handle = self.spawn(
                     id.to_owned(),
@@ -208,7 +208,7 @@ impl SessionRegistry {
                     if pending.imported_key.is_empty() { None } else { Some(pending.imported_key) },
                     pending.model,
                 ).await;
-                sessions.insert(id.to_owned(), SessionEntry::Live(handle.clone()));
+                sessions.insert(id.to_owned(), ThreadSlot::Live(handle.clone()));
                 Some(handle)
             }
             None => None,
@@ -235,7 +235,7 @@ impl SessionRegistry {
         cwd: PathBuf,
         _imported_key: Option<String>,
         model: Option<String>,
-    ) -> SessionHandle {
+    ) -> ThreadHandle {
         let (input_tx, input_rx) = mpsc::unbounded_channel::<SessionInput>();
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel::<()>();
         let (permissions, permission_client) = permission_channels();
@@ -248,7 +248,7 @@ impl SessionRegistry {
         tokio::spawn(async move {
             while let Some(prompt) = permission_rx.recv().await {
                 let _ = perm_tx.send(HostMessage::PermissionRequest {
-                    session_id: id_for_handler.clone(),
+                    thread_id: id_for_handler.clone(),
                     prompt,
                 });
             }
@@ -260,7 +260,7 @@ impl SessionRegistry {
         tokio::spawn(async move {
             while let Some(prompt) = elicitation_rx.recv().await {
                 let _ = eli_tx.send(HostMessage::ElicitationRequest {
-                    session_id: id_for_handler.clone(),
+                    thread_id: id_for_handler.clone(),
                     prompt,
                 });
             }
@@ -290,8 +290,8 @@ impl SessionRegistry {
                     other => Some(format!("{other:?}")),
                 };
                 let _ = subagent_tx.send(HostMessage::SubagentUpdate {
-                    parent_session_id: id_for_subagent.clone(),
-                    child_session_id: notification.session_id.to_string(),
+                    parent_thread_id: id_for_subagent.clone(),
+                    child_thread_id: notification.session_id.to_string(),
                     title,
                     state,
                 });
@@ -307,7 +307,7 @@ impl SessionRegistry {
                 Arc::new(Mutex::new(input_rx)),
                 move |entry: ThreadEntry| {
                     let _ = entry_tx.send(HostMessage::Entry {
-                        session_id: id_for_handler.clone(),
+                        thread_id: id_for_handler.clone(),
                         entry,
                     });
                 },
@@ -338,8 +338,8 @@ impl SessionRegistry {
                             .lock().expect("config options 锁被污染");
                         store.insert(id.clone(), options.clone());
                         drop(store);
-                        let _ = tx.send(HostMessage::SessionConfigOptions {
-                            session_id: id.clone(),
+                        let _ = tx.send(HostMessage::ThreadConfigOptions {
+                            thread_id: id.clone(),
                             options,
                         });
                     })
@@ -358,13 +358,13 @@ impl SessionRegistry {
                 eprintln!("会话 {id_for_error} 错误: {error}");
             }
             registry.remove(&id_for_end).await;
-            let _ = end_tx.send(HostMessage::SessionEnded {
-                session_id: id_for_end,
+            let _ = end_tx.send(HostMessage::ThreadEnded {
+                thread_id: id_for_end,
                 reason: result.err().map(|error| error.to_string()),
             });
         });
 
-        SessionHandle {
+        ThreadHandle {
             input_tx,
             cancel_tx,
             permission_tx: permissions.decision_tx,

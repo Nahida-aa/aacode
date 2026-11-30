@@ -156,7 +156,7 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - Web 首版的已知缺口（都保留入口，不删）：
   - TODO(server)：没有「取某会话已有条目」的请求，刷新/重连后看不到历史消息。
   - TODO(web)：权限请求与 elicitation 弹层未接，只提示去桌面端处理。
-  - TODO(web)：模型 / 思考档位选择（`SessionConfigOptions`）未展示。
+  - TODO(web)：模型 / 思考档位选择（`ThreadConfigOptions`）未展示。
 
 验收：浏览器完成「配对 → 会话列表 → 进会话看消息」。
 
@@ -172,6 +172,18 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
   - `auth/`：策略、配对码、客户端登记表与撤销（不含命令分发）。
 - 删除 `server/src/protocol.rs`，全部引用直接用 `aacode_contracts`。
 - 验收：`main.rs` < 150 行（实际 39 行）；单文件不再同时持有认证与命令分发。
+
+### P7 命名对齐（已完成）
+
+- 应用层对话实体统一叫 **Thread**（对齐 Zed 的 `Thread`、t3code 的 `Thread`）：
+  `ThreadSummary` / `ThreadStore` / `ThreadImport` / `ThreadsImported` / `ImportedThread`，
+  本机 id 字段统一为 `thread_id`；server 的 `SessionRegistry` 改为 `ThreadStore`，
+  桌面端 `sessions` 模块改为 `threads`。
+- **`session` 只用于 ACP 协议事实**：`session/list`、`session/load`、`session/resume`、
+  `agent_session_id`、`DiscoveredAgentSession`、`ImportSelection.session_ids`。
+- 会话导入不是 ACP 能力，是 server 行为：`ThreadImport { selections }` 一次覆盖
+  多个 agent，每个 agent 可带多条（`opencode:*` / `*`）；能否导入由目标 agent 的
+  `list`（发现）与 `load`/`resume`（续聊）决定，没有独立的能力位。
   `cargo check -p aacode-server --all-targets`、`cargo test -p aacode-server`（39 项）通过。
 
 ## 5. 删除清单（不做兼容）

@@ -66,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ClientMessage::ProjectList {
                             after_sequence: None,
                         },
-                        ClientMessage::SessionList,
+                        ClientMessage::ThreadList,
                     ] {
                         handle.send(message)?;
                     }

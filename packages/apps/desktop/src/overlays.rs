@@ -849,8 +849,8 @@ mod tests {
     fn new_thread_menu_opens_and_closes() {
         let (mut app, _) = App::boot();
         app.chrome.last_cursor = Some(iced::Point::new(40.0, 50.0));
-        let _ = app.update(AppMessage::Sessions(
-            crate::sessions::Message::NewThreadInProject("p1".into()),
+        let _ = app.update(AppMessage::Threads(
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
         let menu = app.overlays.new_thread_menu.as_ref().expect("菜单应打开");
         assert_eq!(menu.project_id, "p1");
@@ -882,8 +882,8 @@ mod tests {
             .push(test_project("p1", "tmp-project", Some("main")));
         app.projects.current = Some("p1".into());
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
-        let _ = app.update(AppMessage::Sessions(
-            crate::sessions::Message::NewThreadInProject("p1".into()),
+        let _ = app.update(AppMessage::Threads(
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
         assert!(
             app.overlays
@@ -994,8 +994,8 @@ mod tests {
             .push(test_project("p1", "tmp-project", Some("main")));
         app.projects.current = Some("p1".into());
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
-        let _ = app.update(AppMessage::Sessions(
-            crate::sessions::Message::NewThreadInProject("p1".into()),
+        let _ = app.update(AppMessage::Threads(
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeHover));
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(
@@ -1034,8 +1034,8 @@ mod tests {
             .list
             .push(test_project("p1", "plain-project", None));
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
-        let _ = app.update(AppMessage::Sessions(
-            crate::sessions::Message::NewThreadInProject("p1".into()),
+        let _ = app.update(AppMessage::Threads(
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
 
         {

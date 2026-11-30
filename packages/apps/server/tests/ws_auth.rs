@@ -162,7 +162,7 @@ async fn unauthenticated_connection_gets_no_data() {
     let server = Server::start().await;
     let mut socket = connect(server.port).await;
 
-    send(&mut socket, ClientMessage::SessionList).await;
+    send(&mut socket, ClientMessage::ThreadList).await;
     match next_host(&mut socket).await {
         HostMessage::Error { message } => assert_eq!(message, "未认证"),
         other => panic!("未认证的连接不该拿到数据: {other:?}"),
@@ -207,9 +207,9 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
     assert_ne!(client_token, server.code, "不该回显全局/配对凭据");
 
     // 认证后命令可用。
-    send(&mut first, ClientMessage::SessionList).await;
+    send(&mut first, ClientMessage::ThreadList).await;
     match next_host(&mut first).await {
-        HostMessage::SessionListed { sessions } => assert!(sessions.is_empty()),
+        HostMessage::ThreadListed { threads } => assert!(threads.is_empty()),
         other => panic!("认证后应能列会话: {other:?}"),
     }
 

@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SessionRecord {
+pub struct ThreadRecord {
     pub agent_command: String,
-    pub session_id: String,
+    pub thread_id: String,
     pub cwd: String,
 }
 
@@ -32,7 +32,7 @@ fn path(name: &str) -> Result<PathBuf, String> {
     Ok(dir().join(format!("{name}.json")))
 }
 
-pub fn load(name: &str) -> Result<Option<SessionRecord>, String> {
+pub fn load(name: &str) -> Result<Option<ThreadRecord>, String> {
     let path = path(name)?;
     match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text)
@@ -43,7 +43,7 @@ pub fn load(name: &str) -> Result<Option<SessionRecord>, String> {
     }
 }
 
-pub fn save(name: &str, record: &SessionRecord) -> Result<(), String> {
+pub fn save(name: &str, record: &ThreadRecord) -> Result<(), String> {
     let path = path(name)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;

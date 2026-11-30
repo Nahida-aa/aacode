@@ -21,9 +21,9 @@ pub enum PendingRequest {
 }
 
 /// 应用状态：会话与 agent。
-pub struct Sessions {
+pub struct Threads {
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
-    pub server_sessions: Vec<acp_types::SessionSummary>,
+    pub server_sessions: Vec<acp_types::ThreadSummary>,
     /// 每个 session 的 config options（agent 上报，整体替换）。
     pub config_options: HashMap<String, Vec<acp_types::ConfigOption>>,
     pub agents: Vec<acp_types::AgentDescriptor>,
@@ -46,7 +46,7 @@ pub struct Sessions {
     pub pending: HashMap<String, PendingRequest>,
 }
 
-impl Default for Sessions {
+impl Default for Threads {
     fn default() -> Self {
         Self {
             server_sessions: Vec::new(),
@@ -94,12 +94,12 @@ pub enum Message {
     HoverExpand(bool),
     /// 用户对权限请求做出选择（option_id=None = 拒绝）。
     PermissionDecision {
-        session_id: String,
+        thread_id: String,
         option_id: Option<String>,
     },
     /// 用户取消/拒绝 elicitation。
     ElicitationDecision {
-        session_id: String,
+        thread_id: String,
         cancel: bool,
     },
 }
@@ -135,7 +135,7 @@ impl App {
             let _ = session
                 .outgoing
                 .send(aacode_contracts::ClientMessage::Prompt {
-                    session_id: id,
+                    thread_id: id,
                     text,
                     steer: true,
                 });
@@ -155,7 +155,7 @@ impl App {
             (Some(agent), Some(session)) => {
                 let _ = session
                     .outgoing
-                    .send(aacode_contracts::ClientMessage::SessionNew { agent, project_id, model: None });
+                    .send(aacode_contracts::ClientMessage::ThreadNew { agent, project_id, model: None });
             }
             _ => {
                 self.connection.status = "需要先连接 server 才能新建会话".to_owned();
@@ -168,7 +168,7 @@ impl App {
         match message {
             Message::ActivateThread(id) => {
                 // 左栏高亮和右侧面板必须一起切：以前只改了左栏，点别的会话
-                // 面板内容不变（一直停在 SessionListed 选中的第一个会话）。
+                // 面板内容不变（一直停在 ThreadListed 选中的第一个会话）。
                 if let Some(left) = self.workspace.left_mut() {
                     left.activate(id.clone());
                 }
@@ -232,7 +232,7 @@ impl App {
                         names.truncate(20);
                         names
                     },
-                    |options| AppMessage::Sessions(Message::MentionOptions(options)),
+                    |options| AppMessage::Threads(Message::MentionOptions(options)),
                 )
             }
             Message::MentionOptions(options) => {
@@ -296,25 +296,25 @@ impl App {
                 Task::none()
             }
             Message::PermissionDecision {
-                session_id,
+                thread_id,
                 option_id,
             } => {
-                self.sessions.pending.remove(&session_id);
-                self.set_thread_status(session_id.clone(), ThreadStatus::Working);
+                self.sessions.pending.remove(&thread_id);
+                self.set_thread_status(thread_id.clone(), ThreadStatus::Working);
                 if let Some(server) = &self.connection.server {
                     let _ =
                         server
                             .outgoing
                             .send(aacode_contracts::ClientMessage::PermissionDecision {
-                                session_id,
+                                thread_id,
                                 decision: acp_types::PermissionDecision { option_id },
                             });
                 }
                 Task::none()
             }
-            Message::ElicitationDecision { session_id, cancel } => {
-                self.sessions.pending.remove(&session_id);
-                self.set_thread_status(session_id.clone(), ThreadStatus::Working);
+            Message::ElicitationDecision { thread_id, cancel } => {
+                self.sessions.pending.remove(&thread_id);
+                self.set_thread_status(thread_id.clone(), ThreadStatus::Working);
                 let decision = if cancel {
                     acp_types::ElicitationDecision::Cancel
                 } else {
@@ -325,7 +325,7 @@ impl App {
                         server
                             .outgoing
                             .send(aacode_contracts::ClientMessage::ElicitationDecision {
-                                session_id,
+                                thread_id,
                                 decision,
                             });
                 }
@@ -335,12 +335,12 @@ impl App {
     }
 
     /// 更新一条会话的 UI 状态（同时刷新持续时间起点）。
-    pub(crate) fn set_thread_status(&mut self, session_id: String, status: ThreadStatus) {
+    pub(crate) fn set_thread_status(&mut self, thread_id: String, status: ThreadStatus) {
         self.sessions
             .since
-            .insert(session_id.clone(), SystemTime::now());
+            .insert(thread_id.clone(), SystemTime::now());
         // 同步消息编辑器右组：工作态显示 Stop，activity 显示状态文案。
-        if let Some(panel) = self.sessions.panels.get_mut(&session_id) {
+        if let Some(panel) = self.sessions.panels.get_mut(&thread_id) {
             let working = matches!(
                 status,
                 ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Approval | ThreadStatus::Input
@@ -352,7 +352,7 @@ impl App {
             };
             panel.set_activity(working, activity);
         }
-        self.sessions.statuses.insert(session_id, status);
+        self.sessions.statuses.insert(thread_id, status);
         self.rebuild_thread_groups();
     }
 }
@@ -367,9 +367,9 @@ mod tests {
         assert!(!app.active_panel().has_mention_menu());
         let slash =
             iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('/'));
-        let _ = app.update(AppMessage::Sessions(Message::PromptEdit(slash)));
+        let _ = app.update(AppMessage::Threads(Message::PromptEdit(slash)));
         assert!(app.active_panel().has_mention_menu());
-        let _ = app.update(AppMessage::Sessions(Message::InsertMention(
+        let _ = app.update(AppMessage::Threads(Message::InsertMention(
             "@project".into(),
         )));
         assert!(!app.active_panel().has_mention_menu());
@@ -400,7 +400,7 @@ mod tests {
             app.active_panel().draft_text().is_empty(),
             "初始是 fallback 面板"
         );
-        let _ = app.update(AppMessage::Sessions(Message::ActivateThread("b".into())));
+        let _ = app.update(AppMessage::Threads(Message::ActivateThread("b".into())));
 
         assert_eq!(app.sessions.current.as_deref(), Some("b"));
         assert_eq!(app.workspace.left().unwrap().active(), Some("b"));
@@ -412,16 +412,16 @@ mod tests {
         let (mut app, _) = App::boot();
         let action =
             iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('a'));
-        let _ = app.update(AppMessage::Sessions(Message::PromptEdit(action)));
+        let _ = app.update(AppMessage::Threads(Message::PromptEdit(action)));
         assert_eq!(app.active_panel().draft_text(), "a");
 
         // Ctrl/Cmd+Enter 插入换行
         let id = window::Id::unique();
-        let _ = app.update(AppMessage::Sessions(Message::PromptEnter(true, id)));
+        let _ = app.update(AppMessage::Threads(Message::PromptEnter(true, id)));
         assert_eq!(app.active_panel().draft_text(), "a\n");
 
         // 普通 Enter 发送并清空草稿
-        let _ = app.update(AppMessage::Sessions(Message::PromptEnter(false, id)));
+        let _ = app.update(AppMessage::Threads(Message::PromptEnter(false, id)));
         assert!(app.active_panel().draft_text().is_empty());
     }
 }

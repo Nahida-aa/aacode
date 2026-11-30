@@ -3,8 +3,8 @@
 
 use acp_types::{
     AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, ConfigOption,
-    ConfigOptionValueChoice, DiscoveredAgentSession, ImportedSession, ImportSelection,
-    SessionSummary, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
+    ConfigOptionValueChoice, DiscoveredAgentSession, ImportedThread, ImportSelection,
+    ThreadSummary, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
     ThreadEntry,
 };
 use serde::{Deserialize, Serialize};
@@ -177,7 +177,7 @@ pub enum ClientMessage {
     /// 其它客户端不受影响。
     ClientRevoke { client_id: String },
     /// 列出会话。
-    SessionList,
+    ThreadList,
     /// 列出 server 配置的 agent。
     AgentList,
     /// 运行时添加一个未注册的 ACP agent（command + args）。
@@ -190,14 +190,14 @@ pub enum ClientMessage {
     /// 查询某个 agent 声明的 ACP 能力。
     Capabilities { agent: String },
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
-    SessionFork { agent: String, parent_session_id: String },
+    ThreadFork { agent: String, parent_thread_id: String },
     /// 查询一个或多个 agent 设备上的会话列表（names 为空 = 全部）。
     AgentListSessions { agents: Vec<String> },
     /// 批量导入：每个 selection 是「agent + 若干会话 id」；
-    /// session_ids 为空 = 该 agent 的全部会话；selections 为空 = 所有 agent 的全部会话。
-    SessionImport { selections: Vec<ImportSelection> },
+    /// thread_ids 为空 = 该 agent 的全部会话；selections 为空 = 所有 agent 的全部会话。
+    ThreadImport { selections: Vec<ImportSelection> },
     /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
-    SessionNew { agent: String, project_id: String, model: Option<String> },
+    ThreadNew { agent: String, project_id: String, model: Option<String> },
     /// 列出项目；after_sequence 表示客户端已有的版本号（断线续传用）。
     ProjectList { after_sequence: Option<u64> },
     /// 添加项目（path 在 server 所在设备上校验）。
@@ -216,27 +216,27 @@ pub enum ClientMessage {
     /// 浏览 server 所在设备的目录（远程 GUI 选路径用）。
     ProjectBrowse { path: String },
     /// 发一条 prompt（默认 steer：插入当前回合）。
-    Prompt { session_id: String, text: String, steer: bool },
+    Prompt { thread_id: String, text: String, steer: bool },
     /// 权限选择。
     PermissionDecision {
-        session_id: String,
+        thread_id: String,
         decision: PermissionDecision,
     },
     /// elicitation 回答。
     ElicitationDecision {
-        session_id: String,
+        thread_id: String,
         decision: ElicitationDecision,
     },
     /// 选择 session config option（模型 / 思考等级等）。
     ConfigOptionSelect {
-        session_id: String,
+        thread_id: String,
         config_id: String,
         value: ConfigOptionValueChoice,
     },
     /// 取消当前回合。
-    Cancel { session_id: String },
+    Cancel { thread_id: String },
     /// 关闭会话（结算所有 pending 交互）。
-    SessionClose { session_id: String },
+    ThreadClose { thread_id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -254,7 +254,7 @@ pub enum HostMessage {
     /// 已登记的客户端列表（含已撤销的，便于看出「谁曾经连过」）。
     ClientsListed { clients: Vec<ClientSummary> },
     /// 会话列表。
-    SessionListed { sessions: Vec<SessionSummary> },
+    ThreadListed { threads: Vec<ThreadSummary> },
     /// server 的 agent 列表（配置变更 / 后台探测完成后整体广播一次）。
     /// `revision` 单调递增：客户端丢弃比已收到的更旧的结果（先旧后新）。
     Agents { agents: Vec<AgentDescriptor>, revision: u64 },
@@ -263,7 +263,7 @@ pub enum HostMessage {
     /// 一个或多个 agent 设备上的会话列表。
     AgentSessions { sessions: Vec<DiscoveredAgentSession> },
     /// 批量导入结果。
-    SessionsImported { sessions: Vec<ImportedSession> },
+    ThreadsImported { threads: Vec<ImportedThread> },
     /// 项目快照；sequence 与增量共用，用于判断新旧。
     Projects { projects: Vec<Project>, recent: Vec<String>, sequence: u64 },
     /// 项目新增/更新（按 id upsert）。origin 只有发起方切当前项目。
@@ -275,29 +275,29 @@ pub enum HostMessage {
     /// 目录浏览结果。
     ProjectEntries { entries: Vec<ProjectEntry>, truncated: bool },
     /// 新会话已创建。
-    SessionCreated { session_id: String, origin: Option<String>, summary: SessionSummary },
+    ThreadCreated { thread_id: String, origin: Option<String>, summary: ThreadSummary },
     /// 会话结束（正常/错误/取消），所有 pending 交互已结算。
-    SessionEnded { session_id: String, reason: Option<String> },
+    ThreadEnded { thread_id: String, reason: Option<String> },
     /// 新条目（流式渲染）。
-    Entry { session_id: String, entry: ThreadEntry },
+    Entry { thread_id: String, entry: ThreadEntry },
     /// 权限请求。
     PermissionRequest {
-        session_id: String,
+        thread_id: String,
         prompt: PermissionPrompt,
     },
     /// elicitation 请求。
     ElicitationRequest {
-        session_id: String,
+        thread_id: String,
         prompt: ElicitationPrompt,
     },
     /// session 的 config options（agent 上报的模型/选项列表，整体替换）。
-    SessionConfigOptions { session_id: String, options: Vec<ConfigOption> },
+    ThreadConfigOptions { thread_id: String, options: Vec<ConfigOption> },
     /// 回合结束。
-    TurnEnd { session_id: String, stop_reason: Option<String> },
+    TurnEnd { thread_id: String, stop_reason: Option<String> },
     /// 子 agent 的会话更新（按 child session id 路由，不混进父会话条目）。
     SubagentUpdate {
-        parent_session_id: String,
-        child_session_id: String,
+        parent_thread_id: String,
+        child_thread_id: String,
         title: Option<String>,
         state: Option<String>,
     },

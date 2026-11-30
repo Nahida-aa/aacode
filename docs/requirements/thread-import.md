@@ -53,7 +53,7 @@ server 可以同时配置多个 agent（`--agents agents.json`，格式见 `agen
 用户先 `/agents` 看有哪些 agent，再 `/import opencode,glm` 选要查哪些 agent 的会话
 （不给参数 = 全部）。列表里每条带 agent 名。
 
-**导入端点的表达力**：`SessionImport { selections: Vec<ImportSelection> }`，每个
+**导入端点的表达力**：`ThreadImport { selections: Vec<ImportSelection> }`，每个
 selection = `agent + session_ids`：
 
 - 一条：`1`
@@ -77,7 +77,7 @@ elicitation）才经 `handle()` 连回 agent，走 `session/load`。这与 Zed �
 - `acp_client/src/agent_info.rs`：`AgentDescriptor` / `DiscoveredAgentSession` / 能力探测
 - server `agents.rs`：`AgentRegistry`，配置、选 agent、查列表、探能力
 - 协议：`AgentList` / `Agents` / `AgentListSessions { agents }` / `AgentSessions` /
-  `Capabilities { agent }` / `SessionImport { agent, ... }`
+  `Capabilities { agent }` / `ThreadImport { agent, ... }`
 - server：`SessionRegistry::import(spec, agent_session_id, cwd)`，用会话自己的 cwd（ACP
   `session/load` 要求匹配原工作目录）
 - CLI：`/agents`、`/import [agent1,agent2]` → 编号列表 → 输入序号导入
@@ -125,7 +125,7 @@ opencode 也不在 ACP 层过滤，只在 title 里带 `(@explore subagent)` 后
 
 ## 归档语义与会话切换
 
-导入的会话标 `archived: true`（对齐 Zed），`SessionListed` 带 `SessionSummary`
+导入的会话标 `archived: true`（对齐 Zed），`ThreadListed` 带 `ThreadSummary`
 （id / agent / cwd / title / archived）。CLI 把活跃会话和归档会话分开列，
 连上时不自动选中归档会话；要聊导入的会话用 `/use <id>` 显式切换。
 `/sessions` 重新查询，`/archive` 只看归档。

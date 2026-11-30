@@ -41,7 +41,7 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_contracts) ─→ a
 |---|---|---|
 | 传输 / 认证 | axum 三端点；认证强度按监听地址分档（`remote-reachable` 需一次性配对码），每客户端一份可列出/撤销的凭据（只存摘要）、`client_id` / `origin` 广播归属 | `server/src/main.rs`、`server/src/auth/` |
 | agent 管理 | 多 agent 配置（文件/命令行/PATH 自动探测）、运行时 `AgentAdd` 持久化、能力探测、跨 agent 会话发现与导入、**惰性登记** | `server/src/agents.rs:20-126,160-245` |
-| 会话生命周期 | 每 session 独立 agent 进程 + 五通道；fork、导入、取消、steering、权限/elicitation 闭环、subagent 路由、config options 缓存与重放、`SessionEnded` | `server/src/session_registry.rs:15-344` |
+| 会话生命周期 | 每 session 独立 agent 进程 + 五通道；fork、导入、取消、steering、权限/elicitation 闭环、subagent 路由、config options 缓存与重放、`ThreadEnded` | `server/src/session_registry.rs:15-344` |
 | 项目注册表 | `sequence` 增量 + 断线续传快照、Add/Update/Remove/Browse、按 cwd 自动建项目、原子落盘 | `server/src/project_registry.rs:20-205` |
 | 身份 / 设备 | 稳定 server_id、`/environment` descriptor、环境名与设备类型探测、同机引导文件（权限均 0600） | `server/src/environment.rs:21-378` |
 | 连接可靠性 | desktop 自动连同机 server（引导文件零输入）或目录里的远端凭据；退避/重连全仓只有一份 | `packages/client_runtime/connection/src/manager.rs`、`desktop/src/server_client.rs` |
@@ -66,26 +66,26 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_contracts) ─→ a
   Add Project / 连接 server / New Thread In… 浮层、Agent 面板（消息气泡、@// 补全、
   编辑器折行）、右栏文件树、设置窗口、16 种 `HostMessage` 分发、权限/elicitation 决策回传。
   约 30 个单测（含 `iced_test` 布局断言）。
-- 打磨中 / 未做：模型选择 UI 还是硬编码 3 项（`SessionConfigOptions` 已下发但没读）、
+- 打磨中 / 未做：模型选择 UI 还是硬编码 3 项（`ThreadConfigOptions` 已下发但没读）、
   聊天记录仍是 `Vec<String>` 纯文本（无工具卡片/流式渲染）、`ProjectMore` 菜单、
   全局 Search、Changes Panel / Pane 内容、`@` 菜单非文件类上下文无数据源。
-- 协议未接线的命令：`AgentAdd` / `Capabilities` / `SessionFork` / `SessionImport` /
-  `ConfigOptionSelect` / `Cancel` / `SessionClose` / `ProjectUpdate` / `ProjectRemove` /
-  `ProjectBrowse`；未处理的事件：`CapabilitiesResult` / `SessionsImported` / `ProjectEntries`。
+- 协议未接线的命令：`AgentAdd` / `Capabilities` / `ThreadFork` / `ThreadImport` /
+  `ConfigOptionSelect` / `Cancel` / `ThreadClose` / `ProjectUpdate` / `ProjectRemove` /
+  `ProjectBrowse`；未处理的事件：`CapabilitiesResult` / `ThreadsImported` / `ProjectEntries`。
   即**后端能力已具备、前端尚未消费**——这是并行开发的正常水位差。
 
 ## 4. 会话导入/恢复（我们之前讨论的需求）已经落地
 
-`docs/requirements/session-import.md` 记录并已实现：
+`docs/requirements/thread-import.md` 记录并已实现：
 
 - `session/list` 分页发现、不按 cwd 过滤、按 `session_id` 跨 agent 去重（对齐 Zed）；
-- `SessionImport { selections }` 支持一条/多条/跨 agent/`opencode:*`/`*`；
+- `ThreadImport { selections }` 支持一条/多条/跨 agent/`opencode:*`/`*`；
 - **惰性登记**：导入只记元数据、不 spawn agent（实测 995 个会话零进程），首次交互才
   `session/load`（v1）/ `session/resume`（v2）连回 agent——正是 [0002](../decisions/0002-agent-is-session-source-of-truth.md)
   的"本地只存指针、运行时加载"；
 - cwd 原样用 `SessionInfo.cwd`（OpenCode 会校验目录匹配）；归档语义 + `/use <id>` 切换；
 - 实测发现：opencode 的 `session/load` 不回放历史上下文（直接用 CLI 复现，
-  是 agent 侧行为），我们如实使用标准方法、不伪造上下文（`requirements/session-import.md:85-97`）。
+  是 agent 侧行为），我们如实使用标准方法、不伪造上下文（`requirements/thread-import.md:85-97`）。
 
 ## 5. 编译实测（2026-11-30）
 

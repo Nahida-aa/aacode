@@ -720,11 +720,11 @@ mod tests {
 
         // client → server
         handle
-            .send(ClientMessage::SessionList)
+            .send(ClientMessage::ThreadList)
             .expect("连接就绪后命令应能发出");
         assert!(matches!(
             connector.take_command(0).await,
-            ClientMessage::SessionList
+            ClientMessage::ThreadList
         ));
 
         // 目录与凭据都落盘了，并且是分开的 key。

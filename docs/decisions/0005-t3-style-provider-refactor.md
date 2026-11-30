@@ -94,7 +94,7 @@ aacode 的 PATH 发现让这本地就能判定（`resolve()` 算 status），
   的模式），并通过连接的状态流异步推送变化；字段限于 ACP 相关
   （能力、协议版本、可用性、模型），不引入 provider 私有权属状态；
 - **第 2 步（需用户确认再做）**：模型目录 —— 静态 manifest + TTL 门控 probe +
-  版本号失效，并把模型作为 `SessionNew` 的输入、session 起来后由 server 应用已选值
+  版本号失效，并把模型作为 `ThreadNew` 的输入、session 起来后由 server 应用已选值
   （对应 [model-selection-timing.md](../compare/model-selection-timing.md) 的改动清单）。
   这一步才真正解决"选模型后才初始化"，且依赖第 1 步的骨架。
 
@@ -160,7 +160,7 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
 用户已拍板三点，第 2 步范围确定：
 
 1. **deferred session 要做**：New Thread 纯客户端 draft（零服务端副作用），首条消息才
-   `launchThread → openSession → spawn`；模型作为 `SessionNew` 输入，
+   `launchThread → openSession → spawn`；模型作为 `ThreadNew` 输入，
    session 起来后由 server 应用已选值。改 `session_registry` + 协议。
 2. **session 隔离**：确认 ACP 标准没有"无痕 session"机制（`_meta` 是 opaque、
    接收方必须忽略未知 key；`_` 方法是无语义的自定义 RPC 通道），
@@ -193,7 +193,7 @@ manifest 变化才刷新 + 单 session 内切模型分批发现 + 按 agent vers
 |---|---|---|
 | 2a | `61262ac` | `AgentCapabilitiesSummary.models`；v1/v2 probe 读 session/new 的 model configOptions（v2 还会 delete/close 探测 session）；端到端验证 glm 读到 4 个模型 |
 | 2b | `f279301`（**已撤销**） | 曾复用 t3code manifest 做兜底——错误：manifest 只用于专用 driver，不用于 ACP agent；见下方撤销记录 |
-| 2c | `7ede619` | deferred session：New Thread 创建 PendingSession（不 spawn），首条消息经 `handle()` 提升为 Live；`SessionNew.model` 传入，session/new 后应用 |
+| 2c | `7ede619` | deferred session：New Thread 创建 PendingSession（不 spawn），首条消息经 `handle()` 提升为 Live；`ThreadNew.model` 传入，session/new 后应用 |
 | 2d | `263d0d4` | CLI `/new <agent> <project> [model]`；acp_ui 模型菜单从 capabilities 读（替换硬编码 3 项）；desktop 在 Agents 事件后请求 capabilities 并更新面板 |
 
 核心链路（desktop/server/cli/acp_ui/acp_types/acp_runtime）全部编译通过；
@@ -202,7 +202,7 @@ acp_types 6 + acp_runtime 2 + acp_ui 3 + server 13 个测试通过。
 **已知限制 / 后续**：
 - probe 仍可能留痕（agent 不声明 `session/delete` 时）——UI 不承诺不留痕（见 ADR 决策 2）；
 - desktop 模型菜单选中后只更新显示，尚未发 `ConfigOptionSelect` 给 server 切模型
-  （当前模型通过 `SessionNew` 在建会话时应用）；
+  （当前模型通过 `ThreadNew` 在建会话时应用）；
 - manifest 只覆盖 codex/claude/antigravity 三家（T3 原样），其余靠 probe。
 
 ### 2b 撤销记录（2026-11-30，同日）

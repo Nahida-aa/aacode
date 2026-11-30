@@ -20,7 +20,7 @@ use crate::environment::{
 use crate::http;
 use crate::lock::ServerLock;
 use crate::project_registry::ProjectRegistry;
-use crate::session_registry::SessionRegistry;
+use crate::thread_store::ThreadStore;
 use crate::state::ServerState;
 
 // 避开 t3code 的 3773，aacode 用自己的默认端口。
@@ -206,7 +206,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         auth,
         descriptor,
         projects,
-        registry: Arc::new(SessionRegistry::new(broadcast_tx.clone())),
+        threads: Arc::new(ThreadStore::new(broadcast_tx.clone())),
         agents: Arc::new(agents),
         capabilities: Arc::new(CapabilityCache::load(Some({
             let tx = broadcast_tx.clone();
