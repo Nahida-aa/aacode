@@ -88,6 +88,7 @@ pub enum Message {
     ToggleModelMenu,
     ToggleThoughtLevelMenu,
     ToggleFastMode,
+    StopGeneration,
     SelectModel(String),
     SelectThoughtLevel(String),
     HoverExpand(bool),
@@ -278,6 +279,7 @@ impl App {
                     .update(acp_ui::Message::ToggleFastMode);
                 Task::none()
             }
+            Message::StopGeneration => Task::none(), // 宿主处理：发 Cancel
             Message::SelectModel(name) => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::SelectModel(name));
@@ -337,6 +339,19 @@ impl App {
         self.sessions
             .since
             .insert(session_id.clone(), SystemTime::now());
+        // 同步消息编辑器右组：工作态显示 Stop，activity 显示状态文案。
+        if let Some(panel) = self.sessions.panels.get_mut(&session_id) {
+            let working = matches!(
+                status,
+                ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Approval | ThreadStatus::Input
+            );
+            let activity = if status == ThreadStatus::Ready {
+                None
+            } else {
+                Some(status.label().to_owned())
+            };
+            panel.set_activity(working, activity);
+        }
         self.sessions.statuses.insert(session_id, status);
         self.rebuild_thread_groups();
     }

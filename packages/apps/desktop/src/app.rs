@@ -324,6 +324,16 @@ impl App {
                 self.send_config_select("thought_level", level);
                 task
             }
+            acp_ui::Message::StopGeneration => {
+                if let (Some(session_id), Some(server)) =
+                    (self.sessions.current.clone(), &self.connection.server)
+                {
+                    let _ = server.outgoing.send(aacode_protocol::ClientMessage::Cancel {
+                        session_id,
+                    });
+                }
+                Task::none()
+            }
             acp_ui::Message::ToggleFastMode => {
                 let task = self.update_sessions(SessionsMessage::ToggleFastMode);
                 if let Some(session_id) = self.sessions.current.clone() {

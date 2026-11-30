@@ -48,6 +48,8 @@ pub enum Message {
     SelectThoughtLevel(String),
     /// 切换 Fast Mode（ACP category=speed 的 boolean option）。
     ToggleFastMode,
+    /// 停止当前回合（Zed Stop Generation）。
+    StopGeneration,
     HoverExpand(bool),
 }
 
@@ -171,6 +173,10 @@ pub struct AgentPanel {
     thought_level_menu: Option<ContextMenu<Message>>,
     /// Fast Mode（ACP category=speed 的 boolean option 当前值；None=agent 没声明）。
     fast_mode: Option<bool>,
+    /// 当前回合是否在运行（Zed Send/Stop 切换依据）。
+    working: bool,
+    /// 右上角活动状态文案（None = 不渲染）。
+    activity: Option<String>,
     expand_hovered: bool,
 }
 
@@ -190,6 +196,8 @@ impl AgentPanel {
             selected_thought_level: None,
             thought_level_menu: None,
             fast_mode: None,
+            working: false,
+            activity: None,
             expand_hovered: false,
         }
     }
@@ -212,6 +220,12 @@ impl AgentPanel {
     /// 更新 Fast Mode 状态（agent 声明 category=speed 的 boolean option 时才有值）。
     pub fn set_fast_mode(&mut self, enabled: Option<bool>) {
         self.fast_mode = enabled;
+    }
+
+    /// 更新运行状态与活动提示（Zed 右组 Send/Stop + activity label）。
+    pub fn set_activity(&mut self, working: bool, activity: Option<String>) {
+        self.working = working;
+        self.activity = activity;
     }
 
     /// server 回流 config options 后按模型 id 更新选中态与显示名。
@@ -371,6 +385,9 @@ impl AgentPanel {
             }
             Message::ToggleFastMode => {
                 None // 宿主处理：发 ConfigOptionSelect(type=boolean)
+            }
+            Message::StopGeneration => {
+                None // 宿主处理：发 Cancel
             }
             Message::HoverExpand(hovered) => {
                 self.expand_hovered = hovered;
@@ -554,7 +571,11 @@ impl AgentPanel {
         ]
         .align_y(iced::Alignment::Start);
 
-        let send_message = if self.draft.is_empty() {
+        // Zed render_send_button：生成中且输入框空 → Stop；否则有内容 → Send。
+        let stop_generation = self.working && self.draft.is_empty();
+        let send_message = if stop_generation {
+            Some(Message::StopGeneration)
+        } else if self.draft.is_empty() {
             None
         } else {
             Some(Message::SendPrompt)
@@ -652,8 +673,23 @@ impl AgentPanel {
             );
         }
         let left_actions = left_actions.spacing(2);
-        // 右组：模型按钮条件渲染（agent 没声明模型时 Zed 不显示）。
+        // 右组：activity status → model → send（Zed 顺序）。
         let mut right_actions = iced::widget::row![];
+        if let Some(activity) = &self.activity {
+            right_actions = right_actions.push(
+                iced::widget::container(
+                    iced::widget::Text::new(activity)
+                        .size(11)
+                        .color(colors.text_muted),
+                )
+                .padding(iced::Padding {
+                    left: 4.0,
+                    right: 4.0,
+                    ..Default::default()
+                })
+                .id("aacode-activity"),
+            );
+        }
         if !self.models.is_empty() {
             right_actions = right_actions.push(
                 iced::widget::container(
@@ -668,23 +704,34 @@ impl AgentPanel {
                 .id("aacode-model"),
             );
         }
+        let send_icon = if stop_generation {
+            aa_icons::IconName::Stop
+        } else {
+            aa_icons::IconName::Send
+        };
+        let send_color = if stop_generation {
+            iced::Color::from_rgb(0.85, 0.3, 0.3) // Zed Color::Error
+        } else if self.draft.is_empty() {
+            iced::Color {
+                a: 0.5,
+                ..colors.text_muted
+            }
+        } else {
+            colors.text_accent
+        };
+        let send_tooltip = if stop_generation {
+            "Stop Generation"
+        } else {
+            "Send Message"
+        };
         right_actions = right_actions.push(
             iced::widget::container(
                 Tooltip::new(
-                    IconButton::new(aa_icons::IconName::Send, send_message)
+                    IconButton::new(send_icon, send_message)
                         .style(aa_ui_iced::IconButtonStyle::Filled)
-                        // Zed render_send_button: 有内容时 icon_color(Color::Accent)。
-                        .icon_color(if self.draft.is_empty() {
-                            // Zed 空草稿是 disabled + Muted，比 + 号暗。
-                            iced::Color {
-                                a: 0.5,
-                                ..colors.text_muted
-                            }
-                        } else {
-                            colors.text_accent
-                        })
+                        .icon_color(send_color)
                         .into_element(theme),
-                    "Send Message",
+                    send_tooltip,
                 )
                 .meta("Enter")
                 .into_element(theme)
@@ -812,7 +859,14 @@ mod bounds_tests {
     fn print_composer_bounds() {
         let theme = aa_theme_iced::Theme::dark();
         for width in [1024.0_f32, 600.0, 400.0] {
-            let panel = AgentPanel::new("debug");
+            let mut panel = AgentPanel::new("debug");
+            // 条件渲染的按钮需要数据：给一组最小模型/thought_level/fast_mode。
+            panel.set_models(vec![UiModel {
+                value: "m1".into(),
+                name: "Model 1".into(),
+                current: true,
+                thought_levels: vec!["low".into(), "high".into()],
+            }]);
             let element = panel.view(&theme, None, 4, None, width);
             let mut simulator = iced_test::Simulator::with_size(
                 iced_test::core::Settings::default(),
