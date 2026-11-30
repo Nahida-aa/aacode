@@ -101,6 +101,36 @@ Cloudflare Tunnel 本身：每个账号 **前 1,000 条 tunnel 免费**，超出
   host 上跑 `cloudflared`），但依赖 Cloudflare 账号，不是完全自建。
 - 自建 relay+tunnel 或 WebRTC 打洞是更后面的阶段。
 
+### relay / SSH 落地前必须先改的两处索引（2026-12-01 补充）
+
+`ConnectionTarget` 已经有 `Relay { environment_id }` / `Ssh { connection_id }` 两个变体
+（入口保留，`connect` 返回 `Unsupported`，见 `packages/client_runtime/transport`），但下面
+两处仍按「一个 server 一条直连」设计，真正接 relay/SSH 前必须改，否则同一台 server 的
+多种到达方式会互相覆盖或共用错凭据：
+
+1. **凭据索引**：`CredentialStore` 按 `server_id` 存一份。relay 与 SSH 可能用不同凭据
+   （直连用 server 下发的客户端令牌，SSH 用主机密钥/profile，relay 用中转侧 DPoP 授权）。
+2. **目录索引**：`ConnectionCatalog` 按 `server_id` 记一条，`remember(descriptor, address)`
+   写入的地址是单值；同一 server 换了到达方式就会覆盖。
+
+原因（为什么 t3code 需要 `connectionId`、我们现在不需要）：
+
+| | t3code `connectionId` | 我们的 `server_id` |
+|---|---|---|
+| 标识什么 | 一次**接入配置**：profile + 凭据 + 该到达方式需要的数据 | server **实例身份**（自签，随 `/environment` 下发） |
+| 基数 | 一台 environment 可以有多个（直连 / SSH / relay / 另一台设备配对） | 一个 server 一个 |
+| 何时用到 | **连接前**：先取 profile 才知道怎么连（SSH 的地址就在 profile 里） | **探测后**：先校验身份，再取凭据 |
+| 为什么可信 | 由客户端创建，可删除重建（重建=重新配对） | server 签发，重装即变，旧凭据随之失效 |
+
+我们现阶段只有直连一种到达方式、一种凭据（客户端令牌），所以用身份做键就够，且天然满足
+ADR 0006 的顺序「拉 descriptor → 校验 `server_id` → 才发送凭据」。等出现「同一 server、
+多种到达方式、各自凭据」时，目录与凭据都要加一层 profile（类 t3code 的 `connectionId`），
+而不是往 `ConnectionTarget` 里塞更多字段。
+
+另：`ConnectionTarget::address()` 对直连返回 `host`，对 relay/SSH 返回对端引用
+（`environment_id` / `connection_id`）；目录条目里的 `host` 字段到那时要么改名 `address`，
+要么加 `kind`，否则两种语义混在一起。
+
 ## 4. 与 GUI 的关系
 
 GUI 当前在 fork 会话中研究 iced，还没开始接 ACP。本文件只固定**远程功能的优先级判断**，
