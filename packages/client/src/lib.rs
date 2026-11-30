@@ -1,10 +1,13 @@
 //! aacode-server 的 Rust 客户端库。
 //!
-//! - `ConnectionCatalog`：本地保存的已知 server（多 environment），按 server_id 分键
+//! - `ConnectionCatalog`：本地保存的已知 server（多 server），按 server_id 分键
 //! - `fetch_descriptor`：配对前读 `GET /environment`，校验协议版本
 //! - `connect`：WebSocket 握手 + 配对码认证，返回命令/事件两个通道
+//!
+//! 存储位置由调用方给（见 [`catalog_path`]）：lib 不自己猜 home，
+//! 桌面端可能用 `--user-data-dir` 改写数据根目录。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aacode_protocol::{
@@ -33,11 +36,15 @@ pub struct ConnectionEntry {
     pub last_connected_at: Option<String>,
 }
 
-fn catalog_path() -> Result<PathBuf, String> {
+/// 连接目录的默认位置：`$AACODE_CONNECTIONS` 优先，否则 `{home}/connections.json`。
+///
+/// home 由调用方传入：桌面端的 `--user-data-dir` 会改写数据根目录，
+/// 客户端库不自己猜（browser 端也没有可用的 home）。
+pub fn catalog_path(home: &Path) -> PathBuf {
     if let Some(path) = std::env::var_os("AACODE_CONNECTIONS") {
-        return Ok(PathBuf::from(path));
+        return PathBuf::from(path);
     }
-    Ok(aacode_config::home().join("connections.json"))
+    home.join("connections.json")
 }
 
 /// 客户端本地的连接目录；不是 source of truth，只记「连过哪些 server」。
@@ -47,8 +54,7 @@ pub struct ConnectionCatalog {
 }
 
 impl ConnectionCatalog {
-    pub fn load() -> Result<Self, String> {
-        let path = catalog_path()?;
+    pub fn load(path: PathBuf) -> Result<Self, String> {
         restrict_permissions(&path);
         let entries = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text)
@@ -60,9 +66,9 @@ impl ConnectionCatalog {
     }
 
     /// 空目录（文件损坏时的兜底）：只丢连接记录，不该让整个应用起不来。
-    pub fn empty() -> Self {
+    pub fn empty(path: PathBuf) -> Self {
         Self {
-            path: catalog_path().unwrap_or_else(|_| PathBuf::from("connections.json")),
+            path,
             entries: Vec::new(),
         }
     }

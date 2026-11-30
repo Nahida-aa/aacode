@@ -226,7 +226,7 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 ## 4. GUI 客户端（桌面端）
 
 - `aacode_protocol`：client↔server 协议共享 crate，server / CLI / GUI 只依赖一份
-- `aacode_remote_client`：连接目录（多 server，按 server_id 分键）、`/environment`
+- `aacode_client`：连接目录（多 server，按 server_id 分键）、`/environment`
   探测与协议版本校验、WebSocket 握手与命令/事件通道
 - 桌面端 `server_client.rs` 把长连接变成 iced `Subscription<Event>`：
   `Connected { descriptor, outgoing }` / `Host(HostMessage)` / `Disconnected`

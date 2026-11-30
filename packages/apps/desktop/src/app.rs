@@ -104,13 +104,17 @@ impl App {
         let max_content_width = settings.agent.max_content_width;
 
         // 连接目录损坏时不阻断启动：丢掉连接记录即可（下次连接会重新写入）。
-        let catalog = aacode_remote_client::ConnectionCatalog::load().unwrap_or_else(|error| {
-            eprintln!("[desktop] 连接目录不可用，按空目录启动: {error}");
-            aacode_remote_client::ConnectionCatalog::empty()
-        });
+        // 路径由桌面端给（--user-data-dir 会改写 home），客户端库不自己猜。
+        let catalog_file = aacode_client::catalog_path(&crate::home());
+        let catalog = aacode_client::ConnectionCatalog::load(catalog_file.clone()).unwrap_or_else(
+            |error| {
+                eprintln!("[desktop] 连接目录不可用，按空目录启动: {error}");
+                aacode_client::ConnectionCatalog::empty(catalog_file)
+            },
+        );
         // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
         // 免配对码也不会连错端口）；否则用目录里保存的远端长效令牌。
-        let (auto, expected_server_id) = match aacode_remote_client::local_bootstrap() {
+        let (auto, expected_server_id) = match aacode_client::local_bootstrap() {
             Some(bootstrap) => (
                 Some((bootstrap.host.clone(), bootstrap.token)),
                 Some(bootstrap.server_id),
@@ -170,10 +174,10 @@ impl App {
                     expected_server_id,
                     server: None,
                     my_client_id: None,
-                    environment_label: None,
-                    environment_machine: None,
-                    environment_version: None,
-                    environment_channel: None,
+                    server_label: None,
+                    server_machine: None,
+                    server_version: None,
+                    server_channel: None,
                     local_server_pid: None,
                     local_server_reused: false,
                     recovery_in_progress: false,

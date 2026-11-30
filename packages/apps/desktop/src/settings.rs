@@ -305,8 +305,8 @@ impl App {
                 }
                 Task::none()
             }
-            Message::EnvironmentConnect(server_id) => {
-                // 目录里的环境用保存的长效令牌连接（与启动时自动连接同一条路径）。
+            Message::ServerConnect(server_id) => {
+                // 目录里的 server 用保存的长效令牌连接（与启动时自动连接同一条路径）。
                 let Some(entry) = self
                     .connection
                     .catalog
@@ -332,9 +332,9 @@ impl App {
                 self.active_panel_mut().clear_chat();
                 Task::none()
             }
-            Message::EnvironmentRemove(server_id) => {
+            Message::ServerRemove(server_id) => {
                 if let Err(error) = self.connection.catalog.remove(&server_id) {
-                    return self.show_error_toast(format!("移除环境失败: {error}"));
+                    return self.show_error_toast(format!("移除 server 失败: {error}"));
                 }
                 Task::none()
             }
@@ -352,7 +352,7 @@ impl App {
         window_id: window::Id,
     ) -> iced::Element<'_, AppMessage> {
         // Environments 页的数据源：连接目录 + 当前连接状态（目录只读，不改配置）。
-        let environments: Vec<settings_ui::Environment> = self
+        let servers: Vec<settings_ui::ServerEntry> = self
             .connection
             .catalog
             .entries()
@@ -363,7 +363,7 @@ impl App {
                 // 当前连接以握手拿到的设备类型/版本为准，其余用目录里上次记录的值。
                 let machine = if connected {
                     self.connection
-                        .environment_machine
+                        .server_machine
                         .clone()
                         .or_else(|| entry.machine.clone())
                 } else {
@@ -371,13 +371,13 @@ impl App {
                 };
                 let version = if connected {
                     self.connection
-                        .environment_version
+                        .server_version
                         .clone()
                         .or_else(|| entry.version.clone())
                 } else {
                     entry.version.clone()
                 };
-                settings_ui::Environment {
+                settings_ui::ServerEntry {
                     server_id: entry.server_id.clone(),
                     label: entry.label.clone(),
                     host: entry.host.clone(),
@@ -391,7 +391,7 @@ impl App {
             &self.settings.ui,
             &self.theme,
             &self.theme_palette,
-            environments,
+            servers,
             self.chrome.button_layout,
             self.settings.focused,
         )

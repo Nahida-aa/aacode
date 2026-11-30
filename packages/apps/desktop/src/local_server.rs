@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use aacode_protocol::LocalBootstrap;
-use aacode_remote_client::read_bootstrap;
+use aacode_client::read_bootstrap;
 
 /// 我们拉起的 server 子进程，进程存活期间必须持有（kill_on_drop 在 Drop 时杀掉）。
 static CHILD: std::sync::Mutex<Option<tokio::process::Child>> = std::sync::Mutex::new(None);

@@ -24,7 +24,7 @@ pub enum Category {
 
 /// 设置页「Environments」里的一行（来自连接目录 + 当前连接状态）。
 #[derive(Debug, Clone)]
-pub struct Environment {
+pub struct ServerEntry {
     pub server_id: String,
     pub label: String,
     pub host: String,
@@ -32,7 +32,7 @@ pub struct Environment {
     pub machine: Option<String>,
     /// 上次连上时 server 的版本号。
     pub version: Option<String>,
-    /// 是否就是当前已连接的环境。
+    /// 是否就是当前已连接的 server。
     pub connected: bool,
 }
 
@@ -135,10 +135,10 @@ pub enum Message {
     CloseThemeMenu,
     /// 顶层 proxy 输入。
     ProxyInput(String),
-    /// 连接目录里的某个环境（参数是 server_id）。
-    EnvironmentConnect(String),
-    /// 从连接目录里移除某个环境（参数是 server_id）。
-    EnvironmentRemove(String),
+    /// 连接目录里的某个 server（参数是 server_id）。
+    ServerConnect(String),
+    /// 从连接目录里移除某个 server（参数是 server_id）。
+    ServerRemove(String),
     /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
     WindowControl(WindowControl),
     DragWindow,
@@ -157,7 +157,7 @@ pub fn window_view<'a>(
     theme_settings: &'a crate::theme::ThemeSettings,
     palette: &'a AppTheme,
     // 按值传入：行内容（label/host/server_id）会克隆进 widget，返回值不借用它。
-    environments: Vec<Environment>,
+    servers: Vec<ServerEntry>,
     button_layout: WindowButtonLayout,
     focused: bool,
 ) -> Element<'a, Message> {
@@ -189,7 +189,7 @@ pub fn window_view<'a>(
     let page = container(settings_page(
         state,
         theme_settings,
-        &environments,
+        &servers,
         palette,
     ))
     .width(Fill)
@@ -357,7 +357,7 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
 fn settings_page<'a>(
     state: &'a SettingsUi,
     theme_settings: &'a crate::theme::ThemeSettings,
-    environments: &[Environment],
+    servers: &[ServerEntry],
     palette: &'a AppTheme,
 ) -> Element<'a, Message> {
     let colors = palette.colors();
@@ -509,7 +509,7 @@ fn settings_page<'a>(
             items =
                 items.push(SettingsSectionHeader::new("Environments").into_element(palette));
 
-            if environments.is_empty() {
+            if servers.is_empty() {
                 // 空列表：Zed 的项占位一样带 px_8 + pt_4 + pb_10。
                 items = items.push(
                     container(
@@ -529,10 +529,10 @@ fn settings_page<'a>(
                     }),
                 );
             } else {
-                let last_index = environments.len() - 1;
-                for (index, environment) in environments.iter().enumerate() {
+                let last_index = servers.len() - 1;
+                for (index, server) in servers.iter().enumerate() {
                     let mut control = iced::widget::row![].spacing(8).align_y(Alignment::Center);
-                    if environment.connected {
+                    if server.connected {
                         control = control.push(
                             Label::new("Connected")
                                 .size(LabelSize::Small)
@@ -543,9 +543,7 @@ fn settings_page<'a>(
                         control = control.push(
                             Button::new(
                                 "Connect",
-                                Some(Message::EnvironmentConnect(
-                                    environment.server_id.clone(),
-                                )),
+                                Some(Message::ServerConnect(server.server_id.clone())),
                             )
                             .into_element(palette),
                         );
@@ -553,7 +551,7 @@ fn settings_page<'a>(
                     control = control.push(
                         IconButton::new(
                             aa_icons::IconName::GenericClose,
-                            Some(Message::EnvironmentRemove(environment.server_id.clone())),
+                            Some(Message::ServerRemove(server.server_id.clone())),
                         )
                         .icon_size(IconSize::Small)
                         .icon_color(colors.text_muted)
@@ -562,22 +560,18 @@ fn settings_page<'a>(
                     );
 
                     // 第二行：host + 上次连上时的 server 版本号（对齐线程行的环境信息）。
-                    let description = match &environment.version {
-                        Some(version) => format!("{}  ·  v{version}", environment.host),
-                        None => environment.host.clone(),
+                    let description = match &server.version {
+                        Some(version) => format!("{}  ·  v{version}", server.host),
+                        None => server.host.clone(),
                     };
                     items = items.push(
-                        SettingItem::new(
-                            environment.label.clone(),
-                            description,
-                            control.into(),
-                        )
-                        .icon(crate::thread_status::environment_icon(
-                            environment.machine.as_deref(),
-                        ))
-                        .divider(index != last_index)
-                        .last_in_section(index == last_index)
-                        .into_element(palette),
+                        SettingItem::new(server.label.clone(), description, control.into())
+                            .icon(crate::thread_status::server_icon(
+                                server.machine.as_deref(),
+                            ))
+                            .divider(index != last_index)
+                            .last_in_section(index == last_index)
+                            .into_element(palette),
                     );
                 }
             }

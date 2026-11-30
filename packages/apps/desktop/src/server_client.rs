@@ -1,12 +1,12 @@
 //! 桌面端 ↔ aacode-server 的 iced subscription。
 //!
-//! 传输与协议在 aacode_remote_client / aacode_protocol；这里把长连接变成
+//! 传输与协议在 aacode_client / aacode_protocol；这里把长连接变成
 //! iced 事件流，并像 t3code 的 EnvironmentSupervisor 那样在后台持续重连。
 
 use std::time::Duration;
 
 use aacode_protocol::{ClientMessage, HostMessage, ServerDescriptor};
-use aacode_remote_client::RemoteConnection;
+use aacode_client::RemoteConnection;
 use iced::futures::{SinkExt, StreamExt, stream::BoxStream};
 use iced::{Subscription, stream};
 use tokio::sync::mpsc;
@@ -43,7 +43,7 @@ fn build(data: &(String, String, Option<String>)) -> BoxStream<'static, Event> {
         let mut failures = 0u32;
         loop {
             let connected_at = std::time::Instant::now();
-            match aacode_remote_client::connect(&host, &credential).await {
+            match aacode_client::connect(&host, &credential).await {
                 Ok(connection) => {
                     let RemoteConnection {
                         descriptor,

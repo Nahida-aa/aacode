@@ -138,9 +138,9 @@ dependencies = [
  "aa_icons",
  "aa_theme_iced",
  "aa_ui_iced",
+ "aacode_client",
  "aacode_config",
  "aacode_protocol",
- "aacode_remote_client",
  "aacode_settings",
  "acp_client",
  "acp_ui",
@@ -193,6 +193,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aacode_client"
+version = "0.1.0"
+dependencies = [
+ "aacode_config",
+ "aacode_protocol",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "aacode_config"
 version = "0.1.0"
 dependencies = [
@@ -210,20 +224,6 @@ dependencies = [
  "acp_client",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "aacode_remote_client"
-version = "0.1.0"
-dependencies = [
- "aacode_config",
- "aacode_protocol",
- "futures",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
 ]
 
 [[package]]

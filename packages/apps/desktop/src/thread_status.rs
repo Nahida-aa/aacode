@@ -85,9 +85,9 @@ impl ThreadStatus {
 }
 
 /// 设备类型（不是 OS）→ t3code 同款 EnvironmentMachineIcon。
-/// t3code 的 kind 集合：server / cloud / linux / desktop / laptop /
+/// 集合与 t3code 的 kind 一致：server / cloud / linux / desktop / laptop /
 /// mac-mini / mac-studio；未知回退 server（与它的 resolveEnvironmentMachineKind 一致）。
-pub fn environment_icon(machine: Option<&str>) -> aa_icons::IconName {
+pub fn server_icon(machine: Option<&str>) -> aa_icons::IconName {
     use aa_icons::IconName;
     match machine.unwrap_or_default().to_ascii_lowercase().as_str() {
         "linux" => IconName::Linux,

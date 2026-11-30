@@ -9,7 +9,7 @@ aacode_config.workspace = true
 aacode_settings.workspace = true
 acp_ui.workspace = true
 aacode_protocol.workspace = true
-aacode_remote_client.workspace = true
+aacode_client.workspace = true
 rfd.workspace = true
 tokio = { workspace = true, features = ["time", "process"] }
 aa_theme_iced.workspace = true

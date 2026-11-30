@@ -76,7 +76,7 @@ dev 构建与上面不同，目的是“永远连到这次构建的 server”，
 ## 环境名与设备类型从哪里来
 
 server 启动算好写进 `ServerDescriptor`（`packages/apps/server/src/environment.rs`），
-桌面端在握手时收到并存进 `connection.environment_label / environment_machine`：
+桌面端在握手时收到并存进 `connection.server_label / server_machine`：
 
 - 名字：显式配置 → 友好机器名（PRETTY_HOSTNAME / hostnamectl --pretty / macOS scutil）
   → hostname（WSL 加后缀）→ `/etc/hostname` → `aacode`。

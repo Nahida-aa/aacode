@@ -1,10 +1,10 @@
 [package]
-name = "aacode_remote_client"
+name = "aacode_client"
 version = "0.1.0"
 edition = "2024"
 
 # aacode-server 的 Rust 客户端库：连接目录、/environment 探测、WebSocket 事件循环。
-# GUI 只订阅 HostMessage、发 ClientMessage，不自己碰传输层。
+# 桌面端与 CLI 共用；GUI 只订阅 HostMessage、发 ClientMessage，不自己碰传输层。
 
 [dependencies]
 aacode_config.workspace = true

@@ -27,10 +27,10 @@ pub struct ThreadInfo {
     pub status: ThreadStatus,
     /// ACP agent 名（只显示图标）。
     pub agent: String,
-    /// server 环境名（第二行左侧的「设备」）。
-    pub environment_label: Option<String>,
-    /// server 平台，用来选环境图标。
-    pub environment_machine: Option<String>,
+    /// server 名（第二行左侧的「设备」）。
+    pub server_label: Option<String>,
+    /// server 设备类型，用来选环境图标。
+    pub server_machine: Option<String>,
     /// 状态开始时间，用来算 working / waiting 的持续时间。
     pub since: SystemTime,
 }
@@ -42,8 +42,8 @@ impl ThreadInfo {
             title: title.into(),
             status: ThreadStatus::Ready,
             agent: String::new(),
-            environment_label: None,
-            environment_machine: None,
+            server_label: None,
+            server_machine: None,
             since: SystemTime::now(),
         }
     }
@@ -266,14 +266,14 @@ pub fn view<'a, Message: Clone + 'a>(
             // 第二行：左边「环境图标 + 名字 / agent 图标」，右边状态 + 持续时间。
             // 对齐 t3code 的 metaLine，但 status 放在右侧（t3code 放标题行）。
             let mut meta = row![].spacing(4).align_y(Alignment::Center).push(
-                Icon::new(thread_status::environment_icon(
-                    thread.environment_machine.as_deref(),
+                Icon::new(thread_status::server_icon(
+                    thread.server_machine.as_deref(),
                 ))
                 .size(IconSize::XSmall)
                 .color(colors.icon_muted)
                 .into_element::<Message>(theme),
             );
-            if let Some(label) = &thread.environment_label {
+            if let Some(label) = &thread.server_label {
                 meta = meta.push(text(label.clone()).size(11).color(colors.text_muted));
             }
             meta = meta.push(text("/").size(11).color(colors.icon_placeholder));

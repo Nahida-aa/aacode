@@ -30,14 +30,14 @@ pub struct Connection {
     pub server: Option<ServerSession>,
     /// server 分配给本次连接的 id（判断广播是不是自己发起的）。
     pub my_client_id: Option<String>,
-    /// 环境名（对应 t3code environment label，来自 ServerDescriptor.label）。
-    pub environment_label: Option<String>,
-    /// 设备类型（EnvironmentMachineKind），用来选侧边栏环境图标。
-    pub environment_machine: Option<String>,
+    /// server 名（ServerDescriptor.label）。
+    pub server_label: Option<String>,
+    /// 设备类型（ServerDescriptor.machine），用来选侧边栏环境图标。
+    pub server_machine: Option<String>,
     /// server 版本（ServerDescriptor.version），用于和桌面端自己的版本比对。
-    pub environment_version: Option<String>,
+    pub server_version: Option<String>,
     /// server 发布通道：dev 构建之间版本串天然不同，不做版本不一致提示。
-    pub environment_channel: Option<aacode_protocol::ServerChannel>,
+    pub server_channel: Option<aacode_protocol::ServerChannel>,
     /// 本机 server 进程 pid（dev 下用来确认连的是哪一个）。
     pub local_server_pid: Option<u32>,
     /// 是否复用了已经在跑的 server（而不是本次拉起的）。
@@ -45,7 +45,7 @@ pub struct Connection {
     /// 正在自动重启本机 server（防重复触发）。
     pub recovery_in_progress: bool,
     pub status: String,
-    pub catalog: aacode_remote_client::ConnectionCatalog,
+    pub catalog: aacode_client::ConnectionCatalog,
 }
 
 #[derive(Debug, Clone)]
@@ -143,10 +143,10 @@ impl App {
                 } => {
                     self.connection.my_client_id = Some(client_id);
                     // 环境名/平台随握手拿到，线程列表第二行用（t3code 同款来源）。
-                    self.connection.environment_label = Some(descriptor.label.clone());
-                    self.connection.environment_machine = descriptor.machine.clone();
-                    self.connection.environment_version = Some(descriptor.version.clone());
-                    self.connection.environment_channel = Some(descriptor.channel);
+                    self.connection.server_label = Some(descriptor.label.clone());
+                    self.connection.server_machine = descriptor.machine.clone();
+                    self.connection.server_version = Some(descriptor.version.clone());
+                    self.connection.server_channel = Some(descriptor.channel);
                     // 版本不一致只在 stable 之间提示：dev 版本串带各自的编译时刻，永远不会相等。
                     // 兼容性不看版本号（那是 protocol_version 的活），这里只回答「谁更新」。
                     let client_version = crate::version::app_version();

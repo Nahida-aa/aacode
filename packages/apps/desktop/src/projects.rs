@@ -172,8 +172,8 @@ impl App {
                                 .unwrap_or_else(|| "New Thread".to_owned()),
                         );
                         info.agent = session.agent.clone();
-                        info.environment_label = self.connection.environment_label.clone();
-                        info.environment_machine = self.connection.environment_machine.clone();
+                        info.server_label = self.connection.server_label.clone();
+                        info.server_machine = self.connection.server_machine.clone();
                         // 待处理的 ACP 请求优先于普通状态（对齐 t3code 的派生顺序）。
                         info.status = match self.sessions.pending.get(id) {
                             Some(crate::sessions::PendingRequest::Approval(_)) => {
