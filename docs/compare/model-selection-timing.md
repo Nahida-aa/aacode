@@ -27,13 +27,44 @@
   `session/delete` 删掉它（注释："Agents that persist sessions (OpenCode) would otherwise
   keep one empty session per probe"）。
 
+模型目录其实有**三个层次**，全是 provider 配置级、与当前 thread 无关：
+
+1. **bundle manifest**：`apps/server/src/provider/model-manifest.json` 打包的静态目录，
+   "enables offline startup while remote fetches update metadata between releases"
+   （`docs/internals/03_providers.md:75-82`）；`ModelCatalog`（`provider-core/src/server/ModelCatalog.ts:29-38`）
+   把它转成 `ServerProvider.models` 注入快照（如 `CodexDriver.ts:275-287`）；
+2. **后台 probe 学到的 catalog**（上面那段，ACP Registry 适用）；
+3. **磁盘缓存的 per-model options**：`learnedModelOptions.ts:56-127`，按 agent version 绑定，
+   agent 版本变化即失效，用于初始化前展示 option 元数据。
+
 即**添加/检查 provider 时就已知模型列表**，与用户当前会话无关。
 
 ### 1.2 建 thread 不启动 agent；首条 prompt 才启动
 
-- `apps/server/src/orchestration-v2/ProviderTurnStartService.ts:1652`：
-  `session.ensureThread({ modelSelection: run.modelSelection, ... })` 在 **Turn Start** 调用——
-  即用户发首条消息时才 `session.create` / 连 agent；
+- **"New Thread" 是纯客户端本地 draft，零 RPC**：
+  `apps/web/src/hooks/useHandleNewThread.ts:444-472` 只写本地 store + 导航到
+  `/draft/$draftId`，连项目配置都异步读（注释 `:263-265`："The draft opens without waiting
+  on t3.json: a cold read takes seconds on a loaded host"）。threadId 客户端预分配，
+  draft 阶段显示的就是最终 id。
+- `apps/web/src/components/chat/useComposerProviderModel.ts:55-87`：模型列表读
+  `providerStatuses[].models`（服务端配置连接同步来的快照），**不读 session configOptions**；
+  `ProviderModelPicker.tsx:139-146` 打开 picker 才触发 `modelCatalogOnly` 刷新（刷新远端
+  manifest 元数据，不是连 agent）。
+- `apps/web/src/components/chat/useComposerSend.ts:1535-1601`：发首条消息时，
+  `startThreadTurn` 的 bootstrap 带 `createThread: { modelSelection, ... }`；
+  `client-runtime/src/operations/commands.ts:828-846` 才发 RPC `launchThread`。
+- `apps/server/src/orchestration-v2/ThreadLaunchService.ts:100-130`：`modelSelection` 是
+  `ThreadLaunchInput` 必填字段；`:1526-1551` 首条消息随 `thread.create` 一起提交。
+- `apps/server/src/orchestration-v2/ProviderTurnStartService.ts:1058-1089`：
+  `providerSessions.open({ modelSelection: run.modelSelection, ... })`，注释
+  ":1058 Opening a session does not prompt the provider"——开 session 与发 prompt 分离；
+  `ProviderSessionManager.ts:3311` `adapter.openSession(...)` 此时才真正 spawn agent。
+- `packages/provider-acp/src/server/AcpSessionRuntime.ts:2497-2503` 发 `session/new`，
+  `:2530` 从响应初始化 configOptions；`provider-acp/src/server/adapter.ts:8382-8438`
+  `configureSession` 在 session 已开后校验并 `setConfigOption` / `setSessionModel`——
+  即 **`session/new` 在前、`set_config_option` 在后，但"选模型"的决定在更早的 draft 阶段，
+  这里只是应用已选值**。已存在 session 时运行时改模型走 `Orchestrator.ts:5694-5731`
+  的 outbox effect（无 session 时只持久化、等 session 起来再应用）。
 - `packages/contracts/src/modelSelection.ts:9-24`：`ModelSelection { instanceId, model }`
   是 thread 创建时的输入；`applicationEvent.ts:41` `defaultModelSelection` 是环境级默认；
 - `apps/web/src/components/ChatView.logic.ts:1367` 禁用文案：
@@ -73,33 +104,53 @@ Add Project（server 元数据，不碰 agent）
 
 **所以"选模型后才初始化"在我们这里逻辑上不成立**：模型列表是初始化的产物。
 
+### 标准 ACP 层面的硬约束
+
+`InitializeResponse` 只有 `{ protocolVersion, info, capabilities?, authMethods?, _meta? }`
+（`packages/effect-acp/src/_generated/schema.gen.ts:7422-7462`）——**没有 models 字段**。
+模型列表只能来自 `session/new` 的 config option 或后续 `config_option_update`
+（`adapter.ts:520-523` 注释：agent 在 `session/new` 返回后才 advertise model option，
+Kiro 甚至放在 `config_option_update` 里）。
+
+所以**纯 ACP 里"初始化前选模型"不可能**。T3 Code 的解决办法不是协议内取巧，
+而是**协议外旁路**：把模型目录变成 provider 配置级数据（manifest + probe + 磁盘缓存），
+与 session 生命周期解耦。
+
 ## 3. 对照表
 
 | 维度 | T3 Code | aacode |
 |---|---|---|
-| 模型列表数据源 | provider 配置阶段 probe 缓存 | 当前 session 的 `session/new` 响应 |
-| 模型何时可选 | 建 thread 前（缓存已就绪） | `SessionNew` 初始化之后 |
-| agent 何时启动 | 首条 prompt（`ensureThread`） | `SessionNew` 立即 spawn |
-| 模型是否 thread 级固定 | 是（换模型要开新 thread） | 否（随时 `set_config_option`） |
-| 探测成本 | 重（每个模型开一个 session，分批） | 无独立探测（随会话初始化顺带拿到） |
-| 空 session 清理 | probe 后 `session/delete`（若 agent 支持） | 不适用 |
+| 模型列表数据源 | provider 配置级：bundle manifest + probe 缓存 + 磁盘 learned options | `session/new` 响应 |
+| New Thread 做什么 | 纯客户端 draft、零 RPC、threadId 预分配 | 发 `SessionNew` → 立即 spawn agent |
+| 模型何时可选 | 首条消息前（draft 阶段，快照已就绪） | `SessionNew` 初始化**后** |
+| agent 何时启动 | 首条消息（`launchThread` → outbox → `openSession`） | `SessionNew` 立即 spawn |
+| `set_config_option` | session 开后**应用 draft 已选值** | 用户选完后单独发 |
+| 模型能否中途改 | 已开始 thread 不能改（"Start a new thread to use this model"） | 能（随时 `set_config_option`） |
+| 探测成本 | 重（每个模型开一个 session，分批，probe 后删临时 session） | 无独立探测（随会话初始化顺带拿到） |
+| 离线模型列表 | 有（bundle manifest） | 无 |
 
 ## 4. 若要对齐 T3 Code，我们需要什么
 
-1. **provider 级模型探测缓存**：扩展已有的 `acp_client::probe_capabilities()`
-   （`packages/acp_client/src/agent_info.rs:80`，目前只 initialize 读能力），
-   增加"读模型列表"——起一个临时 session 读 configOptions，再删掉（若 agent 声明 delete）；
-2. **server 缓存模型列表**：按 agent spec 存，随 `Agents` / `AgentAdded` 一起下发；
+1. **provider 级模型目录（配置级数据）**：
+   - 静态 manifest（可离线、随版本发布）作为基线；
+   - 扩展已有的 `acp_client::probe_capabilities()`
+     （`packages/acp_client/src/agent_info.rs:80`，目前只 initialize 读能力）
+     增加"读模型列表"——起临时 session 读 configOptions，再 `session/delete`
+     （若 agent 声明 delete）；结果按 agent version 缓存到磁盘；
+   - explicit refresh 更新远端 manifest；
+2. **server 缓存模型列表并下发**：随 `Agents` / `AgentAdded` 一起发给客户端；
 3. **模型作为 New Thread 的输入**：`SessionNew { agent, project_id, model? }`，
-   spawn 时把选中的模型传给 `session/new` 的 config option（或建好后立即 set）；
-4. **（可选）延迟 spawn**：New Thread 只登记元数据、首条 prompt 才 spawn——
-   但这对**新建会话**要小心：`session/new` 本身是 agent 创建会话上下文的动作，
-   不像导入会话那样只记指针（见 ADR 0002）。把模型选择作为 `session/create` 的前置输入，
-   就需要第 1–3 步的缓存先就位。
+   客户端从快照里选；session 起来后由 server **应用已选值**
+   （`session/new` → 校验 → `set_config_option`），不是让用户事后再点；
+4. **deferred session（draft）**：New Thread 只做客户端本地 draft（预分配 id）、
+   首条 prompt 才发 `launchThread` → spawn → 开 session → 发 prompt。
+   注意与 **ADR 0002 的导入惰性登记**区别：导入本来就没有 `session/new` 步骤（只记指针），
+   新建会话的 `session/new` 是 agent 创建上下文的动作，只是在 T3 模型下被推迟到首条消息。
 
 代价：probe 很重（T3 上百模型逐个开 session），且要处理"agent 不支持 delete 时留下空 session"
-（OpenCode 这种情况 T3 也只能放任）。对我们当前规模（本地 PC、agent 数少），
-是否值得引入这层缓存，是一个待决策的取舍——应写 ADR，而不是顺手改。
+（OpenCode 这种情况 T3 也只能放任）；静态 manifest 还引入版本维护成本。
+对我们当前规模（本地 PC、agent 数少），是否值得引入这层缓存，是一个待决策的取舍——
+应写 ADR，而不是顺手改。
 
 ## 5. 相关
 
