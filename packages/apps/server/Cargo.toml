@@ -25,3 +25,8 @@ tracing.workspace = true
 libc.workspace = true
 # 托管 Web 客户端的静态资源（packages/apps/web/dist）。
 tower-http = { version = "0.6", features = ["fs"] }
+
+[dev-dependencies]
+# WS 级集成测试：真实起进程，从 loopback 当作「远端首次连接」。
+tokio = { workspace = true, features = ["process", "io-util"] }
+tokio-tungstenite.workspace = true

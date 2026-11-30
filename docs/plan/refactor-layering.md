@@ -116,7 +116,9 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
   一次性配对码（TTL + 尝试次数，用掉/过期自动换新）、`ClientRegistry`（0600，只存摘要）、`revoke`。
 - `AuthResult` 不再回传全局 token；`/environment` 返回 auth policy 供客户端选择交互。
 - 新增 CLI 管理命令（列出 / 撤销客户端）。
-- 验收：需求 R1–R6 的验收判据逐条可测。
+- 验收：需求 R1–R6 的验收判据逐条可测。WS 级端到端（真实起进程，loopback 当远端首次连接）
+  见 `packages/apps/server/tests/ws_auth.rs`：未认证被拒、配对码错误分类、配对发凭据、
+  凭据复用、撤销断连。
 
 落地细节：`Auth.credential` 按「本机引导凭据 → 已登记凭据 → 一次性配对码 → loopback 信任」
 的顺序判定；失败分类见协议里的 `AuthFailure`（错误码/文案可区分且不含凭据）。
