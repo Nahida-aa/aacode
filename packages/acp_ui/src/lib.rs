@@ -8,7 +8,7 @@ use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, message_editor,
 };
-use iced::widget::{canvas, text_editor};
+use iced::widget::text_editor;
 use iced::{Element, Length};
 
 /// 上下文用量（UI 层简单结构，由宿主从 ThreadEntry::Usage 转换而来）。
@@ -17,73 +17,6 @@ pub struct UiUsage {
     pub used: u64,
     pub size: u64,
     pub cost: Option<(f64, String)>,
-}
-
-/// 右组 token usage 环形进度（Zed CircularProgress 的 iced 版）。
-struct UsageRing {
-    ratio: f32,
-    color: iced::Color,
-    track: iced::Color,
-}
-
-impl<Message> canvas::Program<Message> for UsageRing {
-    type State = ();
-
-    fn draw(
-        &self,
-        _state: &(),
-        renderer: &iced::Renderer,
-        _theme: &iced::Theme,
-        bounds: iced::Rectangle,
-        _cursor: iced::mouse::Cursor,
-    ) -> Vec<canvas::Geometry> {
-        use std::f32::consts::PI;
-        let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let center = frame.center();
-        let radius = (bounds.width.min(bounds.height) / 2.0 - 2.0).max(1.0);
-        let start = -PI / 2.0; // 从 12 点开始，和 Zed 一致
-
-        // 背景整圆。
-        let track = canvas::Path::new(|path| {
-            path.arc(canvas::path::Arc {
-                center,
-                radius,
-                start_angle: iced::Radians(0.0),
-                end_angle: iced::Radians(2.0 * PI),
-            });
-        });
-        frame.stroke(
-            &track,
-            canvas::Stroke {
-                width: 2.0,
-                style: canvas::Style::Solid(self.track),
-                ..Default::default()
-            },
-        );
-
-        // 前景进度弧。
-        if self.ratio > 0.0 {
-            let end = start + 2.0 * PI * self.ratio.min(1.0);
-            let progress = canvas::Path::new(|path| {
-                path.arc(canvas::path::Arc {
-                    center,
-                    radius,
-                    start_angle: iced::Radians(start),
-                    end_angle: iced::Radians(end),
-                });
-            });
-            frame.stroke(
-                &progress,
-                canvas::Stroke {
-                    width: 2.0,
-                    style: canvas::Style::Solid(self.color),
-                    line_cap: canvas::LineCap::Round,
-                    ..Default::default()
-                },
-            );
-        }
-        vec![frame.into_geometry()]
-    }
 }
 
 /// 一个可选模型（UI 层简单结构，由宿主从 capabilities 转换而来）。
@@ -780,24 +713,25 @@ impl AgentPanel {
             if let Some((amount, currency)) = &usage.cost {
                 tip.push_str(&format!(" • Cost {amount:.3} {currency}"));
             }
-            let ratio = usage.used as f32 / usage.size.max(1) as f32;
-            let ring = canvas::Canvas::new(UsageRing {
-                ratio,
-                color: if ratio >= 0.85 {
-                    iced::Color::from_rgb(0.85, 0.6, 0.2) // Zed status().warning
-                } else {
-                    iced::Color {
-                        a: 0.5,
-                        ..colors.text_muted
-                    }
-                },
-                track: iced::Color {
+            let color = if usage.used as f32 / usage.size.max(1) as f32 >= 0.85 {
+                iced::Color::from_rgb(0.85, 0.6, 0.2) // Zed status().warning
+            } else {
+                iced::Color {
+                    a: 0.5,
+                    ..colors.text_muted
+                }
+            };
+            let ring = aa_ui_iced::circular_progress(
+                usage.used as f32,
+                usage.size as f32,
+                16.0,
+                2.0,
+                iced::Color {
                     a: 0.2,
                     ..colors.text_muted
                 },
-            })
-            .width(iced::Length::Fixed(16.0))
-            .height(iced::Length::Fixed(16.0));
+                color,
+            );
             right_actions = right_actions.push(
                 iced::widget::container(Tooltip::new(ring, tip).into_element(theme))
                     .id("aacode-usage"),
