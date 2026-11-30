@@ -4,7 +4,7 @@
 //! `view` 里由这些数据构造。组件只发「打开/关闭/选中」意图。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{PopoverAnchor, PopoverMenu, Toast};
+use aa_ui_iced::{PopoverAnchor, PopoverMenu};
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
@@ -21,8 +21,25 @@ pub struct NewThreadMenu {
     pub anchor: iced::Point,
     /// 菜单所属项目（Zed 只列该 project group 下的 workspace）。
     pub project_id: String,
+    /// 项目所在仓库摘要。Zed 在 `project.repositories(cx).is_empty()` 时
+    /// 连分隔线和 worktree 子菜单都不画，所以这里要在打开菜单时算好。
+    pub repository: Option<aacode_protocol::RepositorySummary>,
     /// `Create New Worktree…` 子菜单左上角；None = 未展开。
     pub worktree_menu: Option<iced::Point>,
+}
+
+/// `Create New Worktree…` 的命名弹层：名字同时用作目录名与分支名。
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorktreeDialog {
+    /// 弹层位置（继承主菜单锚点）。
+    pub anchor: iced::Point,
+    pub project_id: String,
+    /// 依据分支（子菜单里点的 `Based on {branch}`）。
+    pub base_branch: String,
+    /// 输入中的 worktree 名。
+    pub name: String,
+    /// 所在仓库，用来提示目标目录。
+    pub repository: aacode_protocol::RepositorySummary,
 }
 
 /// 菜单宽度（Zed `CONTEXT_MENU_MIN_WIDTH`）。
@@ -40,6 +57,8 @@ pub struct Overlays {
     pub project_search: String,
     /// 项目头 `+` 的 "New Thread In…" 菜单。
     pub new_thread_menu: Option<NewThreadMenu>,
+    /// `Create New Worktree…` 的命名弹层。
+    pub worktree_dialog: Option<WorktreeDialog>,
     /// 连接 server 的浮层锚点。
     pub connect_menu: Option<iced::Point>,
 }
@@ -53,8 +72,11 @@ pub enum Message {
     DismissConnectMenu,
     NewThreadMenuCreate,
     NewThreadMenuWorktreeHover,
-    /// 子菜单占位项 `Based on main`（worktree 尚未接入）。
-    NewThreadMenuWorktree,
+    /// 子菜单里的 `Based on {branch}`：打开命名弹层。
+    NewThreadMenuWorktreeTarget(String),
+    WorktreeNameChanged(String),
+    WorktreeNameSubmit,
+    DismissWorktreeDialog,
     DismissNewThreadMenu,
 }
 
@@ -105,10 +127,54 @@ impl App {
                 self.show_new_thread_worktree_menu();
                 Task::none()
             }
-            Message::NewThreadMenuWorktree => {
-                // 占位项：Zed 会在这里建 worktree；aacode 还没有仓库/worktree 模型。
-                self.overlays.new_thread_menu = None;
-                self.show_toast(Toast::new("Create New Worktree: 尚未接入"))
+            Message::NewThreadMenuWorktreeTarget(base_branch) => {
+                let Some(menu) = self.overlays.new_thread_menu.take() else {
+                    return Task::none();
+                };
+                let Some(repository) = menu.repository else {
+                    return self.show_error_toast("项目不在 git 仓库内".to_owned());
+                };
+                self.overlays.worktree_dialog = Some(WorktreeDialog {
+                    anchor: menu.anchor,
+                    project_id: menu.project_id,
+                    base_branch,
+                    name: String::new(),
+                    repository,
+                });
+                // 打开就把焦点放进输入框（Zed 的命名弹层同样自动聚焦）。
+                iced::widget::operation::focus::<AppMessage>(worktree_name_input_id())
+            }
+            Message::WorktreeNameChanged(value) => {
+                if let Some(dialog) = self.overlays.worktree_dialog.as_mut() {
+                    dialog.name = value;
+                }
+                Task::none()
+            }
+            Message::WorktreeNameSubmit => {
+                let Some(dialog) = self.overlays.worktree_dialog.as_ref() else {
+                    return Task::none();
+                };
+                let name = dialog.name.trim().to_owned();
+                if name.is_empty() {
+                    return self.show_error_toast("worktree 名不能为空".to_owned());
+                }
+                let Some(session) = &self.connection.server else {
+                    return self.show_error_toast("未连接 server，无法创建 worktree".to_owned());
+                };
+                let _ = session
+                    .outgoing
+                    .send(aacode_protocol::ClientMessage::WorktreeCreate {
+                        project_id: dialog.project_id.clone(),
+                        name: name.clone(),
+                        base_branch: dialog.base_branch.clone(),
+                    });
+                self.overlays.worktree_dialog = None;
+                self.connection.status = format!("正在创建 worktree {name}…");
+                Task::none()
+            }
+            Message::DismissWorktreeDialog => {
+                self.overlays.worktree_dialog = None;
+                Task::none()
             }
             Message::DismissNewThreadMenu => {
                 self.overlays.new_thread_menu = None;
@@ -125,9 +191,16 @@ impl App {
             .chrome
             .last_cursor
             .unwrap_or(iced::Point::new(80.0, 40.0));
+        let repository = self
+            .projects
+            .list
+            .iter()
+            .find(|project| project.id == project_id)
+            .and_then(|project| project.repository.clone());
         self.overlays.new_thread_menu = Some(NewThreadMenu {
             anchor: iced::Point::new(center.x + 11.0, center.y + 11.0),
             project_id,
+            repository,
             worktree_menu: None,
         });
     }
@@ -138,7 +211,8 @@ impl App {
         let Some(menu) = self.overlays.new_thread_menu.as_mut() else {
             return;
         };
-        if menu.worktree_menu.is_some() {
+        // 菜单里没有 worktree 项时（非 git 项目）不会收到 hover，这里再兜一层。
+        if menu.repository.is_none() || menu.worktree_menu.is_some() {
             return;
         }
         let cursor = self.chrome.last_cursor.unwrap_or(menu.anchor);
@@ -191,20 +265,33 @@ impl App {
                 AppMessage::Overlays(Message::DismissProjectMenu),
             ));
         }
+        if let Some(dialog) = &self.overlays.worktree_dialog {
+            let popover = PopoverMenu::new(dialog.anchor)
+                .anchor(PopoverAnchor::TopRight)
+                .offset(iced::Vector::new(0.0, 1.0))
+                .content(worktree_dialog_content(
+                    &self.theme_palette,
+                    dialog,
+                ))
+                .min_width(300.0);
+            stack = stack.push(popover.overlay(
+                &self.theme_palette,
+                self.chrome.viewport,
+                AppMessage::Overlays(Message::DismissWorktreeDialog),
+            ));
+        }
         if let Some(menu) = &self.overlays.new_thread_menu {
-            let project_title = self
+            let project = self
                 .projects
                 .list
                 .iter()
-                .find(|project| project.id == menu.project_id)
-                .map(|project| project.title.as_str())
-                .unwrap_or_default();
+                .find(|project| project.id == menu.project_id);
             let is_active = self.projects.current.as_deref() == Some(menu.project_id.as_str());
             stack = stack.push(new_thread_menu_overlay(
                 &self.theme_palette,
                 self.chrome.viewport,
                 menu,
-                project_title,
+                project,
                 is_active,
             ));
         }
@@ -343,7 +430,7 @@ fn new_thread_menu_overlay<'a>(
     theme: &'a AppTheme,
     viewport: iced::Size,
     menu: &'a NewThreadMenu,
-    project_title: &'a str,
+    project: Option<&'a aacode_protocol::Project>,
     is_active: bool,
 ) -> Element<'a, AppMessage> {
     let margin = NEW_THREAD_MENU_MARGIN;
@@ -357,7 +444,7 @@ fn new_thread_menu_overlay<'a>(
     let main = positioned_new_thread_menu(
         new_thread_menu_surface(
             theme,
-            new_thread_menu_content(theme, project_title, is_active),
+            new_thread_menu_content(theme, project, is_active, &menu.repository),
         ),
         Alignment::End,
         iced::Padding {
@@ -386,16 +473,18 @@ fn new_thread_menu_overlay<'a>(
         let sy = point
             .y
             .clamp(margin, (viewport.height - margin).max(margin));
-        stack = stack.push(positioned_new_thread_menu(
-            new_thread_menu_surface(theme, new_thread_worktree_content(theme)),
-            Alignment::Start,
-            iced::Padding {
-                top: sy,
-                left: sx,
-                right: margin,
-                bottom: margin,
-            },
-        ));
+        if let Some(repository) = menu.repository.as_ref() {
+            stack = stack.push(positioned_new_thread_menu(
+                new_thread_menu_surface(theme, new_thread_worktree_content(theme, repository)),
+                Alignment::Start,
+                iced::Padding {
+                    top: sy,
+                    left: sx,
+                    right: margin,
+                    bottom: margin,
+                },
+            ));
+        }
     }
 
     stack.into()
@@ -405,8 +494,9 @@ fn new_thread_menu_overlay<'a>(
 /// `header("New Thread In…")` + workspace 行（带 Check）+ 分隔线 + worktree 子菜单触发器。
 fn new_thread_menu_content<'a>(
     theme: &'a AppTheme,
-    project_title: &'a str,
+    project: Option<&'a aacode_protocol::Project>,
     is_active: bool,
+    repository: &'a Option<aacode_protocol::RepositorySummary>,
 ) -> Element<'a, AppMessage> {
     let colors = theme.colors();
 
@@ -420,15 +510,15 @@ fn new_thread_menu_content<'a>(
             left: 6.0,
         });
 
-    // workspace 行：Zed 用 Check 标出当前激活的 workspace；普通项目（非 worktree）
-    // 没有 worktree 图标，和 `workspace_menu_worktree_labels` 一致。
+    // workspace 行：Zed 用 Check 标出当前激活的 workspace；行内标签见
+    // [`new_thread_workspace_label`]（git 项目显示 worktree 名，非 git 显示文件夹名）。
     // iced 侧只内嵌了窗口控制那几枚 SVG（见 `aa_icons::IconName::svg_bytes`），
     // 所以勾选态和 `aa_ui_iced::ContextMenu` 一样用文本 ✓。
     let check: Option<Element<'_, AppMessage>> =
         is_active.then(|| text("✓").size(13.0).color(colors.text_accent).into());
-    let workspace = new_thread_menu_entry(
+    let workspace = new_thread_menu_custom_entry(
         theme,
-        project_title,
+        new_thread_workspace_label(theme, project),
         check,
         AppMessage::Overlays(Message::NewThreadMenuCreate),
     );
@@ -458,20 +548,164 @@ fn new_thread_menu_content<'a>(
         .on_enter(AppMessage::Overlays(Message::NewThreadMenuWorktreeHover))
         .into();
 
-    column![header, workspace, separator, worktree]
-        .spacing(0)
-        .into()
+    // Zed：这个 project group 没有 git 仓库时，分隔线和 worktree 子菜单整段不画
+    // （`project.is_via_collab() || project.repositories(cx).is_empty()`）。
+    let mut items = column![header, workspace].spacing(0);
+    if repository.is_some() {
+        items = items.push(separator).push(worktree);
+    }
+    items.into()
 }
 
-/// `Create New Worktree…` 的占位子菜单。Zed 按 `worktree_create_targets` 列
-/// `Based on {branch}`；aacode 还没有仓库快照，先用默认分支名占位。
-fn new_thread_worktree_content<'a>(theme: &'a AppTheme) -> Element<'a, AppMessage> {
-    new_thread_menu_entry(
-        theme,
-        "Based on main",
-        None,
-        AppMessage::Overlays(Message::NewThreadMenuWorktree),
-    )
+/// workspace 行的标签 —— Zed `workspace_menu_worktree_labels`：
+///
+/// - 非 git 项目：只有文件夹名，没有图标；
+/// - git 主检出：worktree 图标 + `main`；
+/// - linked worktree：worktree 图标 + 目录名（我们建 worktree 时目录名 = 名字）；
+/// - 项目根在仓库子目录里：显示 `文件夹/worktree`。
+fn new_thread_workspace_label<'a>(
+    theme: &'a AppTheme,
+    project: Option<&'a aacode_protocol::Project>,
+) -> Element<'a, AppMessage> {
+    let colors = theme.colors();
+    let Some(project) = project else {
+        return text("").into();
+    };
+    let label = workspace_menu_label(project);
+    let mut content = row![].align_y(Alignment::Center).spacing(2.0);
+    if label.is_git {
+        // aa_icons 的 iced 侧只有窗口控制图标；worktree 图标用文本近似。
+        content = content.push(text("⎇").size(11.0).color(colors.text_muted));
+    }
+    content = content.push(text(label.primary).size(14.0).color(colors.text));
+    if let Some(secondary) = label.secondary {
+        // Zed 里 `/` 与 worktree 名是 alpha 0.5 的次要色。
+        content = content
+            .push(text("/").size(14.0).color(colors.text_muted))
+            .push(text(secondary).size(14.0).color(colors.text_muted));
+    }
+    content.into()
+}
+
+/// 菜单行标签的数据部分（不依赖 iced，方便单测）。
+struct WorkspaceMenuLabel {
+    /// 有 worktree 图标（git 项目）。
+    is_git: bool,
+    primary: String,
+    secondary: Option<String>,
+}
+
+fn workspace_menu_label(project: &aacode_protocol::Project) -> WorkspaceMenuLabel {
+    let folder = folder_name(&project.path).unwrap_or_else(|| project.title.clone());
+    let Some(repository) = &project.repository else {
+        return WorkspaceMenuLabel {
+            is_git: false,
+            primary: folder,
+            secondary: None,
+        };
+    };
+    let worktree_name = if repository.is_linked_worktree {
+        folder_name(&repository.root).unwrap_or_else(|| folder.clone())
+    } else {
+        "main".to_owned()
+    };
+    if trim_end_slash(&project.path) != trim_end_slash(&repository.root) {
+        // 项目根是仓库子目录：`子目录/worktree`。
+        WorkspaceMenuLabel {
+            is_git: true,
+            primary: folder,
+            secondary: Some(worktree_name),
+        }
+    } else {
+        WorkspaceMenuLabel {
+            is_git: true,
+            primary: worktree_name,
+            secondary: None,
+        }
+    }
+}
+
+fn folder_name(path: &str) -> Option<String> {
+    std::path::Path::new(trim_end_slash(path))
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
+fn trim_end_slash(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\'])
+}
+
+/// `Create New Worktree…` 子菜单：Zed `worktree_create_targets` —— 默认分支，
+/// 以及当前分支（不同才出现）。
+fn new_thread_worktree_content<'a>(
+    theme: &'a AppTheme,
+    repository: &'a aacode_protocol::RepositorySummary,
+) -> Element<'a, AppMessage> {
+    let mut items = column![].spacing(0);
+    for branch in worktree_base_branches(repository) {
+        items = items.push(new_thread_menu_entry(
+            theme,
+            &format!("Based on {branch}"),
+            None,
+            AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(branch.clone())),
+        ));
+    }
+    items.into()
+}
+
+/// 可作 base 的分支：默认分支在前，当前分支不同则追加；detached HEAD 不列。
+fn worktree_base_branches(repository: &aacode_protocol::RepositorySummary) -> Vec<String> {
+    let mut branches = vec![repository.default_branch.clone()];
+    if repository.current_branch != "HEAD" && !branches.contains(&repository.current_branch) {
+        branches.push(repository.current_branch.clone());
+    }
+    branches.retain(|branch| !branch.is_empty());
+    branches
+}
+
+/// 命名弹层内容：标题 / 依据分支 / 名字输入 / 目标目录 / 取消 + 创建。
+fn worktree_dialog_content<'a>(
+    theme: &'a AppTheme,
+    dialog: &'a WorktreeDialog,
+) -> Element<'a, AppMessage> {
+    let colors = theme.colors();
+    let muted = |text_value: String| text(text_value).size(12.0).color(colors.text_muted);
+    let repo_name = std::path::Path::new(&dialog.repository.root)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let target = format!("../worktrees/{repo_name}/{}", dialog.name.trim());
+
+    // 空名字时按钮置灰（`on_press` 只在名字非空时挂）。
+    let create_button = if dialog.name.trim().is_empty() {
+        button("创建")
+    } else {
+        button("创建").on_press(AppMessage::Overlays(Message::WorktreeNameSubmit))
+    };
+
+    column![
+        text("Create New Worktree").size(14).color(colors.text),
+        muted(format!("Based on {}", dialog.base_branch)),
+        text_input("worktree name", &dialog.name)
+            .id(worktree_name_input_id())
+            .on_input(|value| AppMessage::Overlays(Message::WorktreeNameChanged(value)))
+            .on_submit(AppMessage::Overlays(Message::WorktreeNameSubmit))
+            .padding(8),
+        muted(target),
+        row![
+            button("取消").on_press(AppMessage::Overlays(Message::DismissWorktreeDialog)),
+            create_button,
+        ]
+        .spacing(8),
+    ]
+    .spacing(8)
+    .padding(12)
+    .into()
+}
+
+/// 命名弹层输入框的 id（打开时用来聚焦）。
+fn worktree_name_input_id() -> iced::widget::Id {
+    iced::widget::Id::from("worktree-name")
 }
 
 /// 菜单条目 —— Zed `ContextMenu` 的 `ListItem`（14px 字、行高 23px、圆角 4px、
@@ -483,11 +717,20 @@ fn new_thread_menu_entry<'a>(
     on_press: AppMessage,
 ) -> Element<'a, AppMessage> {
     let colors = theme.colors();
-    let mut content = row![
-        text(label.to_owned()).size(14.0).color(colors.text),
-        iced::widget::Space::new().width(Length::Fill),
-    ]
-    .align_y(Alignment::Center);
+    let start: Element<'a, AppMessage> = text(label.to_owned()).size(14.0).color(colors.text).into();
+    new_thread_menu_custom_entry(theme, start, end, on_press)
+}
+
+/// 同上，但左侧是一个自定义元素（workspace 行要画 worktree 图标与次要名）。
+fn new_thread_menu_custom_entry<'a>(
+    theme: &'a AppTheme,
+    start: Element<'a, AppMessage>,
+    end: Option<Element<'a, AppMessage>>,
+    on_press: AppMessage,
+) -> Element<'a, AppMessage> {
+    let colors = theme.colors();
+    let mut content = row![start, iced::widget::Space::new().width(Length::Fill)]
+        .align_y(Alignment::Center);
     if let Some(end) = end {
         content = content.push(end);
     }
@@ -561,6 +804,28 @@ fn positioned_new_thread_menu<'a>(
         .into()
 }
 
+/// 测试用：一个项目（仓库摘要正常由 server 下发，这里直接构造）。
+#[cfg(test)]
+pub(crate) fn test_project(
+    id: &str,
+    title: &str,
+    repository: Option<&str>,
+) -> aacode_protocol::Project {
+    let root = format!("/tmp/aacode-{id}");
+    aacode_protocol::Project {
+        id: id.to_owned(),
+        path: root.clone(),
+        title: title.to_owned(),
+        created_at: "0".into(),
+        repository: repository.map(|branch| aacode_protocol::RepositorySummary {
+            root: root.clone(),
+            default_branch: branch.to_owned(),
+            current_branch: branch.to_owned(),
+            is_linked_worktree: false,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,23 +872,36 @@ mod tests {
         assert!(app.overlays.project_menu.is_none());
     }
 
-    /// `Create New Worktree…` 子菜单是占位：悬停展开、点击只给提示，不新建会话。
+    /// `Create New Worktree…` 子菜单按仓库分支列 base（Zed `worktree_create_targets`），
+    /// 点一条打开命名弹层。
     #[test]
-    fn new_thread_menu_worktree_submenu_is_a_placeholder() {
-        use aacode_protocol::Project;
-
+    fn new_thread_menu_worktree_submenu_lists_base_branches() {
         let (mut app, _) = App::boot();
-        app.projects.list.push(Project {
-            id: "p1".into(),
-            path: "/tmp".into(),
-            title: "tmp-project".into(),
-            created_at: "0".into(),
-        });
+        app.projects
+            .list
+            .push(test_project("p1", "tmp-project", Some("main")));
         app.projects.current = Some("p1".into());
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Sessions(
             crate::sessions::Message::NewThreadInProject("p1".into()),
         ));
+        assert!(
+            app.overlays
+                .new_thread_menu
+                .as_ref()
+                .unwrap()
+                .repository
+                .is_some(),
+            "server 下发了仓库摘要，应显示 worktree 项"
+        );
+
+        {
+            // git 项目：行首是 worktree 图标，主检出的 worktree 名是 `main`
+            // （Zed `workspace_menu_worktree_labels`），不显示 project title。
+            let mut ui = iced_test::simulator(app.view(iced::window::Id::unique()));
+            assert!(ui.find("⎇").is_ok(), "git 项目应有 worktree 图标");
+            assert!(ui.find("main").is_ok(), "主检出的 worktree 名是 main");
+        }
 
         // 悬停 `Create New Worktree…`：子菜单贴在主菜单右侧、与悬停行顶部对齐。
         app.chrome.last_cursor = Some(iced::Point::new(120.0, 120.0));
@@ -635,13 +913,154 @@ mod tests {
 
         {
             let mut ui = iced_test::simulator(app.view(iced::window::Id::unique()));
-            assert!(ui.find("tmp-project").is_ok(), "菜单行应显示项目名");
-            assert!(ui.find("Based on main").is_ok(), "应画出占位子菜单");
+            assert!(ui.find("Based on main").is_ok(), "子菜单应列出默认分支");
         }
 
-        // 占位项点击：关菜单 + toast，不新建会话。
-        let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktree));
-        assert!(app.overlays.new_thread_menu.is_none());
-        assert!(app.toast.toast.is_some());
+        // 点 `Based on main`：关菜单、打开命名弹层。
+        let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(
+            "main".into(),
+        )));
+        assert!(app.overlays.new_thread_menu.is_none(), "选完 base 应关菜单");
+        let dialog = app
+            .overlays
+            .worktree_dialog
+            .as_ref()
+            .expect("应打开命名弹层");
+        assert_eq!(dialog.base_branch, "main");
+
+        {
+            let mut ui = iced_test::simulator(app.view(iced::window::Id::unique()));
+            assert!(ui.find("Create New Worktree").is_ok(), "应显示弹层标题");
+            assert!(ui.find("Based on main").is_ok(), "应显示依据分支");
+            assert!(ui.find("创建").is_ok(), "应有创建按钮");
+        }
+    }
+
+    /// 菜单行的标签随 git 状态变化（Zed `workspace_menu_worktree_labels`）。
+    #[test]
+    fn workspace_row_label_follows_repository_state() {
+        use aacode_protocol::{Project, RepositorySummary};
+
+        let project = |path: &str, repository: Option<RepositorySummary>| Project {
+            id: "p1".into(),
+            path: path.into(),
+            title: "标题".into(),
+            created_at: "0".into(),
+            repository,
+        };
+        let repo = |root: &str, linked: bool| {
+            Some(RepositorySummary {
+                root: root.into(),
+                default_branch: "main".into(),
+                current_branch: "main".into(),
+                is_linked_worktree: linked,
+            })
+        };
+
+        // 非 git：无图标、文件夹名。
+        let label = workspace_menu_label(&project("/tmp/demo", None));
+        assert!(!label.is_git);
+        assert_eq!(label.primary, "demo");
+        assert_eq!(label.secondary, None);
+
+        // git 主检出：图标 + `main`。
+        let label = workspace_menu_label(&project("/tmp/demo", repo("/tmp/demo", false)));
+        assert!(label.is_git);
+        assert_eq!(label.primary, "main");
+        assert_eq!(label.secondary, None);
+
+        // linked worktree：图标 + 目录名。
+        let label = workspace_menu_label(&project(
+            "/tmp/worktrees/demo/nimble-sky",
+            repo("/tmp/worktrees/demo/nimble-sky", true),
+        ));
+        assert!(label.is_git);
+        assert_eq!(label.primary, "nimble-sky");
+        assert_eq!(label.secondary, None);
+
+        // 项目根在仓库子目录：`子目录/worktree`。
+        let label = workspace_menu_label(&project("/tmp/demo/crates/app", repo("/tmp/demo", false)));
+        assert!(label.is_git);
+        assert_eq!(label.primary, "app");
+        assert_eq!(label.secondary.as_deref(), Some("main"));
+    }
+
+    /// 命名弹层：空名字不提交；没连 server 时提示并保留弹层。
+    #[test]
+    fn worktree_dialog_validates_name_and_requires_server() {
+        let (mut app, _) = App::boot();
+        app.projects
+            .list
+            .push(test_project("p1", "tmp-project", Some("main")));
+        app.projects.current = Some("p1".into());
+        app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
+        let _ = app.update(AppMessage::Sessions(
+            crate::sessions::Message::NewThreadInProject("p1".into()),
+        ));
+        let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeHover));
+        let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(
+            "main".into(),
+        )));
+
+        // 空名字：报错但弹层留着，方便接着输入。
+        let _ = app.update(AppMessage::Overlays(Message::WorktreeNameSubmit));
+        assert!(app.overlays.worktree_dialog.is_some());
+        assert!(app.toast.toast.is_some(), "空名字应给提示");
+
+        // 有名字但没有 server：同样留在弹层里报错（路径只能在 server 侧解释）。
+        let _ = app.update(AppMessage::Overlays(Message::WorktreeNameChanged(
+            "nimble-sky".into(),
+        )));
+        {
+            // 目标目录提示跟着输入变化（`<仓库父目录>/worktrees/<仓库名>/<name>`）。
+            let mut ui = iced_test::simulator(app.view(iced::window::Id::unique()));
+            assert!(
+                ui.find("../worktrees/aacode-p1/nimble-sky").is_ok(),
+                "弹层应提示 worktree 的目标目录"
+            );
+        }
+        let _ = app.update(AppMessage::Overlays(Message::WorktreeNameSubmit));
+        assert!(app.overlays.worktree_dialog.is_some());
+
+        let _ = app.update(AppMessage::Overlays(Message::DismissWorktreeDialog));
+        assert!(app.overlays.worktree_dialog.is_none());
+    }
+
+    /// 非 git 项目：Zed 在 `repositories(cx).is_empty()` 时不画分隔线和 worktree 子菜单。
+    #[test]
+    fn new_thread_menu_hides_worktree_entry_without_repository() {
+        let (mut app, _) = App::boot();
+        app.projects
+            .list
+            .push(test_project("p1", "plain-project", None));
+        app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
+        let _ = app.update(AppMessage::Sessions(
+            crate::sessions::Message::NewThreadInProject("p1".into()),
+        ));
+
+        {
+            let menu = app.overlays.new_thread_menu.as_ref().expect("菜单应打开");
+            assert!(menu.repository.is_none(), "没有仓库摘要就是非 git 项目");
+            let mut ui = iced_test::simulator(app.view(iced::window::Id::unique()));
+            assert!(ui.find("New Thread In…").is_ok(), "菜单 header 仍应保留");
+            // 非 git 项目：没有 worktree 图标，行内是文件夹名。
+            assert!(ui.find("aacode-p1").is_ok(), "菜单行应显示文件夹名");
+            assert!(ui.find("⎇").is_err(), "非 git 项目不应有 worktree 图标");
+            assert!(
+                ui.find("Create New Worktree…").is_err(),
+                "非 git 项目不应有 worktree 子菜单"
+            );
+        }
+
+        // 即便收到 hover 消息也不会展开子菜单。
+        let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeHover));
+        assert!(
+            app.overlays
+                .new_thread_menu
+                .as_ref()
+                .unwrap()
+                .worktree_menu
+                .is_none()
+        );
     }
 }

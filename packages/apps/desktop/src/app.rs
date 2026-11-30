@@ -494,13 +494,14 @@ impl App {
 mod tests {
     use super::*;
 
-    #[test]
-    fn gui_renders_server_projects_and_new_thread_uses_current_agent() {
-        use aacode_protocol::{HostMessage, Project, ServerCapabilities, ServerDescriptor};
+    /// 已连上 server、且 server 配了一个 agent 的 app（握手最小版）。
+    fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_protocol::ClientMessage>)
+    {
+        use aacode_protocol::{ServerCapabilities, ServerDescriptor};
         use acp_client::AgentDescriptor;
 
         let (mut app, _) = App::boot();
-        let (outgoing, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (outgoing, rx) = tokio::sync::mpsc::unbounded_channel();
         let descriptor = ServerDescriptor {
             server_id: "test-server".into(),
             label: "test".into(),
@@ -529,17 +530,19 @@ mod tests {
             args: vec![],
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::Agents {
+            crate::server_client::Event::Host(aacode_protocol::HostMessage::Agents {
                 agents: vec![agent],
             }),
         )));
-        let project_dir = crate::overlays::temp_git_repo("new-thread-menu");
-        let project = Project {
-            id: "p1".into(),
-            path: project_dir.to_string_lossy().into_owned(),
-            title: "tmp-project".into(),
-            created_at: "0".into(),
-        };
+        (app, rx)
+    }
+
+    #[test]
+    fn gui_renders_server_projects_and_new_thread_uses_current_agent() {
+        use aacode_protocol::HostMessage;
+
+        let (mut app, mut rx) = connected_app();
+        let project = crate::overlays::test_project("p1", "tmp-project", Some("main"));
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Host(HostMessage::Projects {
                 projects: vec![project],
@@ -593,6 +596,42 @@ mod tests {
             }
         }
         assert!(found, "应发出 SessionNew");
+    }
+
+    /// server 建好 worktree 后：切到新项目，并在当前 agent 下起一条新会话。
+    #[test]
+    fn worktree_created_switches_project_and_starts_thread() {
+        use aacode_protocol::HostMessage;
+
+        let (mut app, mut rx) = connected_app();
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::WorktreeCreated {
+                project: crate::overlays::test_project("p2", "nimble-sky", Some("nimble-sky")),
+                sequence: 2,
+            }),
+        )));
+
+        assert_eq!(app.projects.current.as_deref(), Some("p2"), "应切到新项目");
+        assert_eq!(
+            app.projects.path.as_deref(),
+            Some(std::path::Path::new("/tmp/aacode-p2")),
+            "右栏项目面板应指向新 worktree"
+        );
+        assert!(
+            app.projects.list.iter().any(|project| project.id == "p2"),
+            "新项目应进列表"
+        );
+
+        let mut found = false;
+        while let Ok(message) = rx.try_recv() {
+            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id } = message {
+                assert_eq!(agent, "fake");
+                assert_eq!(project_id, "p2");
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "应在 worktree 项目下发出 SessionNew");
     }
 
     #[test]

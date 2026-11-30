@@ -85,6 +85,7 @@ impl App {
                         path: path.to_string_lossy().into_owned(),
                         title,
                         created_at: "0".into(),
+                        repository: None,
                     });
                     self.projects.current = Some(id);
                     self.rebuild_thread_groups();

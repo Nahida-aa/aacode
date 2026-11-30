@@ -231,6 +231,34 @@ impl App {
                 self.upsert_project(project);
                 self.rebuild_thread_groups();
             }
+            HostMessage::WorktreeCreated { project, sequence } => {
+                // 只发给发起方：切到新 worktree 并在当前 agent 下起一条新会话
+                // （Zed `create_worktree_workspace` 也是打开新 workspace 后新建线程）。
+                self.projects.sequence = Some(sequence);
+                let project_id = project.id.clone();
+                let path = std::path::PathBuf::from(&project.path);
+                self.upsert_project(project);
+                self.projects.current = Some(project_id.clone());
+                self.projects.path = Some(path.clone());
+                self.rebuild_thread_groups();
+                self.connection.status = format!("已创建 worktree {project_id}");
+                return Task::batch([
+                    self.start_new_thread(project_id),
+                    // 右栏项目面板跟着切到新 worktree。
+                    Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                crate::right_sidebar::load_entries(&path)
+                            })
+                            .await
+                            .unwrap_or_default()
+                        },
+                        |entries| {
+                            AppMessage::Projects(crate::projects::Message::EntriesLoaded(entries))
+                        },
+                    ),
+                ]);
+            }
             HostMessage::Entry { session_id, entry } => {
                 // 状态更新不塞进聊天区，而是驱动侧边栏的状态/计时。
                 if let acp_client::ThreadEntry::State(state) = &entry {

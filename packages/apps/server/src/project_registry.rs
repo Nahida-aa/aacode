@@ -128,6 +128,8 @@ impl ProjectRegistry {
                     .unwrap_or_else(|| "project".into())
             }),
             created_at: now(),
+            // 仓库摘要只在推送前临时探测，不进持久化数据。
+            repository: None,
         };
         projects.insert(project.id.clone(), project.clone());
         let sequence = self.bump();

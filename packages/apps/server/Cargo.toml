@@ -9,6 +9,7 @@ edition = "2024"
 [dependencies]
 acp_client.workspace = true
 aacode_protocol.workspace = true
+aacode_worktree.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time"] }
 axum.workspace = true
 futures.workspace = true

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acp_client::{ConfigOptionChoice, SessionInput};
+use aacode_worktree::{create_linked_worktree, repository_summary};
 use agents::AgentRegistry;
 use environment::{ServerDescriptor, descriptor, load_or_create_access_token, write_local_bootstrap};
 use axum::{
@@ -26,7 +27,7 @@ use axum::{
 };
 use futures::{SinkExt, StreamExt};
 use project_registry::ProjectRegistry;
-use protocol::{ClientMessage, HostMessage};
+use protocol::{ClientMessage, HostMessage, Project};
 use rand::Rng;
 use session_registry::SessionRegistry;
 use tokio::net::TcpListener;
@@ -331,7 +332,7 @@ async fn handle_client(
                             };
                             if created {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
-                                    project: project.clone(),
+                                    project: with_repository(project.clone()).await,
                                     origin: Some(client_id.clone()),
                                     sequence,
                                 });
@@ -386,7 +387,12 @@ async fn handle_client(
                         let sequence = state.projects.sequence();
                         // 客户端已有同等或更新的版本 → 不发快照，靠增量续传。
                         if !after_sequence.is_some_and(|known| known >= sequence) {
-                            let projects = state.projects.list();
+                            // 仓库摘要每次下发前重算（分支/worktree 会变，不落盘）。
+                            let mut projects = state.projects.list();
+                            for project in projects.iter_mut() {
+                                project.repository =
+                                    repository_summary(Path::new(&project.path)).await;
+                            }
                             let sessions = state.registry.list().await;
                             let mut recent: Vec<(u64, String)> = Vec::new();
                             for session in sessions {
@@ -412,7 +418,7 @@ async fn handle_client(
                         match state.projects.add(&path, title) {
                             Ok((project, sequence)) => {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
-                                    project,
+                                    project: with_repository(project).await,
                                     origin: Some(client_id.clone()),
                                     sequence,
                                 });
@@ -428,10 +434,50 @@ async fn handle_client(
                         match state.projects.update(&id, title) {
                             Ok((project, sequence)) => {
                                 let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
-                                    project,
+                                    project: with_repository(project).await,
                                     origin: Some(client_id.clone()),
                                     sequence,
                                 });
+                            }
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                            }
+                        }
+                    }
+                    ClientMessage::WorktreeCreate { project_id, name, base_branch } => {
+                        let Some(source) = state.projects.get(&project_id) else {
+                            writer.send(WsMessage::Text(
+                                HostMessage::Error { message: format!("未知项目: {project_id}") }
+                                    .to_json().into()
+                            )).await?;
+                            continue;
+                        };
+                        let worktree = match create_linked_worktree(&source.path, &name, &base_branch).await {
+                            Ok(path) => path,
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
+                        let title = name.trim().to_owned();
+                        match state.projects.add(&worktree.to_string_lossy(), Some(title)) {
+                            Ok((project, sequence)) => {
+                                let project = with_repository(project).await;
+                                // 其他客户端靠 ProjectAdded 更新项目表；发起方另收
+                                // WorktreeCreated 切过去并新建会话（同连接顺序确定）。
+                                let _ = state.broadcast_tx.send(HostMessage::ProjectAdded {
+                                    project: project.clone(),
+                                    origin: Some(client_id.clone()),
+                                    sequence,
+                                });
+                                writer.send(WsMessage::Text(
+                                    HostMessage::WorktreeCreated { project, sequence }
+                                        .to_json().into()
+                                )).await?;
                             }
                             Err(error) => {
                                 writer.send(WsMessage::Text(
@@ -554,4 +600,11 @@ fn generate_code() -> String {
     (0..6)
         .map(|_| rng.random_range(b'0'..=b'9') as char)
         .collect()
+}
+
+/// 探测项目所在仓库并补上摘要（下发前调用；不在 git 仓库内则为 None）。
+async fn with_repository(project: Project) -> Project {
+    let mut project = project;
+    project.repository = repository_summary(Path::new(&project.path)).await;
+    project
 }

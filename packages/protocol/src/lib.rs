@@ -8,6 +8,23 @@ use acp_client::{
 };
 use serde::{Deserialize, Serialize};
 
+/// 项目所在 git 仓库的摘要（server 用 `aacode_worktree` 探测，随 `Project` 下发）。
+///
+/// 不落盘：分支和工作树随时会变，每次下发前由 server 重新探测。
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct RepositorySummary {
+    /// 工作树根目录（server 所在设备上的绝对路径）。
+    pub root: String,
+    /// 默认分支：`origin/HEAD` 指向的分支；没有远端时回退当前分支。
+    pub default_branch: String,
+    /// 当前检出的分支（detached 时是 `HEAD`）。
+    pub current_branch: String,
+    /// 是否 `git worktree add` 出来的 linked worktree（主检出为 false）。
+    /// 菜单里主检出的 worktree 名显示 `main`，linked worktree 显示目录名。
+    #[serde(default)]
+    pub is_linked_worktree: bool,
+}
+
 /// 项目 = 命名后的工作目录，server 端持有并持久化。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Project {
@@ -15,6 +32,9 @@ pub struct Project {
     pub path: String,
     pub title: String,
     pub created_at: String,
+    /// 仓库摘要；不在 git 仓库内为 None（对应 Zed `repositories().is_empty()`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<RepositorySummary>,
 }
 
 /// 目录条目（供远程 GUI 选路径）。
@@ -55,6 +75,13 @@ pub enum ClientMessage {
     ProjectUpdate { id: String, title: String },
     /// 删除项目（不删磁盘目录）。
     ProjectRemove { id: String },
+    /// 在项目所在仓库新建 linked worktree，并登记成新项目。
+    /// `name` 同时用作目录名与分支名；`base_branch` 为空表示基于 HEAD。
+    WorktreeCreate {
+        project_id: String,
+        name: String,
+        base_branch: String,
+    },
     /// 浏览 server 所在设备的目录（远程 GUI 选路径用）。
     ProjectBrowse { path: String },
     /// 发一条 prompt（默认 steer：插入当前回合）。
@@ -109,6 +136,8 @@ pub enum HostMessage {
     Projects { projects: Vec<Project>, recent: Vec<String>, sequence: u64 },
     /// 项目新增/更新（按 id upsert）。origin 只有发起方切当前项目。
     ProjectAdded { project: Project, origin: Option<String>, sequence: u64 },
+    /// worktree 已创建并登记成项目；只发给发起方，用来切过去并新建会话。
+    WorktreeCreated { project: Project, sequence: u64 },
     /// 项目删除。
     ProjectRemoved { project_id: String, origin: Option<String>, sequence: u64 },
     /// 目录浏览结果。
