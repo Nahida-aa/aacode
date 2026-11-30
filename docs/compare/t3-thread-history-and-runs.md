@@ -87,6 +87,30 @@ fetchEnvironmentThreadHistoryPage({
 `node:sqlite`，worker 里持有 `DatabaseSync`）。历史分页读的是持久化后的投影，
 所以客户端断线/刷新后仍能按 cursor 往回翻。
 
+### 5.1 为什么自己存一份，外部继续聊会不会过时
+
+`getThreadHistoryPage` 的实现是 `ProjectionStore` 直接查自己的事件日志
+（`orchestration_events` 等表，`apps/server/src/orchestration-v2/ProjectionStore.ts:7949`），
+**不从 provider 回读**。也就是说 t3code 确实维护了一份自己的会话副本，而不是「历史在 agent 里、
+自己只存指针」。原因是它要存的东西 ACP 没有：
+
+- Run / RunAttempt（排队、steer、重试原因、superseded）；
+- 权限决策、计划、时间线视图、未读水位（`lastVisitedAt`）、checkpoint 关联；
+- 分页读取所依赖的稳定 id 与顺序（provider 的 `load` 不保证重放，opencode 实测就不重放上下文）。
+
+过时问题按三种情况处理：
+
+1. **用户在 t3code 里聊**：t3 是 provider 的唯一驱动方，事件全部经过它并落库，副本完整。
+2. **用户绕过 t3，直接用 agent CLI 继续同一个 provider session**：t3 不会自动看到这段增量。
+   它的做法是**导入**而非持续同步：扫描 provider 会话后以 `thread.create` +
+   `importedNativeThread` 登记（`Orchestrator.ts:17395-17416`），之后由 t3 驱动才继续写。
+3. **导入线程的上下文何时接上**：`message.dispatch` 遇到 `importedNativeThread` 时在
+   首次派发建立/派生 provider thread 映射（`Orchestrator.ts:4288-4324`），
+   即「第一次真正发送」时才接回 agent；t3 的 UI 历史仍来自自己的库，不从 provider 回填。
+
+结论：t3code 接受「外部继续聊的增量不可见」，靠重新导入/扫描补，不做双向合并。
+
+
 ## 6. 与 aacode 现状对比
 
 | 能力 | t3code | aacode 现状 |
