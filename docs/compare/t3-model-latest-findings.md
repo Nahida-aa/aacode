@@ -40,7 +40,7 @@
 
 | 层 | 位置 | 作用 |
 |---|---|---|
-| bundle manifest | `apps/server/src/provider/model-manifest.json`、`ModelManifest.ts:21,110-111,185-197` | 离线基线，远端 fetch 在版本间更新 |
+| bundle manifest | `apps/server/src/provider/model-manifest.json`、`ModelManifest.ts:21,110-111,185-197` | **仅用于专用 driver**（Codex/Claude/Antigravity），ACP agent 完全不用 |
 | probe/live 缓存 | `driver.ts:77-85,96-108,906-925,938-961` | 成功 TTL 15min / provisional 30s；version+launchIdentity 门控；重复打开 picker 通常不真 probe |
 | learned options | `learnedModelOptions.ts:56-127,194-231` | 按 agent version 存磁盘；**真实会话学到的覆盖缓存，discovery 只填缺口**（`:56-58`） |
 
@@ -109,3 +109,21 @@ deferred session 改变了"New Thread 就 spawn"的现有行为（需要改 sess
 
 注意：用户提醒的"ACP 可扩展能力（下划线字段/方法）"我们已经认真查证——结论是它适合
 传自定义元数据/自定义 RPC，但**不适合**表达"无痕 session"这种需要对方配合改变持久化行为的语义。
+
+## 8. 用户本地实测：manifest 确实不用于 ACP 提供商（2026-11-30）
+
+用户在 t3code 实际使用 `codebuddy acp`。本地数据验证：
+
+- `~/.t3/userdata/settings.json`：`acpRegistry_codebuddy_code` 的 `driver = "acpRegistry"`、
+  `agentId = "codebuddy-code"`——**标准 ACP agent，不是专用 provider**；
+- `~/.t3/caches/acpRegistry_codebuddy_code.json`：17 个模型
+  （`hy4std`/`hy4flash`/`deepseek-v4.1-flash`/`glm-5.4`...，version 2.188.0），
+  来自 ACP probe 缓存；
+- `~/.t3/userdata/model-manifest.json` 的 `currentModels`/`providers` 只有
+  codex/claudeAgent/antigravity，**不含 codebuddy，也不含上述任何模型 slug**；
+- 全仓 grep：manifest 应用函数只出现在 `CodexDriver.ts`/`ClaudeDriver.ts`/
+  `AntigravityDriver.ts`；`packages/provider-acp-registry/src` 零引用。
+
+**结论**：manifest 只服务 3 个专用 driver；所有 ACP agent（含 codebuddy/opencode）
+的模型来自 `session/new` configOptions + `config_option_update` + learned options 缓存。
+aacode 全是标准 ACP agent，不需要 manifest。

@@ -167,12 +167,19 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
    T3 的 `--patch` 是 dsh CLI 专有配置覆盖层。策略：
    优先精确 `session/delete`（agent 声明时）→ 特定 agent 专有参数 → 独立 cwd 兜底 →
    **UI 不承诺不留痕**（见 `../compare/t3-model-latest-findings.md §7`）。
-3. **静态 manifest 直接用 t3code 的做法**：bundle + 从 T3 CDN
-   `https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json`
-   拉，按 `updatedAt` 门控 + 5min on-demand TTL。
-   注意：T3 manifest 的 `providers` 只有 codex/claudeAgent/antigravity 三家（无 opencode），
-   所以 manifest 是"少数 provider 的离线基线"，其余 agent（含 opencode）的模型靠 probe 缓存——
-   这与 T3 自身做法一致，不是缺陷。
+3. ~~静态 manifest 直接用 t3code 的做法~~ **已修正（2026-11-30）**：
+   原判断"manifest 是少数 provider 的离线基线，其余靠 probe"是**错的**。
+   实测确认：T3 的 `model-manifest.json` **只用于 3 个专用 driver**
+   （`CodexDriver` / `ClaudeDriver` / `AntigravityDriver`，见
+   `apps/server/src/provider/Drivers/*Driver.ts` 的 `applyModelCatalog` 调用），
+   **`provider-acp-registry`（所有 ACP agent）完全不引用 manifest**
+   （`grep modelCatalog|applyModelCatalog packages/provider-acp-registry/src` 零命中）。
+   用户本地证据：`~/.t3/userdata/settings.json` 里的 codebuddy 是
+   `driver: "acpRegistry"`，其 17 个模型来自
+   `~/.t3/caches/acpRegistry_codebuddy_code.json`（ACP probe 缓存），
+   这些模型 slug（`hy4std`/`hy4flash`/`deepseek-v4.1-flash`...）在 manifest 里一个都没有。
+   **结论**：aacode 全是标准 ACP agent，没有专用 driver，因此**不需要 manifest**；
+   模型只来自 ACP `session/new` 的 configOptions + learned options 缓存（2a 已实现）。
 
 借鉴组合（按价值排序，来自 `../compare/t3-model-latest-findings.md §6`）：
 manifest 变化才刷新 + 单 session 内切模型分批发现 + 按 agent version 缓存 learned options
@@ -185,7 +192,7 @@ manifest 变化才刷新 + 单 session 内切模型分批发现 + 按 agent vers
 | 阶段 | 提交 | 内容 |
 |---|---|---|
 | 2a | `61262ac` | `AgentCapabilitiesSummary.models`；v1/v2 probe 读 session/new 的 model configOptions（v2 还会 delete/close 探测 session）；端到端验证 glm 读到 4 个模型 |
-| 2b | `f279301` | 复用 t3code `model-manifest.json` 作为 bundle；agent id → provider key 映射；CDN 拉取 + 5min TTL + `updatedAt` 门控；capabilities 命令用 manifest 兜底 |
+| 2b | `f279301`（**已撤销**） | 曾复用 t3code manifest 做兜底——错误：manifest 只用于专用 driver，不用于 ACP agent；见下方撤销记录 |
 | 2c | `7ede619` | deferred session：New Thread 创建 PendingSession（不 spawn），首条消息经 `handle()` 提升为 Live；`SessionNew.model` 传入，session/new 后应用 |
 | 2d | `263d0d4` | CLI `/new <agent> <project> [model]`；acp_ui 模型菜单从 capabilities 读（替换硬编码 3 项）；desktop 在 Agents 事件后请求 capabilities 并更新面板 |
 
@@ -197,3 +204,16 @@ acp_types 6 + acp_runtime 2 + acp_ui 3 + server 13 个测试通过。
 - desktop 模型菜单选中后只更新显示，尚未发 `ConfigOptionSelect` 给 server 切模型
   （当前模型通过 `SessionNew` 在建会话时应用）；
 - manifest 只覆盖 codex/claude/antigravity 三家（T3 原样），其余靠 probe。
+
+### 2b 撤销记录（2026-11-30，同日）
+
+用户质疑"manifest 只用于 3 个专用 provider"，查证后确认成立（见上面最终决策 3 的修正）：
+- T3 的 manifest 应用函数只被 `CodexDriver` / `ClaudeDriver` / `AntigravityDriver` 调用；
+  `provider-acp-registry` 零引用；
+- 用户本地 codebuddy（`driver: acpRegistry`）的 17 个模型来自 ACP probe 缓存，
+  manifest 里既无 codebuddy 也无这些模型 slug。
+
+因此 **2b 的 manifest 兜底是错的**：把专用 CLI 的模型 slug 猜测成 ACP agent 会接受的 ID，
+违反 ADR 0001（不特判 agent、模型必须来自 agent 自己的声明）。
+已移除 `model_catalog.rs` / `assets/model-manifest.json` / reqwest 依赖 / server 中的兜底逻辑。
+模型列表的唯一来源仍是 2a 的 ACP probe（session/new configOptions + learned options 缓存）。
