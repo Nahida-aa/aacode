@@ -399,11 +399,22 @@ impl App {
                         }
                         _ => None,
                     });
+                // Fast Mode：ACP category=speed 的 boolean option（true = 更快）。
+                let fast_mode = options
+                    .iter()
+                    .find(|option| option.category == "speed")
+                    .and_then(|option| match &option.kind {
+                        acp_types::ConfigOptionKind::Boolean { current_value } => {
+                            Some(*current_value)
+                        }
+                        _ => None,
+                    });
                 if let Some(panel) = self.sessions.panels.get_mut(&session_id) {
                     panel.set_thought_level(thought_level);
                     if let Some(id) = model_id {
                         panel.set_current_model(&id);
                     }
+                    panel.set_fast_mode(fast_mode);
                 }
                 self.sessions.config_options.insert(session_id, options);
             }

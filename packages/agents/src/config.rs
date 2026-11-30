@@ -20,6 +20,7 @@ const CANDIDATES: &[(&str, &[&str])] = &[
     ("gemini-acp", &[]),
     ("auggie", &["acp"]),
     ("pi-acp", &[]),
+    ("codebuddy-code", &["--acp"]),
 ];
 
 /// 设置文件路径：`$AACODE_SETTINGS`，否则 `{config_dir}/aacode/settings.jsonc`。

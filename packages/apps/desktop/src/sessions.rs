@@ -87,6 +87,7 @@ pub enum Message {
     ToggleFollow,
     ToggleModelMenu,
     ToggleThoughtLevelMenu,
+    ToggleFastMode,
     SelectModel(String),
     SelectThoughtLevel(String),
     HoverExpand(bool),
@@ -270,6 +271,11 @@ impl App {
             Message::ToggleThoughtLevelMenu => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleThoughtLevelMenu);
+                Task::none()
+            }
+            Message::ToggleFastMode => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::ToggleFastMode);
                 Task::none()
             }
             Message::SelectModel(name) => {

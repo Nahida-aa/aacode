@@ -324,6 +324,29 @@ impl App {
                 self.send_config_select("thought_level", level);
                 task
             }
+            acp_ui::Message::ToggleFastMode => {
+                let task = self.update_sessions(SessionsMessage::ToggleFastMode);
+                if let Some(session_id) = self.sessions.current.clone() {
+                    if let Some(options) = self.sessions.config_options.get(&session_id) {
+                        if let Some(option) = options.iter().find(|o| o.category == "speed") {
+                            if let acp_types::ConfigOptionKind::Boolean { current_value } = &option.kind {
+                                if let Some(server) = &self.connection.server {
+                                    let _ = server.outgoing.send(
+                                        aacode_protocol::ClientMessage::ConfigOptionSelect {
+                                            session_id,
+                                            config_id: option.config_id.clone(),
+                                            value: acp_types::ConfigOptionValueChoice::Boolean {
+                                                value: !current_value,
+                                            },
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                task
+            }
             acp_ui::Message::HoverExpand(hovered) => {
                 self.update_sessions(SessionsMessage::HoverExpand(hovered))
             }

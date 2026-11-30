@@ -57,10 +57,11 @@ fn category_name(category: &Option<acp::SessionConfigOptionCategory>) -> String 
         Some(acp::SessionConfigOptionCategory::Mode) => "mode".into(),
         Some(acp::SessionConfigOptionCategory::ModelConfig) => "model_config".into(),
         Some(acp::SessionConfigOptionCategory::ThoughtLevel) => "thought_level".into(),
-        Some(acp::SessionConfigOptionCategory::Other(name)) => format!("other:{name}"),
+        // Speed 在部分 schema crate 版本里仍是 feature-gated 的 UNSTABLE 变体，
+        // 线上值落到 Other("speed")；保留原始名字让 UI 能识别它。
+        Some(acp::SessionConfigOptionCategory::Other(name)) => name.clone(),
         Some(_) => "other".into(),
         None => "other".into(),
-        _ => "other".into(),
     }
 }
 
@@ -176,7 +177,9 @@ pub fn from_v1(options: &[agent_client_protocol_schema::v1::SessionConfigOption]
                     Some(acp_v1::SessionConfigOptionCategory::Mode) => "mode".into(),
                     Some(acp_v1::SessionConfigOptionCategory::ModelConfig) => "model_config".into(),
                     Some(acp_v1::SessionConfigOptionCategory::ThoughtLevel) => "thought_level".into(),
-                    Some(acp_v1::SessionConfigOptionCategory::Other(name)) => format!("other:{name}"),
+                    // Other("speed") 保留原名（schema 里 Speed 变体 feature-gated）。
+                    Some(acp_v1::SessionConfigOptionCategory::Other(name)) => name.clone(),
+                    None => "other".into(),
                     _ => "other".into(),
                 },
                 kind,

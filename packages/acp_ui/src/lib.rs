@@ -46,6 +46,8 @@ pub enum Message {
     /// 打开/选择思考档位（Zed 消息编辑器左组 response control）。
     ToggleThoughtLevelMenu,
     SelectThoughtLevel(String),
+    /// 切换 Fast Mode（ACP category=speed 的 boolean option）。
+    ToggleFastMode,
     HoverExpand(bool),
 }
 
@@ -167,6 +169,8 @@ pub struct AgentPanel {
     /// 当前思考档位与菜单（Zed thought_level response control）。
     selected_thought_level: Option<String>,
     thought_level_menu: Option<ContextMenu<Message>>,
+    /// Fast Mode（ACP category=speed 的 boolean option 当前值；None=agent 没声明）。
+    fast_mode: Option<bool>,
     expand_hovered: bool,
 }
 
@@ -185,6 +189,7 @@ impl AgentPanel {
             model_menu: None,
             selected_thought_level: None,
             thought_level_menu: None,
+            fast_mode: None,
             expand_hovered: false,
         }
     }
@@ -202,6 +207,11 @@ impl AgentPanel {
     /// 更新当前思考档位（候选从当前模型的 UiModel.thought_levels 读）。
     pub fn set_thought_level(&mut self, current: Option<String>) {
         self.selected_thought_level = current;
+    }
+
+    /// 更新 Fast Mode 状态（agent 声明 category=speed 的 boolean option 时才有值）。
+    pub fn set_fast_mode(&mut self, enabled: Option<bool>) {
+        self.fast_mode = enabled;
     }
 
     /// server 回流 config options 后按模型 id 更新选中态与显示名。
@@ -358,6 +368,9 @@ impl AgentPanel {
                 self.selected_thought_level = Some(level);
                 self.thought_level_menu = None;
                 None
+            }
+            Message::ToggleFastMode => {
+                None // 宿主处理：发 ConfigOptionSelect(type=boolean)
             }
             Message::HoverExpand(hovered) => {
                 self.expand_hovered = hovered;
@@ -582,6 +595,38 @@ impl AgentPanel {
             )
             .id("aacode-follow"),
         ];
+        // Zed 左组 response controls 顺序：Fast Mode → Thought Level。
+        // Fast Mode 来自 ACP category=speed 的 boolean option；只有 agent 声明了才渲染。
+        if let Some(enabled) = self.fast_mode {
+            let (icon, color) = if enabled {
+                (aa_icons::IconName::FastForward, colors.text_accent)
+            } else {
+                (
+                    aa_icons::IconName::FastForwardOff,
+                    iced::Color {
+                        a: 0.5,
+                        ..colors.text_muted
+                    },
+                )
+            };
+            left_actions = left_actions.push(
+                iced::widget::container(
+                    Tooltip::new(
+                        IconButton::new(icon, Some(Message::ToggleFastMode))
+                            .icon_size(IconSize::Small)
+                            .icon_color(color)
+                            .into_element(theme),
+                        if enabled {
+                            "Disable Fast Mode"
+                        } else {
+                            "Enable Fast Mode"
+                        },
+                    )
+                    .into_element(theme),
+                )
+                .id("aacode-fast-mode"),
+            );
+        }
         // Zed 的 thought_level 是左组 response control：仅当前模型声明了档位时才渲染。
         let current_has_thought_levels = self
             .models
