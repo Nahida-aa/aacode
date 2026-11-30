@@ -478,6 +478,15 @@ impl App {
                     if let Some(status) = status {
                         self.set_thread_status(session_id.clone(), status);
                     }
+                } else if let acp_types::ThreadEntry::Usage(usage) = &entry {
+                    // 用量更新驱动右组环形/百分比，不塞进聊天区。
+                    if let Some(panel) = self.sessions.panels.get_mut(&session_id) {
+                        panel.set_usage(acp_ui::UiUsage {
+                            used: usage.used,
+                            size: usage.size,
+                            cost: usage.cost.as_ref().map(|cost| (cost.amount, cost.currency.clone())),
+                        });
+                    }
                 } else {
                     if matches!(entry, acp_types::ThreadEntry::UserText(_)) {
                         self.set_thread_status(session_id.clone(), ThreadStatus::Working);

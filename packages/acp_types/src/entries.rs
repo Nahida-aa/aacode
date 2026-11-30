@@ -25,6 +25,25 @@ pub enum ThreadEntry {
     ContextCompaction,
     /// 运行状态变化（Idle / Running / requires_action …）。
     State(ThreadState),
+    /// 上下文用量（ACP UsageUpdate: used / size / cost）。
+    Usage(UsageInfo),
+}
+
+/// ACP UsageUpdate 的 UI 投影（只保留显示需要的字段）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UsageInfo {
+    /// 当前上下文已用 token。
+    pub used: u64,
+    /// 上下文窗口大小 token。
+    pub size: u64,
+    /// 累计费用（agent 可选上报）。
+    pub cost: Option<UsageCost>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UsageCost {
+    pub amount: f64,
+    pub currency: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -187,6 +206,20 @@ impl ThreadProjection {
             }
             acp::SessionUpdate::StateUpdate(state) => {
                 self.entries.push(ThreadEntry::State(thread_state(state)));
+            }
+            acp::SessionUpdate::UsageUpdate(update) => {
+                let cost = match &update.cost {
+                    agent_client_protocol_schema::MaybeUndefined::Value(cost) => Some(UsageCost {
+                        amount: cost.amount,
+                        currency: cost.currency.clone(),
+                    }),
+                    _ => None,
+                };
+                self.entries.push(ThreadEntry::Usage(UsageInfo {
+                    used: update.used,
+                    size: update.size,
+                    cost,
+                }));
             }
             _ => {}
         }

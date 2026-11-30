@@ -61,7 +61,9 @@ pub fn chat_entry(entry: &acp_types::ThreadEntry) -> acp_ui::ChatEntry {
         ThreadEntry::ContextCompaction => {
             acp_ui::ChatEntry::System("上下文已压缩".to_owned())
         }
-        ThreadEntry::State(_) => acp_ui::ChatEntry::System(String::new()),
+        ThreadEntry::State(_) | ThreadEntry::Usage(_) => {
+            acp_ui::ChatEntry::System(String::new())
+        }
     }
 }
 

@@ -49,6 +49,13 @@ pub fn from_v1(update: acp_v1::SessionUpdate) -> Option<acp_v2::SessionUpdate> {
             }
             V2::ToolCallUpdate(converted)
         }
+        V1::UsageUpdate(update) => {
+            let mut converted = acp_v2::UsageUpdate::new(update.used, update.size);
+            if let Some(cost) = update.cost {
+                converted = converted.cost(acp_v2::Cost::new(cost.amount, cost.currency));
+            }
+            V2::UsageUpdate(converted)
+        }
         // 其它更新 UI 暂不渲染，丢弃即可。
         _ => return None,
     };

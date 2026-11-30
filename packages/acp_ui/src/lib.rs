@@ -11,6 +11,14 @@ use aa_ui_iced::{
 use iced::widget::text_editor;
 use iced::{Element, Length};
 
+/// 上下文用量（UI 层简单结构，由宿主从 ThreadEntry::Usage 转换而来）。
+#[derive(Debug, Clone)]
+pub struct UiUsage {
+    pub used: u64,
+    pub size: u64,
+    pub cost: Option<(f64, String)>,
+}
+
 /// 一个可选模型（UI 层简单结构，由宿主从 capabilities 转换而来）。
 #[derive(Debug, Clone)]
 pub struct UiModel {
@@ -177,6 +185,8 @@ pub struct AgentPanel {
     working: bool,
     /// 右上角活动状态文案（None = 不渲染）。
     activity: Option<String>,
+    /// 上下文用量（Zed 右组 token usage 环形）。
+    usage: Option<UiUsage>,
     expand_hovered: bool,
 }
 
@@ -198,6 +208,7 @@ impl AgentPanel {
             fast_mode: None,
             working: false,
             activity: None,
+            usage: None,
             expand_hovered: false,
         }
     }
@@ -226,6 +237,11 @@ impl AgentPanel {
     pub fn set_activity(&mut self, working: bool, activity: Option<String>) {
         self.working = working;
         self.activity = activity;
+    }
+
+    /// 更新上下文用量（ACP UsageUpdate → 右组环形进度）。
+    pub fn set_usage(&mut self, usage: UiUsage) {
+        self.usage = Some(usage);
     }
 
     /// server 回流 config options 后按模型 id 更新选中态与显示名。
@@ -689,6 +705,30 @@ impl AgentPanel {
                 })
                 .id("aacode-activity"),
             );
+        }
+        if let Some(usage) = &self.usage {
+            let pct = (usage.used as f64 / usage.size.max(1) as f64 * 100.0).round() as u32;
+            let pct = pct.min(100);
+            let mut tip = format!("Context: {pct}% • {}/{}", usage.used, usage.size);
+            if let Some((amount, currency)) = &usage.cost {
+                tip.push_str(&format!(" • Cost {amount:.3} {currency}"));
+            }
+            let bar = iced::widget::container(iced::widget::Text::new(format!("{pct}%")).size(11))
+                .id("aacode-usage")
+                .padding(iced::Padding {
+                    left: 4.0,
+                    right: 4.0,
+                    ..Default::default()
+                })
+                .style(move |_theme| iced::widget::container::Style {
+                    background: Some(iced::Background::Color(if pct >= 85 {
+                        iced::Color::from_rgb(0.85, 0.6, 0.2)
+                    } else {
+                        colors.text_muted
+                    })),
+                    ..Default::default()
+                });
+            right_actions = right_actions.push(Tooltip::new(bar, tip).into_element(theme));
         }
         if !self.models.is_empty() {
             right_actions = right_actions.push(

@@ -33,5 +33,5 @@ pub use elicitation::{
     ElicitationDecision, ElicitationMode, ElicitationPrompt, Field as ElicitationField,
     FieldKind as ElicitationFieldKind,
 };
-pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus};
+pub use entries::{ThreadEntry, ThreadProjection, ThreadState, ToolStatus, UsageCost, UsageInfo};
 pub use permission::{PermissionDecision, PermissionOptionInfo, PermissionPrompt};
