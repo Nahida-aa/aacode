@@ -178,6 +178,9 @@ pub enum ClientMessage {
     ClientRevoke { client_id: String },
     /// 列出会话。
     ThreadList,
+    /// 打开会话：请求 server 回一份当前条目快照（只回请求方）。
+    /// 线程还没连 agent 时会先触发连接，agent 重放的历史随后仍走 `Entry` 广播。
+    ThreadOpen { thread_id: String },
     /// 列出 server 配置的 agent。
     AgentList,
     /// 运行时添加一个未注册的 ACP agent（command + args）。
@@ -255,6 +258,12 @@ pub enum HostMessage {
     ClientsListed { clients: Vec<ClientSummary> },
     /// 会话列表。
     ThreadListed { threads: Vec<ThreadSummary> },
+    /// 会话条目快照（`ThreadOpen` 的应答，只发给请求方）。
+    /// 客户端应用前先清空本地该会话的列表：重放/重连后不重复。
+    ThreadEntries {
+        thread_id: String,
+        entries: Vec<ThreadEntry>,
+    },
     /// server 的 agent 列表（配置变更 / 后台探测完成后整体广播一次）。
     /// `revision` 单调递增：客户端丢弃比已收到的更旧的结果（先旧后新）。
     Agents { agents: Vec<AgentDescriptor>, revision: u64 },

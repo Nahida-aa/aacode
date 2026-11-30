@@ -14,7 +14,7 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use acp_types::{
-    ConfigOption, ConfigOptionChoice, ConfigOptionValueChoice, PermissionDecision,
+    AcpThread, ConfigOption, ConfigOptionChoice, ConfigOptionValueChoice, PermissionDecision,
     PermissionPrompt, ThreadEntry, config_options_from_v2,
 };
 
@@ -49,10 +49,22 @@ impl Input {
     }
 }
 
+/// 把用户输入记进线程实体：agent 只在重放历史时回放用户消息，实时回合不回显；
+/// 不记的话别的客户端打开线程会缺用户发言。
+///
+/// 不回传给 `on_entry`：各客户端都在本地回显用户输入，再广播一条会重复。
+fn record_user_text(thread: &Arc<Mutex<AcpThread>>, text: &str) {
+    thread.lock().expect("thread 锁被污染").push_user_text(text.to_owned());
+}
+
 /// 在一个 v1 连接里跑多轮对话。
+///
+/// `thread` 由调用方持有（server 侧是线程登记表）：条目写进它，
+/// 别的客户端打开线程时直接读快照，不用等 agent 重放。
 pub async fn run_session_v1<F>(
     spec: &AcpAgentSpec,
     cwd: &Path,
+    thread: Arc<Mutex<AcpThread>>,
     input_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<Input>>>,
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
@@ -67,11 +79,12 @@ where
     F: FnMut(ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let projection = Arc::new(Mutex::new(acp_types::AcpThread::new()));
+    let projection = thread;
     let on_entry = Arc::new(Mutex::new(on_entry));
 
     let projection_for_handler = Arc::clone(&projection);
     let on_entry_for_handler = Arc::clone(&on_entry);
+    let projection_for_input = Arc::clone(&projection);
 
     Client
         .v1()
@@ -192,19 +205,11 @@ where
                         let Some(input) = input else { break };
                         match input {
                             Input::Stop => break,
-                            Input::Prompt { text, mode } => match mode {
-                                PromptMode::Steer => {
-                                    // steer：立即发，agent 会 hold 并插入当前回合
-                                    spawn_v1_prompt(
-                                        &mut turns,
-                                        &connection,
-                                        &session_id,
-                                        text,
-                                        &cancel_rx,
-                                    );
-                                }
-                                PromptMode::FollowUp => {
-                                    if turns.is_empty() {
+                            Input::Prompt { text, mode } => {
+                                record_user_text(&projection_for_input, &text);
+                                match mode {
+                                    PromptMode::Steer => {
+                                        // steer：立即发，agent 会 hold 并插入当前回合
                                         spawn_v1_prompt(
                                             &mut turns,
                                             &connection,
@@ -212,11 +217,22 @@ where
                                             text,
                                             &cancel_rx,
                                         );
-                                    } else {
-                                        follow_ups.push(text);
+                                    }
+                                    PromptMode::FollowUp => {
+                                        if turns.is_empty() {
+                                            spawn_v1_prompt(
+                                                &mut turns,
+                                                &connection,
+                                                &session_id,
+                                                text,
+                                                &cancel_rx,
+                                            );
+                                        } else {
+                                            follow_ups.push(text);
+                                        }
                                     }
                                 }
-                            },
+                            }
                         }
                     }
                 }
@@ -230,9 +246,11 @@ where
 
 /// 在一个 v2 连接里跑多轮对话。
 /// v2 的 `session/prompt` 只返回 acceptance，回合完成靠 `StateUpdate::Idle`。
+/// `thread` 同 v1：由调用方持有，条目落在这份实体上。
 pub async fn run_session_v2<F>(
     spec: &AcpAgentSpec,
     cwd: &Path,
+    thread: Arc<Mutex<AcpThread>>,
     input_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<Input>>>,
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
@@ -250,7 +268,7 @@ where
     F: FnMut(ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
-    let projection = Arc::new(Mutex::new(acp_types::AcpThread::new()));
+    let projection = thread;
     let on_entry = Arc::new(Mutex::new(on_entry));
     let (idle_tx, mut idle_rx) = unbounded_channel::<Option<String>>();
     let (other_tx, mut other_rx) = unbounded_channel::<v2::UpdateSessionNotification>();
@@ -258,6 +276,7 @@ where
 
     let projection_for_handler = Arc::clone(&projection);
     let on_entry_for_handler = Arc::clone(&on_entry);
+    let projection_for_input = Arc::clone(&projection);
     let idle_for_handler = idle_tx.clone();
     let active = Arc::new(Mutex::new(false));
     let own_id_for_handler = Arc::clone(&own_session_id);
@@ -483,6 +502,7 @@ where
                     Input::Prompt { text, mode } => {
                         // v2 的 session/prompt 在回合运行时也可发送，agent 会 hold 并在
                         // 下一次模型调用前插入（steering）。idle 由 handler 统一处理。
+                        record_user_text(&projection_for_input, &text);
                         session.send_prompt(&text).block_task().await?;
                         idle_seen = false;
                         if mode == PromptMode::FollowUp {
@@ -503,6 +523,7 @@ where
 pub async fn run_session_auto<F>(
     spec: &AcpAgentSpec,
     cwd: &Path,
+    thread: Arc<Mutex<AcpThread>>,
     input_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<Input>>>,
     on_entry: F,
     cancel_rx: Arc<tokio::sync::Mutex<UnboundedReceiver<()>>>,
@@ -527,6 +548,7 @@ where
     match run_session_v2(
         spec,
         cwd,
+        Arc::clone(&thread),
         Arc::clone(&input_rx),
         move |entry| {
             if let Ok(mut callback) = v2_callback.lock() {
@@ -552,6 +574,7 @@ where
             run_session_v1(
                 spec,
                 cwd,
+                thread,
                 input_rx,
                 move |entry| {
                     if let Ok(mut callback) = callback.lock() {

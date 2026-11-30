@@ -341,6 +341,16 @@ async fn handle_client(
                             }
                         }
                     }
+                    ClientMessage::ThreadOpen { thread_id } => {
+                        // 没连 agent 的线程先连（agent 重放的历史随后走 `Entry` 广播），
+                        // 再把当前快照回给请求方：客户端先清空再按序应用，不重复。
+                        let _ = state.threads.handle(&thread_id).await;
+                        let entries = state.threads.snapshot(&thread_id);
+                        writer.send(WsMessage::Text(
+                            HostMessage::ThreadEntries { thread_id, entries }
+                                .to_json().into()
+                        )).await?;
+                    }
                     ClientMessage::ProjectList { after_sequence } => {
                         let sequence = state.projects.sequence();
                         // 客户端已有同等或更新的版本 → 不发快照，靠增量续传。

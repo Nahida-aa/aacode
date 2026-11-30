@@ -172,7 +172,13 @@ impl App {
                 if let Some(left) = self.workspace.left_mut() {
                     left.activate(id.clone());
                 }
-                self.sessions.current = Some(id);
+                self.sessions.current = Some(id.clone());
+                // 打开即向 server 要快照：本地面板可能没收到过该会话的历史条目。
+                if let Some(server) = &self.connection.server {
+                    let _ = server.outgoing.send(
+                        aacode_contracts::ClientMessage::ThreadOpen { thread_id: id },
+                    );
+                }
                 Task::none()
             }
             Message::NewThreadInProject(project_id) => {

@@ -99,9 +99,12 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
     let callback_printed = Arc::clone(&printed);
 
     let (_config_dummy_tx, config_dummy_rx) = tokio::sync::mpsc::unbounded_channel();
+    // CLI 只靠 on_entry 回调打印，不要快照；实体仍由这里持有（接口要求调用方持有）。
+    let thread = Arc::new(Mutex::new(acp_types::AcpThread::new()));
     let result = acp_runtime::run_session_auto(
         spec,
         effective_cwd,
+        thread,
         std::sync::Arc::new(tokio::sync::Mutex::new(input_rx)),
         move |entry| {
             if let ThreadEntry::Assistant { message_id, text } = &entry {

@@ -307,6 +307,34 @@ impl App {
                         .map(|session| session.thread_id.clone());
                 }
                 self.connection.status = format!("会话 {} 个", self.sessions.server_sessions.len());
+                // 打开当前会话：向 server 要一份条目快照（重连后本地可能是空的）。
+                if let (Some(id), Some(server)) =
+                    (self.sessions.current.clone(), self.connection.server.as_ref())
+                {
+                    let _ = server
+                        .outgoing
+                        .send(aacode_contracts::ClientMessage::ThreadOpen { thread_id: id });
+                }
+            }
+            HostMessage::ThreadEntries { thread_id, entries } => {
+                // 快照是权威内容（server 持有的条目）：先清空再重放，
+                // 重连 / 切换会话后不会重复堆叠。
+                let id = thread_id.clone();
+                let panel = self
+                    .sessions
+                    .panels
+                    .entry(id.clone())
+                    .or_insert_with(|| acp_ui::AgentPanel::new(&id));
+                panel.clear_chat();
+                for entry in &entries {
+                    if matches!(
+                        entry,
+                        acp_types::ThreadEntry::State(_) | acp_types::ThreadEntry::Usage(_)
+                    ) {
+                        continue;
+                    }
+                    panel.push_entry(events::chat_entry(entry));
+                }
             }
             HostMessage::Agents { agents, revision } => {
                 // 后台探测完成会再推一版：旧版本直接丢，别把界面刷回去。

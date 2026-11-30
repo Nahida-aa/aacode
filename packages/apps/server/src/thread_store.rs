@@ -13,8 +13,8 @@ use acp_runtime::{
     AcpAgentSpec, SessionInput, elicitation_channels, permission_channels,
 };
 use acp_types::{
-    ConfigOption, ConfigOptionChoice, ElicitationDecision, ElicitationPrompt, PermissionDecision,
-    PermissionPrompt, ThreadSummary, ThreadEntry,
+    AcpThread, ConfigOption, ConfigOptionChoice, ElicitationDecision, ElicitationPrompt,
+    PermissionDecision, PermissionPrompt, ThreadSummary, ThreadEntry,
 };
 use tokio::sync::{broadcast, mpsc, Mutex as AsyncMutex};
 
@@ -80,6 +80,10 @@ pub struct ThreadStore {
     /// 元数据落盘路径；`None` = 不落盘。
     path: Option<PathBuf>,
     sessions: tokio::sync::Mutex<HashMap<String, ThreadSlot>>,
+    /// 正在连 agent 的线程：条目实体由这里强持有（对应 Zed 的 `AcpThread`，
+    /// 只是它在客户端进程、我们在 server 进程）。客户端走掉不丢，
+    /// 任何客户端打开都能拿到同一份快照；agent 退出时条目随实体一起丢弃。
+    live: Mutex<HashMap<String, Arc<Mutex<AcpThread>>>>,
     /// 线程元信息（含归档标记），与 live handle 分离，便于列表/切换。
     meta: Mutex<HashMap<String, ThreadSummary>>,
     /// 我们内部 id → agent 的 session id；on_session 回调 / 导入登记时写入。
@@ -183,6 +187,7 @@ impl ThreadStore {
             agents,
             path: Some(path),
             sessions: AsyncMutex::new(sessions),
+            live: Mutex::new(HashMap::new()),
             meta: Mutex::new(meta),
             agent_session_ids: Mutex::new(agent_session_ids),
             config_options: Mutex::new(HashMap::new()),
@@ -244,6 +249,16 @@ impl ThreadStore {
     pub async fn config_options(&self, id: &str) -> Vec<ConfigOption> {
         self.config_options.lock().expect("config options 锁被污染")
             .get(id).cloned().unwrap_or_default()
+    }
+
+    /// 线程当前条目快照。没有实体（还没连过 agent）时为空：
+    /// 历史在 agent 侧，连接后由它重放。
+    pub fn snapshot(&self, id: &str) -> Vec<ThreadEntry> {
+        let thread = self.live.lock().expect("live 锁被污染").get(id).cloned();
+        match thread {
+            Some(thread) => thread.lock().expect("thread 锁被污染").entries().to_vec(),
+            None => Vec::new(),
+        }
     }
 
     pub async fn summary(&self, id: &str) -> Option<ThreadSummary> {
@@ -397,6 +412,7 @@ impl ThreadStore {
     /// permission/elicitation handler 收到 None 并以 cancelled/decline 结算。
     pub async fn remove(&self, id: &str) {
         self.sessions.lock().await.remove(id);
+        self.live.lock().expect("live 锁被污染").remove(id);
         self.meta.lock().expect("meta 锁被污染").remove(id);
         self.agent_session_ids.lock().expect("agent session id 锁被污染").remove(id);
         self.models.lock().expect("model 锁被污染").remove(id);
@@ -425,6 +441,8 @@ impl ThreadStore {
             cwd: PathBuf::from(&summary.cwd),
             imported_key,
         }));
+        // 实体随连接一起丢掉：下次打开重新连 agent 并重放，内容仍以 agent 为准。
+        self.live.lock().expect("live 锁被污染").remove(id);
     }
 
     /// 启动一个 agent 进程并接好全部通道。调用方负责把 handle 放进 sessions。
@@ -438,6 +456,10 @@ impl ThreadStore {
         _imported_key: Option<String>,
         model: Option<String>,
     ) -> ThreadHandle {
+        // 条目实体先登记再起 task：客户端在这之后打开线程就能读到快照。
+        let thread = Arc::new(Mutex::new(AcpThread::new()));
+        self.live.lock().expect("live 锁被污染").insert(id.clone(), Arc::clone(&thread));
+
         let (input_tx, input_rx) = mpsc::unbounded_channel::<SessionInput>();
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel::<()>();
         let (permissions, permission_client) = permission_channels();
@@ -506,6 +528,7 @@ impl ThreadStore {
             let result = acp_runtime::run_session_auto(
                 &spec,
                 &cwd,
+                thread,
                 Arc::new(AsyncMutex::new(input_rx)),
                 move |entry: ThreadEntry| {
                     let _ = entry_tx.send(HostMessage::Entry {

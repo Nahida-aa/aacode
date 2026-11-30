@@ -204,18 +204,9 @@ impl App {
                 self.on_runtime(event)
             }
             Message::SelectThread(thread_id) => {
-                if self
-                    .lines
-                    .get(&thread_id)
-                    .is_none_or(|lines| lines.is_empty())
-                {
-                    // TODO(web)：server 协议里没有「取某会话已有条目」的请求，
-                    // 所以刷新/重连后只能看到本次连接之后的新消息。
-                    self.notice =
-                        Some("该会话的历史消息不会从 server 拉取：只显示本次连接后的新消息".into());
-                }
-                self.selected = Some(thread_id);
-                Task::none()
+                self.selected = Some(thread_id.clone());
+                // 向 server 要条目快照：Web 端不保留本地历史，刷新/重连后靠它重建。
+                self.send(ClientMessage::ThreadOpen { thread_id })
             }
             Message::NewSession => self.new_session(),
             Message::DraftChanged(draft) => {
@@ -334,6 +325,14 @@ impl App {
             HostMessage::Entry { thread_id, entry } => {
                 let lines = self.lines.entry(thread_id).or_default();
                 thread::upsert(lines, &entry);
+            }
+            HostMessage::ThreadEntries { thread_id, entries } => {
+                // 快照是权威内容：先清空再按序重放，避免重连后重复堆叠。
+                let lines = self.lines.entry(thread_id).or_default();
+                lines.clear();
+                for entry in &entries {
+                    thread::upsert(lines, entry);
+                }
             }
             HostMessage::TurnEnd { .. } => self.notice = None,
             HostMessage::PermissionRequest { thread_id, .. } => {

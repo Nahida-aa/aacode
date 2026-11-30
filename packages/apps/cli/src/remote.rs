@@ -186,6 +186,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                     }
                     HostMessage::Entry { entry, .. } => println!("{}", render_entry(entry)),
+                    // CLI 不发 `ThreadOpen`：历史靠广播的条目逐条打印，不需要快照。
+                    HostMessage::ThreadEntries { .. } => {}
                     HostMessage::PermissionRequest { thread_id, prompt } => {
                         // 远端最小版没有交互 UI：允许 Allow* 选项，否则取消。
                         // 必须明确回答，否则 agent 会一直等决策。
