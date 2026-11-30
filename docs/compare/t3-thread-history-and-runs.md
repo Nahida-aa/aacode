@@ -122,14 +122,68 @@ fetchEnvironmentThreadHistoryPage({
 | 客户端合并 | `mergeOlderHistoryIntoProjection` + 元信息 + 「加载更早」 | 无；刷新后重新从空开始（Web 端已知缺口） |
 | 实时 | WS 只推增量，投影在客户端 | WS 推 `Entry` / `TurnEnd` 等，客户端直接渲染 |
 
-## 7. 对 aacode 的待办（目标形状，未实现）
+## 7. Zed 的路线：内容只在 agent 侧，打开时重放
 
-1. **协议加 Run 身份**：`RunId` / `RunAttemptId` 类型；`TurnStart { thread_id, run_id, attempt_id, user_message_id }`；
-   `TurnEnd` 带 `run_id`；`Entry` 是否带 `run_id` 待定（t3code 是投影里关联，不塞进每个 item）。
-2. **历史请求**：`ClientMessage::ThreadHistory { thread_id, cursor, limit, view? }` +
-   `HostMessage::ThreadHistoryPage { thread_id, items, next_cursor, has_more }`。
-   WS 还是 REST 可再定；t3code 选 HTTP 是为了绕开 WS 的大载荷与超时。
-3. **服务端持久化**：`ThreadStore` 把条目落到本地存储（aacode 现在是 JSON + 原子写；
-   条目量大时可换 SQLite，`aacode_storage` 已是抽象）。
-4. **客户端合并**：先做「按 id 去重 + 前插」，再加 `next_cursor` 与「加载更早」。
-5. **排队/steer 的可见性**：`Run.queue_position` 一类字段，等 Run 落地后再补。
+t3code 自存副本（§5.1）之外还有另一条路：**客户端不存对话内容，只存线程元数据**；
+每次重新打开线程时，用 ACP 的 load / resume 让 agent 把历史重放一遍。Zed 就是这么做的，
+**aacode 决定采用这条路线**（理由见 §7.2）。
+
+### 7.1 证据
+
+| 事实 | 位置（`learn_ls/zed`） |
+|---|---|
+| ACP 线程只有元数据表 `sidebar_threads`，**没有消息表** | `crates/agent_ui/src/thread_metadata_store.rs:1420` |
+| 元数据字段：`thread_id`（自己的 uuid）、`session_id`（可空，草稿态）、`agent_id`、`title` / `title_override`、`updated_at` / `created_at` / `interacted_at`、worktree paths、`remote_connection`、`archived` | 同文件 `ThreadMetadata`（:350） |
+| 打开已有线程：`supports_load_session()` 就走 `load_session`（重放），否则退到 `resume_session`（不重放）并置 `resumed_without_history` | `crates/agent_ui/src/conversation_view.rs:1442-1473` |
+| 崩溃恢复时只能 resume、不能重放，直接报错「Reconnecting requires full history replay」 | 同处 :1458-1462 |
+| 连接接口把「带重放的 load」与「不带重放的 resume」分开，`supports_session_history() = load \|\| resume` | `crates/acp_thread/src/connection.rs:129-200` |
+| 进程内已经持有的会话直接复用同一个 `AcpThread`，不重复加载 | `crates/agent_servers/src/acp/v1.rs:1039-1047` |
+| 内存回收只卸载「能重载」的线程：`supports_load_session() && is_idle_for_retention()` | `crates/agent_ui/src/agent_panel.rs:4407-4436` |
+| 只有原生 agent 才把消息存进 `threads.db`（zstd 压缩的 JSON） | `crates/agent/src/db.rs:187`、`:461` |
+| agent 的 `SessionInfoUpdate` 可以改标题，但用户改名（`title_override`）优先，不被后续 agent 更新覆盖 | `thread_metadata_store.rs:355-358` |
+
+一句话：**ACP 线程的历史始终归 agent 所有，Zed 只在重新建连时要一遍。**
+
+### 7.2 为什么选这条路（aacode 的决定）
+
+用户会在 agent 自己的客户端里继续聊；回到 aacode（或 Zed）打开同一线程时应该看到最新内容。
+自存副本做不到：agent 侧的增量不会同步过来，t3code 只能靠「重新导入」（§5.1）。
+重放路线天生正确——每次打开都向 agent 重新拉一遍，最新内容自然出现，也不需要处理「副本
+何时过时」。
+
+接受以下代价：
+
+1. **没有历史分页**：重放一次给全量，长线程首屏即全部条目。Zed 如此，我们也如此。
+2. **agent 不重放就没有历史**：opencode 实测不重放 `load`（§5.1），只能看到连上之后的内容。
+3. **agent 侧删了会话，本地只剩元数据**：打开会失败，UI 要显式提示（对应 Zed 的
+   `resumed_without_history`）。
+
+### 7.3 对 aacode 代码的落点
+
+- **v2**：`session/resume` 的 `replayFrom` 缺省是**不重放**，要历史必须显式传
+  `{"type": "start"}`。已改在 `packages/acp_runtime/src/session_loop.rs` 的 resume 分支传
+  `ReplayFrom::Start`；v2 基线的 session 方法就包含 `session/resume`，不需要能力闸门。
+- **v1**：`session/load` 按规范就是「加载并重放」，历史经 `session/update` 通知到达；
+  响应里的 `modes` / `config_options` 我们目前不消费。agent 不支持 load 时没有退路，
+  错误向上报（v1 没有不带重放的 resume）。
+- **投影**：`ThreadProjection` 本来就是 upsert 语义（文本按 message id 合并、工具调用按 id
+  更新、用户消息按末条追加），重放条目重复应用是幂等的，不需要额外去重。
+- **复用**：会话已 live（agent 进程在跑）时直接复用，不重放——与 Zed 的
+  `open_or_create_session` 一致。
+
+## 8. 对 aacode 的待办（按 Zed 路线，未实现）
+
+1. **线程元数据持久化**：`ThreadMetadata { thread_id, agent_session_id: Option<String>, agent,
+   title, title_override, cwd, created_at, updated_at, archived }` 落到 `aacode_storage`
+   （今天是 `ThreadStore` 内存里的 `meta` / `agent_session_ids` / `imported`，重启即丢）。
+   存储形态照 `sidebar_threads`：**只存元数据，不存条目**。
+2. **打开线程即重放**：客户端打开线程 → server 确保会话已加载（无 live agent 时走
+   `session/load` 或 `resume(replayFrom: start)`），把重放条目按 `Entry` 广播给该客户端；
+   已 live 的会话直接复用。
+3. **幂等合并**：每次打开从空投影重建；重放期间同时到达的实时条目按现有 upsert 语义合并。
+   不做 cursor、不做「加载更早」。
+4. **导入仍保留**：`session/list` 扫描把 agent 侧已有会话登记成本地线程元数据
+   （`ThreadStore::import`），首次打开时走第 2 条重放——「导入」与「历史存哪」因此解耦。
+5. **不做**：历史分页请求、自存 transcript、双向合并、`threads.db` 式条目落盘。
+6. **Run 身份仍值得加**：§1 的 Run / RunAttempt 是「运行身份与排队语义」，与历史存哪无关；
+   `TurnStart` / `TurnEnd` 带 `run_id`，`Entry` 不塞 `run_id`（与 t3code 一致）。

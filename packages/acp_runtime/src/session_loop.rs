@@ -386,8 +386,15 @@ where
                 let options = config_options_from_v2(&setup.response.config_options);
                 (setup.session, options)
             } else if let Some(id) = resume_id {
-                let setup = connection.resume_session(v2::SessionId::new(id), cwd)
-                    .start_session().block_task().await?;
+                // 打开已有会话时要求全量重放：Zed 路线（内容只在 agent 侧），
+                // 重放是客户端拿到历史的唯一来源；不重放时只能从当下开始。
+                let request = v2::ResumeSessionRequest::new(v2::SessionId::new(id), cwd)
+                    .replay_from(v2::ReplayFrom::Start(v2::ReplayFromStart::new()));
+                let setup = connection
+                    .resume_session_from(request)
+                    .start_session()
+                    .block_task()
+                    .await?;
                 let options = config_options_from_v2(&setup.response.config_options);
                 (setup.session, options)
             } else {
