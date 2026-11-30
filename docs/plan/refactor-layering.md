@@ -147,11 +147,19 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 
 验收：浏览器完成「配对 → 会话列表 → 进会话看消息」。
 
-### P6 server 模块化收尾
+### P6 server 模块化收尾（已完成）
 
-- `main.rs` 只做 wiring：`state.rs`、`ws.rs`、`auth/`、`http.rs`、`bootstrap.rs`。
-- 删除 `server/src/protocol.rs`（2 行 re-export），直接用 `aacode_protocol`。
-- 验收：`main.rs` < 150 行；单文件不再同时持有认证与命令分发。
+- `packages/apps/server/src` 的划分：
+  - `main.rs`：只做 wiring（mod 声明 + 解析参数 → `bootstrap::run`），39 行。
+  - `bootstrap.rs`：`up` 参数解析、启动打印、home 锁 / 监听 / 引导文件 / 运行态文件，最后交给 `http::serve`。
+  - `state.rs`：`ServerState` + `broadcast_agents` / `spawn_agent_refresh`。
+  - `http.rs`：HTTP 路由（`/healthz`、`/environment`、`/font`、`/ws` 升级入口）、
+    `ServeDir` 静态托管、`default_web_dir`、`find_system_font`。
+  - `ws.rs`：`ws_upgrade` + `handle_client`（认证后的全部 `ClientMessage` 分发）+ `with_repository`。
+  - `auth/`：策略、配对码、客户端登记表与撤销（不含命令分发）。
+- 删除 `server/src/protocol.rs`，全部引用直接用 `aacode_protocol`。
+- 验收：`main.rs` < 150 行（实际 39 行）；单文件不再同时持有认证与命令分发。
+  `cargo check -p aacode-server --all-targets`、`cargo test -p aacode-server`（39 项）通过。
 
 ## 5. 删除清单（不做兼容）
 

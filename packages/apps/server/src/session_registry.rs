@@ -13,7 +13,7 @@ use acp_types::{
 };
 use tokio::sync::{Mutex, broadcast, mpsc};
 
-use crate::protocol::HostMessage;
+use aacode_protocol::HostMessage;
 
 /// 一个会话的所有入口。
 #[derive(Clone)]
