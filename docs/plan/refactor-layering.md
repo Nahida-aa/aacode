@@ -22,12 +22,12 @@ acp_types ──────────────► aacode_contracts ──�
    ▲                                                     │
    └── acp_runtime ─────► server                         │
                                                          │
-aacode_storage ◄── aacode_runtime ──► desktop / cli / web / mobile
+aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobile
                         ▲
                 aacode_transport
 ```
 
-依赖单向，**不允许反向**：`aacode_contracts` 不认识 `acp_runtime`；`aacode_transport` 不认识目录与凭据；`aacode_runtime` 不认识任何平台 API。
+依赖单向，**不允许反向**：`aacode_contracts` 不认识 `acp_runtime`；`aacode_transport` 不认识目录与凭据；`aacode_connection` 不认识任何平台 API。
 
 | 包（目录） | 只负责 | 禁止 |
 |---|---|---|
@@ -36,10 +36,11 @@ aacode_storage ◄── aacode_runtime ──► desktop / cli / web / mobile
 | `aacode_contracts`（`packages/contracts`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
 | `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
 | `aacode_transport`（`packages/client_runtime/transport`） | `Route`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
-| `aacode_runtime`（`packages/client_runtime/runtime`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
+| `aacode_connection`（`packages/client_runtime/connection`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
 
-目录上按层分组：`packages/client_runtime/{transport, runtime}`（对齐 t3code `client-runtime` 的
-`rpc/` + `connection/`）；Cargo 不产生命名空间，crate 名仍是 `aacode_transport` / `aacode_runtime`。
+目录上按层分组：`packages/client_runtime/{transport, connection}`（对齐 t3code `client-runtime` 的
+`rpc/` + `connection/`）；Cargo 不产生命名空间，crate 名是 `aacode_transport` / `aacode_connection`。
+`runtime` 一词只保留给 `acp_runtime`（agent 进程），客户端这层一律叫 connection。
 
 ## 3. 关键接口
 
@@ -99,7 +100,7 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
   `cargo tree -p aacode_contracts --target wasm32-unknown-unknown` 里没有
   `blocking` / `async-process` / `tokio` / `libc` / `uuid`——协议层已完全脱离进程栈与随机源。
 
-### P2 拆 `aacode_storage` / `aacode_runtime`（已完成）
+### P2 拆 `aacode_storage` / `aacode_connection`（已完成）
 
 - `Storage`、`FileStorage`、`LocalStorage`、`ConnectionCatalog` 从 `aacode_transport` 迁出。
 - 目录与凭据分成两个 store（需求 R8）；存储接口异步化（R9）。
@@ -107,10 +108,10 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - 验收：`packages/client_runtime/transport` 只剩 `Route`、`fetch_descriptor`、`connect` 和 `RemoteConnection`；
   目录/凭据代码零 `cfg(feature)`。
 
-### P3 desktop / CLI 改用 runtime（已完成）
+### P3 desktop / CLI 改用 `aacode_connection`（已完成）
 
 - 删除 `desktop/src/server_client.rs` 的退避与 `connection.rs` 里的重试状态机。
-- CLI 的 `remote.rs` 只保留 REPL 命令解析，连接与重连交给 runtime。
+- CLI 的 `remote.rs` 只保留 REPL 命令解析，连接与重连交给 `aacode_connection`。
 - 验收：全仓只剩一份退避实现；两端行为不变。
 
 ### P4 server 认证重构（已完成）
@@ -138,12 +139,12 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
     这样 Tailscale serve / 隧道下的 HTTPS 页面不会被当成混合内容拦掉。
   - `aacode_storage::IndexedDbStorage` 取代 localStorage：接口仍是异步 `Storage`（R9），
     目录损坏时按空目录启动并告警（R10）。
-  - 连接仍由 `aacode_runtime::ConnectionManager` 唯一 owner：浏览器没有 tokio runtime，
-    时钟与 sleep 在 `aacode_runtime::clock` 里按平台分叉（native = std + tokio，
+  - 连接仍由 `aacode_connection::ConnectionManager` 唯一 owner：浏览器没有 tokio runtime，
+    时钟与 sleep 在 `aacode_connection::clock` 里按平台分叉（native = std + tokio，
     wasm = `js_sys::Date` + `setTimeout`）。
   - 验收路径：浏览器打开带配对码的地址 → 会话列表 → 新建/进入会话 → 发消息看流式条目。
 - 移动端（`packages/apps/mobile`）：仍是骨架。TODO：配对流程、会话/消息 UI、
-  权限与 elicitation 弹层、Android / iOS 构建工程（复用 `aacode_runtime`，只换
+  权限与 elicitation 弹层、Android / iOS 构建工程（复用 `aacode_connection`，只换
   storage 与布局）。
 - Web 首版的已知缺口（都保留入口，不删）：
   - TODO(server)：没有「取某会话已有条目」的请求，刷新/重连后看不到历史消息。

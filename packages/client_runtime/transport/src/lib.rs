@@ -6,7 +6,7 @@
 //! - [`RemoteConnection`]：认证后的命令 / 事件两个通道
 //!
 //! 顺序是固定的「探测 → 校验身份/协议 → 才发送凭据」，凭据不会发给地址上
-//! 跑着的其它服务（ADR 0006）。目录、凭据持久化与重连都在 `aacode_runtime`，
+//! 跑着的其它服务（ADR 0006）。目录、凭据持久化与重连都在 `aacode_connection`，
 //! 这里只管一条连接本身。
 //!
 //! 传输按 feature 切：`native`（默认）用 reqwest + tokio-tungstenite；
@@ -45,7 +45,7 @@ pub enum RouteKind {
     Bearer,
 }
 
-/// 怎么到达 server。**不含凭据**：凭据由调用方单独给（`aacode_runtime` 从
+/// 怎么到达 server。**不含凭据**：凭据由调用方单独给（`aacode_connection` 从
 /// 凭据库取），路由只是地址提示，不是信任来源。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Route {

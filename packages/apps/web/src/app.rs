@@ -1,9 +1,9 @@
 //! Web 客户端的状态与视图。
 //!
-//! 连接不在 UI 里管：探测、认证、退避、重连全在 `aacode_runtime::ConnectionManager`，
+//! 连接不在 UI 里管：探测、认证、退避、重连全在 `aacode_connection::ConnectionManager`，
 //! 这里只消费 `Event`、往 `ConnectionHandle` 发命令（和桌面端同一条路径）。
 //! 浏览器没有 tokio runtime：supervisor 由 iced 的 wasm executor 跑，定时与时钟在
-//! `aacode_runtime::clock` 里已经分平台实现。
+//! `aacode_connection::clock` 里已经分平台实现。
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -13,7 +13,7 @@ use aacode_transport::Route;
 use aacode_contracts::{
     ClientInfo, ClientKind, ClientMessage, HostMessage, Project, ServerDescriptor,
 };
-use aacode_runtime::{
+use aacode_connection::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionHandle, ConnectionManager,
     ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started,
 };

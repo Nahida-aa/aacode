@@ -44,7 +44,7 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_contracts) ─→ a
 | 会话生命周期 | 每 session 独立 agent 进程 + 五通道；fork、导入、取消、steering、权限/elicitation 闭环、subagent 路由、config options 缓存与重放、`SessionEnded` | `server/src/session_registry.rs:15-344` |
 | 项目注册表 | `sequence` 增量 + 断线续传快照、Add/Update/Remove/Browse、按 cwd 自动建项目、原子落盘 | `server/src/project_registry.rs:20-205` |
 | 身份 / 设备 | 稳定 server_id、`/environment` descriptor、环境名与设备类型探测、同机引导文件（权限均 0600） | `server/src/environment.rs:21-378` |
-| 连接可靠性 | desktop 自动连同机 server（引导文件零输入）或目录里的远端凭据；退避/重连全仓只有一份 | `packages/client_runtime/runtime/src/manager.rs`、`desktop/src/server_client.rs` |
+| 连接可靠性 | desktop 自动连同机 server（引导文件零输入）或目录里的远端凭据；退避/重连全仓只有一份 | `packages/client_runtime/connection/src/manager.rs`、`desktop/src/server_client.rs` |
 
 `server` / `protocol` / `remote_client` 中 TODO/FIXME/todo!/not implemented **零命中**，不是半成品骨架。
 

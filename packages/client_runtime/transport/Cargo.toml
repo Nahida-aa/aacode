@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 # aacode-server 的 Rust 传输层：Route、/environment 探测、WebSocket 握手。
-# 只管一条连接；目录、凭据、重连都在 aacode_runtime，GUI 只订阅 HostMessage。
+# 只管一条连接；目录、凭据、重连都在 aacode_connection，GUI 只订阅 HostMessage。
 #
 # 两套传输实现按 feature 二选一（互斥，见 src/lib.rs 的 compile_error）：
 # - native（默认）：reqwest + tokio-tungstenite，桌面端 / CLI / 示例

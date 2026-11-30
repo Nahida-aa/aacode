@@ -1,11 +1,11 @@
-//! 验证 aacode_runtime：读同机引导 / 给定地址 → 连接 → 打印事件。
-//! cargo run -p aacode_runtime --example connect -- [host code]
+//! 验证 aacode_connection：读同机引导 / 给定地址 → 连接 → 打印事件。
+//! cargo run -p aacode_connection --example connect -- [host code]
 //!
 //! 不给参数时用同机 server 写的引导文件（桌面端启动走的就是这条）。
 
 use aacode_transport::Route;
 use aacode_contracts::ClientMessage;
-use aacode_runtime::{
+use aacode_connection::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event, RetryPolicy,
 };
@@ -34,7 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ConnectTarget::new(Route::bearer(host), credential).expecting(entry.server_id)
         }
         (None, _) => {
-            let bootstrap = aacode_runtime::local_bootstrap(&home).ok_or("同机没有 server 引导文件")?;
+            let bootstrap = aacode_connection::local_bootstrap(&home).ok_or("同机没有 server 引导文件")?;
             ConnectTarget::new(Route::primary(bootstrap.host), bootstrap.token)
                 .expecting(bootstrap.server_id)
         }

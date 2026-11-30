@@ -93,7 +93,7 @@ Web 客户端的目录与凭据应存在异步存储（IndexedDB）中，不用�
 | R4 | 所有客户端共用一个 `access_token`（`main.rs:239,252`） | 无法单客户端撤销；`client_id` 目前只用于广播归属 |
 | R5 | 桌面端/示例把 token 存进连接目录（`FileStorage`，0600）；Web 端凭据存 IndexedDB | 移动端尚未接 UI（桌面端、Web 可用） |
 | R6 | 只有「配对码错误」一种原因 | 缺过期/撤销/版本不兼容的区分；无失败次数限制 |
-| R7 | `ConnectionCatalog` 已按 `server_id` 存多条（`packages/client_runtime/runtime/src/catalog.rs`） | 无多 host 的 UI/切换流程 |
+| R7 | `ConnectionCatalog` 已按 `server_id` 存多条（`packages/client_runtime/connection/src/catalog.rs`） | 无多 host 的 UI/切换流程 |
 | R8 | `ConnectionEntry` 把 token 与展示字段放在同一结构 | 没有"导出/展示不带凭据"的边界 |
 | R9 | `Storage` 异步，浏览器实现是 IndexedDB（[web.rs](../../packages/storage/src/web.rs)） | 无（P5 已接 Web 客户端） |
 | R10 | 桌面端 `ConnectionCatalog::empty` 兜底 + 单测 | 浏览器端同样的兜底未验证 |

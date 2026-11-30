@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use aacode_transport::Route;
 use aacode_contracts::{ClientKind, ClientMessage, ClientSummary, HostMessage};
-use aacode_runtime::{
+use aacode_connection::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionHandle, ConnectionManager,
     ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started, local_client,
 };
@@ -110,7 +110,7 @@ fn resolve_target(
     catalog: &ConnectionCatalog<FileStorage>,
     credentials: &Credentials<FileStorage>,
 ) -> Result<ConnectTarget, String> {
-    let bootstrap = aacode_runtime::local_bootstrap(home);
+    let bootstrap = aacode_connection::local_bootstrap(home);
     let (host, credential, expected) = match (host, code) {
         (Some(host), Some(code)) => (host, code, None),
         (Some(host), None) => {

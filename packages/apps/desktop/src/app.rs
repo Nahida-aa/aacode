@@ -116,24 +116,24 @@ impl App {
         // boot 是同步路径，而 Storage 接口是异步的；文件实现是本地小文件同步读写，
         // block_on 不会真的阻塞（浏览器端由自己的入口异步加载）。
         let catalog_store = aacode_storage::FileStorage::new(client_state_root());
-        let catalog = iced::futures::executor::block_on(aacode_runtime::ConnectionCatalog::load(
+        let catalog = iced::futures::executor::block_on(aacode_connection::ConnectionCatalog::load(
             catalog_store.clone(),
         ))
         .unwrap_or_else(|error| {
             eprintln!("[desktop] 连接目录不可用，按空目录启动: {error}");
-            aacode_runtime::ConnectionCatalog::empty(catalog_store)
+            aacode_connection::ConnectionCatalog::empty(catalog_store)
         });
         let credentials_store = aacode_storage::FileStorage::new(client_state_root());
-        let credentials = iced::futures::executor::block_on(aacode_runtime::Credentials::load(
+        let credentials = iced::futures::executor::block_on(aacode_connection::Credentials::load(
             credentials_store.clone(),
         ))
         .unwrap_or_else(|error| {
             eprintln!("[desktop] 凭据库不可用，按空库启动（需要重新配对）: {error}");
-            aacode_runtime::Credentials::empty(credentials_store)
+            aacode_connection::Credentials::empty(credentials_store)
         });
         // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
         // 免配对码也不会连错端口）；否则用目录里保存的远端长效凭据。
-        let auto = match aacode_runtime::local_bootstrap(&crate::home()) {
+        let auto = match aacode_connection::local_bootstrap(&crate::home()) {
             Some(bootstrap) => Some(
                 crate::connection::desktop_target(
                     aacode_transport::Route::primary(bootstrap.host),

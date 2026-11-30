@@ -1,13 +1,13 @@
 //! 桌面端 ↔ aacode-server 的 iced subscription。
 //!
-//! 重连只有一份实现：[`aacode_runtime::ConnectionManager`]。这里只做两件事：
+//! 重连只有一份实现：[`aacode_connection::ConnectionManager`]。这里只做两件事：
 //! 把 manager 的事件流接进 iced，并把 UI 的命令通道转给 manager 的句柄。
 //! 不再有本地退避、探测或身份校验。
 
 use std::hash::{Hash, Hasher};
 
 use aacode_contracts::{ClientMessage, HostMessage, ServerDescriptor};
-use aacode_runtime::{
+use aacode_connection::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event as RuntimeEvent, RetryPolicy,
 };

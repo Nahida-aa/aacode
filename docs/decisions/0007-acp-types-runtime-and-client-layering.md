@@ -22,7 +22,7 @@
 - **A. 继续用 feature 门控现有三个包**：改动小，但 `acp_client` 仍是两种职责的混合体，
   `aacode_contracts` 依旧把运行时依赖拖进客户端；每加一个端就多一处 `cfg` 分支。
 - **B. 按 crate 重切**（采纳）：`acp_types` / `acp_runtime` / `aacode_contracts` /
-  `aacode_storage` / `aacode_transport` / `aacode_runtime`，依赖单向。
+  `aacode_storage` / `aacode_transport` / `aacode_connection`，依赖单向。
 - **C. 保持 monolith，只抽一个 client-runtime**：解决重连重复，但协议层仍依赖进程栈，
   浏览器/移动端继续背平台补丁。
 
@@ -42,9 +42,9 @@
 2. **`aacode_contracts` 只依赖 `acp_types`**，禁止任何运行时依赖；浏览器/移动端的协议层
    是"天然可编译"，不再依赖平台补丁。
 3. **客户端三层**：`aacode_transport`（Route 不含凭据、descriptor 校验、WS 握手）→
-   `aacode_runtime`（目录、凭据、连接 supervisor、事件流）→ 各端只做投影；
+   `aacode_connection`（目录、凭据、连接 supervisor、事件流）→ 各端只做投影；
    `aacode_storage` 提供异步存储，平台实现注入。
-4. **单一重试 owner**：所有退避、重连、凭据失效判定只在 `aacode_runtime`；
+4. **单一重试 owner**：所有退避、重连、凭据失效判定只在 `aacode_connection`；
    desktop / CLI / web / mobile 不实现重连。
 
 ## 后果

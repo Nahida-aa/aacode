@@ -9,7 +9,7 @@
 |---|---|---|
 | 语言 / UI | Rust + iced 0.14 | 与 `packages/apps/desktop` 同一套 UI 栈；`aa_ui_iced` / `aa_theme_iced` 按需引入，不另造组件体系 |
 | 传输 | `aacode_transport`（`native` feature） | reqwest + tokio-tungstenite；探测 + 握手 + 配对码认证，和桌面端同一条路径 |
-| 连接运行时 | `aacode_runtime` | 连接目录、凭据库、连接 supervisor（退避/重连），与桌面端同一份实现 |
+| 连接运行时 | `aacode_connection` | 连接目录、凭据库、连接 supervisor（退避/重连），与桌面端同一份实现 |
 | 协议 | `aacode_contracts` / `acp_types` 领域类型 | 直接用 `ClientMessage` / `HostMessage`，不新造 DTO |
 | 存储 | `aacode_storage` | 复用 `FileStorage`，路径由移动端按平台数据目录给 |
 
@@ -24,9 +24,9 @@
 
 未做：
 
-- 配对流程：输入 host + 配对码 → `aacode_runtime::ConnectionManager`
+- 配对流程：输入 host + 配对码 → `aacode_connection::ConnectionManager`
 - 会话列表、消息流、权限与 elicitation 弹层
-- 事件订阅与重连（`aacode_runtime` 已提供，移动端只需接 UI；桌面端接入见
+- 事件订阅与重连（`aacode_connection` 已提供，移动端只需接 UI；桌面端接入见
   `packages/apps/desktop/src/server_client.rs`）
 - Android / iOS 构建工程（cargo-apk / cargo-ndk / Xcode），真机与模拟器都还没跑过
 

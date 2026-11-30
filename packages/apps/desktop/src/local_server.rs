@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use aacode_contracts::LocalBootstrap;
-use aacode_runtime::read_bootstrap;
+use aacode_connection::read_bootstrap;
 
 /// 我们拉起的 server 子进程，进程存活期间必须持有（kill_on_drop 在 Drop 时杀掉）。
 static CHILD: std::sync::Mutex<Option<tokio::process::Child>> = std::sync::Mutex::new(None);
@@ -55,7 +55,7 @@ pub struct StartedServer {
 
 /// 引导文件位置：`$AACODE_LOCAL_SERVER` 优先，否则 `{home}/local_server.json`。
 fn bootstrap_path() -> PathBuf {
-    aacode_runtime::bootstrap_path(&crate::home())
+    aacode_connection::bootstrap_path(&crate::home())
 }
 
 /// 本 home 里已经在跑的 server（引导文件有效且端口可达）。

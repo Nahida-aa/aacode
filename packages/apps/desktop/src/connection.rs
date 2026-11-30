@@ -7,7 +7,7 @@ use iced::Task;
 
 use aacode_transport::Route;
 use aacode_contracts::ClientKind;
-use aacode_runtime::{ConnectTarget, ConnectionCatalog, Credentials, local_client};
+use aacode_connection::{ConnectTarget, ConnectionCatalog, Credentials, local_client};
 use aacode_storage::FileStorage;
 
 use crate::app::{App, Message as AppMessage};

@@ -1,9 +1,9 @@
 [package]
-name = "aacode_runtime"
+name = "aacode_connection"
 version = "0.1.0"
 edition = "2024"
 
-# 客户端运行时的「连接那一层」：连接目录、凭据库、连接 supervisor。
+# 客户端连接层：连接目录、凭据库、连接 supervisor（`runtime` 一词只留给 acp_runtime）。
 # 依赖方向固定：transport（aacode_transport）→ 这里 → 桌面端 / CLI / Web / 移动端。
 # 目录与凭据只认 aacode_storage 的 key/value，不认平台 API；平台相关只有本机
 # 引导文件读取（bootstrap），由 `native` feature 隔离。

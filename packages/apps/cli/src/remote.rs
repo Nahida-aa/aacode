@@ -1,13 +1,13 @@
 //! `aacode-cli remote`：连 aacode-server 的远端 REPL。
 //!
-//! 连接、退避与重连由 `aacode_runtime` 负责（和桌面端同一份实现），
+//! 连接、退避与重连由 `aacode_connection` 负责（和桌面端同一份实现），
 //! 这里只剩 REPL 逻辑。
 
 use std::io::BufRead;
 
 use aacode_transport::Route;
 use aacode_contracts::{ClientKind, ClientMessage, HostMessage, Project};
-use aacode_runtime::{
+use aacode_connection::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event as RemoteEvent, RetryPolicy, local_client,
 };

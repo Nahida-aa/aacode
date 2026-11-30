@@ -7,7 +7,7 @@ edition = "2024"
 # agent 进程留在 host 上，手机不执行 agent、不碰项目文件。
 #
 # 技术栈与桌面端同源：Rust + iced，握手复用 aacode_transport、目录/凭据/重连
-# 复用 aacode_runtime，协议类型直接共用 aacode_contracts（不新造 DTO）。
+# 复用 aacode_connection，协议类型直接共用 aacode_contracts（不新造 DTO）。
 #
 # 当前只是架子：占位界面 + 规划说明（见 README.md），
 # Android / iOS 构建工程与配对流程都还没接。
