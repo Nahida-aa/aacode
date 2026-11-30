@@ -398,14 +398,6 @@ fn parse_app_version(text: &str) -> Option<((u64, u64, u64), Option<(u64, u64)>)
     Some(((year, month, day), clock))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerCapabilities {
-    pub agents: bool,
-    pub session_import: bool,
-    pub session_fork: bool,
-    pub steering: bool,
-}
-
 /// server 的发布通道：`dev` = 本地/开发构建，`stable` = 正式发布。
 ///
 /// 版本号里也带通道信息（dev 是 `x.y.z-dev.<构建时间戳>`），这里单列是为了让
@@ -456,6 +448,9 @@ impl AuthPolicy {
 }
 
 /// 未认证的 server 描述（GET /environment）。
+///
+/// 不声明「server 支持哪些能力」：fork / 导入 / steering 都由具体 agent 决定，
+/// 客户端按 `AgentCapabilitiesSummary` 逐 agent 降级。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerDescriptor {
     pub server_id: String,
@@ -473,7 +468,6 @@ pub struct ServerDescriptor {
     pub protocol_version: u32,
     /// 认证策略：客户端据此决定「要不要先配对」。
     pub auth: AuthPolicy,
-    pub capabilities: ServerCapabilities,
 }
 
 /// 同机 server 的免配对码引导信息（server 写文件，GUI 读取）。
@@ -504,12 +498,6 @@ mod tests {
             "version": "2027.11.5",
             "protocol_version": 2,
             "auth": "remote_reachable",
-            "capabilities": {
-                "agents": true,
-                "session_import": true,
-                "session_fork": true,
-                "steering": true
-            }
         })
     }
 

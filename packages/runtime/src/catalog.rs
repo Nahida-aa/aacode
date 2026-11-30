@@ -137,12 +137,6 @@ mod tests {
             channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: aacode_protocol::PROTOCOL_VERSION,
             auth: aacode_protocol::AuthPolicy::RemoteReachable,
-            capabilities: aacode_protocol::ServerCapabilities {
-                agents: true,
-                session_import: true,
-                session_fork: true,
-                steering: true,
-            },
         }
     }
 

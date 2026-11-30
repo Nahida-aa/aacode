@@ -622,7 +622,7 @@ mod tests {
     /// 已连上 server、且 server 配了一个 agent 的 app（握手最小版）。
     fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_protocol::ClientMessage>)
     {
-        use aacode_protocol::{ServerCapabilities, ServerDescriptor};
+        use aacode_protocol::ServerDescriptor;
         use acp_types::AgentDescriptor;
 
         let (mut app, _) = App::boot();
@@ -636,12 +636,6 @@ mod tests {
             channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: 1,
             auth: aacode_protocol::AuthPolicy::RemoteReachable,
-            capabilities: ServerCapabilities {
-                agents: true,
-                session_import: true,
-                session_fork: false,
-                steering: true,
-            },
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {
@@ -912,7 +906,7 @@ mod tests {
         App,
         tokio::sync::mpsc::UnboundedReceiver<aacode_protocol::ClientMessage>,
     ) {
-        use aacode_protocol::{ServerCapabilities, ServerDescriptor};
+        use aacode_protocol::ServerDescriptor;
 
         let (mut app, _) = App::boot();
         let (outgoing, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -925,12 +919,6 @@ mod tests {
             channel: aacode_protocol::ServerChannel::Stable,
             protocol_version: 1,
             auth: aacode_protocol::AuthPolicy::RemoteReachable,
-            capabilities: ServerCapabilities {
-                agents: true,
-                session_import: false,
-                session_fork: false,
-                steering: true,
-            },
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {

@@ -4,7 +4,7 @@
 //! server_id 落到配置文件，跨重启稳定；客户端用它做连接目录的 key。
 
 pub use aacode_protocol::{
-    AuthPolicy, PROTOCOL_VERSION, ServerCapabilities, ServerChannel, ServerDescriptor,
+    AuthPolicy, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
 };
 
 /// 原子写 + 0600：身份 / 凭据类文件统一走这里（auth 模块复用）。
@@ -259,12 +259,6 @@ pub fn descriptor(auth: AuthPolicy) -> Result<ServerDescriptor, String> {
         channel,
         protocol_version: PROTOCOL_VERSION,
         auth,
-        capabilities: ServerCapabilities {
-            agents: true,
-            session_import: true,
-            session_fork: true,
-            steering: true,
-        },
     })
 }
 

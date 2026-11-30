@@ -66,13 +66,15 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 
 ```json
 { "server_id": "uuid", "label": "...", "platform": "linux",
-  "version": "0.1.0", "protocol_version": 1,
-  "capabilities": { "agents": true, "session_import": true, ... } }
+  "version": "0.1.0", "protocol_version": 1, "auth": "remote_reachable" }
 ```
 
 `server_id` 原子落盘（`AACODE_SERVER_ID` 或 `{config_dir}/aacode/server_id`），跨重启稳定。
 用途：客户端连接目录的 key、多 route 重连时确认还是同一台 server、协议版本不兼容时
-明确报错、server 级能力降级。server 自身不知道其它 server 的存在。
+明确报错。server 自身不知道其它 server 的存在。
+
+**不在这里声明能力**：一个 server 可连多个 agent，fork / 会话导入 / steering 由目标
+agent 决定，客户端按 `AgentCapabilitiesSummary` 逐 agent 降级。
 
 ### 3.1.2 项目（命名后的工作目录）
 
