@@ -76,7 +76,7 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_protocol) ─→ aa
 
 ## 4. 会话导入/恢复（我们之前讨论的需求）已经落地
 
-`docs/plan/session-import.md` 记录并已实现：
+`docs/requirements/session-import.md` 记录并已实现：
 
 - `session/list` 分页发现、不按 cwd 过滤、按 `session_id` 跨 agent 去重（对齐 Zed）；
 - `SessionImport { selections }` 支持一条/多条/跨 agent/`opencode:*`/`*`；
@@ -85,7 +85,7 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_protocol) ─→ aa
   的"本地只存指针、运行时加载"；
 - cwd 原样用 `SessionInfo.cwd`（OpenCode 会校验目录匹配）；归档语义 + `/use <id>` 切换；
 - 实测发现：opencode 的 `session/load` 不回放历史上下文（直接用 CLI 复现，
-  是 agent 侧行为），我们如实使用标准方法、不伪造上下文（`session-import.md:85-97`）。
+  是 agent 侧行为），我们如实使用标准方法、不伪造上下文（`requirements/session-import.md:85-97`）。
 
 ## 5. 编译实测（2026-11-30）
 
