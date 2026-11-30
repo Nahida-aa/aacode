@@ -1,9 +1,13 @@
-//! aacode-server 的 Rust 传输层。
+//! aacode-server 的 Rust 传输层：只做机制，不做路由。
 //!
-//! - [`ConnectionTarget`]：怎么到达 server（本机引导 / 远端直连），**不带凭据**
+//! - [`Endpoint`]：已解析的直连地址（host:port），由连接层解析后传进来
 //! - [`fetch_descriptor`]：配对前读 `GET /environment`，校验协议版本与期望身份
 //! - [`connect`]：在已校验的 descriptor 上做 WebSocket 握手 + 认证
 //! - [`RemoteConnection`]：认证后的命令 / 事件两个通道
+//!
+//! 这里不认识「怎么到达」（主环境 / 存档直连 / relay / SSH）：那是
+//! `aacode_connection` 的 `ConnectionTarget` 的事，由连接层按地址或接入配置
+//! 解析成 [`Endpoint`] 再交进来。凭据同样由调用方单独给。
 //!
 //! 顺序是固定的「探测 → 校验身份/协议 → 才发送凭据」，凭据不会发给地址上
 //! 跑着的其它服务（ADR 0006）。目录、凭据持久化与重连都在 `aacode_connection`，
@@ -35,77 +39,18 @@ use aacode_contracts::{
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 
-/// 怎么到达 server。**不含凭据**：凭据由调用方单独给（`aacode_connection` 从
-/// 凭据库按 `server_id` 取），路由只是到达方式与地址提示，不是信任来源。
+/// 已解析的直连地址（host:port）。凭据仍由调用方单独给。
 ///
-/// 变体自带自己需要的数据（对齐 t3code 的 `ConnectionTarget` 联合体）：
-/// 直连需要地址，中转只需要对端标识，SSH 需要凭据库里的 profile 引用。
+/// 传输层只认这个类型：地址要么来自主环境（宿主 / 页面给），要么由连接层按
+/// `ConnectionId` 从接入配置里查出来。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ConnectionTarget {
-    /// **主环境**：本客户端自带 / 托管它的那台 server。
-    ///
-    /// 地址与凭据都由宿主或页面给出（桌面端内置、网页端同源托管），不需要存档的
-    /// profile 与凭据，也**不承诺是 loopback**——网页端的主环境可能是远端地址。
-    /// 今天唯一的来源是同机 `local_server.json`，但变体本身不假设本机。
-    /// TODO(web)：同源托管且 server 能注入凭据时，网页端也可走这条，而不是带配对码直连。
-    Primary { host: String },
-    /// 远端直连：地址 + 按 `server_id` 从凭据库取的长效凭据（首次是配对码）。
-    Bearer { host: String },
-    /// 云端中转（T3 Connect 式）：只有对端标识，端点与授权由 relay 换取。
-    /// TODO(relay)：尚未实现，`connect` 会返回 `Unsupported`。
-    Relay { environment_id: String },
-    /// SSH 隧道：凭据库里的 SSH profile 负责建隧道，再在隧道上握手。
-    /// TODO(ssh)：尚未实现，`connect` 会返回 `Unsupported`。
-    Ssh { connection_id: String },
-}
-
-impl ConnectionTarget {
-    /// 主环境入口（宿主 / 页面给出地址，凭据随宿主下发）。
-    pub fn primary(host: impl Into<String>) -> Self {
-        Self::Primary { host: host.into() }
-    }
-
-    /// 远端直连。
-    pub fn bearer(host: impl Into<String>) -> Self {
-        Self::Bearer { host: host.into() }
-    }
-
-    /// 云端中转（尚未实现）。
-    pub fn relay(environment_id: impl Into<String>) -> Self {
-        Self::Relay {
-            environment_id: environment_id.into(),
-        }
-    }
-
-    /// SSH 隧道（尚未实现）。
-    pub fn ssh(connection_id: impl Into<String>) -> Self {
-        Self::Ssh {
-            connection_id: connection_id.into(),
-        }
-    }
-
-    /// 展示与目录记录用的对端标识：直连是地址，中转 / 隧道是对端引用。
-    pub fn address(&self) -> &str {
-        match self {
-            Self::Primary { host } | Self::Bearer { host } => host,
-            Self::Relay { environment_id } => environment_id,
-            Self::Ssh { connection_id } => connection_id,
-        }
-    }
-}
-
-/// 直连地址（host:port）。中转与 SSH 的地址要等端点解析，这里明确拒绝。
-fn direct_host(target: &ConnectionTarget) -> Result<&str, ConnectError> {
-    match target {
-        ConnectionTarget::Primary { host } | ConnectionTarget::Bearer { host } => Ok(host),
-        ConnectionTarget::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
-        ConnectionTarget::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
-    }
+pub struct Endpoint {
+    pub host: String,
 }
 
 /// 连接失败。分类决定「要不要重试」（需求 R6）：
-/// 只有 [`ConnectError::Unreachable`] 值得退避重试；身份/协议不匹配与凭据
-/// 被拒都要用户介入。`Display` 只给人类看的文案，不带分类前缀。
+/// 只有 [`ConnectError::Unreachable`] 值得退避重试；身份/协议不匹配、凭据
+/// 被拒、接入配置缺失都要用户介入。`Display` 只给人类看的文案，不带分类前缀。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectError {
     /// 网络不可达 / 连接中断 / 认证超时：可重试。
@@ -114,6 +59,8 @@ pub enum ConnectError {
     Incompatible(String),
     /// 凭据被 server 拒绝：不可重试，需要重新配对。
     Rejected(String),
+    /// 接入配置缺失或不匹配（例如 target 指向的连接配置已不存在）：不可重试。
+    Misconfigured(String),
     /// 该接入方式还没实现（relay / SSH）：不可重试。
     Unsupported(String),
 }
@@ -128,6 +75,7 @@ impl ConnectError {
             Self::Unreachable(message)
             | Self::Incompatible(message)
             | Self::Rejected(message)
+            | Self::Misconfigured(message)
             | Self::Unsupported(message) => message,
         }
     }
@@ -214,10 +162,10 @@ fn check_descriptor(
 /// 配对前读 server 描述（native：reqwest）。
 #[cfg(feature = "native")]
 pub async fn fetch_descriptor(
-    target: &ConnectionTarget,
+    endpoint: &Endpoint,
     expected_server_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
-    let url = descriptor_url(direct_host(target)?);
+    let url = descriptor_url(&endpoint.host);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -244,10 +192,10 @@ pub async fn fetch_descriptor(
 /// 配对前读 server 描述（browser：gloo-net fetch，浏览器自己管超时）。
 #[cfg(feature = "browser")]
 pub async fn fetch_descriptor(
-    target: &ConnectionTarget,
+    endpoint: &Endpoint,
     expected_server_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
-    let url = descriptor_url(direct_host(target)?);
+    let url = descriptor_url(&endpoint.host);
     let response = gloo_net::http::Request::get(&url)
         .send()
         .await
@@ -272,19 +220,12 @@ pub async fn fetch_descriptor(
 /// 也保证「先校验身份再发凭据」不会被绕过。`client` 是自报身份（展示用），
 /// 其中的协议版本由这里按 [`PROTOCOL_VERSION`] 覆盖。
 pub async fn connect(
-    target: &ConnectionTarget,
+    endpoint: &Endpoint,
     descriptor: ServerDescriptor,
     credential: &str,
     client: &ClientInfo,
 ) -> Result<RemoteConnection, ConnectError> {
-    match target {
-        // 两条直连路径目前共用同一条握手；relay / SSH 在实现前明确拒绝。
-        ConnectionTarget::Primary { host } | ConnectionTarget::Bearer { host } => {
-            handshake(host, descriptor, credential, client).await
-        }
-        ConnectionTarget::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
-        ConnectionTarget::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
-    }
+    handshake(&endpoint.host, descriptor, credential, client).await
 }
 
 /// 认证消息里的客户端身份：协议版本以本 crate 的常量为准，不信任调用方填的值。

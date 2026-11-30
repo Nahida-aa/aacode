@@ -3,11 +3,10 @@
 //!
 //! 不给参数时用同机 server 写的引导文件（桌面端启动走的就是这条）。
 
-use aacode_transport::ConnectionTarget;
 use aacode_contracts::ClientMessage;
 use aacode_connection::{
-    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionState,
-    Credentials, Event, RetryPolicy,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
+    ConnectionState, ConnectionTarget, Credentials, Event, RetryPolicy,
 };
 use aacode_storage::FileStorage;
 
@@ -16,11 +15,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let home = aacode_config::home();
     let store = FileStorage::new(home.clone());
     let catalog = ConnectionCatalog::load(store.clone()).await?;
+    let profiles = ConnectionProfiles::load(store.clone()).await?;
     let credentials = Credentials::load(store).await?;
 
     let mut args = std::env::args().skip(1);
     let target = match (args.next(), args.next()) {
-        (Some(host), Some(credential)) => ConnectRequest::new(ConnectionTarget::bearer(host), credential),
+        // 显式地址 + 配对码：按首次配对处理（接入配置由 supervisor 落库）。
+        (Some(host), Some(credential)) => ConnectRequest::pairing(host, credential),
         (Some(host), None) => {
             // 目录里记过这个 server 时，用保存的长效凭据（模拟启动自动重连）。
             let entry = catalog
@@ -28,10 +29,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into_iter()
                 .find(|entry| entry.host == host)
                 .ok_or("连接目录里没有该 server")?;
+            // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
+            let key = entry.connection_id.clone().unwrap_or(entry.server_id.clone());
             let credential = credentials
-                .token(&entry.server_id)
+                .token(&key)
                 .ok_or("该 server 没有保存的凭据：请用配对码连接一次")?;
-            ConnectRequest::new(ConnectionTarget::bearer(host), credential).expecting(entry.server_id)
+            ConnectRequest::pairing(host, credential).expecting(entry.server_id)
         }
         (None, _) => {
             let bootstrap = aacode_connection::local_bootstrap(&home).ok_or("同机没有 server 引导文件")?;
@@ -44,6 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ClientConnector,
         target,
         catalog,
+        profiles,
         credentials,
         RetryPolicy::default(),
     );

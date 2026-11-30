@@ -47,16 +47,18 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 ### 3.1 ConnectionTarget 不带凭据
 
 ```rust
-pub enum ConnectionTarget {                              // 变体自带数据，对齐 t3code
+// 连接层（aacode_connection::ConnectionTarget）：只描述「怎么到达」，不含凭据
+pub enum ConnectionTarget {
     Primary { host: String },                 // 主环境：地址与凭据由宿主/页面给，不承诺本机
-    Bearer  { host: String },                 // 远端直连（凭据按 server_id 另取）
+    Direct  { connection_id: String },        // 存档直连：地址在 profile，凭据按同一个 id 取
     Relay { environment_id: String },         // TODO：云端中转，未实现
     Ssh   { connection_id: String },          // TODO：SSH 隧道，未实现
 }
+// 传输层（aacode_transport）只接收 Connection 层解析出的 Endpoint { host }，不认识 target。
 ```
 
-凭据由 `CredentialStore` 按 `server_id` 提供；连接顺序固定为
-「拉 descriptor → 校验 `server_id` 与协议版本 → 才发送凭据」。
+凭据由 `CredentialStore` 按 `connection_id` 提供（`Primary` 的凭据不落库，每次由引导文件
+提供）；连接顺序固定为「拉 descriptor → 校验 `server_id` 与协议版本 → 才发送凭据」。
 
 ### 3.2 异步存储
 

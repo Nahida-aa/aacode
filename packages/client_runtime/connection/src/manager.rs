@@ -18,12 +18,15 @@
 use std::future::Future;
 use std::time::Duration;
 
-use aacode_transport::{ConnectError, RemoteConnection, ConnectionTarget};
+use aacode_transport::{ConnectError, Endpoint, RemoteConnection};
 use aacode_contracts::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
 
-use crate::{ConnectionCatalog, Credentials, clock};
+use crate::{
+    ConnectionCatalog, ConnectionId, ConnectionProfile, ConnectionProfiles, ConnectionTarget,
+    Credentials, ProfileKind, clock,
+};
 
 /// 本机客户端的自报身份：设备名 + 应用版本，server 端「谁连过」列表用它展示。
 ///
@@ -50,7 +53,7 @@ pub fn local_client(kind: ClientKind, version: impl Into<String>) -> ClientInfo 
 
 /// 一次连接的完整输入：去哪、用哪份凭据、期望的对端身份、自报的客户端身份。
 ///
-/// 凭据不在 [`ConnectionTarget`] 里（路由只是地址提示，不是信任来源）；首次配对时
+/// 凭据不在 [`ConnectionTarget`] 里（路由只是到达方式与引用，不是信任来源）；首次配对时
 /// `credential` 是配对码，认证成功后会被 server 下发的客户端凭据替换。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConnectRequest {
@@ -60,6 +63,8 @@ pub struct ConnectRequest {
     pub expected_server_id: Option<String>,
     /// 自报身份（展示用）；server 不据此决定信任。
     pub client: ClientInfo,
+    /// 首次配对要落库的接入配置；已有配置（存档直连）时为 `None`。
+    pub profile_hint: Option<ConnectionProfile>,
 }
 
 impl ConnectRequest {
@@ -69,6 +74,30 @@ impl ConnectRequest {
             credential: credential.into(),
             expected_server_id: None,
             client: ClientInfo::default(),
+            profile_hint: None,
+        }
+    }
+
+    /// 首次配对：地址 + 配对码，顺带生成一条接入配置（id 就是地址）。
+    ///
+    /// 配对成功后 supervisor 先把配置落库再连，后续重连按 [`ConnectionId`] 取地址。
+    pub fn pairing(host: impl Into<String>, credential: impl Into<String>) -> Self {
+        let host = host.into();
+        let id = ConnectionId::new(host.clone());
+        let profile = ConnectionProfile {
+            id: id.clone(),
+            label: host.clone(),
+            kind: ProfileKind::Direct {
+                host,
+                server_id: None,
+            },
+        };
+        Self {
+            target: ConnectionTarget::direct(id.as_str()),
+            credential: credential.into(),
+            expected_server_id: None,
+            client: ClientInfo::default(),
+            profile_hint: Some(profile),
         }
     }
 
@@ -91,19 +120,21 @@ impl ConnectRequest {
 /// 测试用假实现替换，从而只测状态机。拆成两步是刻意的：先探测（不发凭据），
 /// 确认对端身份后再认证。
 ///
+/// 入参是已解析的 [`Endpoint`]：怎么到达（主环境 / 直连 / relay / SSH）由
+/// [`crate::resolve`] 决定，传输实现不认识 [`ConnectionTarget`]。
+///
 /// TODO(relay/ssh)：这两种到达方式各自实现 Connector（对位 t3code 的 broker）：
-/// relay 要先 `authorizeDpop` 换端点，SSH 要先建隧道再在隧道上探测/握手；
-/// 参数届时从 [`crate::ConnectionProfiles`] 解析，而不是只有 `host`。
+/// relay 要先 `authorizeDpop` 换端点，SSH 要先建隧道再在隧道上探测/握手。
 pub trait Connector {
     fn probe(
         &self,
-        target: &ConnectionTarget,
+        endpoint: &Endpoint,
         expected_server_id: Option<&str>,
     ) -> impl Future<Output = Result<ServerDescriptor, ConnectError>>;
 
     fn authenticate(
         &self,
-        target: &ConnectionTarget,
+        endpoint: &Endpoint,
         descriptor: &ServerDescriptor,
         credential: &str,
         client: &ClientInfo,
@@ -117,20 +148,20 @@ pub struct ClientConnector;
 impl Connector for ClientConnector {
     async fn probe(
         &self,
-        target: &ConnectionTarget,
+        endpoint: &Endpoint,
         expected_server_id: Option<&str>,
     ) -> Result<ServerDescriptor, ConnectError> {
-        aacode_transport::fetch_descriptor(target, expected_server_id).await
+        aacode_transport::fetch_descriptor(endpoint, expected_server_id).await
     }
 
     async fn authenticate(
         &self,
-        target: &ConnectionTarget,
+        endpoint: &Endpoint,
         descriptor: &ServerDescriptor,
         credential: &str,
         client: &ClientInfo,
     ) -> Result<RemoteConnection, ConnectError> {
-        aacode_transport::connect(target, descriptor.clone(), credential, client).await
+        aacode_transport::connect(endpoint, descriptor.clone(), credential, client).await
     }
 }
 
@@ -225,6 +256,8 @@ pub struct ConnectionManager<C: Connector, S: Storage> {
     /// 当前使用的凭据：首次是配对码/引导令牌，认证成功后换成 server 下发的。
     credential: String,
     catalog: ConnectionCatalog<S>,
+    /// 接入配置：把 target 解析成地址，配对时也会写一条。
+    profiles: ConnectionProfiles<S>,
     credentials: Credentials<S>,
     policy: RetryPolicy,
     events: mpsc::UnboundedSender<Event>,
@@ -237,6 +270,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
         connector: C,
         request: ConnectRequest,
         catalog: ConnectionCatalog<S>,
+        profiles: ConnectionProfiles<S>,
         credentials: Credentials<S>,
         policy: RetryPolicy,
     ) -> Started<C, S> {
@@ -248,6 +282,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
             request,
             credential,
             catalog,
+            profiles,
             credentials,
             policy,
             events: events_tx,
@@ -269,13 +304,13 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
         loop {
             self.emit(ConnectionState::Connecting);
             let reason = match self.connect_once().await {
-                Ok(connection) => {
+                Ok((connection, endpoint)) => {
                     let stable_since = clock::now_millis();
                     self.emit(ConnectionState::Ready {
                         descriptor: connection.descriptor.clone(),
                         client_id: connection.client_id.clone(),
                     });
-                    self.persist_session(&connection).await;
+                    self.persist_session(&connection, &endpoint).await;
                     self.flush(&connection.outgoing);
                     let Some(reason) = self.serve(connection).await else {
                         // 宿主已经不要这个连接了（事件流/命令句柄关闭），别再重试。
@@ -308,40 +343,59 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
     }
 
     /// 探测 → 认证。失败原样返回，由 `run` 决定重试还是停。
-    async fn connect_once(&mut self) -> Result<RemoteConnection, ConnectError> {
+    ///
+    /// 地址在探测前解析出来（`ConnectionProfiles` 可能刚被配对写入），
+    /// 一并返回给 `run`，落盘时不用再解析一次。
+    async fn connect_once(&mut self) -> Result<(RemoteConnection, Endpoint), ConnectError> {
+        // 首次配对先把接入配置落库；写失败不影响本次连接（下次重连会再试）。
+        if let Some(profile) = self.request.profile_hint.clone()
+            && let Err(error) = self.profiles.upsert(profile).await
+        {
+            self.warn(format!("连接配置写入失败: {error}"));
+        }
+        let endpoint = crate::resolve(&self.request.target, &self.profiles)?;
         let descriptor = self
             .connector
-            .probe(
-                &self.request.target,
-                self.request.expected_server_id.as_deref(),
-            )
+            .probe(&endpoint, self.request.expected_server_id.as_deref())
             .await?;
         self.emit(ConnectionState::Authenticating);
-        self.connector
+        let connection = self
+            .connector
             .authenticate(
-                &self.request.target,
+                &endpoint,
                 &descriptor,
                 &self.credential,
                 &self.request.client,
             )
-            .await
+            .await?;
+        Ok((connection, endpoint))
     }
 
     /// 连接就绪后：记目录、记凭据，并检查凭据库是否需要更新。
-    async fn persist_session(&mut self, connection: &RemoteConnection) {
+    async fn persist_session(&mut self, connection: &RemoteConnection, endpoint: &Endpoint) {
+        // 目录按接入配置 id 分条（主环境没有 id，退回按 server_id 匹配）。
+        let connection_id = match &self.request.target {
+            ConnectionTarget::Primary { .. } => None,
+            ConnectionTarget::Direct { connection_id }
+            | ConnectionTarget::Ssh { connection_id } => Some(connection_id.as_str()),
+            // TODO(relay)：relay 的目录语义（按 environment_id 记一条）等 relay 落地再定。
+            ConnectionTarget::Relay { .. } => None,
+        };
         if let Err(error) = self
             .catalog
-            .remember(&connection.descriptor, self.request.target.address())
+            .remember(&connection.descriptor, connection_id, &endpoint.host)
             .await
         {
             self.warn(format!("连接目录写入失败: {error}"));
         }
+        // 凭据只在需要「下次自己连上」的到达方式下落库；主环境的凭据每次由引导
+        // 文件提供，不存。
         if !connection.credential.is_empty() {
-            // TODO(relay/ssh)：改按 connection_id 存；同一 server 的直连与隧道各有一份凭据。
-            if let Err(error) = self
-                .credentials
-                .set(&connection.descriptor.server_id, &connection.credential)
-                .await
+            if let Some(connection_id) = connection_id
+                && let Err(error) = self
+                    .credentials
+                    .set(connection_id, &connection.credential)
+                    .await
             {
                 self.warn(format!("凭据写入失败: {error}"));
             }
@@ -501,7 +555,7 @@ mod tests {
     impl Connector for FakeConnector {
         async fn probe(
             &self,
-            _target: &ConnectionTarget,
+            _endpoint: &Endpoint,
             _expected_server_id: Option<&str>,
         ) -> Result<ServerDescriptor, ConnectError> {
             let next = self
@@ -525,7 +579,7 @@ mod tests {
 
         async fn authenticate(
             &self,
-            _target: &ConnectionTarget,
+            _endpoint: &Endpoint,
             descriptor: &ServerDescriptor,
             credential: &str,
             client: &ClientInfo,
@@ -587,12 +641,29 @@ mod tests {
     }
 
     async fn start(connector: FakeConnector, store: MemoryStorage) -> (ConnectionHandle, mpsc::UnboundedReceiver<Event>) {
-        let catalog = ConnectionCatalog::load(store.clone()).await.unwrap();
-        let credentials = Credentials::load(store).await.unwrap();
-        let target = ConnectRequest::new(ConnectionTarget::bearer("127.0.0.1:19999"), "pairing-code")
+        let request = ConnectRequest::pairing("127.0.0.1:19999", "pairing-code")
             .expecting("s1")
             .identifying(local_client(ClientKind::Cli, "test"));
-        let started = ConnectionManager::start(connector, target, catalog, credentials, fast_policy());
+        start_with(connector, store, request).await
+    }
+
+    /// 用指定请求起 supervisor（配置库与目录/凭据共用同一份内存存储）。
+    async fn start_with(
+        connector: FakeConnector,
+        store: MemoryStorage,
+        request: ConnectRequest,
+    ) -> (ConnectionHandle, mpsc::UnboundedReceiver<Event>) {
+        let catalog = ConnectionCatalog::load(store.clone()).await.unwrap();
+        let profiles = ConnectionProfiles::empty(store.clone());
+        let credentials = Credentials::load(store).await.unwrap();
+        let started = ConnectionManager::start(
+            connector,
+            request,
+            catalog,
+            profiles,
+            credentials,
+            fast_policy(),
+        );
         tokio::spawn(started.manager.run());
         (started.handle, started.events)
     }
@@ -801,6 +872,61 @@ mod tests {
             }
         }
         assert_eq!(connector.credentials(), vec!["pairing-code", "server-token"]);
+    }
+
+    /// 首次配对：配置在连上之前就落库，重连不用再带地址。
+    #[tokio::test]
+    async fn pairing_persists_profile() {
+        let connector = FakeConnector::scripted([Step::Connects]);
+        let store = MemoryStorage::default();
+        let (_handle, mut events) = start(connector, store.clone()).await;
+
+        loop {
+            match next_event(&mut events).await {
+                Some(Event::StateChanged(ConnectionState::Ready { .. })) => break,
+                Some(_) => continue,
+                None => panic!("supervisor 提前退出"),
+            }
+        }
+
+        // 重新读一份配置库：配对写入的 profile 确实落盘了。
+        let profiles = ConnectionProfiles::load(store).await.unwrap();
+        let profile = profiles
+            .get(&ConnectionId::new("127.0.0.1:19999"))
+            .expect("配对后应有接入配置");
+        assert_eq!(
+            profile.kind,
+            ProfileKind::Direct {
+                host: "127.0.0.1:19999".to_owned(),
+                server_id: None,
+            }
+        );
+    }
+
+    /// 存档直连指向不存在的配置：地址解析不出来，不可重试，也不该去探测。
+    #[tokio::test]
+    async fn direct_without_profile_is_terminal() {
+        let connector = FakeConnector::scripted([Step::Connects]);
+        let request = ConnectRequest::new(ConnectionTarget::direct("missing"), "code");
+        let (_handle, mut events) = start_with(connector, MemoryStorage::default(), request).await;
+
+        assert_eq!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Disconnected)
+        );
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Connecting));
+        assert_eq!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Disconnected)
+        );
+        match next_event(&mut events).await {
+            Some(Event::Failed { reason }) => {
+                assert!(reason.contains("missing"), "实际: {reason}");
+            }
+            other => panic!("期望 Failed，实际 {other:?}"),
+        }
+        // 终态：supervisor 已退出，不会退避重连。
+        assert!(next_event(&mut events).await.is_none());
     }
 
     #[test]

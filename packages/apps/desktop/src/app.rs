@@ -131,36 +131,60 @@ impl App {
             eprintln!("[desktop] 凭据库不可用，按空库启动（需要重新配对）: {error}");
             aacode_connection::Credentials::empty(credentials_store)
         });
+        let profiles_store = aacode_storage::FileStorage::new(client_state_root());
+        let profiles = iced::futures::executor::block_on(
+            aacode_connection::ConnectionProfiles::load(profiles_store.clone()),
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("[desktop] 连接配置不可用，按空配置启动（需要重新配对）: {error}");
+            aacode_connection::ConnectionProfiles::empty(profiles_store)
+        });
         // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
         // 免配对码也不会连错端口）；否则用目录里保存的远端长效凭据。
+        // 同时记下这次用的地址（上报项目、手动连接框默认值都按它）。
         let auto = match aacode_connection::local_bootstrap(&crate::home()) {
-            Some(bootstrap) => Some(
+            Some(bootstrap) => Some((
                 crate::connection::desktop_target(
-                    aacode_transport::ConnectionTarget::primary(bootstrap.host),
+                    aacode_connection::ConnectionTarget::primary(bootstrap.host.clone()),
                     bootstrap.token,
                 )
                 .expecting(bootstrap.server_id),
-            ),
+                bootstrap.host,
+            )),
             // 目录里的远端：地址可达且有长效凭据才自动连（否则等用户重新配对）。
             None => catalog
                 .entries()
                 .into_iter()
                 .filter(|entry| std::net::TcpStream::connect(&entry.host).is_ok())
                 .find_map(|entry| {
-                    let credential = credentials.token(&entry.server_id)?;
-                    Some(
-                        crate::connection::desktop_target(
-                            aacode_transport::ConnectionTarget::bearer(entry.host),
-                            credential,
-                        )
-                        .expecting(entry.server_id),
-                    )
+                    // 存档直连：地址从接入配置取、凭据按同一个 connection_id 取。
+                    if let Some(connection_id) = entry.connection_id.clone() {
+                        if profiles
+                            .get(&aacode_connection::ConnectionId::new(connection_id.clone()))
+                            .is_some()
+                        {
+                            let credential = credentials.token(&connection_id)?;
+                            let request = crate::connection::desktop_target(
+                                aacode_connection::ConnectionTarget::direct(connection_id),
+                                credential,
+                            )
+                            .expecting(entry.server_id);
+                            return Some((request, entry.host));
+                        }
+                    }
+                    // 目录条目没有可用接入配置：按地址临时配对（凭据按落库的键取）。
+                    let credential = credentials
+                        .token(entry.connection_id.as_deref().unwrap_or(&entry.server_id))?;
+                    let request = crate::connection::desktop_pairing(entry.host.clone(), credential)
+                        .expecting(entry.server_id);
+                    Some((request, entry.host))
                 }),
         };
         let connected_host = auto
             .as_ref()
-            .map(|request| request.target.address().to_owned())
+            .map(|(_, host)| host.clone())
             .unwrap_or_default();
+        let auto = auto.map(|(request, _)| request);
         // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
         let remote_host_default = if !connected_host.is_empty() {
             connected_host.clone()
@@ -207,6 +231,7 @@ impl App {
                     recovery_in_progress: false,
                     status: initial_status,
                     catalog,
+                    profiles,
                     credentials,
                 },
                 toast: ToastState::default(),
@@ -533,6 +558,7 @@ impl App {
                 crate::server_client::subscription(
                     target.clone(),
                     self.connection.catalog.clone(),
+                    self.connection.profiles.clone(),
                     self.connection.credentials.clone(),
                 )
                 .map(|event| Message::Connection(connection::Message::Event(event))),

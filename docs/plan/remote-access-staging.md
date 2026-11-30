@@ -101,24 +101,29 @@ Cloudflare Tunnel 本身：每个账号 **前 1,000 条 tunnel 免费**，超出
   host 上跑 `cloudflared`），但依赖 Cloudflare 账号，不是完全自建。
 - 自建 relay+tunnel 或 WebRTC 打洞是更后面的阶段。
 
-### relay / SSH 落地前必须先改的两处索引（2026-12-01 补充）
+### relay / SSH 落地前的两处索引（2026-12-01 补充）
 
-`ConnectionTarget` 已经有 `Relay { environment_id }` / `Ssh { connection_id }` 两个变体
-（入口保留，`connect` 返回 `Unsupported`，见 `packages/client_runtime/transport`），接入
-配置的类型与存储已按 t3code 先落下：`ConnectionId` / `ConnectionProfile` / `ProfileKind`
+`ConnectionTarget` 现在属于连接层（`packages/client_runtime/connection/src/target.rs`），
+变体是 `Primary { host }` / `Direct { connection_id }` / `Relay { environment_id }` /
+`Ssh { connection_id }`；`aacode_connection::resolve` 把它解析成传输层要的
+`Endpoint { host }`，relay / SSH 目前返回 `Unsupported`（入口保留）。接入配置的类型与
+存储已按 t3code 落下：`ConnectionId` / `ConnectionProfile` / `ProfileKind`
 与 `ConnectionProfiles`（`packages/client_runtime/connection/src/profile.rs`，存储 key
 `connection_profiles`），另有 `ConnectionRegistration` 描述「一条已登记路由需要 target /
 profile / 凭据里的哪几样」。`Primary` 的语义按 t3code 定义为**主环境**（地址与凭据由宿主
 或页面提供，不承诺 loopback），今天唯一的来源是同机 `local_server.json`。
-传输层尚未消费这一层。真正接 relay/SSH 前还必须改下面两处索引，
-否则同一台 server 的多种到达方式会互相覆盖或共用错凭据：
 
-1. **凭据索引**：`CredentialStore` 按 `server_id` 存一份。relay 与 SSH 可能用不同凭据
-   （直连用 server 下发的客户端令牌，SSH 用主机密钥/profile，relay 用中转侧 DPoP 授权）。
-2. **目录索引**：`ConnectionCatalog` 按 `server_id` 记一条，`remember(descriptor, address)`
-   写入的地址是单值；同一 server 换了到达方式就会覆盖。
+**目录与凭据已按 `connection_id` 组织**（`Primary` 不落凭据：地址与凭据每次由宿主 /
+引导文件提供）；剩 TODO 是 relay / SSH 的解析与建连：
 
-原因（为什么 t3code 需要 `connectionId`、我们现在不需要）：
+1. **凭据索引**：`Credentials` 按 `connection_id` 存（Direct / Ssh 各一份）。relay 与 SSH
+   可能用不同凭据（直连用 server 下发的客户端令牌，SSH 用主机密钥/profile，relay 用中转侧
+   DPoP 授权）。
+2. **目录索引**：`ConnectionCatalog::remember(descriptor, connection_id, host)` 按
+   `connection_id` 匹配，`Primary` 传 `None` 时退回按 `server_id` 匹配；同一 server 的多条
+   路由目前仍会合并成一条，`TODO(relay/ssh)` 里再按路由拆条。
+
+原因（为什么 t3code 用 `connectionId`，而不是只用身份做键）：
 
 | | t3code `connectionId` | 我们的 `server_id` |
 |---|---|---|
@@ -127,14 +132,13 @@ profile / 凭据里的哪几样」。`Primary` 的语义按 t3code 定义为**�
 | 何时用到 | **连接前**：先取 profile 才知道怎么连（SSH 的地址就在 profile 里） | **探测后**：先校验身份，再取凭据 |
 | 为什么可信 | 由客户端创建，可删除重建（重建=重新配对） | server 签发，重装即变，旧凭据随之失效 |
 
-我们现阶段只有直连一种到达方式、一种凭据（客户端令牌），所以用身份做键就够，且天然满足
-ADR 0006 的顺序「拉 descriptor → 校验 `server_id` → 才发送凭据」。等出现「同一 server、
-多种到达方式、各自凭据」时，目录与凭据都要加一层 profile（类 t3code 的 `connectionId`），
-而不是往 `ConnectionTarget` 里塞更多字段。
+只有直连一种到达方式时用身份做键本来够用；但 relay / SSH 一旦出现，「同一 server、多种
+到达方式、各自凭据」就无法用身份区分，所以目录与凭据现在按 t3code 的 `connectionId` 组织，
+`server_id` 降为校验用的身份（ADR 0006 的顺序不变：拉 descriptor → 校验 `server_id` →
+才发送凭据）。
 
-另：`ConnectionTarget::address()` 对直连返回 `host`，对 relay/SSH 返回对端引用
-（`environment_id` / `connection_id`）；目录条目里的 `host` 字段到那时要么改名 `address`，
-要么加 `kind`，否则两种语义混在一起。
+另：`ConnectionTarget::reference()` 只用于展示，**不是地址**（`Primary` 是 host，其余是接入
+配置 / 对端引用）；真实地址由 `resolve` 产出，不在 target 里。
 
 ## 4. 与 GUI 的关系
 

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// 连接目录在存储里的 key。
 pub const CATALOG_KEY: &str = "connections";
 
-/// 目录里的一条：server 身份 + 最近一次直连用的地址。
+/// 目录里的一条：server 身份 + 最近一次连上用的地址。
 ///
 /// 不含凭据：导出 / 展示这份数据时不会顺带把令牌带出去。
 /// TODO(relay/ssh)：改按 `connection_id` 分条（同一 server 多种到达方式各一条），
@@ -23,7 +23,11 @@ pub const CATALOG_KEY: &str = "connections";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectionEntry {
     pub server_id: String,
+    /// 最近一次连上用的地址（主环境是宿主给的地址，存档直连是 profile 里的地址）。
     pub host: String,
+    /// 接入配置 id：Direct / Ssh 有，主环境为 `None`。
+    #[serde(default)]
+    pub connection_id: Option<String>,
     pub label: String,
     /// 设备类型（t3code EnvironmentMachineKind），设置页用来画环境图标。
     #[serde(default)]
@@ -72,17 +76,31 @@ impl<S: Storage> ConnectionCatalog<S> {
         self.write_guard().clone()
     }
 
-    /// 记一条连接结果：展示字段以本次 descriptor 为准，地址以本次 route 为准。
-    pub async fn remember(&self, descriptor: &ServerDescriptor, host: &str) -> Result<(), String> {
+    /// 记一条连接结果：展示字段以本次 descriptor 为准，地址与接入方式以本次连接为准。
+    ///
+    /// `connection_id` 有值时按它匹配（存档直连 / SSH：同一 server 换个入口不会覆盖
+    /// 已有的那一条），否则按 `server_id` 匹配（主环境没有接入配置）。
+    pub async fn remember(
+        &self,
+        descriptor: &ServerDescriptor,
+        connection_id: Option<&str>,
+        host: &str,
+    ) -> Result<(), String> {
         let snapshot = {
             let mut entries = self.write_guard();
             let connected_at = Some(crate::clock::now_timestamp());
-            match entries
-                .iter_mut()
-                .find(|entry| entry.server_id == descriptor.server_id)
-            {
+            let matched = match connection_id {
+                Some(id) => entries
+                    .iter_mut()
+                    .find(|entry| entry.connection_id.as_deref() == Some(id)),
+                None => entries
+                    .iter_mut()
+                    .find(|entry| entry.server_id == descriptor.server_id),
+            };
+            match matched {
                 Some(entry) => {
                     entry.host = host.to_owned();
+                    entry.connection_id = connection_id.map(str::to_owned);
                     entry.label = descriptor.label.clone();
                     entry.machine = descriptor.machine.clone();
                     entry.version = Some(descriptor.version.clone());
@@ -91,6 +109,7 @@ impl<S: Storage> ConnectionCatalog<S> {
                 None => entries.push(ConnectionEntry {
                     server_id: descriptor.server_id.clone(),
                     host: host.to_owned(),
+                    connection_id: connection_id.map(str::to_owned),
                     label: descriptor.label.clone(),
                     machine: descriptor.machine.clone(),
                     version: Some(descriptor.version.clone()),
@@ -148,11 +167,11 @@ mod tests {
         let catalog = ConnectionCatalog::load(store.clone()).await.unwrap();
 
         catalog
-            .remember(&descriptor("a", "A"), "10.0.0.1:19999")
+            .remember(&descriptor("a", "A"), None, "10.0.0.1:19999")
             .await
             .unwrap();
         catalog
-            .remember(&descriptor("b", "B"), "10.0.0.2:19999")
+            .remember(&descriptor("b", "B"), None, "10.0.0.2:19999")
             .await
             .unwrap();
 
@@ -172,11 +191,11 @@ mod tests {
         let store = MemoryStorage::default();
         let catalog = ConnectionCatalog::load(store).await.unwrap();
         catalog
-            .remember(&descriptor("a", "A"), "10.0.0.1:19999")
+            .remember(&descriptor("a", "A"), None, "10.0.0.1:19999")
             .await
             .unwrap();
         catalog
-            .remember(&descriptor("a", "A 改名"), "10.0.0.9:19999")
+            .remember(&descriptor("a", "A 改名"), None, "10.0.0.9:19999")
             .await
             .unwrap();
 
@@ -194,7 +213,7 @@ mod tests {
 
         let catalog = ConnectionCatalog::empty(store);
         catalog
-            .remember(&descriptor("a", "A"), "10.0.0.1:19999")
+            .remember(&descriptor("a", "A"), None, "10.0.0.1:19999")
             .await
             .unwrap();
         assert_eq!(catalog.entries().len(), 1);
@@ -206,7 +225,7 @@ mod tests {
         let catalog = ConnectionCatalog::load(store).await.unwrap();
         for id in ["a", "b"] {
             catalog
-                .remember(&descriptor(id, id), "10.0.0.1:19999")
+                .remember(&descriptor(id, id), None, "10.0.0.1:19999")
                 .await
                 .unwrap();
         }

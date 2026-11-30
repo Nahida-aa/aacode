@@ -1,7 +1,8 @@
-//! 凭据库：`server_id` → 长效凭据。
+//! 凭据库：`connection_id` → 长效凭据。
 //!
-//! TODO(relay/ssh)：改为按 `ConnectionId` 分键——直连用 server 下发的客户端令牌，
-//! SSH / relay 的凭据属于各自的接入配置，同一 server 可能同时存在多份。
+//! key 是接入配置 id（[`crate::ConnectionId`]）：存档直连与 SSH 各有一份凭据，
+//! 同一台 server 用不同方式接入互不覆盖。**主环境的凭据不落库**——它由宿主 / 页面
+//! 每次通过引导文件提供（例如同机 `local_server.json` 里的引导令牌）。
 //!
 //! 和展示字段分开放（需求 R8）：目录（[`crate::ConnectionCatalog`]）里没有令牌，
 //! 这里只有令牌。两者落在不同的 key / 文件里，导出目录不会顺带泄漏凭据。
@@ -46,26 +47,26 @@ impl<S: Storage> Credentials<S> {
         }
     }
 
-    /// 取某个 server 的凭据。返回 owned 字符串，方便调用方离开锁再用。
-    pub fn token(&self, server_id: &str) -> Option<String> {
-        self.write_guard().get(server_id).cloned()
+    /// 取某份接入配置的凭据。返回 owned 字符串，方便调用方离开锁再用。
+    pub fn token(&self, connection_id: &str) -> Option<String> {
+        self.write_guard().get(connection_id).cloned()
     }
 
-    /// 认证成功后保存 server 下发的长效凭据。
-    pub async fn set(&self, server_id: &str, token: &str) -> Result<(), String> {
+    /// 认证成功后保存 server 下发的长效凭据（按接入配置 id 落库）。
+    pub async fn set(&self, connection_id: &str, token: &str) -> Result<(), String> {
         let snapshot = {
             let mut tokens = self.write_guard();
-            tokens.insert(server_id.to_owned(), token.to_owned());
+            tokens.insert(connection_id.to_owned(), token.to_owned());
             tokens.clone()
         };
         self.persist(&snapshot).await
     }
 
-    /// 撤销 / 移除某个 server 的本地凭据。
-    pub async fn remove(&self, server_id: &str) -> Result<(), String> {
+    /// 撤销 / 移除某份接入配置的本地凭据。
+    pub async fn remove(&self, connection_id: &str) -> Result<(), String> {
         let snapshot = {
             let mut tokens = self.write_guard();
-            tokens.remove(server_id);
+            tokens.remove(connection_id);
             tokens.clone()
         };
         self.persist(&snapshot).await

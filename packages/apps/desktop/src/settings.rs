@@ -316,20 +316,45 @@ impl App {
                 else {
                     return Task::none();
                 };
-                let Some(credential) = self.connection.credentials.token(&entry.server_id) else {
-                    let message =
-                        format!("{} 没有保存的凭据：请用配对码重新连接一次", entry.label);
-                    self.connection.status = message.clone();
-                    return self.show_error_toast(message);
+                // 存档直连：地址从接入配置取，凭据按同一个 connection_id 取；
+                // 没有可用配置时按目录里的地址临时配对。
+                let request = match entry.connection_id.clone() {
+                    Some(connection_id)
+                        if self
+                            .connection
+                            .profiles
+                            .get(&aacode_connection::ConnectionId::new(connection_id.clone()))
+                            .is_some() =>
+                    {
+                        let Some(credential) = self.connection.credentials.token(&connection_id)
+                        else {
+                            let message = format!(
+                                "{} 没有保存的凭据：请用配对码重新连接一次",
+                                entry.label
+                            );
+                            self.connection.status = message.clone();
+                            return self.show_error_toast(message);
+                        };
+                        crate::connection::desktop_target(
+                            aacode_connection::ConnectionTarget::direct(connection_id),
+                            credential,
+                        )
+                    }
+                    _ => {
+                        let Some(credential) = self.connection.credentials.token(&entry.server_id)
+                        else {
+                            let message = format!(
+                                "{} 没有保存的凭据：请用配对码重新连接一次",
+                                entry.label
+                            );
+                            self.connection.status = message.clone();
+                            return self.show_error_toast(message);
+                        };
+                        crate::connection::desktop_pairing(entry.host.clone(), credential)
+                    }
                 };
                 self.overlays.connect_menu = None;
-                self.connection.active = Some(
-                    crate::connection::desktop_target(
-                        aacode_transport::ConnectionTarget::bearer(entry.host.clone()),
-                        credential,
-                    )
-                    .expecting(entry.server_id.clone()),
-                );
+                self.connection.active = Some(request.expecting(entry.server_id.clone()));
                 self.connection.connected_host = entry.host.clone();
                 self.connection.status = format!("连接 {}…", entry.host);
                 self.active_panel_mut().clear_chat();
@@ -337,11 +362,20 @@ impl App {
             }
             Message::ServerRemove(server_id) => {
                 // 目录与凭据都要删：只删目录会留下一份没人用的凭据。
+                // 凭据按接入配置 id（Direct / Ssh）或 server_id（主环境）落库。
                 let catalog = self.connection.catalog.clone();
                 let credentials = self.connection.credentials.clone();
+                let credential_key = self
+                    .connection
+                    .catalog
+                    .entries()
+                    .into_iter()
+                    .find(|entry| entry.server_id == server_id)
+                    .and_then(|entry| entry.connection_id)
+                    .unwrap_or_else(|| server_id.clone());
                 Task::perform(
                     async move {
-                        credentials.remove(&server_id).await?;
+                        credentials.remove(&credential_key).await?;
                         catalog.remove(&server_id).await
                     },
                     Message::ServerRemoved,

@@ -8,8 +8,8 @@ use std::hash::{Hash, Hasher};
 
 use aacode_contracts::{ClientMessage, HostMessage, ServerDescriptor};
 use aacode_connection::{
-    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionState,
-    Credentials, Event as RuntimeEvent, RetryPolicy,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
+    ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy,
 };
 use aacode_storage::FileStorage;
 use iced::futures::{
@@ -37,11 +37,12 @@ pub enum Event {
 
 /// subscription 的身份：只有连接目标变化才重建流。
 ///
-/// iced 只接受 `Hash` 的数据 + 函数指针 builder，所以目录/凭据这些共享句柄
+/// iced 只接受 `Hash` 的数据 + 函数指针 builder，所以目录/配置/凭据这些共享句柄
 /// （内部都是 Arc）不参与 hash。
 struct Recipe {
     target: ConnectRequest,
     catalog: ConnectionCatalog<FileStorage>,
+    profiles: ConnectionProfiles<FileStorage>,
     credentials: Credentials<FileStorage>,
 }
 
@@ -55,12 +56,14 @@ impl Hash for Recipe {
 pub fn subscription(
     target: ConnectRequest,
     catalog: ConnectionCatalog<FileStorage>,
+    profiles: ConnectionProfiles<FileStorage>,
     credentials: Credentials<FileStorage>,
 ) -> Subscription<Event> {
     Subscription::run_with(
         Recipe {
             target,
             catalog,
+            profiles,
             credentials,
         },
         build,
@@ -70,6 +73,7 @@ pub fn subscription(
 fn build(recipe: &Recipe) -> BoxStream<'static, Event> {
     let target = recipe.target.clone();
     let catalog = recipe.catalog.clone();
+    let profiles = recipe.profiles.clone();
     let credentials = recipe.credentials.clone();
     stream::channel(
         64,
@@ -78,6 +82,7 @@ fn build(recipe: &Recipe) -> BoxStream<'static, Event> {
                 ClientConnector,
                 target,
                 catalog,
+                profiles,
                 credentials,
                 RetryPolicy::default(),
             );

@@ -1,24 +1,24 @@
 //! 连接配置：一次「怎么连某台 server」的持久化描述（t3code `ConnectionProfile` 对位）。
 //!
 //! 三份数据分开落盘：
-//! - [`crate::ConnectionCatalog`]：展示字段，按 `server_id` 分键；
-//! - [`crate::Credentials`]：凭据，按 `server_id` 分键；
+//! - [`crate::ConnectionCatalog`]：展示字段，按 `server_id` 分键，另记接入配置 id；
+//! - [`crate::Credentials`]：凭据，按 [`ConnectionId`] 分键（主环境不落凭据）；
 //! - 这里：接入方式本身——直连地址 / SSH 主机 / relay 对端。
 //!
-//! 今天只有直连在用（地址同时记在目录里），而且传输层还没消费本模块；relay / SSH
-//! 落地后，目录与凭据都改成按 [`ConnectionId`] 索引，`server_id` 变成配置里的一个字段。
+//! [`resolve`] 是这一层对外的入口：把 [`crate::ConnectionTarget`] 变成传输层要的
+//! [`Endpoint`]。主环境自带地址，存档直连的地址在这里，relay / SSH 还没实现。
 //!
 //! TODO(relay)：`Relay` 需要补中转端点与 DPoP 授权的绑定信息（t3code `authorizeDpop`）。
 //! TODO(ssh)：`Ssh` 需要补端口、密钥路径 / ssh-agent、known_hosts 策略。
-//! TODO(catalog)：目录条目加 `connection_id`，同一 server 的多种到达方式各记一条。
-//! TODO(pairing)：首次配对时生成 [`ConnectionId`] 并写入本库；目前配对只写目录 + 凭据。
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use aacode_storage::Storage;
-use aacode_transport::ConnectionTarget;
+use aacode_transport::{ConnectError, Endpoint};
 use serde::{Deserialize, Serialize};
+
+use crate::ConnectionTarget;
 
 /// 连接配置在存储里的 key。
 pub const PROFILES_KEY: &str = "connection_profiles";
@@ -47,7 +47,7 @@ impl std::fmt::Display for ConnectionId {
 }
 
 /// 一条配置：展示用的 label + 到达方式。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ConnectionProfile {
     pub id: ConnectionId,
     pub label: String,
@@ -58,7 +58,7 @@ pub struct ConnectionProfile {
 ///
 /// `Primary`（主环境）**不入本库**：它的地址与凭据都由宿主 / 页面给出，客户端不存档；
 /// 只有需要「下次还能自己连上」的到达方式才需要 profile。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileKind {
     /// 直连：地址 + 该 server 的身份（校验 descriptor 时用）。
@@ -178,6 +178,37 @@ impl<S: Storage> ConnectionProfiles<S> {
         self.profiles
             .write()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 把 target 解析成可直连的地址。Primary 自带地址；Direct 查 profile；
+/// Relay / Ssh 还没有实现，返回 Unsupported。
+pub fn resolve<S: Storage>(
+    target: &ConnectionTarget,
+    profiles: &ConnectionProfiles<S>,
+) -> Result<Endpoint, ConnectError> {
+    match target {
+        ConnectionTarget::Primary { host } => Ok(Endpoint { host: host.clone() }),
+        ConnectionTarget::Direct { connection_id } => {
+            match profiles.get(&ConnectionId::new(connection_id.clone())) {
+                Some(ConnectionProfile {
+                    kind: ProfileKind::Direct { host, .. },
+                    ..
+                }) => Ok(Endpoint { host }),
+                // 缺失或类型不符（例如同一个 id 记的是 SSH）都要重新配对，不猜地址。
+                _ => Err(ConnectError::Misconfigured(format!(
+                    "连接配置 {connection_id} 不存在，请重新配对"
+                ))),
+            }
+        }
+        // TODO(relay)：拿到中转端点后复用同一条直连握手，这里才返回 Ok。
+        ConnectionTarget::Relay { .. } => {
+            Err(ConnectError::Unsupported("relay 接入尚未实现".into()))
+        }
+        // TODO(ssh)：建好隧道后把隧道监听地址作为 Endpoint 返回。
+        ConnectionTarget::Ssh { .. } => {
+            Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into()))
+        }
     }
 }
 

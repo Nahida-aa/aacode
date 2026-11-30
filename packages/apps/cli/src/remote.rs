@@ -5,11 +5,10 @@
 
 use std::io::BufRead;
 
-use aacode_transport::ConnectionTarget;
 use aacode_contracts::{ClientKind, ClientMessage, HostMessage, Project};
 use aacode_connection::{
-    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionState,
-    Credentials, Event as RemoteEvent, RetryPolicy, local_client,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
+    ConnectionState, Credentials, Event as RemoteEvent, RetryPolicy, local_client,
 };
 use aacode_storage::FileStorage;
 
@@ -29,6 +28,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
             ConnectionCatalog::empty(store.clone())
         }
     };
+    let profiles = match ConnectionProfiles::load(store.clone()).await {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            eprintln!("warning: {error}；按空配置启动（需要重新配对）");
+            ConnectionProfiles::empty(store.clone())
+        }
+    };
     let credentials = match Credentials::load(store.clone()).await {
         Ok(credentials) => credentials,
         Err(error) => {
@@ -38,9 +44,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     };
     let started = ConnectionManager::start(
         ClientConnector,
-        ConnectRequest::new(ConnectionTarget::bearer(host), code)
+        ConnectRequest::pairing(host, code)
             .identifying(local_client(ClientKind::Cli, env!("CARGO_PKG_VERSION"))),
         catalog,
+        profiles,
         credentials,
         RetryPolicy::default(),
     );

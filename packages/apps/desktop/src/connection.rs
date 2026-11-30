@@ -5,9 +5,11 @@
 
 use iced::Task;
 
-use aacode_transport::ConnectionTarget;
 use aacode_contracts::ClientKind;
-use aacode_connection::{ConnectRequest, ConnectionCatalog, Credentials, local_client};
+use aacode_connection::{
+    ConnectRequest, ConnectionCatalog, ConnectionProfiles, ConnectionTarget, Credentials,
+    local_client,
+};
 use aacode_storage::FileStorage;
 
 use crate::app::{App, Message as AppMessage};
@@ -16,9 +18,20 @@ use crate::server_client;
 use crate::sessions::PendingRequest;
 use crate::thread_status::ThreadStatus;
 
-/// 桌面端的连接目标：地址 + 凭据 + 自报身份（server 端「谁连过」列表用）。
+/// 桌面端的连接目标：路由 + 凭据 + 自报身份（server 端「谁连过」列表用）。
 pub(crate) fn desktop_target(target: ConnectionTarget, credential: impl Into<String>) -> ConnectRequest {
     ConnectRequest::new(target, credential).identifying(local_client(
+        ClientKind::Desktop,
+        crate::version::app_version(),
+    ))
+}
+
+/// 手动配对：地址 + 配对码，顺带生成接入配置（首次连上后落库）。
+pub(crate) fn desktop_pairing(
+    host: impl Into<String>,
+    credential: impl Into<String>,
+) -> ConnectRequest {
+    ConnectRequest::pairing(host, credential).identifying(local_client(
         ClientKind::Desktop,
         crate::version::app_version(),
     ))
@@ -58,6 +71,8 @@ pub struct Connection {
     pub status: String,
     /// 展示用的连接目录（不含凭据）。
     pub catalog: ConnectionCatalog<FileStorage>,
+    /// 接入配置（地址按 connection_id / 地址存）——Direct 的目标靠它解析。
+    pub profiles: ConnectionProfiles<FileStorage>,
     /// 凭据库（和目录分开落盘）。
     pub credentials: Credentials<FileStorage>,
 }
@@ -90,9 +105,8 @@ impl App {
             }
             Message::Connect { host, code } => {
                 self.overlays.connect_menu = None;
-                // 手动连接走配对码/目录凭据，不声明期望身份（首次配对还不知道 server_id）。
-                self.connection.active =
-                    Some(desktop_target(ConnectionTarget::bearer(host.clone()), code));
+                // 手动连接走配对码，不声明期望身份（首次配对还不知道 server_id）。
+                self.connection.active = Some(desktop_pairing(host.clone(), code));
                 self.connection.connected_host = host.clone();
                 self.connection.status = format!("连接 {host}…");
                 self.active_panel_mut().clear_chat();

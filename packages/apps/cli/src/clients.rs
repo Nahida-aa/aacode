@@ -6,11 +6,11 @@
 
 use std::time::Duration;
 
-use aacode_transport::ConnectionTarget;
 use aacode_contracts::{ClientKind, ClientMessage, ClientSummary, HostMessage};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
-    ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started, local_client,
+    ConnectionProfiles, ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started,
+    local_client,
 };
 use aacode_storage::FileStorage;
 
@@ -68,6 +68,13 @@ pub async fn run(args: &[String]) -> Result<(), String> {
             ConnectionCatalog::empty(store.clone())
         }
     };
+    let profiles = match ConnectionProfiles::load(store.clone()).await {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            eprintln!("warning: {error}；按空配置启动（需要重新配对）");
+            ConnectionProfiles::empty(store.clone())
+        }
+    };
     let credentials = match Credentials::load(store).await {
         Ok(credentials) => credentials,
         Err(error) => {
@@ -87,6 +94,7 @@ pub async fn run(args: &[String]) -> Result<(), String> {
         ClientConnector,
         target,
         catalog,
+        profiles,
         credentials,
         RetryPolicy::default(),
     );
@@ -114,18 +122,19 @@ fn resolve_target(
     let (host, credential, expected) = match (host, code) {
         (Some(host), Some(code)) => (host, code, None),
         (Some(host), None) => {
-            let expected = catalog
+            let entry = catalog
                 .entries()
                 .into_iter()
                 .find(|entry| entry.host == host)
-                .map(|entry| entry.server_id);
-            let credential = expected
-                .as_deref()
-                .and_then(|server_id| credentials.token(server_id))
                 .ok_or_else(|| {
                     format!("{host} 没有保存的凭据：请加 --code <配对码> 再试一次")
                 })?;
-            (host, credential, expected)
+            // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
+            let key = entry.connection_id.clone().unwrap_or(entry.server_id.clone());
+            let credential = credentials.token(&key).ok_or_else(|| {
+                format!("{host} 没有保存的凭据：请加 --code <配对码> 再试一次")
+            })?;
+            (host, credential, Some(entry.server_id))
         }
         (None, Some(code)) => {
             let bootstrap = bootstrap.ok_or("没有本机引导文件：请用 --host 指定地址")?;
@@ -136,7 +145,7 @@ fn resolve_target(
             (bootstrap.host, bootstrap.token, Some(bootstrap.server_id))
         }
     };
-    let mut target = ConnectRequest::new(ConnectionTarget::bearer(host), credential)
+    let mut target = ConnectRequest::pairing(host, credential)
         .identifying(local_client(ClientKind::Cli, env!("CARGO_PKG_VERSION")));
     if let Some(server_id) = expected {
         target = target.expecting(server_id);

@@ -14,5 +14,6 @@ edition = "2024"
 
 [dependencies]
 aacode_transport.workspace = true
+aacode_connection.workspace = true
 aacode_contracts.workspace = true
 iced.workspace = true

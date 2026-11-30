@@ -9,13 +9,12 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use acp_types::SessionSummary;
-use aacode_transport::ConnectionTarget;
 use aacode_contracts::{
     ClientInfo, ClientKind, ClientMessage, HostMessage, Project, ServerDescriptor,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
-    ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started,
+    ConnectionProfiles, ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started,
 };
 use aacode_storage::IndexedDbStorage;
 use iced::futures::{SinkExt, Stream};
@@ -570,6 +569,13 @@ async fn start_connection(generation: u64, request: Option<PairRequest>) -> Outc
             ConnectionCatalog::empty(store.clone())
         }
     };
+    let profiles = match ConnectionProfiles::load(store.clone()).await {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            warning = Some(format!("连接配置损坏，已按空配置启动：{error}"));
+            ConnectionProfiles::empty(store.clone())
+        }
+    };
     let credentials = match Credentials::load(store.clone()).await {
         Ok(credentials) => credentials,
         Err(error) => {
@@ -582,7 +588,9 @@ async fn start_connection(generation: u64, request: Option<PairRequest>) -> Outc
         return Outcome::NeedsPairing;
     };
 
-    let target = ConnectRequest::new(ConnectionTarget::bearer(host), credential).identifying(web_client());
+    // 浏览器侧只有「地址 + 凭据」两个输入（fragment / 同源默认值）：按配对处理，
+    // 首次连上后由 supervisor 落一条接入配置。
+    let target = ConnectRequest::pairing(host, credential).identifying(web_client());
     let Started {
         manager,
         handle,
@@ -591,6 +599,7 @@ async fn start_connection(generation: u64, request: Option<PairRequest>) -> Outc
         ClientConnector,
         target,
         catalog,
+        profiles,
         credentials,
         RetryPolicy::default(),
     );
@@ -612,12 +621,14 @@ fn resolve_target(
     if let Some(request) = request {
         return Some((request.host, request.code));
     }
-    if let Some((host, server_id)) = catalog.entries().into_iter().rev().find_map(|entry| {
+    if let Some((host, credential)) = catalog.entries().into_iter().rev().find_map(|entry| {
+        // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
+        let key = entry.connection_id.unwrap_or(entry.server_id);
         credentials
-            .token(&entry.server_id)
-            .map(|_| (entry.host, entry.server_id))
+            .token(&key)
+            .map(|credential| (entry.host, credential))
     }) {
-        return Some((host, credentials.token(&server_id)?));
+        return Some((host, credential));
     }
     let host = pairing::default_host();
     (!host.is_empty()).then_some((host, String::new()))
