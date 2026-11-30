@@ -79,7 +79,8 @@ aacode 的 PATH 发现让这本地就能判定（`resolve()` 算 status），
 这正是"打开 picker 时刷新、版本号门控、TTL"的基础。
 
 若我们想支持"选模型后再初始化 agent"，必须做这一层。但它有明确代价：
-- probe 要开临时 session（T3 为每个模型开一个，`probe.ts:391-392`），重且有副作用；
+- probe 要开临时 session（**只开一个**，在其中用 `setConfigOption` 逐个切换模型读选项，
+  不是每个模型开一个 session，`probe.ts:438-465`），仍在 agent 里产生副作用；
 - agent 不支持 `session/delete` 时会留下空 session（OpenCode 的情况 T3 也只能放任）；
 - 静态 manifest 有版本维护成本。
 

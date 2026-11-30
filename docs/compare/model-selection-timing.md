@@ -21,8 +21,11 @@
   model select option 提取模型（`isAcpModelConfigOption`），附 reasoningEffort 元数据；
 - `probe.ts:57-58`：大模型目录上百个模型，探测按批次 24 个、每批 30s 超时，
   让 picker 边探测边填充（"batches let the picker fill in as they finish"）；
-- `probe.ts:391-392` `AcpRegistryModelDiscovery`：agent 只上报当前模型的选项，
-  所以探测**为每个候选模型开一个 session** 读它的选项；
+- `probe.ts:391-395` `AcpRegistryModelDiscovery`：agent 只上报当前模型的选项，
+  所以探测**在一个临时 session 里用 `setConfigOption` 逐个切换模型**读选项
+  （`:438-465`，batch 24 / 30s 超时 / `attempted` 去重 / 单个失败忽略），
+  不是每个模型各开一个 session；结束后 `Effect.ensuring` 恢复原模型
+  （`:470-482`，防止把 probe 选的模型存成用户默认）；
 - `probe.ts:642-657`：probe 用 `runtime.start()` 起临时 session，finalizer 里
   `session/delete` 删掉它（注释："Agents that persist sessions (OpenCode) would otherwise
   keep one empty session per probe"）。
@@ -126,7 +129,7 @@ Kiro 甚至放在 `config_option_update` 里）。
 | agent 何时启动 | 首条消息（`launchThread` → outbox → `openSession`） | `SessionNew` 立即 spawn |
 | `set_config_option` | session 开后**应用 draft 已选值** | 用户选完后单独发 |
 | 模型能否中途改 | 已开始 thread 不能改（"Start a new thread to use this model"） | 能（随时 `set_config_option`） |
-| 探测成本 | 重（每个模型开一个 session，分批，probe 后删临时 session） | 无独立探测（随会话初始化顺带拿到） |
+| 探测成本 | 中（一个临时 session 内逐模型切换，batch/超时/去重，结束恢复原模型） | 无独立探测（随会话初始化顺带拿到） |
 | 离线模型列表 | 有（bundle manifest） | 无 |
 
 ## 4. 若要对齐 T3 Code，我们需要什么
