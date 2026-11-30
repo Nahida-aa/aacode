@@ -9,7 +9,7 @@ edition = "2024"
 # 构建：在本目录 `trunk build --release`，产物在 dist/；
 # server 用 `aacode-server up --web-dir=<dist>` 托管，并在启动信息里给出带配对码的地址。
 #
-# 传输 / 存储 / 重连与桌面端同源：aacode_client(browser) + aacode_storage(web) +
+# 传输 / 存储 / 重连与桌面端同源：aacode_transport(browser) + aacode_storage(web) +
 # aacode_runtime，协议直接用 aacode_contracts，不新造 DTO。
 
 [dependencies]
@@ -17,7 +17,7 @@ edition = "2024"
 acp_types.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-aacode_client = { workspace = true, default-features = false, features = ["browser"] }
+aacode_transport = { workspace = true, default-features = false, features = ["browser"] }
 aacode_contracts.workspace = true
 aacode_runtime = { workspace = true, default-features = false, features = ["browser"] }
 aacode_storage = { workspace = true, default-features = false, features = ["web"] }

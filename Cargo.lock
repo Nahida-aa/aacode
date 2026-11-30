@@ -121,11 +121,11 @@ dependencies = [
 name = "aacode-cli"
 version = "0.1.0"
 dependencies = [
- "aacode_client",
  "aacode_config",
  "aacode_contracts",
  "aacode_runtime",
  "aacode_storage",
+ "aacode_transport",
  "acp_runtime",
  "acp_types",
  "dirs",
@@ -141,12 +141,12 @@ dependencies = [
  "aa_icons",
  "aa_theme_iced",
  "aa_ui_iced",
- "aacode_client",
  "aacode_config",
  "aacode_contracts",
  "aacode_runtime",
  "aacode_settings",
  "aacode_storage",
+ "aacode_transport",
  "acp_types",
  "acp_ui",
  "iced",
@@ -169,8 +169,8 @@ dependencies = [
 name = "aacode-mobile"
 version = "0.1.0"
 dependencies = [
- "aacode_client",
  "aacode_contracts",
+ "aacode_transport",
  "iced",
 ]
 
@@ -201,10 +201,10 @@ dependencies = [
 name = "aacode-web"
 version = "0.1.0"
 dependencies = [
- "aacode_client",
  "aacode_contracts",
  "aacode_runtime",
  "aacode_storage",
+ "aacode_transport",
  "acp_types",
  "gloo-net",
  "iced",
@@ -225,22 +225,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "aacode_client"
-version = "0.1.0"
-dependencies = [
- "aacode_contracts",
- "futures",
- "gloo-net",
- "gloo-timers",
- "js-sys",
- "reqwest",
- "tokio",
- "tokio-tungstenite",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]
@@ -267,10 +251,10 @@ dependencies = [
 name = "aacode_runtime"
 version = "0.1.0"
 dependencies = [
- "aacode_client",
  "aacode_config",
  "aacode_contracts",
  "aacode_storage",
+ "aacode_transport",
  "gloo-timers",
  "js-sys",
  "serde",
@@ -304,6 +288,22 @@ dependencies = [
  "tempfile",
  "tokio",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "aacode_transport"
+version = "0.1.0"
+dependencies = [
+ "aacode_contracts",
+ "futures",
+ "gloo-net",
+ "gloo-timers",
+ "js-sys",
+ "reqwest",
+ "tokio",
+ "tokio-tungstenite",
  "wasm-bindgen-futures",
  "web-sys",
 ]

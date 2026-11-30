@@ -4,11 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 # 纯 ACP 客户端：连外部 agent。不依赖 LLM provider、不依赖自研 agent、不读设置。
-# remote REPL 的传输、目录/凭据与重连走 aacode_client + aacode_runtime（与桌面端同一份）。
+# remote REPL 的传输、目录/凭据与重连走 aacode_transport + aacode_runtime（与桌面端同一份）。
 [dependencies]
 acp_runtime.workspace = true
 acp_types.workspace = true
-aacode_client.workspace = true
+aacode_transport.workspace = true
 aacode_config.workspace = true
 aacode_contracts.workspace = true
 aacode_runtime.workspace = true

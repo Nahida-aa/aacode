@@ -8,7 +8,7 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 语言 / UI | Rust + iced 0.14 | 与 `packages/apps/desktop` 同一套 UI 栈；`aa_ui_iced` / `aa_theme_iced` 按需引入，不另造组件体系 |
-| 传输 | `aacode_client`（`native` feature） | reqwest + tokio-tungstenite；探测 + 握手 + 配对码认证，和桌面端同一条路径 |
+| 传输 | `aacode_transport`（`native` feature） | reqwest + tokio-tungstenite；探测 + 握手 + 配对码认证，和桌面端同一条路径 |
 | 连接运行时 | `aacode_runtime` | 连接目录、凭据库、连接 supervisor（退避/重连），与桌面端同一份实现 |
 | 协议 | `aacode_contracts` / `acp_types` 领域类型 | 直接用 `ClientMessage` / `HostMessage`，不新造 DTO |
 | 存储 | `aacode_storage` | 复用 `FileStorage`，路径由移动端按平台数据目录给 |

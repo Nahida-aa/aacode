@@ -18,7 +18,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use aacode_client::{ConnectError, RemoteConnection, Route};
+use aacode_transport::{ConnectError, RemoteConnection, Route};
 use aacode_contracts::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
@@ -27,7 +27,7 @@ use crate::{ConnectionCatalog, Credentials, clock};
 
 /// 本机客户端的自报身份：设备名 + 应用版本，server 端「谁连过」列表用它展示。
 ///
-/// 协议版本由传输层填（`aacode_client` 用协议常量），这里留 0 即可。
+/// 协议版本由传输层填（`aacode_transport` 用协议常量），这里留 0 即可。
 pub fn local_client(kind: ClientKind, version: impl Into<String>) -> ClientInfo {
     let label = std::env::var("HOSTNAME")
         .ok()
@@ -87,7 +87,7 @@ impl ConnectTarget {
 
 /// 连接传输。
 ///
-/// 真实现是 [`ClientConnector`]（走 `aacode_client` 的 HTTP 探测 + WS 握手），
+/// 真实现是 [`ClientConnector`]（走 `aacode_transport` 的 HTTP 探测 + WS 握手），
 /// 测试用假实现替换，从而只测状态机。拆成两步是刻意的：先探测（不发凭据），
 /// 确认对端身份后再认证。
 pub trait Connector {
@@ -106,7 +106,7 @@ pub trait Connector {
     ) -> impl Future<Output = Result<RemoteConnection, ConnectError>>;
 }
 
-/// 生产实现：`aacode_client` 的探测 + 握手。
+/// 生产实现：`aacode_transport` 的探测 + 握手。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClientConnector;
 
@@ -116,7 +116,7 @@ impl Connector for ClientConnector {
         route: &Route,
         expected_server_id: Option<&str>,
     ) -> Result<ServerDescriptor, ConnectError> {
-        aacode_client::fetch_descriptor(route, expected_server_id).await
+        aacode_transport::fetch_descriptor(route, expected_server_id).await
     }
 
     async fn authenticate(
@@ -126,7 +126,7 @@ impl Connector for ClientConnector {
         credential: &str,
         client: &ClientInfo,
     ) -> Result<RemoteConnection, ConnectError> {
-        aacode_client::connect(route, descriptor.clone(), credential, client).await
+        aacode_transport::connect(route, descriptor.clone(), credential, client).await
     }
 }
 

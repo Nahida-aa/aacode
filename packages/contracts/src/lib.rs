@@ -80,7 +80,7 @@ pub struct ClientInfo {
     pub kind: ClientKind,
     /// 客户端应用版本（`YYYY.M.D`），只用于展示「谁更新」。
     pub version: String,
-    /// 客户端支持的协议版本。由传输层填写（`aacode_client` 用本 crate 的常量），
+    /// 客户端支持的协议版本。由传输层填写（`aacode_transport` 用本 crate 的常量），
     /// 调用方不要自己猜。
     pub protocol_version: u32,
 }

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use acp_types::SessionSummary;
-use aacode_client::Route;
+use aacode_transport::Route;
 use aacode_contracts::{
     ClientInfo, ClientKind, ClientMessage, HostMessage, Project, ServerDescriptor,
 };
@@ -640,7 +640,7 @@ fn web_client() -> ClientInfo {
         label: pairing::device_label(),
         kind: ClientKind::Web,
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        // 协议版本由传输层（aacode_client）填，这里不猜。
+        // 协议版本由传输层（aacode_transport）填，这里不猜。
         protocol_version: 0,
     }
 }

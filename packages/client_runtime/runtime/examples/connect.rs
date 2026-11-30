@@ -3,7 +3,7 @@
 //!
 //! 不给参数时用同机 server 写的引导文件（桌面端启动走的就是这条）。
 
-use aacode_client::Route;
+use aacode_transport::Route;
 use aacode_contracts::ClientMessage;
 use aacode_runtime::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,

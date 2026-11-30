@@ -5,7 +5,7 @@
 
 use std::io::BufRead;
 
-use aacode_client::Route;
+use aacode_transport::Route;
 use aacode_contracts::{ClientKind, ClientMessage, HostMessage, Project};
 use aacode_runtime::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
@@ -140,7 +140,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     }
                 };
                 match message {
-                    // 握手（Auth/AuthResult）已经由 aacode_client 消费，这里不会收到。
+                    // 握手（Auth/AuthResult）已经由 aacode_transport 消费，这里不会收到。
                     HostMessage::AuthResult { .. } => {}
                     // 客户端管理只在 `aacode-cli clients` 里用。
                     HostMessage::ClientsListed { .. } => {}

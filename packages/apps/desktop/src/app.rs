@@ -136,7 +136,7 @@ impl App {
         let auto = match aacode_runtime::local_bootstrap(&crate::home()) {
             Some(bootstrap) => Some(
                 crate::connection::desktop_target(
-                    aacode_client::Route::primary(bootstrap.host),
+                    aacode_transport::Route::primary(bootstrap.host),
                     bootstrap.token,
                 )
                 .expecting(bootstrap.server_id),
@@ -150,7 +150,7 @@ impl App {
                     let credential = credentials.token(&entry.server_id)?;
                     Some(
                         crate::connection::desktop_target(
-                            aacode_client::Route::bearer(entry.host),
+                            aacode_transport::Route::bearer(entry.host),
                             credential,
                         )
                         .expecting(entry.server_id),

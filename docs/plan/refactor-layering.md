@@ -11,8 +11,8 @@
 |---|---|
 | 类型库与 agent 运行时同包 | `acp_client` 同时导出 `entries`（纯投影）与 `spawn` / `session_loop`（`std::process` + `blocking`）：`packages/acp_client/src/lib.rs:5-45`、`spawn.rs:86-141` |
 | 协议层被进程栈污染 | `aacode_contracts` 依赖 `acp_client`，浏览器端被迫绕过 tokio/uuid 限制才能编译 |
-| 连接状态没有 owner | desktop 在 `server_client.rs:96-113` 自己退避、`connection.rs:239-270` 自己维护重试状态；CLI `remote.rs` 另写一套且没有重连；`aacode_client` 只给裸通道 |
-| 传输与持久化耦合 | `packages/client/src/lib.rs` 601 行：`Route` + 目录 + 文件存储 + 浏览器存储 + 握手 + `RemoteConnection` 全在一个文件 |
+| 连接状态没有 owner | desktop 在 `server_client.rs:96-113` 自己退避、`connection.rs:239-270` 自己维护重试状态；CLI `remote.rs` 另写一套且没有重连；`aacode_transport` 只给裸通道 |
+| 传输与持久化耦合 | `packages/client`（现 `client_runtime/transport`）的 `src/lib.rs` 601 行：`Route` + 目录 + 文件存储 + 浏览器存储 + 握手 + `RemoteConnection` 全在一个文件 |
 | server 连接语义集中在一个文件 | `server/src/main.rs` 697 行：启动、WS 循环、Auth、分发、广播、HTTP；认证是循环里的 `code == state.code || code == state.access_token` |
 
 ## 2. 目标包图
@@ -35,8 +35,11 @@ aacode_storage ◄── aacode_runtime ──► desktop / cli / web / mobile
 | `acp_runtime`（`packages/acp_runtime`） | spawn agent、session loop、`probe_capabilities`、`list_agent_sessions` | 被 client / protocol 依赖 |
 | `aacode_contracts`（`packages/contracts`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
 | `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
-| `aacode_transport`（`packages/transport`，由 `packages/client` 更名） | `Route`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
-| `aacode_runtime`（`packages/runtime`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
+| `aacode_transport`（`packages/client_runtime/transport`） | `Route`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
+| `aacode_runtime`（`packages/client_runtime/runtime`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
+
+目录上按层分组：`packages/client_runtime/{transport, runtime}`（对齐 t3code `client-runtime` 的
+`rpc/` + `connection/`）；Cargo 不产生命名空间，crate 名仍是 `aacode_transport` / `aacode_runtime`。
 
 ## 3. 关键接口
 
@@ -98,10 +101,10 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 
 ### P2 拆 `aacode_storage` / `aacode_runtime`（已完成）
 
-- `Storage`、`FileStorage`、`LocalStorage`、`ConnectionCatalog` 从 `aacode_client` 迁出。
+- `Storage`、`FileStorage`、`LocalStorage`、`ConnectionCatalog` 从 `aacode_transport` 迁出。
 - 目录与凭据分成两个 store（需求 R8）；存储接口异步化（R9）。
 - 引入 `ConnectionManager`，用假 transport + 内存 storage 写状态机单测。
-- 验收：`packages/client` 只剩 `Route`、`fetch_descriptor`、`connect` 和 `RemoteConnection`；
+- 验收：`packages/client_runtime/transport` 只剩 `Route`、`fetch_descriptor`、`connect` 和 `RemoteConnection`；
   目录/凭据代码零 `cfg(feature)`。
 
 ### P3 desktop / CLI 改用 runtime（已完成）
@@ -131,7 +134,7 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
   `aacode-server up --web-dir=<dist>` 托管静态资源，启动信息里给出「浏览器」地址。
   - 配对码只从 `#token=` 进，读到即用 `history.replaceState` 剥离（需求 R3）；
     同源托管时 host 取 `location.host`，跨源托管可在 fragment 里带 `host=`。
-  - 浏览器跟随页面协议选 `http/https` 与 `ws/wss`（`aacode_client` 的 browser 实现），
+  - 浏览器跟随页面协议选 `http/https` 与 `ws/wss`（`aacode_transport` 的 browser 实现），
     这样 Tailscale serve / 隧道下的 HTTPS 页面不会被当成混合内容拦掉。
   - `aacode_storage::IndexedDbStorage` 取代 localStorage：接口仍是异步 `Storage`（R9），
     目录损坏时按空目录启动并告警（R10）。
@@ -167,7 +170,7 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 
 - `acp_client` 的 `process/stdio` 全局开启（P1 已删：只有 `acp_runtime` 打开）。
 - `server/src/protocol.rs`。
-- `ConnectionCatalog` 的同步接口与 `aacode_client` 里的目录代码。
+- `ConnectionCatalog` 的同步接口与 `aacode_transport` 里的目录代码。
 - `HostMessage::AuthResult.access_token`（全局 token 回显）。
 - desktop 的 `backoff` 与 CLI 的伪连接状态。
 - 浏览器端对 `uuid` 的依赖与 wasm 随机源补丁（P1 已删：`acp_types` 只依赖 schema crate，

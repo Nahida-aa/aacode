@@ -1,5 +1,5 @@
 [package]
-name = "aacode_client"
+name = "aacode_transport"
 version = "0.1.0"
 edition = "2024"
 
@@ -9,7 +9,7 @@ edition = "2024"
 # 两套传输实现按 feature 二选一（互斥，见 src/lib.rs 的 compile_error）：
 # - native（默认）：reqwest + tokio-tungstenite，桌面端 / CLI / 示例
 # - browser：gloo-net，wasm32 上的 Web 客户端
-#   构建：cargo check -p aacode_client --target wasm32-unknown-unknown \
+#   构建：cargo check -p aacode_transport --target wasm32-unknown-unknown \
 #         --no-default-features --features browser
 
 [dependencies]

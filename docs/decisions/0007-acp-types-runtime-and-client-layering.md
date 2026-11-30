@@ -12,7 +12,7 @@
    `spawn` / `session_loop`（`std::process` + `blocking`）一起导出。
 2. `aacode_contracts` 依赖 `acp_client`，于是浏览器端为了编译通过，需要绕 tokio / uuid
    的平台限制（`packages/acp_client/Cargo.toml` 的 wasm target 依赖就是补丁）。
-3. `aacode_client` 把传输（`fetch_descriptor` / `connect`）、持久化（`ConnectionCatalog` /
+3. `aacode_transport` 把传输（`fetch_descriptor` / `connect`）、持久化（`ConnectionCatalog` /
    `FileStorage` / `LocalStorage`）和凭据（`Route` 内嵌 credential）放在一个文件（601 行）。
 4. 连接状态没有 owner：desktop 在 `server_client.rs:96-113` 自己退避、`connection.rs:239-270`
    维护重试状态；CLI `remote.rs` 另写一套且没有重连。
