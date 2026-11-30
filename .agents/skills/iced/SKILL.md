@@ -427,7 +427,9 @@ Add Project 选完目录 → `FolderPicked` 设 `project_path`、自动打开右
 `Some(text)` 表示宿主应发送，`view()` 只画当前实例。
 
 **agent 面板整体外观**（Zed 风格）：标题在主窗口标题栏**左对齐**（`TitleBar::left()`，
-在切换按钮之后），文字是当前会话 id（如 s1），不是固定的 "Agent"；面板 header 只留
+在切换按钮之后），文字是当前 Thread 的 title；**标题还没定（title=None）时显示
+"New Thread"**——不是 "Agent"，也不把内部 id（s1）当用户标题。侧栏 Thread 行同款
+回退。面板 header 只留
 会话名/连接状态那行也已删除（用户要求：标题栏有会话 id 后下面不再重复显示
 "s1" 和 "会话 N 个"）。根背景 surface_background（同侧边栏）；
 顶部细 header（标题 + 会话 + 状态 + 下边框）；消息气泡——用户右对齐带
@@ -626,11 +628,13 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 `.when(left_window_controls, |h| h.pl(inset))`——有按钮组不额外加 inset。
 图标按钮之间（toggle↔搜索）由 header 的 `row.spacing(4.0)` 提供，不再塞独立 Space。
 
-**窗口三按钮 ↔ 图标按钮 = 16px**，拆成两段（Zed 同款）：
-窗口按钮组自己的 `px_3` = 12px（我们 `CAPTION_GROUP_PADDING`），
-父容器 header 的 `gap_1` = 4px（`row.spacing(4.0)`）。别合并成一段或只留一段；
-切换按钮自己不带这段 padding。Zed 的 `gap_0p5`=2px 只用于「切换按钮 + 分隔线」
-那组（`status_bar.rs:280`），我们 header 没分隔线所以不用 2px。
+**窗口三按钮 ↔ 图标按钮 = 12px（主动审美修改，Zed 原为 16px）**：
+Zed 是按钮组 `px_3`(12) + 父容器 `gap_1`(4) = 16px；用户要求改成 12。做法是
+`controls_group_with_padding` 把**靠按钮那一侧**设为 8px（贴窗口边仍是 12px），
+加 header `gap_1`(4) = 12px；标题栏右侧则是靠内容侧 8px + 右槽 `pr_1`(4) = 12px。
+这两个 8px 常量分别在 `sidebar_header.rs` 和 aa-ui-iced `title_bar.rs`，
+注释里标了「主动审美修改」，不要当 bug 改回去。
+窗口按钮**彼此之间**仍是 `CAPTION_GROUP_SPACING` = 12px（Zed `gap_3`）。
 
 ## 更新记录
 
@@ -720,6 +724,8 @@ sidebar 里各自 `read_from_system()` 会导致「标题栏隐藏了右按钮�
 | 2026-11-29 | 输入区限宽从 agent.max_content_width 读（默认 850，对齐 Zed 左边距） | Zed `default.json:1218`；aacode 本次 |
 | 2026-11-30 | max_content_width 改为 Option<usize>，默认空=不限宽；显式填值才限宽 | 用户要求；aacode 本次 |
 | 2026-11-30 | 右侧栏无项目时渲染 ProjectEmptyState（不再空白），不预判 worktree | Zed `toggle_dock`/`project_panel.rs:8178`；aacode 本次 |
+| 2026-11-30 | 窗口按钮 ↔ 相邻按钮间距 16→12px（主动审美修改，偏离 Zed） | 用户要求；aa-stack/aacode 本次 |
+| 2026-11-30 | 未定标题的 Thread 显示 New Thread（标题栏 + 侧栏） | 用户要求；aacode 本次 |
 | 2026-11-30 | 面板按钮高亮用 text_accent；空目录显示文件夹图标且隐藏 chevron | Zed `project_panel.rs:7159`；iced_test 截图验证；aacode 本次 |
 | 2026-11-29 | 编辑器行去掉多余 Space(Fill)，修复右半字符区被覆盖 | iced Fill 平分规则；aacode 本次 |
 | 2026-11-29 | 长行不换行：显式 WordOrGlyph wrapping + iced advanced feature | iced Wrapping 默认值；aa-stack 本次 |

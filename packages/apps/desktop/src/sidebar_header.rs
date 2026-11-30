@@ -5,10 +5,15 @@
 //! 所以抽在这里，避免左右两份像素级重复。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{WindowButtonLayout, WindowControl, controls_group};
+use aa_ui_iced::{WindowButtonLayout, WindowControl, controls_group_with_padding};
 use iced::widget::{Space, row};
 use iced::{Alignment, Element, Length};
 use workspace::SidebarSide;
+
+/// **主动审美修改**：窗口按钮组与相邻按钮之间的组内边距。
+/// 加上 header 自己的 `gap_1`(4px) 后间距 = 12px（Zed 原为 16px）；
+/// 贴窗口边缘那一侧仍保留 12px。
+const CONTROL_INNER_PADDING: f32 = 8.0;
 
 /// 是否存在指定侧的窗口按钮（决定 header 那侧要不要留 4px padding）。
 #[cfg(test)]
@@ -41,10 +46,26 @@ pub fn view<'a, Message: Clone + 'a>(
     } else {
         &button_layout.left
     };
-    let controls = map_window_control.and_then(|map| controls_group(theme, buttons, map));
+    // 主动审美修改：靠按钮那一侧用 8px，和 header 的 4px gap 相加 = 12px。
+    let controls = map_window_control.and_then(|map| {
+        let padding = if side.is_right() {
+            iced::Padding {
+                left: CONTROL_INNER_PADDING,
+                right: aa_ui_iced::CAPTION_GROUP_PADDING,
+                ..iced::Padding::ZERO
+            }
+        } else {
+            iced::Padding {
+                left: aa_ui_iced::CAPTION_GROUP_PADDING,
+                right: CONTROL_INNER_PADDING,
+                ..iced::Padding::ZERO
+            }
+        };
+        controls_group_with_padding(theme, buttons, map, padding)
+    });
 
     // Zed 底部栏搬到顶部，左右各留 p_1 = 4px；有按钮组的一侧归 0，
-    // 让按钮组自己的 12px padding 顶上（与标题栏让位时像素一致）。
+    // 让按钮组自己的内边距顶上（贴窗口边 12px，靠按钮侧 8px + 4px gap = 12px）。
     let mut header = row![]
         .spacing(4.0) // Zed header .gap_1()
         .align_y(Alignment::Center)

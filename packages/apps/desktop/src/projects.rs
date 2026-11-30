@@ -165,10 +165,11 @@ impl App {
                         let id = session.session_id.as_str();
                         let mut info = ThreadInfo::new(
                             session.session_id.clone(),
+                            // 标题还没定的 Thread 显示 New Thread，不暴露内部 id。
                             session
                                 .title
                                 .clone()
-                                .unwrap_or_else(|| session.session_id.clone()),
+                                .unwrap_or_else(|| "New Thread".to_owned()),
                         );
                         info.agent = session.agent.clone();
                         info.environment_label = self.connection.environment_label.clone();

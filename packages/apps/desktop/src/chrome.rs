@@ -179,12 +179,20 @@ impl App {
             );
         }
 
-        // 标题用当前会话 id（如 s1），左对齐放在标题栏左侧、切换按钮之后。
+        // 标题用当前 Thread 的标题；标题还没定（title=None）或无选中会话时
+        // 显示 "New Thread"，不再叫 "Agent"，也不把内部 id（s1）当用户标题。
         let title_text = self
             .sessions
             .current
             .as_deref()
-            .unwrap_or("Agent")
+            .and_then(|id| {
+                self.sessions
+                    .server_sessions
+                    .iter()
+                    .find(|session| session.session_id == id)
+            })
+            .and_then(|session| session.title.as_deref())
+            .unwrap_or("New Thread")
             .to_owned();
         let title = iced::widget::text(title_text)
             .size(13.)
