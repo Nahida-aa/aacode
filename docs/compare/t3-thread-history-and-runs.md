@@ -171,15 +171,17 @@ t3code 自存副本（§5.1）之外还有另一条路：**客户端不存对话
 - **复用**：会话已 live（agent 进程在跑）时直接复用，不重放——与 Zed 的
   `open_or_create_session` 一致。
 
-## 8. 对 aacode 的待办（按 Zed 路线，未实现）
+## 8. 对 aacode 的待办（按 Zed 路线）
 
-1. **线程元数据持久化**：`ThreadMetadata { thread_id, agent_session_id: Option<String>, agent,
-   title, title_override, cwd, created_at, updated_at, archived }` 落到 `aacode_storage`
-   （今天是 `ThreadStore` 内存里的 `meta` / `agent_session_ids` / `imported`，重启即丢）。
-   存储形态照 `sidebar_threads`：**只存元数据，不存条目**。
-2. **打开线程即重放**：客户端打开线程 → server 确保会话已加载（无 live agent 时走
-   `session/load` 或 `resume(replayFrom: start)`），把重放条目按 `Entry` 广播给该客户端；
-   已 live 的会话直接复用。
+1. ~~**线程元数据持久化**~~（已做）：server 的 `ThreadStore` 把元数据落到
+   `{home}/threads.json`（`AACODE_THREADS` 可覆盖），字段与 Zed 的 `sidebar_threads` 同形：
+   `thread_id` / `agent_session_id`（可空，草稿态）/ `agent` / `cwd` / `title` / `updated_at` /
+   `archived` / 导入来源 key / 选中的模型。**只存元数据，不存条目**。
+   agent 进程结束（含崩溃）不再删线程，只退回惰性状态（`unload`），下次打开重连并重放。
+2. **打开线程即重放**（部分）：重启恢复的线程在首次交互时重新解析 agent 启动配置，
+   走 `session/load` / `resume(replayFrom: start)`，条目随重放广播给所有客户端。
+   仍缺：**已 live 的线程对新客户端没有快照**——晚连上的客户端要等新条目才看得到内容；
+   需要 server 在内存里保留每个 live 线程的条目，并在客户端请求时补发（不落盘）。
 3. **幂等合并**：每次打开从空投影重建；重放期间同时到达的实时条目按现有 upsert 语义合并。
    不做 cursor、不做「加载更早」。
 4. **导入仍保留**：`session/list` 扫描把 agent 侧已有会话登记成本地线程元数据

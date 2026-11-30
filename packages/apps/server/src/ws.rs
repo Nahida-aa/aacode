@@ -211,16 +211,7 @@ async fn handle_client(
                             )).await?;
                             continue;
                         }
-                        let spec = match state.agents.spec(&agent) {
-                            Ok(spec) => spec,
-                            Err(error) => {
-                                writer.send(WsMessage::Text(
-                                    HostMessage::Error { message: error }.to_json().into()
-                                )).await?;
-                                continue;
-                            }
-                        };
-                        // 客户端传的是我们内部 session id；ACP fork 要的是 agent 的 id。
+                        // 客户端传的是我们内部 thread id；ACP fork 要的是 agent 的 id。
                         let parent = match state.threads.summary(&parent_thread_id).await {
                             Some(summary) => summary,
                             None => {
@@ -244,10 +235,18 @@ async fn handle_client(
                             }
                         };
                         // fork 继承父会话的工作目录。
-                        let id = state.threads.create_fork(
-                            spec, &agent, parent_agent_id, parent.project_id.clone(),
+                        let id = match state.threads.create_fork(
+                            &agent, parent_agent_id, parent.project_id.clone(),
                             PathBuf::from(&parent.cwd),
-                        ).await;
+                        ).await {
+                            Ok(id) => id,
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
                         let summary = state.threads.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::ThreadCreated {
                             thread_id: id,
@@ -281,7 +280,6 @@ async fn handle_client(
                         };
                         let mut imported = Vec::new();
                         for item in resolved {
-                            let spec = state.agents.spec(&item.agent)?;
                             let (project, created, sequence) = match state.projects.ensure(&item.session.cwd) {
                                 Ok(result) => result,
                                 Err(error) => {
@@ -299,7 +297,6 @@ async fn handle_client(
                                 });
                             }
                             let id = state.threads.import(
-                                spec,
                                 &item.agent,
                                 item.session.id.clone(),
                                 PathBuf::from(&item.session.cwd),
@@ -479,15 +476,6 @@ async fn handle_client(
                         }
                     }
                     ClientMessage::ThreadNew { agent, project_id, model } => {
-                        let spec = match state.agents.spec(&agent) {
-                            Ok(spec) => spec,
-                            Err(error) => {
-                                writer.send(WsMessage::Text(
-                                    HostMessage::Error { message: error }.to_json().into()
-                                )).await?;
-                                continue;
-                            }
-                        };
                         // cwd 从项目取，客户端不给裸路径。
                         let project = match state.projects.get(&project_id) {
                             Some(project) => project,
@@ -501,7 +489,15 @@ async fn handle_client(
                             }
                         };
                         let cwd = PathBuf::from(&project.path);
-                        let id = state.threads.create(spec, &agent, &project.id, cwd, model).await;
+                        let id = match state.threads.create(&agent, &project.id, cwd, model).await {
+                            Ok(id) => id,
+                            Err(error) => {
+                                writer.send(WsMessage::Text(
+                                    HostMessage::Error { message: error }.to_json().into()
+                                )).await?;
+                                continue;
+                            }
+                        };
                         let summary = state.threads.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::ThreadCreated {
                             thread_id: id,

@@ -107,7 +107,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
 
     // 配置读不到也照常启动：空列表是合法状态，客户端可随时下发配置。
     // 只读本地（含 registry 缓存），不在这里联网等索引。
-    let agents = AgentRegistry::load()?;
+    let agents = Arc::new(AgentRegistry::load()?);
 
     let listener = TcpListener::bind(format!("{bind}:{port}"))
         .await
@@ -206,8 +206,11 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         auth,
         descriptor,
         projects,
-        threads: Arc::new(ThreadStore::new(broadcast_tx.clone())),
-        agents: Arc::new(agents),
+        threads: Arc::new(
+            ThreadStore::load(broadcast_tx.clone(), Arc::clone(&agents))
+                .map_err(|error| format!("加载线程元数据失败: {error}"))?,
+        ),
+        agents: Arc::clone(&agents),
         capabilities: Arc::new(CapabilityCache::load(Some({
             let tx = broadcast_tx.clone();
             Arc::new(move |agent: &str, capabilities: &acp_types::AgentCapabilitiesSummary| {
