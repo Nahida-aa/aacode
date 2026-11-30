@@ -218,6 +218,10 @@ pub struct AgentModelInfo {
 ///
 /// `models` 来自一次探测 session 的 configOptions（category="model"），
 /// 为空表示 agent 没声明模型选择，不代表没有模型。
+///
+/// `model_options` 是每个模型各自的 config options（如 thought_level）：
+/// agent 只上报当前模型的选项，所以要逐个切换读取；与模型列表分开存储，
+/// 因为两者可能独立成功/失败（对齐 t3code 的 inventory/modelOptions 拆分）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentCapabilitiesSummary {
     pub protocol: String,
@@ -227,8 +231,14 @@ pub struct AgentCapabilitiesSummary {
     pub close: bool,
     pub delete: bool,
     pub fork: bool,
+    /// agent 自报版本（initialize 的 agentInfo.version），用于模型 options 缓存失效。
+    #[serde(default)]
+    pub version: Option<String>,
     #[serde(default)]
     pub models: Vec<AgentModelInfo>,
+    /// model id → 该模型专属的 config options。
+    #[serde(default)]
+    pub model_options: std::collections::BTreeMap<String, Vec<crate::ConfigOption>>,
 }
 
 impl Default for AgentCapabilitiesSummary {
@@ -241,7 +251,9 @@ impl Default for AgentCapabilitiesSummary {
             close: false,
             delete: false,
             fork: false,
+            version: None,
             models: Vec::new(),
+            model_options: std::collections::BTreeMap::new(),
         }
     }
 }

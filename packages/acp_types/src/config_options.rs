@@ -122,3 +122,65 @@ impl From<&acp::SessionConfigOption> for ConfigOption {
 pub fn from_v2(options: &[acp::SessionConfigOption]) -> Vec<ConfigOption> {
     options.iter().map(ConfigOption::from).collect()
 }
+
+/// v1 的 config options 投影。v1 用 `id` 而非 `config_id`，category 是 Option。
+pub fn from_v1(options: &[agent_client_protocol_schema::v1::SessionConfigOption]) -> Vec<ConfigOption> {
+    use agent_client_protocol_schema::v1 as acp_v1;
+    options
+        .iter()
+        .map(|option| {
+            let kind = match &option.kind {
+                acp_v1::SessionConfigKind::Select(select) => {
+                    let mut values = Vec::new();
+                    match &select.options {
+                        acp_v1::SessionConfigSelectOptions::Ungrouped(items) => {
+                            for item in items {
+                                values.push(ConfigOptionValue {
+                                    value: item.value.to_string(),
+                                    name: item.name.clone(),
+                                    description: item.description.clone(),
+                                    group: None,
+                                });
+                            }
+                        }
+                        acp_v1::SessionConfigSelectOptions::Grouped(groups) => {
+                            for group in groups {
+                                for item in &group.options {
+                                    values.push(ConfigOptionValue {
+                                        value: item.value.to_string(),
+                                        name: item.name.clone(),
+                                        description: item.description.clone(),
+                                        group: Some(group.name.clone()),
+                                    });
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    ConfigOptionKind::Select {
+                        current_value: Some(select.current_value.to_string()),
+                        options: values,
+                    }
+                }
+                acp_v1::SessionConfigKind::Boolean(boolean) => ConfigOptionKind::Boolean {
+                    current_value: boolean.current_value,
+                },
+                _ => ConfigOptionKind::Other,
+            };
+            ConfigOption {
+                config_id: option.id.to_string(),
+                name: option.name.clone(),
+                description: option.description.clone(),
+                category: match &option.category {
+                    Some(acp_v1::SessionConfigOptionCategory::Model) => "model".into(),
+                    Some(acp_v1::SessionConfigOptionCategory::Mode) => "mode".into(),
+                    Some(acp_v1::SessionConfigOptionCategory::ModelConfig) => "model_config".into(),
+                    Some(acp_v1::SessionConfigOptionCategory::ThoughtLevel) => "thought_level".into(),
+                    Some(acp_v1::SessionConfigOptionCategory::Other(name)) => format!("other:{name}"),
+                    _ => "other".into(),
+                },
+                kind,
+            }
+        })
+        .collect()
+}

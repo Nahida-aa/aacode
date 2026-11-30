@@ -4,10 +4,30 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
-use acp_types::{AgentCapabilitiesSummary, AgentModelInfo, config_options_from_v2};
+use acp_types::{
+    AgentCapabilitiesSummary, AgentModelInfo, ConfigOption,
+    config_options_from_v1, config_options_from_v2,
+};
 
 use crate::session::{SessionError, is_v1_only};
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
+
+/// 从一组 config options 里分离出 model select 与其余 options。
+/// 其余 options（如 thought_level）属于"当前模型"，按当前模型 id 归档。
+fn split_options(options: Vec<ConfigOption>) -> (Option<(String, Vec<acp_types::ConfigOptionValue>, Option<String>)>, Vec<ConfigOption>) {
+    let mut model = None;
+    let mut rest = Vec::new();
+    for option in options {
+        if option.category == "model" && model.is_none() {
+            if let acp_types::ConfigOptionKind::Select { options, current_value } = option.kind {
+                model = Some((option.config_id, options, current_value));
+            }
+        } else {
+            rest.push(option);
+        }
+    }
+    (model, rest)
+}
 
 /// 连上 agent 只做 initialize，读出它声明的能力后断开。
 pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
@@ -32,6 +52,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
             )).block_task().await?;
             let mut summary = AgentCapabilitiesSummary {
                 protocol: "v2".into(),
+                version: Some(init.info.version.clone()),
                 ..Default::default()
             };
             if let Some(session) = init.capabilities.session.as_ref() {
@@ -47,16 +68,17 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
                 if let Ok(cwd) = std::env::current_dir() {
                     if let Ok(setup) = connection.build_session(&cwd).start_session().block_task().await {
                         let options = config_options_from_v2(&setup.response.config_options);
-                        for option in options {
-                            if option.category == "model" {
-                                if let acp_types::ConfigOptionKind::Select { current_value, options } = option.kind {
-                                    summary.models = options.into_iter().map(|item| AgentModelInfo {
-                                        current: current_value.as_deref() == Some(item.value.as_str()),
-                                        value: item.value,
-                                        name: item.name,
-                                    }).collect();
-                                }
-                                break;
+                        let (model_option, other_options) = split_options(options);
+                        if let Some((_config_id, choices, current_value)) = model_option {
+                            let current = current_value.clone();
+                            summary.models = choices.iter().map(|item| AgentModelInfo {
+                                current: current.as_deref() == Some(item.value.as_str()),
+                                value: item.value.clone(),
+                                name: item.name.clone(),
+                            }).collect();
+                            // 初始 options 属于当前模型；先归档，后续可逐模型切换补齐。
+                            if let Some(current_id) = current {
+                                summary.model_options.insert(current_id, other_options);
                             }
                         }
                         // 清理探测 session：优先 delete（若声明），否则 close（只释放不删）。
@@ -82,7 +104,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
 /// 从 v1 config options 中提取 category="model" 的 select 选项。
 fn models_from_v1(
     options: &[agent_client_protocol::v1::schema::SessionConfigOption],
-) -> Vec<AgentModelInfo> {
+) -> (Vec<AgentModelInfo>, Option<String>) {
     use agent_client_protocol::v1::schema as acp_v1;
     for option in options {
         let is_model = matches!(
@@ -101,7 +123,7 @@ fn models_from_v1(
                 }
                 _ => Vec::new(),
             };
-            return items
+            let models = items
                 .into_iter()
                 .map(|item| AgentModelInfo {
                     value: item.value.to_string(),
@@ -109,9 +131,10 @@ fn models_from_v1(
                     current: item.value.to_string() == current,
                 })
                 .collect();
+            return (models, Some(current));
         }
     }
-    Vec::new()
+    (Vec::new(), None)
 }
 
 /// v1 agent：initialize 后读顶层 loadSession 与 sessionCapabilities 子能力；
@@ -129,6 +152,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
             )).block_task().await?;
             let mut summary = AgentCapabilitiesSummary {
                 protocol: "v1".into(),
+                version: init.agent_info.as_ref().map(|info| info.version.clone()),
                 ..Default::default()
             };
             summary.load = init.agent_capabilities.load_session;
@@ -145,8 +169,18 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
                     .send_request(acp_v1::NewSessionRequest::new(cwd))
                     .block_task().await
                 {
-                    if let Some(options) = &opened.config_options {
-                        summary.models = models_from_v1(options);
+                    if let Some(raw_options) = &opened.config_options {
+                        let (models, current) = models_from_v1(raw_options);
+                        summary.models = models;
+                        // 初始 options 属于当前模型，归档供 picker 显示。
+                        if let Some(current_id) = current {
+                            let projected = config_options_from_v1(raw_options);
+                            let other: Vec<ConfigOption> = projected
+                                .into_iter()
+                                .filter(|option| option.category != "model")
+                                .collect();
+                            summary.model_options.insert(current_id, other);
+                        }
                     }
                     let sid = opened.session_id;
                     if summary.delete {

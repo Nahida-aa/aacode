@@ -26,7 +26,7 @@ pub use agent_info::{
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,
-    ConfigOptionValueChoice, from_v2 as config_options_from_v2,
+    ConfigOptionValueChoice, from_v2 as config_options_from_v2, from_v1 as config_options_from_v1,
 };
 pub use discovery::DiscoveredSession;
 pub use elicitation::{

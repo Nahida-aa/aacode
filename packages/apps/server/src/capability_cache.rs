@@ -26,12 +26,42 @@ struct Cached {
     capabilities: AgentCapabilitiesSummary,
 }
 
-/// 缓存目录：`{home}/capabilities/`，可覆盖。
+/// 每模型 options 的独立缓存（对齐 t3code 的 acp-model-options-*.json）。
+/// 与模型列表分开存：列表可能成功而 options 探测失败，两者独立失效。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct StoredOptions {
+    /// 绑定 agent 身份（spec 签名），变了就忽略旧缓存。
+    binding: String,
+    /// agent 自报版本，变了就清空重建。
+    version: Option<String>,
+    /// model id → 该模型专属的 config options。
+    models: std::collections::BTreeMap<String, Vec<acp_types::ConfigOption>>,
+}
+
+/// 缓存目录：`{home}/caches/`，可覆盖（对齐 t3code 的 caches/）。
 fn dir() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("AACODE_CAPABILITIES") {
+    if let Some(path) = std::env::var_os("AACODE_CACHES") {
         return Ok(PathBuf::from(path));
     }
-    Ok(aacode_config::home().join("capabilities"))
+    Ok(aacode_config::home().join("caches"))
+}
+
+/// 主缓存文件名：`<agent-id>.json`（对齐 t3code 的 acpRegistry_codebuddy_code.json）。
+/// 文件名只做显示；真正的失效校验靠 Cached.signature。
+fn file_name(agent: &str) -> String {
+    let safe: String = agent
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' { c } else { '_' })
+        .collect();
+    format!("{safe}.json")
+}
+
+/// 每模型 options 文件名：`acp-model-options-<binding-hash>.json`（对齐 t3code）。
+fn model_options_file_name(binding: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    binding.hash(&mut hasher);
+    format!("acp-model-options-{:016x}.json", hasher.finish())
 }
 
 /// spec 签名：命令 + 参数 + env（按 key 排序）。同一条命令不同 env 算不同 agent。
@@ -44,14 +74,6 @@ fn signature(spec: &AcpAgentSpec) -> String {
         parts.push(format!("{key}={value}"));
     }
     parts.join("\n")
-}
-
-/// 缓存文件名：签名的稳定哈希，避免文件名里有路径/空格等字符。
-fn file_name(name: &str) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    name.hash(&mut hasher);
-    format!("{:016x}.json", hasher.finish())
 }
 
 type Notify = Arc<dyn Fn(&str, &AgentCapabilitiesSummary) + Send + Sync>;
@@ -100,15 +122,9 @@ impl CapabilityCache {
             .expect("能力缓存锁被污染")
             .get(name)
             .map(|(cached, _)| cached.capabilities.clone())
-            .or_else(|| {
-                let path = self.dir.join(file_name(name));
-                std::fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<Cached>(&text).ok())
-                    .map(|cached| cached.capabilities)
-            });
+            .or_else(|| self.read_main(name, &sig).map(|cached| cached.capabilities));
         let changed = previous.as_ref() != Some(&fresh);
-        self.put(name, Cached { signature: sig, capabilities: fresh.clone() });
+        self.put(name, &sig, &fresh);
         if changed {
             if let Some(notify) = &self.notify {
                 notify(name, &fresh);
@@ -117,45 +133,90 @@ impl CapabilityCache {
         Ok(fresh)
     }
 
+    /// 读主缓存 + 独立的每模型 options 缓存。
     fn cached(&self, name: &str, sig: &str) -> Option<AgentCapabilitiesSummary> {
         let mut entries = self.entries.lock().expect("能力缓存锁被污染");
-        if let Some((cached, checked)) = entries.get(name) {
-            if cached.signature == sig && checked.elapsed() < TTL {
-                return Some(cached.capabilities.clone());
+        let mut capabilities = if let Some((cached, checked)) = entries.get(name) {
+            if cached.signature != sig || checked.elapsed() >= TTL {
+                return None;
+            }
+            cached.capabilities.clone()
+        } else {
+            let cached = self.read_main(name, sig)?;
+            let capabilities = cached.capabilities.clone();
+            entries.insert(name.to_owned(), (cached, Instant::now()));
+            capabilities
+        };
+        // options 独立水合：binding/version 不匹配就留空，不拖累模型列表。
+        if capabilities.model_options.is_empty() {
+            if let Some(options) = self.read_model_options(sig, capabilities.version.as_deref()) {
+                capabilities.model_options = options;
             }
         }
-        // 内存没有或过期：尝试从磁盘水合（冷启动时命中上次结果）。
-        let path = self.dir.join(file_name(name));
-        let text = std::fs::read_to_string(&path).ok()?;
-        let cached: Cached = serde_json::from_str(&text).ok()?;
-        if cached.signature != sig {
-            return None;
-        }
-        let capabilities = cached.capabilities.clone();
-        entries.insert(name.to_owned(), (cached, Instant::now()));
         Some(capabilities)
     }
 
-    fn put(&self, name: &str, cached: Cached) {
+    fn read_main(&self, name: &str, sig: &str) -> Option<Cached> {
         let path = self.dir.join(file_name(name));
-        let result = (|| -> Result<(), String> {
-            if !self.dir.exists() {
-                std::fs::create_dir_all(&self.dir)
-                    .map_err(|error| format!("创建 {} 失败: {error}", self.dir.display()))?;
-            }
-            let text = serde_json::to_string_pretty(&cached)
-                .map_err(|error| format!("序列化能力缓存失败: {error}"))?;
-            std::fs::write(&path, text)
-                .map_err(|error| format!("写入 {} 失败: {error}", path.display()))
-        })();
-        if let Err(error) = result {
-            // 缓存写失败不影响功能：下次再 probe 即可。
+        let text = std::fs::read_to_string(&path).ok()?;
+        let cached: Cached = serde_json::from_str(&text).ok()?;
+        (cached.signature == sig).then_some(cached)
+    }
+
+    fn read_model_options(
+        &self,
+        binding: &str,
+        version: Option<&str>,
+    ) -> Option<std::collections::BTreeMap<String, Vec<acp_types::ConfigOption>>> {
+        let path = self.dir.join(model_options_file_name(binding));
+        let text = std::fs::read_to_string(&path).ok()?;
+        let stored: StoredOptions = serde_json::from_str(&text).ok()?;
+        if stored.binding != binding || stored.version.as_deref() != version {
+            return None;
+        }
+        Some(stored.models)
+    }
+
+    fn write_json<T: serde::Serialize>(&self, path: &Path, value: &T) -> Result<(), String> {
+        if !self.dir.exists() {
+            std::fs::create_dir_all(&self.dir)
+                .map_err(|error| format!("创建 {} 失败: {error}", self.dir.display()))?;
+        }
+        let text = serde_json::to_string_pretty(value)
+            .map_err(|error| format!("序列化缓存失败: {error}"))?;
+        std::fs::write(path, text)
+            .map_err(|error| format!("写入 {} 失败: {error}", path.display()))
+    }
+
+    /// 写两个文件：主缓存（能力+模型列表）和每模型 options（独立失效）。
+    fn put(&self, name: &str, sig: &str, capabilities: &AgentCapabilitiesSummary) {
+        // 主文件不重复存 model_options。
+        let mut main_caps = capabilities.clone();
+        main_caps.model_options.clear();
+        let main = Cached { signature: sig.to_owned(), capabilities: main_caps };
+        if let Err(error) = self.write_json(&self.dir.join(file_name(name)), &main) {
             eprintln!("能力缓存写入失败: {error}");
         }
-        self.entries
-            .lock()
-            .expect("能力缓存锁被污染")
-            .insert(name.to_owned(), (cached, Instant::now()));
+
+        // options 文件独立存，带 binding + version。
+        if !capabilities.model_options.is_empty() {
+            let options = StoredOptions {
+                binding: sig.to_owned(),
+                version: capabilities.version.clone(),
+                models: capabilities.model_options.clone(),
+            };
+            if let Err(error) = self.write_json(
+                &self.dir.join(model_options_file_name(sig)),
+                &options,
+            ) {
+                eprintln!("模型 options 缓存写入失败: {error}");
+            }
+        }
+
+        self.entries.lock().expect("能力缓存锁被污染").insert(
+            name.to_owned(),
+            (Cached { signature: sig.to_owned(), capabilities: capabilities.clone() }, Instant::now()),
+        );
     }
 }
 
@@ -174,12 +235,58 @@ mod tests {
     #[test]
     fn file_name_is_safe() {
         let name = file_name("opencode/with space");
-        assert!(name.ends_with(".json"));
-        let stem = name.trim_end_matches(".json");
-        assert!(
-            stem.chars().all(|c| c.is_ascii_hexdigit()),
-            "unsafe file name stem: {stem:?}"
-        );
+        assert_eq!(name, "opencode_with_space.json");
+        let options = model_options_file_name("sig");
+        assert!(options.starts_with("acp-model-options-"));
+        assert!(options.ends_with(".json"));
+    }
+
+    #[test]
+    fn model_options_hydrate_independently() {
+        let dir = std::env::temp_dir().join(format!("aacode-options-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let binding = "sig-v1";
+        let stored = StoredOptions {
+            binding: binding.to_owned(),
+            version: Some("2.188.0".into()),
+            models: [(
+                "glm-5.3".to_owned(),
+                vec![acp_types::ConfigOption {
+                    config_id: "thought_level".into(),
+                    name: "Deep Thinking".into(),
+                    description: None,
+                    category: "thought_level".into(),
+                    kind: acp_types::ConfigOptionKind::Select {
+                        current_value: Some("high".into()),
+                        options: vec![acp_types::ConfigOptionValue {
+                            value: "high".into(),
+                            name: "High".into(),
+                            description: None,
+                            group: None,
+                        }],
+                    },
+                }],
+            )]
+            .into_iter()
+            .collect(),
+        };
+        std::fs::write(
+            dir.join(model_options_file_name(binding)),
+            serde_json::to_string(&stored).unwrap(),
+        )
+        .unwrap();
+        let cache = CapabilityCache {
+            entries: Mutex::new(HashMap::new()),
+            flight: tokio::sync::Mutex::new(()),
+            dir: dir.clone(),
+            notify: None,
+        };
+        // version 匹配才水合。
+        let hit = cache.read_model_options(binding, Some("2.188.0"));
+        assert!(hit.is_some_and(|map| map.contains_key("glm-5.3")));
+        // version 不匹配则忽略（agent 升级后选项可能变）。
+        assert!(cache.read_model_options(binding, Some("2.200.0")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
