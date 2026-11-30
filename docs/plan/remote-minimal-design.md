@@ -273,7 +273,7 @@ t3code 的做法：`registry.start` 启动时把 catalog 中所有已启用 envi
 对齐 t3code 的 DesktopBackend：桌面端启动时调用 `local_server::ensure_local_server()`：
 
 - 若 `local_server.json` 存在且端口可达 → 直接复用，不重复启动
-- 否则 spawn `aacode-server --port=19999 ...`，最多等 15s 直到引导文件出现
+- 否则 spawn `aacode-server up --port=19999 ...`，最多等 15s 直到引导文件出现
 - 子进程 stdout/stderr 接 null（不继承桌面端管道），挂在 static 里由 `App::drop` 清理
 - **只支持 ACP**：不会猜用哪个 agent，必须显式配置
   `~/.config/aacode/agents.json`、`AACODE_AGENTS` 或 `AACODE_AGENT`；缺失就明确报错

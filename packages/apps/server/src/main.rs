@@ -42,31 +42,84 @@ use tokio::sync::broadcast;
 // 避开 t3code 的 3773，aacode 用自己的默认端口。
 const DEFAULT_PORT: u16 = 19999;
 
+const USAGE: &str = "\
+用法: aacode-server up [选项]
+
+起一个本机 server（ACP agent 在本机跑，客户端通过 WebSocket 接入）。
+启动后打印 server_id、监听地址、认证策略与一次性配对码。
+
+选项:
+  --port=<N>       监听端口，默认 19999（0 = 随机空闲端口）
+  --local          只监听 loopback：同机客户端免配对，其它设备连不进来
+  --bind=<ADDR>    绑定具体地址，默认 0.0.0.0（LAN / tailnet 可达）
+";
+
+/// 启动参数。
+struct UpOptions {
+    port: u16,
+    bind: String,
+}
+
+/// 解析 `up [--port=…] [--local | --bind=…]`。
+fn parse_args(args: &[String]) -> Result<UpOptions, String> {
+    if args.first().map(String::as_str) != Some("up") {
+        return Err(match args.first() {
+            Some(other) => format!("未知子命令 `{other}`\n\n{USAGE}"),
+            None => USAGE.to_owned(),
+        });
+    }
+    let mut port = DEFAULT_PORT;
+    let mut bind: Option<String> = None;
+    let mut local = false;
+    for arg in &args[1..] {
+        if let Some(value) = arg.strip_prefix("--port=") {
+            port = value.parse().map_err(|_| format!("非法端口 {value}"))?;
+            continue;
+        }
+        if arg == "--local" {
+            local = true;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--bind=") {
+            bind = Some(value.to_owned());
+            continue;
+        }
+        return Err(format!("未知参数 `{arg}`\n\n{USAGE}"));
+    }
+    let bind = match (local, bind) {
+        // 两个都写就说不清听谁的：直接拒绝，别猜。
+        (true, Some(bind)) => {
+            return Err(format!("--local 与 --bind={bind} 只能选一个\n\n{USAGE}"));
+        }
+        (true, None) => "127.0.0.1".to_owned(),
+        (false, Some(bind)) => bind,
+        (false, None) => "0.0.0.0".to_owned(),
+    };
+    Ok(UpOptions { port, bind })
+}
+
 #[tokio::main]
 async fn main() {
-    if let Err(error) = run().await {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        print!("{USAGE}");
+        return;
+    }
+    let options = match parse_args(&args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(error) = run(options).await {
         eprintln!("server 错误: {error}");
         std::process::exit(1);
     }
 }
 
-async fn run() -> Result<(), String> {
-    let mut port = DEFAULT_PORT;
-    let mut bind = "0.0.0.0".to_owned();
-    for arg in std::env::args().skip(1) {
-        if let Some(value) = arg.strip_prefix("--port=") {
-            port = value.parse().map_err(|_| format!("非法端口 {value}"))?;
-            continue;
-        }
-        // 只给本机用就绑 loopback（`--bind=127.0.0.1`）：此时同机客户端零配对。
-        if let Some(value) = arg.strip_prefix("--bind=") {
-            bind = value.to_owned();
-            continue;
-        }
-        // agent 配置只来自 settings.jsonc 的 agent_provider_instances（客户端用
-        // AgentProviderInstancesSet 改），不再有 --agents。
-        return Err(format!("未知参数 {arg}"));
-    }
+async fn run(options: UpOptions) -> Result<(), String> {
+    let UpOptions { port, bind } = options;
     // 同一 home 只允许一个 server：先拿锁，再读配置/绑定端口。
     // 锁跟着进程走（flock），崩溃也不会留下陈旧锁。
     let home = aacode_config::home();
@@ -100,10 +153,25 @@ async fn run() -> Result<(), String> {
         "配对码: {}（一次性，10 分钟内有效；用掉或过期后自动更换）",
         auth.pairing_code()
     );
-    if !policy.pairing_required() {
-        eprintln!("本机客户端免配对；其它地址仍需上面的配对码");
-    }
-    let configured = agents.list();
+    // 接入方式：本机走引导文件；对外给一条能直接抄的命令。
+    eprintln!("接入:");
+    eprintln!(
+        "  本机: 自动（{}）",
+        home.join("local_server.json").display()
+    );
+    let reachable = if local_addr.ip().is_unspecified() {
+        outbound_address()
+    } else {
+        Some(local_addr.ip())
+    };
+    match reachable {
+        Some(ip) if policy.pairing_required() => eprintln!(
+            "  其它设备: aacode-cli remote --host {ip}:{} --code {}",
+            local_addr.port(),
+            auth.pairing_code()
+        ),
+        _ => eprintln!("  其它设备: 未开启（只监听 loopback，改用 --bind=<ADDR> 重启）"),
+    }    let configured = agents.list();
     if configured.is_empty() {
         eprintln!(
             "没有 ACP agent：server 正常启动，可在客户端用 AgentProviderInstancesSet 配置"
@@ -163,6 +231,16 @@ async fn run() -> Result<(), String> {
     )
     .await
     .map_err(|error| format!("server 运行失败: {error}"))
+}
+
+/// 本机对外地址：UDP `connect` 只让内核选出口网卡，不会真的发包。
+///
+/// 用来告诉用户「另一台设备该连哪个地址」；选不出来就不猜（返回 None）。
+fn outbound_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    // TEST-NET-1 只用于选路，不会真的发出去。
+    socket.connect("192.0.2.1:80").ok()?;
+    Some(socket.local_addr().ok()?.ip())
 }
 
 /// 写 `{home}/server.json`：pid / 端口 / 版本 / 通道。
@@ -766,4 +844,49 @@ async fn with_repository(project: Project) -> Project {
     let mut project = project;
     project.repository = repository_summary(Path::new(&project.path)).await;
     project
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_PORT, parse_args};
+
+    fn args(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn defaults_to_reachable_on_the_default_port() {
+        let options = parse_args(&args("up")).unwrap();
+        assert_eq!(options.port, DEFAULT_PORT);
+        assert_eq!(options.bind, "0.0.0.0");
+    }
+
+    #[test]
+    fn local_flag_binds_loopback() {
+        let options = parse_args(&args("up --port=0 --local")).unwrap();
+        assert_eq!(options.port, 0);
+        assert_eq!(options.bind, "127.0.0.1");
+    }
+
+    #[test]
+    fn bind_overrides_the_address() {
+        let options = parse_args(&args("up --bind=192.168.1.10")).unwrap();
+        assert_eq!(options.bind, "192.168.1.10");
+    }
+
+    /// 子命令是必须的：裸跑二进制不该悄悄起一个对外的 server。
+    #[test]
+    fn requires_the_up_subcommand() {
+        assert!(parse_args(&[]).is_err());
+        assert!(parse_args(&args("--port=19999")).is_err());
+        assert!(parse_args(&args("serve")).is_err());
+    }
+
+    #[test]
+    fn local_and_bind_conflict() {
+        match parse_args(&args("up --local --bind=0.0.0.0")) {
+            Ok(_) => panic!("--local 与 --bind 应冲突"),
+            Err(error) => assert!(error.contains("只能选一个"), "{error}"),
+        }
+    }
 }

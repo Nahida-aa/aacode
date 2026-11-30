@@ -109,6 +109,8 @@ pub async fn ensure_local_server() -> Result<StartedServer, String> {
 async fn spawn(dev: bool) -> Result<StartedServer, String> {
     let binary = server_binary();
     let mut command = tokio::process::Command::new(&binary);
+    // 子命令固定是 `up`：它负责「起服务 + 报告接入方式」。
+    command.arg("up");
     // dev 用 0 端口：和同机稳定版 server 的 19999 不冲突。
     command.arg(if dev { "--port=0" } else { "--port=19999" });
     // 子进程与桌面端共用 home：settings / server_id / 引导文件都在这里推导。
