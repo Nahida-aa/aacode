@@ -21,7 +21,8 @@ mod profile;
 pub use catalog::{CATALOG_KEY, ConnectionCatalog, ConnectionEntry};
 pub use credentials::{CREDENTIALS_KEY, Credentials};
 pub use profile::{
-    PROFILES_KEY, ConnectionId, ConnectionProfile, ConnectionProfiles, ProfileKind,
+    PROFILES_KEY, ConnectionId, ConnectionProfile, ConnectionProfiles, ConnectionRegistration,
+    ProfileKind,
 };
 pub use manager::{
     ClientConnector, ConnectRequest, ConnectionHandle, ConnectionManager, ConnectionState, Connector,

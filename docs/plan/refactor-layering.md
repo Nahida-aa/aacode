@@ -47,8 +47,8 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 ### 3.1 ConnectionTarget 不带凭据
 
 ```rust
-pub enum ConnectionTarget {                              // 变体自带数据，对齐 t3code ConnectionTarget
-    Primary { host: String },                 // 本机引导
+pub enum ConnectionTarget {                              // 变体自带数据，对齐 t3code
+    Primary { host: String },                 // 主环境：地址与凭据由宿主/页面给，不承诺本机
     Bearer  { host: String },                 // 远端直连（凭据按 server_id 另取）
     Relay { environment_id: String },         // TODO：云端中转，未实现
     Ssh   { connection_id: String },          // TODO：SSH 隧道，未实现

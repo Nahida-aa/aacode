@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use aacode_storage::Storage;
+use aacode_transport::ConnectionTarget;
 use serde::{Deserialize, Serialize};
 
 /// 连接配置在存储里的 key。
@@ -54,6 +55,9 @@ pub struct ConnectionProfile {
 }
 
 /// 到达方式与各自的参数。
+///
+/// `Primary`（主环境）**不入本库**：它的地址与凭据都由宿主 / 页面给出，客户端不存档；
+/// 只有需要「下次还能自己连上」的到达方式才需要 profile。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileKind {
@@ -69,6 +73,35 @@ pub enum ProfileKind {
     },
     /// 云端中转：没有地址，端点与授权由中转侧按 environment 换。
     Relay { environment_id: String },
+}
+
+/// 一条已登记的路由：目录条目最终要存的东西（对位 t3code `ConnectionRegistration`）。
+///
+/// 区别在「需要什么才能连」，这决定了它能不能被误解成「本机」：
+/// - [`ConnectionRegistration::Primary`]：只要 target，地址与凭据由宿主提供——
+///   主环境，网页端可以是远端地址，不承诺 loopback；
+/// - [`ConnectionRegistration::Bearer`] / [`ConnectionRegistration::Ssh`]：
+///   target + profile（凭据另存，按 [`ConnectionId`] 取）；
+/// - [`ConnectionRegistration::Relay`]：只要 target，端点与授权由中转侧换。
+///
+/// TODO(catalog)：`ConnectionEntry` 改为存这个联合体并按其分条（同一 server 多条路由）；
+/// 届时需要给 `ConnectionTarget` 加 serde。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionRegistration {
+    Primary {
+        target: ConnectionTarget,
+    },
+    Bearer {
+        target: ConnectionTarget,
+        profile: ConnectionId,
+    },
+    Ssh {
+        target: ConnectionTarget,
+        profile: ConnectionId,
+    },
+    Relay {
+        target: ConnectionTarget,
+    },
 }
 
 /// 本地连接配置库（多 server、多到达方式）。

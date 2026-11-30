@@ -42,9 +42,14 @@ use tokio::sync::mpsc;
 /// 直连需要地址，中转只需要对端标识，SSH 需要凭据库里的 profile 引用。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ConnectionTarget {
-    /// 本机 server：引导文件里的 loopback 地址，凭据是 server 自签令牌。
+    /// **主环境**：本客户端自带 / 托管它的那台 server。
+    ///
+    /// 地址与凭据都由宿主或页面给出（桌面端内置、网页端同源托管），不需要存档的
+    /// profile 与凭据，也**不承诺是 loopback**——网页端的主环境可能是远端地址。
+    /// 今天唯一的来源是同机 `local_server.json`，但变体本身不假设本机。
+    /// TODO(web)：同源托管且 server 能注入凭据时，网页端也可走这条，而不是带配对码直连。
     Primary { host: String },
-    /// 远端直连：地址 + 凭据（配对码，或凭据库里保存的长效凭据）。
+    /// 远端直连：地址 + 按 `server_id` 从凭据库取的长效凭据（首次是配对码）。
     Bearer { host: String },
     /// 云端中转（T3 Connect 式）：只有对端标识，端点与授权由 relay 换取。
     /// TODO(relay)：尚未实现，`connect` 会返回 `Unsupported`。
@@ -55,7 +60,7 @@ pub enum ConnectionTarget {
 }
 
 impl ConnectionTarget {
-    /// 本机引导（同机 server 写的 `local_server.json`）。
+    /// 主环境入口（宿主 / 页面给出地址，凭据随宿主下发）。
     pub fn primary(host: impl Into<String>) -> Self {
         Self::Primary { host: host.into() }
     }
