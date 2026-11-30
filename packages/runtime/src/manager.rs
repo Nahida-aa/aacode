@@ -16,14 +16,14 @@
 //! 这样凭据不会发给地址上跑着的别的服务（ADR 0006）。
 
 use std::future::Future;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use aacode_client::{ConnectError, RemoteConnection, Route};
 use aacode_protocol::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
 
-use crate::{ConnectionCatalog, Credentials};
+use crate::{ConnectionCatalog, Credentials, clock};
 
 /// 本机客户端的自报身份：设备名 + 应用版本，server 端「谁连过」列表用它展示。
 ///
@@ -184,11 +184,7 @@ impl RetryPolicy {
     fn delay(&self, attempt: u32) -> Duration {
         let ceiling = (self.base * (1u32 << attempt.min(8))).min(self.max);
         let ceiling_ms = ceiling.as_millis().max(1) as u64;
-        let jitter = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.subsec_nanos() as u64)
-            .unwrap_or(0)
-            % (ceiling_ms / 2 + 1);
+        let jitter = clock::now_millis() % (ceiling_ms / 2 + 1);
         Duration::from_millis(ceiling_ms / 2 + jitter)
     }
 }
@@ -270,7 +266,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
             self.emit(ConnectionState::Connecting);
             let reason = match self.connect_once().await {
                 Ok(connection) => {
-                    let stable_since = SystemTime::now();
+                    let stable_since = clock::now_millis();
                     self.emit(ConnectionState::Ready {
                         descriptor: connection.descriptor.clone(),
                         client_id: connection.client_id.clone(),
@@ -281,7 +277,9 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
                         // 宿主已经不要这个连接了（事件流/命令句柄关闭），别再重试。
                         return;
                     };
-                    if elapsed_since(stable_since) >= self.policy.reset_after {
+                    if clock::now_millis().saturating_sub(stable_since)
+                        >= self.policy.reset_after.as_millis() as u64
+                    {
                         attempt = 0;
                     }
                     reason
@@ -302,8 +300,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
                 attempt,
                 reason,
             });
-            tokio::time::sleep(self.policy.delay(attempt)).await;
-        }
+            clock::sleep(self.policy.delay(attempt)).await;        }
     }
 
     /// 探测 → 认证。失败原样返回，由 `run` 决定重试还是停。
@@ -394,10 +391,6 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
     fn warn(&self, message: String) {
         let _ = self.events.send(Event::Warning(message));
     }
-}
-
-fn elapsed_since(start: SystemTime) -> Duration {
-    SystemTime::now().duration_since(start).unwrap_or_default()
 }
 
 /// 测试专用的假 transport：按脚本返回探测/认证结果，并保留「server 端」通道。

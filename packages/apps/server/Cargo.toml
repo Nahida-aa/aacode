@@ -23,3 +23,5 @@ rand = "0.9"
 sha2 = "0.10"
 tracing.workspace = true
 libc.workspace = true
+# 托管 Web 客户端的静态资源（packages/apps/web/dist）。
+tower-http = { version = "0.6", features = ["fs"] }

@@ -34,7 +34,7 @@ aacode_storage ◄── aacode_runtime ──► desktop / cli / web / mobile
 | `acp_types`（`packages/acp_types`） | 纯 serde DTO、线程投影、permission/elicitation 提示结构 | 进程、stdio、tokio runtime |
 | `acp_runtime`（`packages/acp_runtime`） | spawn agent、session loop、`probe_capabilities`、`list_agent_sessions` | 被 client / protocol 依赖 |
 | `aacode_protocol`（`packages/protocol`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
-| `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB / localStorage 实现 | 知道任何业务字段 |
+| `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
 | `aacode_transport`（`packages/transport`，由 `packages/client` 更名） | `Route`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
 | `aacode_runtime`（`packages/runtime`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
 
@@ -123,11 +123,29 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 客户端侧：`ConnectTarget.client` 自报类型/名称/版本，`aacode-cli clients [revoke <ID>]`
 走同一条已认证连接列出/撤销；撤销会通过广播通知该客户端的现有连接断开。
 
-### P5 Web / 移动接入
+### P5 Web / 移动接入（Web 已完成，移动端待实现）
 
-- Web：iced wasm 入口 + IndexedDB + fragment 配对；`aacode-server` 托管静态资源（P6 的前置）。
-- Mobile：复用 `aacode_runtime`，只替换 storage 与布局。
-- 验收：浏览器完成「配对 → 会话列表 → 进会话看消息」。
+- Web（`packages/apps/web`）：iced wasm 入口 + IndexedDB 存储 + fragment 配对；
+  `aacode-server up --web-dir=<dist>` 托管静态资源，启动信息里给出「浏览器」地址。
+  - 配对码只从 `#token=` 进，读到即用 `history.replaceState` 剥离（需求 R3）；
+    同源托管时 host 取 `location.host`，跨源托管可在 fragment 里带 `host=`。
+  - 浏览器跟随页面协议选 `http/https` 与 `ws/wss`（`aacode_client` 的 browser 实现），
+    这样 Tailscale serve / 隧道下的 HTTPS 页面不会被当成混合内容拦掉。
+  - `aacode_storage::IndexedDbStorage` 取代 localStorage：接口仍是异步 `Storage`（R9），
+    目录损坏时按空目录启动并告警（R10）。
+  - 连接仍由 `aacode_runtime::ConnectionManager` 唯一 owner：浏览器没有 tokio runtime，
+    时钟与 sleep 在 `aacode_runtime::clock` 里按平台分叉（native = std + tokio，
+    wasm = `js_sys::Date` + `setTimeout`）。
+  - 验收路径：浏览器打开带配对码的地址 → 会话列表 → 新建/进入会话 → 发消息看流式条目。
+- 移动端（`packages/apps/mobile`）：仍是骨架。TODO：配对流程、会话/消息 UI、
+  权限与 elicitation 弹层、Android / iOS 构建工程（复用 `aacode_runtime`，只换
+  storage 与布局）。
+- Web 首版的已知缺口（都保留入口，不删）：
+  - TODO(server)：没有「取某会话已有条目」的请求，刷新/重连后看不到历史消息。
+  - TODO(web)：权限请求与 elicitation 弹层未接，只提示去桌面端处理。
+  - TODO(web)：模型 / 思考档位选择（`SessionConfigOptions`）未展示。
+
+验收：浏览器完成「配对 → 会话列表 → 进会话看消息」。
 
 ### P6 server 模块化收尾
 

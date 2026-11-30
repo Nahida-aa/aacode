@@ -1,0 +1,41 @@
+[package]
+name = "aacode-web"
+version = "0.1.0"
+edition = "2024"
+
+# 浏览器端的 aacode 客户端：页面由 aacode-server 托管（同一来源），
+# agent 进程留在 server 上，浏览器只发命令、收事件。
+#
+# 构建：在本目录 `trunk build --release`，产物在 dist/；
+# server 用 `aacode-server up --web-dir=<dist>` 托管，并在启动信息里给出带配对码的地址。
+#
+# 传输 / 存储 / 重连与桌面端同源：aacode_client(browser) + aacode_storage(web) +
+# aacode_runtime，协议直接用 aacode_protocol，不新造 DTO。
+
+[dependencies]
+# 条目投影是纯逻辑，native 目标也要能编译与单测。
+acp_types.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+aacode_client = { workspace = true, default-features = false, features = ["browser"] }
+aacode_protocol.workspace = true
+aacode_runtime = { workspace = true, default-features = false, features = ["browser"] }
+aacode_storage = { workspace = true, default-features = false, features = ["web"] }
+# iced 的 web 出口：wgpu 打开渲染后端，webgl 走浏览器 WebGL，字体随包（浏览器没有系统字体）。
+iced = { version = "0.14.0", default-features = false, features = [
+    "fira-sans",
+    "web-colors",
+    "webgl",
+    "wgpu",
+] }
+# 启动前从 server 取中文字体（`GET /font`，同源）。
+gloo-net = { version = "0.6", default-features = false, features = ["http"] }
+tokio = { version = "1", default-features = false, features = ["sync"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "History",
+    "Location",
+    "UrlSearchParams",
+    "Window",
+] }

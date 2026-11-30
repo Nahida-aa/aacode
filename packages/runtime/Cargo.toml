@@ -24,6 +24,11 @@ default = ["native"]
 native = ["aacode_client/native", "aacode_storage/file"]
 browser = ["aacode_client/browser", "aacode_storage/web"]
 
+# 浏览器端没有 OS 时钟与 tokio 定时器驱动：退避用的时间与 sleep 在这里补齐。
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+
 [dev-dependencies]
 aacode_config.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

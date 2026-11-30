@@ -128,7 +128,32 @@ fn descriptor_url(host: &str) -> String {
         .trim_end_matches('/')
         .trim_start_matches("http://")
         .trim_start_matches("https://");
-    format!("http://{host}/environment")
+    format!("{}://{host}/environment", http_scheme())
+}
+
+/// 探测用的 scheme：浏览器里跟随页面（https 页面只能请求 https），native 恒为 http。
+#[cfg(feature = "native")]
+fn http_scheme() -> &'static str {
+    "http"
+}
+
+/// 浏览器里跟随页面协议：页面走 https 时同源 server 也必须用 https/wss，
+/// 否则会被浏览器当作混合内容拦掉（Tailscale serve / 隧道场景）。
+#[cfg(feature = "browser")]
+fn http_scheme() -> &'static str {
+    if page_is_secure() { "https" } else { "http" }
+}
+
+#[cfg(feature = "browser")]
+fn ws_scheme() -> &'static str {
+    if page_is_secure() { "wss" } else { "ws" }
+}
+
+#[cfg(feature = "browser")]
+fn page_is_secure() -> bool {
+    web_sys::window()
+        .and_then(|window| window.location().protocol().ok())
+        .is_some_and(|protocol| protocol == "https:")
 }
 
 /// 协议版本与（可选的）期望身份不匹配时明确报错，不猜。
@@ -353,7 +378,7 @@ async fn handshake(
     use gloo_net::websocket::futures::WebSocket;
     use gloo_timers::future::TimeoutFuture;
 
-    let url = format!("ws://{}/ws", host.trim_end_matches('/'));
+    let url = format!("{}://{}/ws", ws_scheme(), host.trim_end_matches('/'));
     let mut socket = WebSocket::open(&url)
         .map_err(|error| ConnectError::Unreachable(format!("连接 {url} 失败: {error}")))?;
 

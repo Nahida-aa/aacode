@@ -5,7 +5,7 @@
 //! native 的文件实现只是同形状下的具体实现，调用方不用为平台写两套代码。
 //!
 //! `key` 由调用方定（runtime 用 `connections` / `credentials`），实现只负责把它
-//! 变成文件名或 localStorage 的 item 名。
+//! 变成文件名或 IndexedDB 的 item key。
 
 #[cfg(all(feature = "file", feature = "web"))]
 compile_error!(
@@ -42,4 +42,4 @@ pub use file::FileStorage;
 #[cfg(feature = "web")]
 mod web;
 #[cfg(feature = "web")]
-pub use web::LocalStorage;
+pub use web::IndexedDbStorage;

@@ -74,7 +74,7 @@ impl<S: Storage> ConnectionCatalog<S> {
     pub async fn remember(&self, descriptor: &ServerDescriptor, host: &str) -> Result<(), String> {
         let snapshot = {
             let mut entries = self.write_guard();
-            let connected_at = Some(now());
+            let connected_at = Some(crate::clock::now_timestamp());
             match entries
                 .iter_mut()
                 .find(|entry| entry.server_id == descriptor.server_id)
@@ -120,14 +120,6 @@ impl<S: Storage> ConnectionCatalog<S> {
     fn write_guard(&self) -> RwLockWriteGuard<'_, Vec<ConnectionEntry>> {
         self.entries.write().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-/// 只用于展示的墙上时间；拿不到时钟（wasm 未接入）时留空，不影响连接。
-fn now() -> String {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs().to_string())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["packages/acp_ui", "packages/acp_types", "packages/acp_runtime", "packages/agents", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/apps/mobile", "packages/config", "packages/protocol", "packages/client", "packages/storage", "packages/runtime", "packages/apps/server", "packages/settings", "packages/workspace", "packages/worktree", "packages/acp_ui"]
+members = ["packages/acp_ui", "packages/acp_types", "packages/acp_runtime", "packages/agents", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/apps/mobile", "packages/apps/web", "packages/config", "packages/protocol", "packages/client", "packages/storage", "packages/runtime", "packages/apps/server", "packages/settings", "packages/workspace", "packages/worktree", "packages/acp_ui"]
 # `cargo run` 在 workspace 根默认跑桌面端；要跑别的用 `cargo run -p aacode-cli`。
 default-members = ["packages/apps/desktop"]
 

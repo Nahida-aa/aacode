@@ -23,6 +23,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio = { version = "1", default-features = false, features = ["sync"] }
 tokio-tungstenite = { workspace = true, optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", features = ["Location", "Window"], optional = true }
 
 [features]
 default = ["native"]
@@ -37,4 +38,5 @@ browser = [
     "dep:gloo-timers",
     "dep:js-sys",
     "dep:wasm-bindgen-futures",
+    "dep:web-sys",
 ]

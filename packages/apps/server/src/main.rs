@@ -25,11 +25,12 @@ use capability_cache::CapabilityCache;
 use environment::{ServerDescriptor, descriptor, load_or_create_local_token, write_local_bootstrap};
 use axum::{
     Router,
+    body::Bytes,
     extract::{
         ConnectInfo, State, WebSocketUpgrade,
         ws::{Message as WsMessage, WebSocket},
     },
-    response::Response,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use futures::{SinkExt, StreamExt};
@@ -38,6 +39,7 @@ use protocol::{ClientMessage, HostMessage, Project};
 use session_registry::SessionRegistry;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
+use tower_http::services::ServeDir;
 
 // 避开 t3code 的 3773，aacode 用自己的默认端口。
 const DEFAULT_PORT: u16 = 19999;
@@ -52,15 +54,18 @@ const USAGE: &str = "\
   --port=<N>       监听端口，默认 19999（0 = 随机空闲端口）
   --local          只监听 loopback：同机客户端免配对，其它设备连不进来
   --bind=<ADDR>    绑定具体地址，默认 0.0.0.0（LAN / tailnet 可达）
+  --web-dir=<DIR>  托管 Web 客户端的构建产物（默认找 packages/apps/web/dist，
+                   可用环境变量 AACODE_WEB_DIST 覆盖）
 ";
 
 /// 启动参数。
 struct UpOptions {
     port: u16,
     bind: String,
+    web_dir: Option<PathBuf>,
 }
 
-/// 解析 `up [--port=…] [--local | --bind=…]`。
+/// 解析 `up [--port=…] [--local | --bind=…] [--web-dir=…]`。
 fn parse_args(args: &[String]) -> Result<UpOptions, String> {
     if args.first().map(String::as_str) != Some("up") {
         return Err(match args.first() {
@@ -70,6 +75,7 @@ fn parse_args(args: &[String]) -> Result<UpOptions, String> {
     }
     let mut port = DEFAULT_PORT;
     let mut bind: Option<String> = None;
+    let mut web_dir: Option<PathBuf> = None;
     let mut local = false;
     for arg in &args[1..] {
         if let Some(value) = arg.strip_prefix("--port=") {
@@ -84,6 +90,10 @@ fn parse_args(args: &[String]) -> Result<UpOptions, String> {
             bind = Some(value.to_owned());
             continue;
         }
+        if let Some(value) = arg.strip_prefix("--web-dir=") {
+            web_dir = Some(PathBuf::from(value));
+            continue;
+        }
         return Err(format!("未知参数 `{arg}`\n\n{USAGE}"));
     }
     let bind = match (local, bind) {
@@ -95,7 +105,11 @@ fn parse_args(args: &[String]) -> Result<UpOptions, String> {
         (false, Some(bind)) => bind,
         (false, None) => "0.0.0.0".to_owned(),
     };
-    Ok(UpOptions { port, bind })
+    Ok(UpOptions {
+        port,
+        bind,
+        web_dir,
+    })
 }
 
 #[tokio::main]
@@ -119,7 +133,11 @@ async fn main() {
 }
 
 async fn run(options: UpOptions) -> Result<(), String> {
-    let UpOptions { port, bind } = options;
+    let UpOptions {
+        port,
+        bind,
+        web_dir,
+    } = options;
     // 同一 home 只允许一个 server：先拿锁，再读配置/绑定端口。
     // 锁跟着进程走（flock），崩溃也不会留下陈旧锁。
     let home = aacode_config::home();
@@ -171,6 +189,22 @@ async fn run(options: UpOptions) -> Result<(), String> {
             auth.pairing_code()
         ),
         _ => eprintln!("  其它设备: 未开启（只监听 loopback，改用 --bind=<ADDR> 重启）"),
+    }
+    // Web 客户端：同一台 server 托管页面，浏览器拿到的是带配对码的 fragment 链接。
+    let web_dir = web_dir.or_else(default_web_dir);
+    match (&web_dir, reachable) {
+        (Some(_), Some(ip)) if policy.pairing_required() => eprintln!(
+            "  浏览器: http://{}#token={}",
+            host_port(ip, local_addr.port()),
+            auth.pairing_code()
+        ),
+        (Some(_), _) => eprintln!(
+            "  浏览器（本机，免配对）: http://127.0.0.1:{}",
+            local_addr.port()
+        ),
+        (None, _) => eprintln!(
+            "  浏览器: 未构建 Web 客户端（cd packages/apps/web && trunk build --release）"
+        ),
     }    let configured = agents.list();
     if configured.is_empty() {
         eprintln!(
@@ -197,6 +231,14 @@ async fn run(options: UpOptions) -> Result<(), String> {
 
     let (broadcast_tx, _) = broadcast::channel::<HostMessage>(256);
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    // Web 客户端在 wasm 里没有系统字体：把宿主机的某个中文字体原样发给它，
+    // 否则页面上的中文全是方块。找不到就照常启动（只是缺字）。
+    let web_font = find_system_font();
+    if let Some((path, font)) = &web_font {
+        eprintln!("web 字体: {path}（{} KB）", font.len() / 1024);
+    } else if web_dir.is_some() {
+        eprintln!("web 字体: 未找到支持中文的系统字体，Web 端中文会缺字");
+    }
     let state = Arc::new(ServerState {
         auth,
         descriptor,
@@ -214,6 +256,7 @@ async fn run(options: UpOptions) -> Result<(), String> {
         })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
         broadcast_tx,
         cwd,
+        web_font: web_font.map(|(_, font)| font),
     });
 
     // axum 统一承载 HTTP + WebSocket：后续 REST 端点、静态资源、健康检查都挂在
@@ -222,8 +265,18 @@ async fn run(options: UpOptions) -> Result<(), String> {
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/environment", get(environment_handler))
-        .route("/ws", get(ws_upgrade))
-        .with_state(state);
+        .route("/font", get(font_handler))
+        .route("/ws", get(ws_upgrade));
+
+    // Web 客户端：页面与 API 同源，浏览器不需要猜 server 地址，也没有 CORS。
+    let app = match &web_dir {
+        Some(dir) => {
+            eprintln!("web: 托管 {}", dir.display());
+            app.fallback_service(ServeDir::new(dir))
+        }
+        None => app,
+    };
+    let app = app.with_state(state);
 
     axum::serve(
         listener,
@@ -241,6 +294,25 @@ fn outbound_address() -> Option<std::net::IpAddr> {
     // TEST-NET-1 只用于选路，不会真的发出去。
     socket.connect("192.0.2.1:80").ok()?;
     Some(socket.local_addr().ok()?.ip())
+}
+
+/// `ip:port`（IPv6 加方括号），给打印出来的 URL / 命令用。
+fn host_port(ip: std::net::IpAddr, port: u16) -> String {
+    match ip {
+        std::net::IpAddr::V6(ip) => format!("[{ip}]:{port}"),
+        ip => format!("{ip}:{port}"),
+    }
+}
+
+/// Web 客户端的构建产物目录：`--web-dir` > `AACODE_WEB_DIST` > 源码树里的默认位置。
+///
+/// 没构建过（目录不存在）就返回 None：server 照常提供 API，只是不托管页面。
+fn default_web_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("AACODE_WEB_DIST") {
+        return Some(PathBuf::from(dir));
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/dist");
+    dir.is_dir().then_some(dir)
 }
 
 /// 写 `{home}/server.json`：pid / 端口 / 版本 / 通道。
@@ -291,6 +363,46 @@ struct ServerState {
     capabilities: Arc<CapabilityCache>,
     broadcast_tx: broadcast::Sender<HostMessage>,
     cwd: std::path::PathBuf,
+    /// 发给 Web 客户端的中文字体（见 [`find_system_font`]）。
+    web_font: Option<Bytes>,
+}
+
+/// 找一个支持中文的系统字体，给浏览器端用（wasm 里没有系统字体，中文会渲染成方块）。
+///
+/// 用 fontconfig 的 `fc-match` 问宿主机；没有 fontconfig 或找不到就返回 None，
+/// 页面照常可用，只是中文缺字。字体只在启动时读一次，随状态常驻。
+fn find_system_font() -> Option<(String, Bytes)> {
+    let output = std::process::Command::new("fc-match")
+        .args(["-f", "%{file}", "sans-serif:lang=zh-cn"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    if path.is_empty() {
+        return None;
+    }
+    let font = std::fs::read(&path).ok()?;
+    Some((path, Bytes::from(font)))
+}
+
+/// 给 Web 客户端的中文字体：原样返回启动时选中的那份。
+async fn font_handler(State(state): State<Arc<ServerState>>) -> Response {
+    match &state.web_font {
+        Some(font) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "font/ttf"),
+                (
+                    axum::http::header::CACHE_CONTROL,
+                    "public, max-age=86400",
+                ),
+            ],
+            font.clone(),
+        )
+            .into_response(),
+        None => axum::http::StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// 广播一版 agent 列表；内容没变（`None`）就不发。
@@ -888,5 +1000,16 @@ mod tests {
             Ok(_) => panic!("--local 与 --bind 应冲突"),
             Err(error) => assert!(error.contains("只能选一个"), "{error}"),
         }
+    }
+
+    #[test]
+    fn web_dir_is_optional_and_parsed() {
+        assert!(parse_args(&args("up")).unwrap().web_dir.is_none());
+        assert_eq!(
+            parse_args(&args("up --web-dir=/tmp/aacode-web"))
+                .unwrap()
+                .web_dir,
+            Some(std::path::PathBuf::from("/tmp/aacode-web"))
+        );
     }
 }

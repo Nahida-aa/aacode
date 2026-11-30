@@ -1,6 +1,9 @@
 # Rust
 target/
 
+# Web 客户端构建产物（trunk build 生成）
+packages/apps/web/dist/
+
 # Node
 node_modules/
 
