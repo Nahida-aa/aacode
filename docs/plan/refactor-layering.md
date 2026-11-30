@@ -50,7 +50,7 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 // 连接层（aacode_connection::ConnectionTarget）：只描述「怎么到达」，不含凭据
 pub enum ConnectionTarget {
     Primary { host: String },                 // 主环境：地址与凭据由宿主/页面给，不承诺本机
-    Direct  { connection_id: String },        // 存档直连：地址在 profile，凭据按同一个 id 取
+    Bearer  { connection_id: String },        // 存档直连：地址在 profile，凭据按同一个 id 取
     Relay { environment_id: String },         // TODO：云端中转，未实现
     Ssh   { connection_id: String },          // TODO：SSH 隧道，未实现
 }

@@ -19,7 +19,7 @@ pub enum ConnectionTarget {
     Primary { host: String },
     /// 存档直连：地址（以及校验用的 `server_id`）按 `connection_id` 从
     /// [`crate::ConnectionProfiles`] 取，凭据按同一个 id 从 [`crate::Credentials`] 取。
-    Direct { connection_id: String },
+    Bearer { connection_id: String },
     /// 云端中转（T3 Connect 式）：只有对端标识，端点与授权由 relay 换取。
     /// TODO(relay)：尚未实现，解析时返回 [`aacode_transport::ConnectError::Unsupported`]。
     Relay { environment_id: String },
@@ -35,8 +35,8 @@ impl ConnectionTarget {
     }
 
     /// 存档直连：地址与凭据都按这个接入配置 id 取。
-    pub fn direct(connection_id: impl Into<String>) -> Self {
-        Self::Direct {
+    pub fn bearer(connection_id: impl Into<String>) -> Self {
+        Self::Bearer {
             connection_id: connection_id.into(),
         }
     }
@@ -61,7 +61,7 @@ impl ConnectionTarget {
     pub fn reference(&self) -> &str {
         match self {
             Self::Primary { host } => host,
-            Self::Direct { connection_id } => connection_id,
+            Self::Bearer { connection_id } => connection_id,
             Self::Relay { environment_id } => environment_id,
             Self::Ssh { connection_id } => connection_id,
         }

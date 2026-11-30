@@ -104,7 +104,7 @@ Cloudflare Tunnel 本身：每个账号 **前 1,000 条 tunnel 免费**，超出
 ### relay / SSH 落地前的两处索引（2026-12-01 补充）
 
 `ConnectionTarget` 现在属于连接层（`packages/client_runtime/connection/src/target.rs`），
-变体是 `Primary { host }` / `Direct { connection_id }` / `Relay { environment_id }` /
+变体是 `Primary { host }` / `Bearer { connection_id }` / `Relay { environment_id }` /
 `Ssh { connection_id }`；`aacode_connection::resolve` 把它解析成传输层要的
 `Endpoint { host }`，relay / SSH 目前返回 `Unsupported`（入口保留）。接入配置的类型与
 存储已按 t3code 落下：`ConnectionId` / `ConnectionProfile` / `ProfileKind`
@@ -116,7 +116,7 @@ profile / 凭据里的哪几样」。`Primary` 的语义按 t3code 定义为**�
 **目录与凭据已按 `connection_id` 组织**（`Primary` 不落凭据：地址与凭据每次由宿主 /
 引导文件提供）；剩 TODO 是 relay / SSH 的解析与建连：
 
-1. **凭据索引**：`Credentials` 按 `connection_id` 存（Direct / Ssh 各一份）。relay 与 SSH
+1. **凭据索引**：`Credentials` 按 `connection_id` 存（Bearer / Ssh 各一份）。relay 与 SSH
    可能用不同凭据（直连用 server 下发的客户端令牌，SSH 用主机密钥/profile，relay 用中转侧
    DPoP 授权）。
 2. **目录索引**：`ConnectionCatalog::remember(descriptor, connection_id, host)` 按

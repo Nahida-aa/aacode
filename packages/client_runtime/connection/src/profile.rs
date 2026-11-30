@@ -62,7 +62,7 @@ pub struct ConnectionProfile {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileKind {
     /// 直连：地址 + 该 server 的身份（校验 descriptor 时用）。
-    Direct {
+    Bearer {
         host: String,
         server_id: Option<String>,
     },
@@ -181,7 +181,7 @@ impl<S: Storage> ConnectionProfiles<S> {
     }
 }
 
-/// 把 target 解析成可直连的地址。Primary 自带地址；Direct 查 profile；
+/// 把 target 解析成可直连的地址。Primary 自带地址；Bearer 查 profile；
 /// Relay / Ssh 还没有实现，返回 Unsupported。
 pub fn resolve<S: Storage>(
     target: &ConnectionTarget,
@@ -189,10 +189,10 @@ pub fn resolve<S: Storage>(
 ) -> Result<Endpoint, ConnectError> {
     match target {
         ConnectionTarget::Primary { host } => Ok(Endpoint { host: host.clone() }),
-        ConnectionTarget::Direct { connection_id } => {
+        ConnectionTarget::Bearer { connection_id } => {
             match profiles.get(&ConnectionId::new(connection_id.clone())) {
                 Some(ConnectionProfile {
-                    kind: ProfileKind::Direct { host, .. },
+                    kind: ProfileKind::Bearer { host, .. },
                     ..
                 }) => Ok(Endpoint { host }),
                 // 缺失或类型不符（例如同一个 id 记的是 SSH）都要重新配对，不猜地址。
@@ -217,11 +217,11 @@ mod tests {
     use super::*;
     use crate::test_support::MemoryStorage;
 
-    fn direct(id: &str, host: &str) -> ConnectionProfile {
+    fn bearer(id: &str, host: &str) -> ConnectionProfile {
         ConnectionProfile {
             id: ConnectionId::new(id),
             label: "desk".to_owned(),
-            kind: ProfileKind::Direct {
+            kind: ProfileKind::Bearer {
                 host: host.to_owned(),
                 server_id: None,
             },
@@ -234,12 +234,12 @@ mod tests {
         let profiles = ConnectionProfiles::load(store.clone()).await.unwrap();
         assert!(profiles.all().is_empty());
 
-        profiles.upsert(direct("c1", "127.0.0.1:19999")).await.unwrap();
+        profiles.upsert(bearer("c1", "127.0.0.1:19999")).await.unwrap();
 
         let reloaded = ConnectionProfiles::load(store).await.unwrap();
         assert_eq!(
             reloaded.get(&ConnectionId::new("c1")),
-            Some(direct("c1", "127.0.0.1:19999"))
+            Some(bearer("c1", "127.0.0.1:19999"))
         );
     }
 
@@ -248,7 +248,7 @@ mod tests {
     async fn same_server_can_have_two_routes() {
         let store = MemoryStorage::default();
         let profiles = ConnectionProfiles::load(store).await.unwrap();
-        profiles.upsert(direct("direct", "192.168.1.9:19999")).await.unwrap();
+        profiles.upsert(bearer("direct", "192.168.1.9:19999")).await.unwrap();
         profiles
             .upsert(ConnectionProfile {
                 id: ConnectionId::new("relay"),

@@ -25,7 +25,7 @@ pub struct ConnectionEntry {
     pub server_id: String,
     /// 最近一次连上用的地址（主环境是宿主给的地址，存档直连是 profile 里的地址）。
     pub host: String,
-    /// 接入配置 id：Direct / Ssh 有，主环境为 `None`。
+    /// 接入配置 id：Bearer / Ssh 有，主环境为 `None`。
     #[serde(default)]
     pub connection_id: Option<String>,
     pub label: String,

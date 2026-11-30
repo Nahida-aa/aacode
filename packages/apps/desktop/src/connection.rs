@@ -71,7 +71,7 @@ pub struct Connection {
     pub status: String,
     /// 展示用的连接目录（不含凭据）。
     pub catalog: ConnectionCatalog<FileStorage>,
-    /// 接入配置（地址按 connection_id / 地址存）——Direct 的目标靠它解析。
+    /// 接入配置（地址按 connection_id / 地址存）——Bearer 的目标靠它解析。
     pub profiles: ConnectionProfiles<FileStorage>,
     /// 凭据库（和目录分开落盘）。
     pub credentials: Credentials<FileStorage>,

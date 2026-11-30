@@ -87,13 +87,13 @@ impl ConnectRequest {
         let profile = ConnectionProfile {
             id: id.clone(),
             label: host.clone(),
-            kind: ProfileKind::Direct {
+            kind: ProfileKind::Bearer {
                 host,
                 server_id: None,
             },
         };
         Self {
-            target: ConnectionTarget::direct(id.as_str()),
+            target: ConnectionTarget::bearer(id.as_str()),
             credential: credential.into(),
             expected_server_id: None,
             client: ClientInfo::default(),
@@ -376,7 +376,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
         // 目录按接入配置 id 分条（主环境没有 id，退回按 server_id 匹配）。
         let connection_id = match &self.request.target {
             ConnectionTarget::Primary { .. } => None,
-            ConnectionTarget::Direct { connection_id }
+            ConnectionTarget::Bearer { connection_id }
             | ConnectionTarget::Ssh { connection_id } => Some(connection_id.as_str()),
             // TODO(relay)：relay 的目录语义（按 environment_id 记一条）等 relay 落地再定。
             ConnectionTarget::Relay { .. } => None,
@@ -896,7 +896,7 @@ mod tests {
             .expect("配对后应有接入配置");
         assert_eq!(
             profile.kind,
-            ProfileKind::Direct {
+            ProfileKind::Bearer {
                 host: "127.0.0.1:19999".to_owned(),
                 server_id: None,
             }
@@ -907,7 +907,7 @@ mod tests {
     #[tokio::test]
     async fn direct_without_profile_is_terminal() {
         let connector = FakeConnector::scripted([Step::Connects]);
-        let request = ConnectRequest::new(ConnectionTarget::direct("missing"), "code");
+        let request = ConnectRequest::new(ConnectionTarget::bearer("missing"), "code");
         let (_handle, mut events) = start_with(connector, MemoryStorage::default(), request).await;
 
         assert_eq!(

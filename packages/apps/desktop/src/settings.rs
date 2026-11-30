@@ -336,7 +336,7 @@ impl App {
                             return self.show_error_toast(message);
                         };
                         crate::connection::desktop_target(
-                            aacode_connection::ConnectionTarget::direct(connection_id),
+                            aacode_connection::ConnectionTarget::bearer(connection_id),
                             credential,
                         )
                     }
@@ -362,7 +362,7 @@ impl App {
             }
             Message::ServerRemove(server_id) => {
                 // 目录与凭据都要删：只删目录会留下一份没人用的凭据。
-                // 凭据按接入配置 id（Direct / Ssh）或 server_id（主环境）落库。
+                // 凭据按接入配置 id（Bearer / Ssh）或 server_id（主环境）落库。
                 let catalog = self.connection.catalog.clone();
                 let credentials = self.connection.credentials.clone();
                 let credential_key = self

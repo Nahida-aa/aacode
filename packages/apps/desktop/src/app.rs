@@ -165,7 +165,7 @@ impl App {
                         {
                             let credential = credentials.token(&connection_id)?;
                             let request = crate::connection::desktop_target(
-                                aacode_connection::ConnectionTarget::direct(connection_id),
+                                aacode_connection::ConnectionTarget::bearer(connection_id),
                                 credential,
                             )
                             .expecting(entry.server_id);
