@@ -148,7 +148,7 @@ impl App {
             (Some(agent), Some(session)) => {
                 let _ = session
                     .outgoing
-                    .send(aacode_protocol::ClientMessage::SessionNew { agent, project_id });
+                    .send(aacode_protocol::ClientMessage::SessionNew { agent, project_id, model: None });
             }
             _ => {
                 self.connection.status = "需要先连接 server 才能新建会话".to_owned();

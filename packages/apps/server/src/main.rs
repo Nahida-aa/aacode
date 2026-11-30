@@ -616,7 +616,7 @@ async fn handle_client(
                             }
                         }
                     }
-                    ClientMessage::SessionNew { agent, project_id } => {
+                    ClientMessage::SessionNew { agent, project_id, model } => {
                         let spec = match state.agents.spec(&agent) {
                             Ok(spec) => spec,
                             Err(error) => {
@@ -639,7 +639,7 @@ async fn handle_client(
                             }
                         };
                         let cwd = PathBuf::from(&project.path);
-                        let id = state.registry.create(spec, &agent, &project.id, cwd).await;
+                        let id = state.registry.create(spec, &agent, &project.id, cwd, model).await;
                         let summary = state.registry.summary(&id).await;
                         let _ = state.broadcast_tx.send(HostMessage::SessionCreated {
                             session_id: id,

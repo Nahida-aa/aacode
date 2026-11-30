@@ -301,7 +301,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(&agents, Some(requested)) {
                                 Ok(agent) => {
                                     select_next_created = true;
-                                    send(ClientMessage::SessionNew { agent, project_id })?;
+                                    send(ClientMessage::SessionNew { agent, project_id, model: None })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -337,6 +337,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     send(ClientMessage::SessionNew {
                                         agent,
                                         project_id: project_id.to_owned(),
+                                        model: None,
                                     })?;
                                 }
                                 Err(error) => eprintln!("{error}"),

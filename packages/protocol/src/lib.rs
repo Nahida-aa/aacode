@@ -72,7 +72,7 @@ pub enum ClientMessage {
     /// session_ids 为空 = 该 agent 的全部会话；selections 为空 = 所有 agent 的全部会话。
     SessionImport { selections: Vec<ImportSelection> },
     /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
-    SessionNew { agent: String, project_id: String },
+    SessionNew { agent: String, project_id: String, model: Option<String> },
     /// 列出项目；after_sequence 表示客户端已有的版本号（断线续传用）。
     ProjectList { after_sequence: Option<u64> },
     /// 添加项目（path 在 server 所在设备上校验）。

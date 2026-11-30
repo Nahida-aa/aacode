@@ -32,6 +32,8 @@ struct PendingSession {
     resume_id: String,
     cwd: PathBuf,
     imported_key: String,
+    /// 用户选中的模型（首条消息连上 agent 后应用）。
+    model: Option<String>,
 }
 
 enum SessionEntry {
@@ -98,14 +100,21 @@ impl SessionRegistry {
         format!("s{}", *next)
     }
 
+    /// 新建会话只登记元信息，不 spawn agent（deferred session）。
+    /// 首次交互（prompt/cancel/permission/...）经 `handle()` 才连 agent。
+    /// `model` 是用户选中的模型 id，连上后由 server 应用。
     pub async fn create(
         self: &Arc<Self>, spec: AcpAgentSpec, agent: &str, project_id: &str, cwd: PathBuf,
+        model: Option<String>,
     ) -> String {
         let id = self.next_id().await;
-        let handle = self.spawn(
-            id.clone(), spec, None, None, cwd.clone(), None,
-        ).await;
-        self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
+        self.sessions.lock().await.insert(id.clone(), SessionEntry::Pending(PendingSession {
+            spec,
+            resume_id: String::new(),
+            cwd: cwd.clone(),
+            imported_key: String::new(),
+            model,
+        }));
         self.meta.lock().await.insert(id.clone(), SessionSummary {
             session_id: id.clone(),
             project_id: Some(project_id.to_owned()),
@@ -125,7 +134,7 @@ impl SessionRegistry {
     ) -> String {
         let id = self.next_id().await;
         let handle = self.spawn(
-            id.clone(), spec, Some(parent_id.clone()), None, cwd.clone(), None,
+            id.clone(), spec, Some(parent_id.clone()), None, cwd.clone(), None, None,
         ).await;
         self.sessions.lock().await.insert(id.clone(), SessionEntry::Live(handle));
         self.meta.lock().await.insert(id.clone(), SessionSummary {
@@ -166,6 +175,7 @@ impl SessionRegistry {
             resume_id: agent_session_id.clone(),
             cwd: cwd.clone(),
             imported_key: key.clone(),
+            model: None,
         }));
         self.imported.lock().await.insert(key, id.clone());
         self.agent_session_ids.lock().expect("agent session id 锁被污染").insert(id.clone(), agent_session_id.clone());
@@ -193,9 +203,10 @@ impl SessionRegistry {
                     id.to_owned(),
                     pending.spec,
                     None,
-                    Some(pending.resume_id),
+                    if pending.resume_id.is_empty() { None } else { Some(pending.resume_id) },
                     pending.cwd,
-                    Some(pending.imported_key),
+                    if pending.imported_key.is_empty() { None } else { Some(pending.imported_key) },
+                    pending.model,
                 ).await;
                 sessions.insert(id.to_owned(), SessionEntry::Live(handle.clone()));
                 Some(handle)
@@ -223,6 +234,7 @@ impl SessionRegistry {
         resume_id: Option<String>,
         cwd: PathBuf,
         _imported_key: Option<String>,
+        model: Option<String>,
     ) -> SessionHandle {
         let (input_tx, input_rx) = mpsc::unbounded_channel::<SessionInput>();
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel::<()>();
@@ -286,6 +298,8 @@ impl SessionRegistry {
             });
         let config_broadcast_tx = self.broadcast_tx.clone();
         let registry_for_options = Arc::clone(self);
+        // 在 spawn 之前 clone：回调里要发 ConfigOptionChoice 应用选中的模型。
+        let apply_config_tx = config_tx.clone();
         tokio::spawn(async move {
             let result = acp_runtime::run_session_auto(
                 &spec,
@@ -305,7 +319,21 @@ impl SessionRegistry {
                 Some({
                     let tx = config_broadcast_tx.clone();
                     let id = id.clone();
+                    let wanted_model = model.clone();
                     Arc::new(move |options: Vec<acp_types::ConfigOption>| {
+                        // 用户选中的模型在 session/new 后才拿到 option id，在这里应用。
+                        if let Some(wanted) = &wanted_model {
+                            if let Some(option) = options.iter().find(|option| option.category == "model") {
+                                if let acp_types::ConfigOptionKind::Select { options: choices, .. } = &option.kind {
+                                    if choices.iter().any(|choice| choice.value == *wanted) {
+                                        let _ = apply_config_tx.send(ConfigOptionChoice {
+                                            config_id: option.config_id.clone(),
+                                            value: acp_types::ConfigOptionValueChoice::Id { value: wanted.clone() },
+                                        });
+                                    }
+                                }
+                            }
+                        }
                         let mut store = registry_for_options.config_options
                             .lock().expect("config options 锁被污染");
                         store.insert(id.clone(), options.clone());

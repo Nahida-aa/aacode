@@ -619,7 +619,7 @@ mod tests {
         assert!(app.overlays.new_thread_menu.is_none(), "选择后菜单应关闭");
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id } = message {
+            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p1");
                 found = true;
@@ -655,7 +655,7 @@ mod tests {
 
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id } = message {
+            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p2");
                 found = true;
