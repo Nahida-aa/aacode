@@ -179,3 +179,21 @@ manifest 变化才刷新 + 单 session 内切模型分批发现 + 按 agent vers
 只填缺口 + 后台 probe 遇前台启动让位 + 精确删除/恢复原模型 + deferred session。
 
 **下一个动作**：开始实施第 2 步，分小阶段提交，每阶段保持核心链路可编译。
+
+## 实施记录（2026-11-30，第 2 步已完成）
+
+| 阶段 | 提交 | 内容 |
+|---|---|---|
+| 2a | `61262ac` | `AgentCapabilitiesSummary.models`；v1/v2 probe 读 session/new 的 model configOptions（v2 还会 delete/close 探测 session）；端到端验证 glm 读到 4 个模型 |
+| 2b | `f279301` | 复用 t3code `model-manifest.json` 作为 bundle；agent id → provider key 映射；CDN 拉取 + 5min TTL + `updatedAt` 门控；capabilities 命令用 manifest 兜底 |
+| 2c | `7ede619` | deferred session：New Thread 创建 PendingSession（不 spawn），首条消息经 `handle()` 提升为 Live；`SessionNew.model` 传入，session/new 后应用 |
+| 2d | `263d0d4` | CLI `/new <agent> <project> [model]`；acp_ui 模型菜单从 capabilities 读（替换硬编码 3 项）；desktop 在 Agents 事件后请求 capabilities 并更新面板 |
+
+核心链路（desktop/server/cli/acp_ui/acp_types/acp_runtime）全部编译通过；
+acp_types 6 + acp_runtime 2 + acp_ui 3 + server 13 个测试通过。
+
+**已知限制 / 后续**：
+- probe 仍可能留痕（agent 不声明 `session/delete` 时）——UI 不承诺不留痕（见 ADR 决策 2）；
+- desktop 模型菜单选中后只更新显示，尚未发 `ConfigOptionSelect` 给 server 切模型
+  （当前模型通过 `SessionNew` 在建会话时应用）；
+- manifest 只覆盖 codex/claude/antigravity 三家（T3 原样），其余靠 probe。
