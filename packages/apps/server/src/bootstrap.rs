@@ -102,7 +102,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     } = options;
     // 同一 home 只允许一个 server：先拿锁，再读配置/绑定端口。
     // 锁跟着进程走（flock），崩溃也不会留下陈旧锁。
-    let home = aacode_config::home();
+    let home = aacode_util::home();
     let _lock = ServerLock::acquire(&home)?;
 
     // 配置读不到也照常启动：空列表是合法状态，客户端可随时下发配置。

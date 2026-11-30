@@ -7,25 +7,12 @@ pub use aacode_contracts::{
     AuthPolicy, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
 };
 
-/// 原子写 + 0600：身份 / 凭据类文件统一走这里（auth 模块复用）。
-pub(crate) fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
-    }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, text).map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
-    std::fs::rename(&temp, path).map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
-    restrict_permissions(path);
-    Ok(())
-}
-
 /// 身份文件路径：`$AACODE_SERVER_ID` 或 `{home}/server_id`。
 fn id_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_SERVER_ID") {
         return Ok(std::path::PathBuf::from(path));
     }
-    Ok(aacode_config::home().join("server_id"))
+    Ok(aacode_util::home().join("server_id"))
 }
 
 /// 读已有 id；不存在则生成并用「写临时文件 + rename」原子落盘。
@@ -36,12 +23,12 @@ pub fn load_or_create_server_id() -> Result<String, String> {
             .map_err(|error| format!("读取 {} 失败: {error}", path.display()))?;
         let id = text.trim().to_owned();
         if !id.is_empty() {
-            restrict_permissions(&path); // 旧版本写出的 644 文件在这里纠正
+            aacode_util::restrict_private(&path); // 旧版本写出的 644 文件在这里纠正
             return Ok(id);
         }
     }
     let id = generate_id();
-    write_private(&path, &id)?;
+    aacode_util::write_private(&path, &id)?;
     Ok(id)
 }
 
@@ -326,7 +313,7 @@ fn local_token_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_SERVER_TOKEN") {
         return Ok(std::path::PathBuf::from(path));
     }
-    Ok(aacode_config::home().join("server_token"))
+    Ok(aacode_util::home().join("server_token"))
 }
 
 /// 读已有本机凭据；没有就生成并原子落盘。
@@ -337,7 +324,7 @@ pub fn load_or_create_local_token() -> Result<String, String> {
             .map_err(|error| format!("读取 {} 失败: {error}", path.display()))?;
         let token = text.trim().to_owned();
         if !token.is_empty() {
-            restrict_permissions(&path);
+            aacode_util::restrict_private(&path);
             return Ok(token);
         }
     }
@@ -346,26 +333,16 @@ pub fn load_or_create_local_token() -> Result<String, String> {
         rand::random::<u128>(),
         rand::random::<u128>()
     );
-    write_private(&path, &token)?;
+    aacode_util::write_private(&path, &token)?;
     Ok(token)
 }
-
-/// 令牌/身份文件只给当前用户读写（同机其它用户不能拿 token 冒充）。
-#[cfg(unix)]
-fn restrict_permissions(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn restrict_permissions(_path: &std::path::Path) {}
 
 /// 本机引导文件路径。
 fn local_bootstrap_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_LOCAL_SERVER") {
         return Ok(std::path::PathBuf::from(path));
     }
-    Ok(aacode_config::home().join("local_server.json"))
+    Ok(aacode_util::home().join("local_server.json"))
 }
 
 /// server 启动成功后写引导文件：GUI 同机自动连接只读这里，
@@ -383,5 +360,5 @@ pub fn write_local_bootstrap(server_id: &str, host: &str, token: &str) -> Result
     };
     let text = serde_json::to_string_pretty(&bootstrap)
         .map_err(|error| format!("序列化引导文件失败: {error}"))?;
-    write_private(&path, &text)
+    aacode_util::write_private(&path, &text)
 }

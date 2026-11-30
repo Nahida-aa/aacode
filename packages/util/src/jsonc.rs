@@ -1,4 +1,4 @@
-//! 用户设置文件的定位与「保留注释」的就地修改。
+//! JSONC 文件的读写与「保留注释」的就地修改。
 //!
 //! `settings.jsonc` 里可以写注释和尾逗号，所以改设置不能 `serde` 序列化后
 //! 整份覆盖（用户写的注释会丢）。这里只做文本补丁：定位目标值那一段，
@@ -9,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// 设置文件的读写错误。文案都是「哪里错了 + 怎么修」的形状。
+/// JSONC 文件的读写错误。文案都是「哪里错了 + 怎么修」的形状。
 #[derive(Debug, thiserror::Error)]
-pub enum ConfigError {
+pub enum JsoncError {
     #[error("读取配置文件 {path} 失败：{source}")]
     Read {
         path: PathBuf,
@@ -30,40 +30,16 @@ pub enum ConfigError {
     Invalid { path: PathBuf, message: String },
 }
 
-/// aacode 的数据根目录：`$AACODE_HOME`，否则 `{config_dir}/aacode`。
-///
-/// server 与桌面端都从这里派生 settings / server_id / 引导文件 / 连接目录。
-/// dev 通过 `AACODE_HOME` 指向独立目录（例如 worktree 下的 `.aacode-dev`），
-/// 和正式数据彻底分开；同一个 home 只允许一个 server（见 server 的归属锁）。
-pub fn home() -> PathBuf {
-    if let Some(path) = std::env::var_os("AACODE_HOME") {
-        return PathBuf::from(path);
-    }
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("aacode")
-}
-
-/// 默认设置文件路径：`$AACODE_SETTINGS`，否则 `{home}/settings.jsonc`。
-///
-/// 读哪个文件是应用自己的约定（同机 server 与桌面端必须看到同一份）。
-pub fn default_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("AACODE_SETTINGS") {
-        return PathBuf::from(path);
-    }
-    home().join("settings.jsonc")
-}
-
 /// 读文件并解析 JSONC（允许注释与尾逗号）。
-pub fn load_jsonc(path: &Path) -> Result<serde_json::Value, ConfigError> {
+pub fn load_jsonc(path: &Path) -> Result<serde_json::Value, JsoncError> {
     let text = read_text(path)?;
     parse(&text, path)
 }
 
 /// 解析 JSONC 文本；`path` 只用于错误信息。
-pub fn parse(text: &str, path: &Path) -> Result<serde_json::Value, ConfigError> {
+pub fn parse(text: &str, path: &Path) -> Result<serde_json::Value, JsoncError> {
     jsonc_parser::parse_to_serde_value(text, &Default::default()).map_err(|error| {
-        ConfigError::Invalid {
+        JsoncError::Invalid {
             path: path.to_path_buf(),
             message: format!("JSONC 解析失败：{error}"),
         }
@@ -79,10 +55,10 @@ pub fn set_string(
     section: &str,
     key: &str,
     value: &str,
-) -> Result<(), ConfigError> {
+) -> Result<(), JsoncError> {
     let text = read_text(path)?;
     let patched = patch_string_in_section(&text, section, key, value).ok_or_else(|| {
-        ConfigError::Invalid {
+        JsoncError::Invalid {
             path: path.to_path_buf(),
             message: format!("无法写回 {section}.{key}"),
         }
@@ -97,24 +73,24 @@ pub fn set_json_value(
     path: &Path,
     key: &str,
     value: &serde_json::Value,
-) -> Result<(), ConfigError> {
+) -> Result<(), JsoncError> {
     let text = read_text(path)?;
-    let patched = patch_json_value(&text, key, value).ok_or_else(|| ConfigError::Invalid {
+    let patched = patch_json_value(&text, key, value).ok_or_else(|| JsoncError::Invalid {
         path: path.to_path_buf(),
         message: format!("无法写回顶层键 {key}"),
     })?;
     write_text(path, &patched)
 }
 
-fn read_text(path: &Path) -> Result<String, ConfigError> {
-    std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+fn read_text(path: &Path) -> Result<String, JsoncError> {
+    std::fs::read_to_string(path).map_err(|source| JsoncError::Read {
         path: path.to_path_buf(),
         source,
     })
 }
 
-fn write_text(path: &Path, text: &str) -> Result<(), ConfigError> {
-    std::fs::write(path, text).map_err(|source| ConfigError::Write {
+fn write_text(path: &Path, text: &str) -> Result<(), JsoncError> {
+    std::fs::write(path, text).map_err(|source| JsoncError::Write {
         path: path.to_path_buf(),
         source,
     })
@@ -463,7 +439,7 @@ fn skip_value(bytes: &[u8], pos: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_path, load_jsonc, set_json_value, set_string};
+    use super::{load_jsonc, set_json_value, set_string};
     use serde_json::json;
 
     fn temp_file(content: &str) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -555,13 +531,5 @@ mod tests {
         let value = load_jsonc(&path).unwrap();
         assert_eq!(value["agent_provider_instances"][0]["id"], "x");
         assert_eq!(value["note"], "a } b");
-    }
-
-    #[test]
-    fn default_path_is_overridable() {
-        // 只验证形状：不设 AACODE_SETTINGS 时以 settings.jsonc 结尾。
-        if std::env::var_os("AACODE_SETTINGS").is_none() {
-            assert!(default_path().ends_with("aacode/settings.jsonc"));
-        }
     }
 }

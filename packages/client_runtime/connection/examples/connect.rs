@@ -12,7 +12,7 @@ use aacode_storage::FileStorage;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let home = aacode_config::home();
+    let home = aacode_util::home();
     let store = FileStorage::new(home.clone());
     let catalog = ConnectionCatalog::load(store.clone()).await?;
     let profiles = ConnectionProfiles::load(store.clone()).await?;

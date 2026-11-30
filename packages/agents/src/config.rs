@@ -25,9 +25,9 @@ const CANDIDATES: &[(&str, &[&str])] = &[
 
 /// 设置文件路径：`$AACODE_SETTINGS`，否则 `{config_dir}/aacode/settings.jsonc`。
 ///
-/// 和桌面端、CLI 读的是同一份文件（定位逻辑在 `aacode_config`）。
+/// 和桌面端、CLI 读的是同一份文件（定位逻辑在 `aacode_util`）。
 pub fn settings_path() -> PathBuf {
-    aacode_config::default_path()
+    aacode_util::settings_path()
 }
 
 /// 读 `agent_provider_instances`；文件或段不存在返回空列表（server 不依赖 agent 存在，
@@ -36,7 +36,7 @@ pub fn load_instances(path: &Path) -> Result<Vec<AgentProviderInstance>, String>
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let value = aacode_config::load_jsonc(path).map_err(|error| error.to_string())?;
+    let value = aacode_util::load_jsonc(path).map_err(|error| error.to_string())?;
     let Some(section) = value.get(SECTION) else {
         return Ok(Vec::new());
     };
@@ -69,7 +69,7 @@ pub fn save_instances(path: &Path, instances: &[AgentProviderInstance]) -> Resul
     }
     let value = serde_json::to_value(instances)
         .map_err(|error| format!("序列化 {SECTION} 失败: {error}"))?;
-    aacode_config::set_json_value(path, SECTION, &value).map_err(|error| error.to_string())
+    aacode_util::set_json_value(path, SECTION, &value).map_err(|error| error.to_string())
 }
 
 /// 配置合法性：id 唯一非空；local 必须有 command，registry 必须有 agent_id。

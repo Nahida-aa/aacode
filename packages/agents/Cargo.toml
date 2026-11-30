@@ -8,7 +8,7 @@ edition = "2024"
 
 [dependencies]
 acp_types.workspace = true
-aacode_config.workspace = true
+aacode_util.workspace = true
 aa_http_client.workspace = true
 aa_reqwest_client.workspace = true
 serde.workspace = true

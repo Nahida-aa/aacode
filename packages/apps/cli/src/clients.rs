@@ -59,7 +59,7 @@ pub async fn run(args: &[String]) -> Result<(), String> {
         index += 1;
     }
 
-    let home = aacode_config::home();
+    let home = aacode_util::home();
     let store = FileStorage::new(home.clone());
     let catalog = match ConnectionCatalog::load(store.clone()).await {
         Ok(catalog) => catalog,

@@ -5,7 +5,7 @@ edition = "2024"
 description = "应用层：多提供商设置与凭证解析（库层只接收解好的端点数据）"
 
 [dependencies]
-aacode_config.workspace = true
+aacode_util.workspace = true
 aa_ai_openai.workspace = true
 aa_ai_openrouter.workspace = true
 aa_ai_ollama.workspace = true

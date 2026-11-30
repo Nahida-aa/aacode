@@ -50,14 +50,14 @@ pub enum SettingsError {
     Transport { message: String },
 }
 
-// 设置文件读写的底层错误由 `aacode_config` 给出；这里透传成同构变体，
+// 设置文件读写的底层错误由 `aacode_util` 给出；这里透传成同构变体，
 // 调用方仍然只面对 `SettingsError`。
-impl From<aacode_config::ConfigError> for SettingsError {
-    fn from(error: aacode_config::ConfigError) -> Self {
+impl From<aacode_util::JsoncError> for SettingsError {
+    fn from(error: aacode_util::JsoncError) -> Self {
         match error {
-            aacode_config::ConfigError::Read { path, source } => Self::Read { path, source },
-            aacode_config::ConfigError::Write { path, source } => Self::Write { path, source },
-            aacode_config::ConfigError::Invalid { path, message } => {
+            aacode_util::JsoncError::Read { path, source } => Self::Read { path, source },
+            aacode_util::JsoncError::Write { path, source } => Self::Write { path, source },
+            aacode_util::JsoncError::Invalid { path, message } => {
                 Self::Invalid { path, message }
             }
         }

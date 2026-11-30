@@ -186,7 +186,7 @@ impl ClientRegistry {
                 return;
             }
         };
-        if let Err(error) = crate::environment::write_private(&self.path, &text) {
+        if let Err(error) = aacode_util::write_private(&self.path, &text) {
             eprintln!("warning: 客户端登记表写入失败: {error}");
         }
     }

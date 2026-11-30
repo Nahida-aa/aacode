@@ -120,7 +120,7 @@ pub(crate) fn home() -> std::path::PathBuf {
     HOME_DIR
         .get()
         .and_then(|home| home.clone())
-        .unwrap_or_else(aacode_config::home)
+        .unwrap_or_else(aacode_util::home)
 }
 
 /// 设置文件路径：`$AACODE_SETTINGS` > `{home}/settings.jsonc`。

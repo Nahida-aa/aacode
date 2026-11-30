@@ -71,7 +71,7 @@ fn index_source() -> String {
 /// 缓存文件与 settings.jsonc 同目录，离线时复用上次成功拉取的索引。
 fn cache_path() -> Result<PathBuf, String> {
     // 跟 home 走（而不是跟 settings 文件走）：dev 用独立 home 时缓存也不污染正式数据。
-    Ok(aacode_config::home().join("acp_registry.json"))
+    Ok(aacode_util::home().join("acp_registry.json"))
 }
 
 /// 只读本地缓存（不联网）：server 启动时先用它解析 registry agent。

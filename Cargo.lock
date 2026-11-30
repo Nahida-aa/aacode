@@ -121,11 +121,11 @@ dependencies = [
 name = "aacode-cli"
 version = "0.1.0"
 dependencies = [
- "aacode_config",
  "aacode_connection",
  "aacode_contracts",
  "aacode_storage",
  "aacode_transport",
+ "aacode_util",
  "acp_runtime",
  "acp_types",
  "dirs",
@@ -141,12 +141,12 @@ dependencies = [
  "aa_icons",
  "aa_theme_iced",
  "aa_ui_iced",
- "aacode_config",
  "aacode_connection",
  "aacode_contracts",
  "aacode_settings",
  "aacode_storage",
  "aacode_transport",
+ "aacode_util",
  "acp_types",
  "acp_ui",
  "iced",
@@ -180,8 +180,8 @@ name = "aacode-server"
 version = "0.1.0"
 dependencies = [
  "aacode_agents",
- "aacode_config",
  "aacode_contracts",
+ "aacode_util",
  "aacode_worktree",
  "acp_runtime",
  "acp_types",
@@ -221,7 +221,7 @@ version = "0.1.0"
 dependencies = [
  "aa_http_client",
  "aa_reqwest_client",
- "aacode_config",
+ "aacode_util",
  "acp_types",
  "serde",
  "serde_json",
@@ -229,24 +229,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "aacode_config"
-version = "0.1.0"
-dependencies = [
- "dirs",
- "jsonc-parser",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "aacode_connection"
 version = "0.1.0"
 dependencies = [
- "aacode_config",
  "aacode_contracts",
  "aacode_storage",
  "aacode_transport",
+ "aacode_util",
  "gloo-timers",
  "js-sys",
  "serde",
@@ -273,7 +262,7 @@ dependencies = [
  "aa_http_client",
  "aa_language_model",
  "aa_reqwest_client",
- "aacode_config",
+ "aacode_util",
  "dirs",
  "jsonc-parser",
  "serde",
@@ -307,6 +296,17 @@ dependencies = [
  "tokio-tungstenite",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "aacode_util"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "jsonc-parser",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

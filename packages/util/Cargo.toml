@@ -1,0 +1,16 @@
+[package]
+name = "aacode_util"
+version = "0.1.0"
+edition = "2024"
+
+# 通用小工具：数据根目录、JSONC 文本补丁、原子写 + 0600。
+# 不依赖 provider / ACP / 协议；settings、agents、server 共用。
+
+[dependencies]
+dirs.workspace = true
+jsonc-parser.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

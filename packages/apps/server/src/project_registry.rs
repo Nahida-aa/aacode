@@ -34,7 +34,7 @@ fn store_path() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_PROJECTS") {
         return Ok(PathBuf::from(path));
     }
-    Ok(aacode_config::home().join("projects.json"))
+    Ok(aacode_util::home().join("projects.json"))
 }
 
 impl ProjectRegistry {

@@ -158,7 +158,7 @@ impl Default for TitleBarSettings {
 
 /// 写回 `section.key` 字符串字段（保留注释和其它字段）。
 ///
-/// 文本补丁实现在 `aacode_config`（server 侧也要用，不能依赖 LLM provider）；
+/// 文本补丁实现在 `aacode_util`（server 侧也要用，不能依赖 LLM provider）；
 /// 这里只加业务规则：设置项不允许写成空串。
 pub fn set_string(path: &Path, section: &str, key: &str, value: &str) -> Result<(), SettingsError> {
     if value.trim().is_empty() {
@@ -167,7 +167,7 @@ pub fn set_string(path: &Path, section: &str, key: &str, value: &str) -> Result<
             message: format!("{section}.{key} 不能为空"),
         });
     }
-    aacode_config::set_string(path, section, key, value)?;
+    aacode_util::set_string(path, section, key, value)?;
     Ok(())
 }
 
@@ -182,10 +182,10 @@ pub fn set_button_layout(path: &Path, value: &str) -> Result<(), SettingsError> 
 /// 没有这个键时（常见：只写了 `{"theme":{"selection":"dynamic"}}`），合并成
 /// 完整对象后整体替换 `theme`，与 Zed「读写整个 theme 对象」的模型一致。
 pub fn set_theme_string(path: &Path, key: &str, value: &str) -> Result<(), SettingsError> {
-    if aacode_config::set_string(path, "theme", key, value).is_ok() {
+    if aacode_util::set_string(path, "theme", key, value).is_ok() {
         return Ok(());
     }
-    let mut root = aacode_config::load_jsonc(path)?;
+    let mut root = aacode_util::load_jsonc(path)?;
     let object = root.as_object_mut().ok_or_else(|| SettingsError::Invalid {
         path: path.to_path_buf(),
         message: "设置文件根必须是对象".to_owned(),
@@ -199,7 +199,7 @@ pub fn set_theme_string(path: &Path, key: &str, value: &str) -> Result<(), Setti
     })?;
     theme_object.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
     let theme = serde_json::Value::Object(theme_object.clone());
-    aacode_config::set_json_value(path, "theme", &theme)?;
+    aacode_util::set_json_value(path, "theme", &theme)?;
     Ok(())
 }
 
@@ -213,7 +213,7 @@ pub fn set_proxy(path: &Path, value: &str) -> Result<(), SettingsError> {
         Some(proxy) => serde_json::Value::String(proxy),
         None => serde_json::Value::String(String::new()),
     };
-    aacode_config::set_json_value(path, "proxy", &json)?;
+    aacode_util::set_json_value(path, "proxy", &json)?;
     Ok(())
 }
 
@@ -488,10 +488,10 @@ impl Settings {
 /// 默认设置文件路径：`$AACODE_SETTINGS`，否则 `{config_dir}/aacode/settings.jsonc`。
 ///
 /// 与库层不同，**读哪个文件**是应用自己的约定（见 aa-ai
-/// `docs/design/library-api.md`）。定位逻辑在 `aacode_config`，
+/// `docs/design/library-api.md`）。定位逻辑在 `aacode_util`，
 /// 保证 server（agent 配置）和桌面端看到的是同一份文件。
 pub fn default_path() -> PathBuf {
-    aacode_config::default_path()
+    aacode_util::settings_path()
 }
 
 fn parse_jsonc(

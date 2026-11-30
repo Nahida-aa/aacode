@@ -11,7 +11,7 @@ use crate::Storage;
 /// 文件存储：所有 key 落在调用方给的根目录下。
 ///
 /// 根目录由宿主决定（桌面端是 `--user-data-dir` 改写后的 home，CLI 是
-/// `aacode_config::home()`），存储层不自己猜。
+/// `aacode_util::home()`），存储层不自己猜。
 #[derive(Debug, Clone)]
 pub struct FileStorage {
     root: PathBuf,

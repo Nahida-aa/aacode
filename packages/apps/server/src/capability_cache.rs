@@ -45,7 +45,7 @@ fn dir() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_CACHES") {
         return Ok(PathBuf::from(path));
     }
-    Ok(aacode_config::home().join("caches"))
+    Ok(aacode_util::home().join("caches"))
 }
 
 /// 主缓存文件名：`<agent-id>.json`（对齐 t3code 的 acpRegistry_codebuddy_code.json）。

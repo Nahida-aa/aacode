@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 acp_types.workspace = true
-aacode_config.workspace = true
+aacode_util.workspace = true
 aacode_settings.workspace = true
 acp_ui.workspace = true
 aacode_contracts.workspace = true

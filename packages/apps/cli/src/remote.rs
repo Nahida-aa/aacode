@@ -20,7 +20,7 @@ enum RemoteInput {
 
 pub async fn run(host: &str, code: &str) -> Result<(), String> {
     // 目录与凭据和桌面端共用一份数据根：CLI 只是同一台机器上的另一个入口。
-    let store = FileStorage::new(aacode_config::home());
+    let store = FileStorage::new(aacode_util::home());
     let catalog = match ConnectionCatalog::load(store.clone()).await {
         Ok(catalog) => catalog,
         Err(error) => {
