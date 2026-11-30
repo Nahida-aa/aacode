@@ -1,6 +1,6 @@
 # 0005. 是否重构成 T3 Code 那样的 provider 模型（提案）
 
-> 状态：proposed（第 1 步已实现；第 2 步待决策）
+> 状态：accepted（第 1 步已实现；第 2 步范围已确定，见文末最终决策）
 > 日期：2026-11-30
 > 关联：[0001](0001-pure-acp-client.md)、[0002](0002-agent-is-session-source-of-truth.md)、
 > [`../compare/agent-instance-discovery.md`](../compare/agent-instance-discovery.md)、
@@ -154,3 +154,28 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
   首次探测广播一次、两次命令直发两次；缓存文件写入正确。
 
 第 2 步（模型目录 + deferred session）仍未做，需要单独决策。
+
+## 最终决策（2026-11-30，基于 t3code 最新代码 fb918734a0）
+
+用户已拍板三点，第 2 步范围确定：
+
+1. **deferred session 要做**：New Thread 纯客户端 draft（零服务端副作用），首条消息才
+   `launchThread → openSession → spawn`；模型作为 `SessionNew` 输入，
+   session 起来后由 server 应用已选值。改 `session_registry` + 协议。
+2. **session 隔离**：确认 ACP 标准没有"无痕 session"机制（`_meta` 是 opaque、
+   接收方必须忽略未知 key；`_` 方法是无语义的自定义 RPC 通道），
+   T3 的 `--patch` 是 dsh CLI 专有配置覆盖层。策略：
+   优先精确 `session/delete`（agent 声明时）→ 特定 agent 专有参数 → 独立 cwd 兜底 →
+   **UI 不承诺不留痕**（见 `../compare/t3-model-latest-findings.md §7`）。
+3. **静态 manifest 直接用 t3code 的做法**：bundle + 从 T3 CDN
+   `https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json`
+   拉，按 `updatedAt` 门控 + 5min on-demand TTL。
+   注意：T3 manifest 的 `providers` 只有 codex/claudeAgent/antigravity 三家（无 opencode），
+   所以 manifest 是"少数 provider 的离线基线"，其余 agent（含 opencode）的模型靠 probe 缓存——
+   这与 T3 自身做法一致，不是缺陷。
+
+借鉴组合（按价值排序，来自 `../compare/t3-model-latest-findings.md §6`）：
+manifest 变化才刷新 + 单 session 内切模型分批发现 + 按 agent version 缓存 learned options
+只填缺口 + 后台 probe 遇前台启动让位 + 精确删除/恢复原模型 + deferred session。
+
+**下一个动作**：开始实施第 2 步，分小阶段提交，每阶段保持核心链路可编译。

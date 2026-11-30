@@ -81,3 +81,31 @@ manifest TTL（`ModelManifest.ts:31-37`）：on-demand 5min / 常规 1h / 失败
 deferred session 改变了"New Thread 就 spawn"的现有行为（需要改 session_registry + 协议）。
 
 完整逐问题证据见对话中 2026-11-30 的子代理报告；本文只保留决策所需结论。
+
+## 7. ACP 扩展机制能不能做"无痕 session"（2026-11-30 查证）
+
+**结论：不能。**
+
+- T3 的 `--patch` 是 **dsh CLI 专有的 Cordis 配置覆盖层**（`dsh --patch <path>`），
+  把 `session-persistence-jsonl` 的 `config.root` 改到临时目录并禁用
+  `session-projection-cache`；只对 `dsh` + `acp` profile 生效，与 ACP 协议完全无关
+  （`probe.ts:486-515`，来源提交 `31e31c608d` 2026-11-20）。
+- ACP 标准没有任何"临时/隔离/无痕 session"或"session 存储位置"的能力/字段/RFD。
+  `session-setup.md` 只说"agent 自行决定 session 保留多久，比如跳过从未 prompt 的 session"——
+  策略完全留给 agent，不是 client 可控字段。
+- `_meta` 存在（`InitializeRequest/Response`、`NewSessionRequest/Response` 等几乎所有对象
+  类型都有），但它是 **opaque 扩展容器**：规范强制接收方"MUST NOT assign meaning to keys
+  they do not recognize"，且没有标准 key 定义"ephemeral/probe/no-persist"。
+  所以发送 `{"com.example/probeSession": true}` 语法合法但没有语义，agent 也不会因此改变落盘行为。
+- `_` 开头方法（如 `_com.example/workspace/buffers`）是保留给自定义扩展的 JSON-RPC 通道，
+  SDK 支持（`ExtRequest`/`ExtResponse`/`ExtNotification`、`#[request(method="_...")]`），
+  但只提供传输+分发，不携带任何标准语义；对方不认识就回 `-32601`。
+
+**我们的隔离策略**（确认）：
+1. 优先对精确 `started.sessionId` 发 `session/delete`（仅当 agent 声明 `session.delete`）；
+2. 特定 agent 若有专有启动参数（如 dsh `--patch`）可用，作为兜底；
+3. 否则用独立 cwd / 独立 `AACODE_HOME` 启动 probe agent（尽力而为，不保证）；
+4. UI 不承诺"probe 不留痕"，如实说明。
+
+注意：用户提醒的"ACP 可扩展能力（下划线字段/方法）"我们已经认真查证——结论是它适合
+传自定义元数据/自定义 RPC，但**不适合**表达"无痕 session"这种需要对方配合改变持久化行为的语义。
