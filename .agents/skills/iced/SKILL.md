@@ -109,6 +109,9 @@ pub fn layout<'a, Message: Clone + 'a>(
 
 ## 组件化：struct（状态）+ Message enum + view 函数
 
+> 更完整的「函数 / struct builder / 应用状态组件 / Widget trait 怎么选」对照见
+> `.agents/skills/iced-components/SKILL.md`（含 iced 0.14 示例与 iced-kit 事实）。
+
 aa-term 的实际做法（`packages/sidebar/src/lib.rs`），可直接照抄：
 
 ```rust
