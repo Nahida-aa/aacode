@@ -47,7 +47,12 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 ### 3.1 Route 不带凭据
 
 ```rust
-pub struct Route { pub kind: RouteKind, pub host: String }   // Primary | Bearer
+pub enum Route {                              // 变体自带数据，对齐 t3code ConnectionTarget
+    Primary { host: String },                 // 本机引导
+    Bearer  { host: String },                 // 远端直连（凭据按 server_id 另取）
+    Relay { environment_id: String },         // TODO：云端中转，未实现
+    Ssh   { connection_id: String },          // TODO：SSH 隧道，未实现
+}
 ```
 
 凭据由 `CredentialStore` 按 `server_id` 提供；连接顺序固定为

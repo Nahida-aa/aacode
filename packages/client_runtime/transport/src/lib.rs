@@ -35,44 +35,66 @@ use aacode_contracts::{
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 
-/// 路由的用途。今天两条路径共用同一套探测 + 握手；中继 / SSH 隧道接入时
-/// 在这里加变体，并让 [`connect`] 显式分派（顺带让所有调用方编译期审查一遍）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RouteKind {
-    /// 本机 server：引导文件里的 loopback 地址，凭据是 server 自签令牌。
-    Primary,
-    /// 远端直连：地址 + 凭据（配对码，或凭据库里保存的长效凭据）。
-    Bearer,
-}
-
 /// 怎么到达 server。**不含凭据**：凭据由调用方单独给（`aacode_connection` 从
-/// 凭据库取），路由只是地址提示，不是信任来源。
+/// 凭据库按 `server_id` 取），路由只是到达方式与地址提示，不是信任来源。
+///
+/// 变体自带自己需要的数据（对齐 t3code 的 `ConnectionTarget` 联合体）：
+/// 直连需要地址，中转只需要对端标识，SSH 需要凭据库里的 profile 引用。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Route {
-    pub kind: RouteKind,
-    pub host: String,
+pub enum Route {
+    /// 本机 server：引导文件里的 loopback 地址，凭据是 server 自签令牌。
+    Primary { host: String },
+    /// 远端直连：地址 + 凭据（配对码，或凭据库里保存的长效凭据）。
+    Bearer { host: String },
+    /// 云端中转（T3 Connect 式）：只有对端标识，端点与授权由 relay 换取。
+    /// TODO(relay)：尚未实现，`connect` 会返回 `Unsupported`。
+    Relay { environment_id: String },
+    /// SSH 隧道：凭据库里的 SSH profile 负责建隧道，再在隧道上握手。
+    /// TODO(ssh)：尚未实现，`connect` 会返回 `Unsupported`。
+    Ssh { connection_id: String },
 }
 
 impl Route {
     /// 本机引导（同机 server 写的 `local_server.json`）。
     pub fn primary(host: impl Into<String>) -> Self {
-        Self {
-            kind: RouteKind::Primary,
-            host: host.into(),
-        }
+        Self::Primary { host: host.into() }
     }
 
     /// 远端直连。
     pub fn bearer(host: impl Into<String>) -> Self {
-        Self {
-            kind: RouteKind::Bearer,
-            host: host.into(),
+        Self::Bearer { host: host.into() }
+    }
+
+    /// 云端中转（尚未实现）。
+    pub fn relay(environment_id: impl Into<String>) -> Self {
+        Self::Relay {
+            environment_id: environment_id.into(),
         }
     }
 
-    /// 地址 host（不含 scheme），供 HTTP 探测与目录记录使用。
-    pub fn host(&self) -> &str {
-        &self.host
+    /// SSH 隧道（尚未实现）。
+    pub fn ssh(connection_id: impl Into<String>) -> Self {
+        Self::Ssh {
+            connection_id: connection_id.into(),
+        }
+    }
+
+    /// 展示与目录记录用的对端标识：直连是地址，中转 / 隧道是对端引用。
+    pub fn address(&self) -> &str {
+        match self {
+            Self::Primary { host } | Self::Bearer { host } => host,
+            Self::Relay { environment_id } => environment_id,
+            Self::Ssh { connection_id } => connection_id,
+        }
+    }
+}
+
+/// 直连地址（host:port）。中转与 SSH 的地址要等端点解析，这里明确拒绝。
+fn direct_host(route: &Route) -> Result<&str, ConnectError> {
+    match route {
+        Route::Primary { host } | Route::Bearer { host } => Ok(host),
+        Route::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
+        Route::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
     }
 }
 
@@ -87,6 +109,8 @@ pub enum ConnectError {
     Incompatible(String),
     /// 凭据被 server 拒绝：不可重试，需要重新配对。
     Rejected(String),
+    /// 该接入方式还没实现（relay / SSH）：不可重试。
+    Unsupported(String),
 }
 
 impl ConnectError {
@@ -98,7 +122,8 @@ impl ConnectError {
         match self {
             Self::Unreachable(message)
             | Self::Incompatible(message)
-            | Self::Rejected(message) => message,
+            | Self::Rejected(message)
+            | Self::Unsupported(message) => message,
         }
     }
 }
@@ -187,7 +212,7 @@ pub async fn fetch_descriptor(
     route: &Route,
     expected_server_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
-    let url = descriptor_url(route.host());
+    let url = descriptor_url(direct_host(route)?);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -217,7 +242,7 @@ pub async fn fetch_descriptor(
     route: &Route,
     expected_server_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
-    let url = descriptor_url(route.host());
+    let url = descriptor_url(direct_host(route)?);
     let response = gloo_net::http::Request::get(&url)
         .send()
         .await
@@ -247,11 +272,13 @@ pub async fn connect(
     credential: &str,
     client: &ClientInfo,
 ) -> Result<RemoteConnection, ConnectError> {
-    match route.kind {
-        // 两条直连路径目前共用同一条握手；中继 / SSH 隧道接入时在这里分叉。
-        RouteKind::Primary | RouteKind::Bearer => {
-            handshake(route.host(), descriptor, credential, client).await
+    match route {
+        // 两条直连路径目前共用同一条握手；relay / SSH 在实现前明确拒绝。
+        Route::Primary { host } | Route::Bearer { host } => {
+            handshake(host, descriptor, credential, client).await
         }
+        Route::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
+        Route::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
     }
 }
 

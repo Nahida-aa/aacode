@@ -327,7 +327,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
     async fn persist_session(&mut self, connection: &RemoteConnection) {
         if let Err(error) = self
             .catalog
-            .remember(&connection.descriptor, self.target.route.host())
+            .remember(&connection.descriptor, self.target.route.address())
             .await
         {
             self.warn(format!("连接目录写入失败: {error}"));

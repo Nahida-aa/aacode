@@ -35,7 +35,7 @@ fn update(_state: &mut App, _message: ()) -> Task<()> {
 
 fn view(state: &App) -> Element<'_, ()> {
     let status = match &state.route {
-        Some(route) => format!("已连接 {}", route.host()),
+        Some(route) => format!("已连接 {}", route.address()),
         None => "未连接：配对流程待实现".to_owned(),
     };
     container(

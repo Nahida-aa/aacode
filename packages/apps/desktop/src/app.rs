@@ -159,7 +159,7 @@ impl App {
         };
         let connected_host = auto
             .as_ref()
-            .map(|target| target.route.host().to_owned())
+            .map(|target| target.route.address().to_owned())
             .unwrap_or_default();
         // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
         let remote_host_default = if !connected_host.is_empty() {
