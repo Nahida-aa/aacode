@@ -156,6 +156,32 @@ probe / refreshAll / 打开 picker 才生效。
 probe）、为每个 agent tab 单独刷新（T3 是 picker 打开时一次覆盖全部）、
 把 `refreshInBackground` 当成"刷新后立即可见"（它只更新 manifest，下次 probe 才生效）。
 
+## 7. UX 权衡：打开 picker 刷新 vs 选 tab 刷新
+
+一个自然的疑问是："选中 agent tab 时先显示缓存、再后台刷新"是不是比"打开 picker 时刷新"
+体验更好？答案取决于时机顺序与刷新代价：
+
+**时机顺序**：用户操作是 `打开 picker（早）→ 选 tab（晚）`。T3 在打开时刷新，
+**已经比"选 tab 才刷新"更早**。用户点某个 tab 时，请求要么已发出、要么新快照已到达，
+所以切 tab 是零等待的——这正是"提前触发"带来的体验收益。反过来，若把触发点改成
+"选中 tab"，每次切换 tab 都会发一次刷新，切 5 个 tab 就 5 次请求；而且每个 tab 首次
+选中都要等一次网络往返，体验反而更差。
+
+**刷新代价**：T3 的刷新命中 `refreshAll()`——对所有 provider 重跑 probe（开临时 session）。
+所以它刻意"一次覆盖全部"，而不是按 tab 精准刷——在"省资源"和"切 tab 零等待"之间
+选了后者。对本地 PC、agent 数少的 aacode，按 tab 刷新的浪费不明显，但"切 tab 有延迟"
+这个体验损失是确定的。
+
+**真正还能更"提前"的地方**（比 T3 更进一步）：在用户点模型按钮**之前**预热，
+例如连接 server 拿到 provider 快照后、或 hover 模型按钮时，就发一次TTL 门控的轻量
+manifest 检查。这样打开 picker 时数据已就绪，连"显示旧值再替换"的过渡都不需要。
+代价是可能在用户根本不用模型选择器时也发了请求——又回到"后台探测要 passive"的约束，
+所以只能做**轻量 manifest 检查**（HTTP 拉元数据，5min TTL），不能做重 probe。
+
+**结论**：T3 的"打开 picker 时一次刷新全部"在"切 tab 零等待"上已经是合理设计；
+"选 tab 才刷新"是更晚、更差的触发点。若要再优化体验，正确方向是**更早的轻量预热**
+（连接时/hover 时检查 manifest 版本号），而不是把触发点推迟到选 tab。
+
 ## 参考
 
 - UI 触发：`apps/web/src/components/chat/ProviderModelPicker.tsx:136-150`、
