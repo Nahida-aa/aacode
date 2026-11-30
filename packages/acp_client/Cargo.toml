@@ -15,4 +15,17 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+# 只用 tokio::spawn（rt 就够）；不写 rt-multi-thread：wasm32 上不支持它，
+# 而 aacode_protocol 要能在浏览器端构建。需要多线程 runtime 的是调用方/示例，
+# 各自声明（见下方 dev-dependencies）。
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+# agent-client-protocol 的 unstable_protocol_v2 打开 uuid v4（需要随机源）。
+# wasm32-unknown-unknown 上没有默认随机源，这里在 wasm 目标上补 uuid 的 js 实现；
+# native 构建不受影响（该依赖只在 wasm32 目标下参与解析）。
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+# 示例和测试用 #[tokio::main]，默认要多线程 runtime。
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
