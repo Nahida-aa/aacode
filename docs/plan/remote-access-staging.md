@@ -43,6 +43,9 @@ t3code 两种都做，并且确实把同类能力放在一个体系里：
 - 桌面端作为 host，把会话/agent 状态开放给远端客户端
 - 连接与认证先做最小版本（配对码 + 本地网络/Tailscale 之类）
 - 远端客户端复用 `acp_client` 的协议层
+- 移动端骨架已建：[`packages/apps/mobile/`](../../packages/apps/mobile/README.md)
+  （Rust + iced，复用 `aacode_client` 的握手与 `aacode_protocol` 的消息类型），
+  当前只有占位界面，配对流程与 Android/iOS 构建工程未接
 
 阶段 B（后续）：
 

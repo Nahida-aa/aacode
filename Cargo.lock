@@ -160,6 +160,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aacode-mobile"
+version = "0.1.0"
+dependencies = [
+ "aacode_client",
+ "aacode_protocol",
+ "iced",
+]
+
+[[package]]
 name = "aacode-server"
 version = "0.1.0"
 dependencies = [
