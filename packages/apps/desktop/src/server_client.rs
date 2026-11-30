@@ -1,108 +1,151 @@
 //! 桌面端 ↔ aacode-server 的 iced subscription。
 //!
-//! 传输与协议在 aacode_client / aacode_protocol；这里把长连接变成 iced 事件流，
-//! 并像 t3code 的 EnvironmentSupervisor 那样在后台持续重连（P3 交给
-//! `aacode_runtime::ConnectionManager`，届时这份退避会被删掉）。
+//! 重连只有一份实现：[`aacode_runtime::ConnectionManager`]。这里只做两件事：
+//! 把 manager 的事件流接进 iced，并把 UI 的命令通道转给 manager 的句柄。
+//! 不再有本地退避、探测或身份校验。
 
-use std::time::Duration;
+use std::hash::{Hash, Hasher};
 
-use aacode_client::{ConnectError, RemoteConnection};
 use aacode_protocol::{ClientMessage, HostMessage, ServerDescriptor};
-use aacode_runtime::ConnectTarget;
-use iced::futures::{SinkExt, StreamExt, stream::BoxStream};
+use aacode_runtime::{
+    ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
+    Credentials, Event as RuntimeEvent, RetryPolicy,
+};
+use aacode_storage::FileStorage;
+use iced::futures::{
+    SinkExt, StreamExt, channel::mpsc as futures_mpsc, stream::BoxStream,
+};
 use iced::{Subscription, stream};
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// 握手完成：descriptor + server 下发的长效凭据 + 命令通道。
+    /// 连接就绪：身份 + 命令通道（每次重连成功都会再发一次）。
     Connected {
         descriptor: ServerDescriptor,
         client_id: String,
-        credential: String,
         outgoing: mpsc::UnboundedSender<ClientMessage>,
     },
     Host(HostMessage),
-    /// 连接失败或断开。retryable=false 表示认证失败/身份不匹配等致命错误，
-    /// 宿主应清掉订阅；否则订阅保留，由本模块的退避循环自动重连。
-    Disconnected { message: String, retryable: bool },
+    /// 可重试的断开，manager 正在退避重连。
+    Reconnecting { attempt: u32, reason: String },
+    /// 不可重试的失败（凭据被拒 / 身份或协议不匹配），manager 已停止。
+    Failed(String),
+    /// 可恢复的问题（目录 / 凭据落盘失败等）。
+    Warning(String),
 }
 
-/// 连接目标变化时重建订阅（iced 按 data 身份区分 subscription）。
-pub fn subscription(target: ConnectTarget) -> Subscription<Event> {
-    Subscription::run_with(target, build)
+/// subscription 的身份：只有连接目标变化才重建流。
+///
+/// iced 只接受 `Hash` 的数据 + 函数指针 builder，所以目录/凭据这些共享句柄
+/// （内部都是 Arc）不参与 hash。
+struct Recipe {
+    target: ConnectTarget,
+    catalog: ConnectionCatalog<FileStorage>,
+    credentials: Credentials<FileStorage>,
 }
 
-fn build(target: &ConnectTarget) -> BoxStream<'static, Event> {
-    let target = target.clone();
-    stream::channel(64, |mut output: iced::futures::channel::mpsc::Sender<Event>| async move {
-        let mut failures = 0u32;
-        loop {
-            let connected_at = std::time::Instant::now();
-            match connect(&target).await {
-                Ok(connection) => {
-                    let RemoteConnection {
-                        descriptor,
-                        client_id,
-                        credential,
-                        outgoing,
-                        mut incoming,
-                    } = connection;
-                    let _ = output.send(Event::Connected {
-                        descriptor,
-                        client_id,
-                        credential,
-                        outgoing,
-                    }).await;
-                    while let Some(message) = incoming.recv().await {
-                        if output.send(Event::Host(message)).await.is_err() {
+impl Hash for Recipe {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.target.hash(state);
+    }
+}
+
+/// 连接目标变化时重建订阅（iced 按 data 的 hash 区分 subscription）。
+pub fn subscription(
+    target: ConnectTarget,
+    catalog: ConnectionCatalog<FileStorage>,
+    credentials: Credentials<FileStorage>,
+) -> Subscription<Event> {
+    Subscription::run_with(
+        Recipe {
+            target,
+            catalog,
+            credentials,
+        },
+        build,
+    )
+}
+
+fn build(recipe: &Recipe) -> BoxStream<'static, Event> {
+    let target = recipe.target.clone();
+    let catalog = recipe.catalog.clone();
+    let credentials = recipe.credentials.clone();
+    stream::channel(
+        64,
+        move |mut output: futures_mpsc::Sender<Event>| async move {
+            let started = ConnectionManager::start(
+                ClientConnector,
+                target,
+                catalog,
+                credentials,
+                RetryPolicy::default(),
+            );
+            let handle = started.handle.clone();
+            let mut events = started.events;
+            // UI 侧仍拿普通命令通道（App 里现有的 send 调用不变），这里转给 manager。
+            // 自己留一份 sender：断线时 UI 会把句柄置空，通道不能因此关闭——
+            // 关闭意味着「宿主不要这条连接了」，而断线时 manager 还要继续重连。
+            let (commands_tx, mut commands_rx) = mpsc::unbounded_channel();
+            let _keep_alive = commands_tx.clone();
+            let mut manager = Box::pin(started.manager.run());
+            loop {
+                tokio::select! {
+                    _ = manager.as_mut() => {
+                        // manager 已退出：把排队的事件（Failed）送完再结束。
+                        while let Ok(event) = events.try_recv() {
+                            if !forward(&mut output, event, &commands_tx).await {
+                                return;
+                            }
+                        }
+                        return;
+                    }
+                    event = events.recv() => {
+                        let Some(event) = event else { return };
+                        if !forward(&mut output, event, &commands_tx).await {
                             return;
                         }
                     }
-                    let _ = output.send(Event::Disconnected {
-                        message: "连接已关闭，正在重连…".into(),
-                        retryable: true,
-                    }).await;
-                    // t3code：稳定连接超过 30s 后清空失败阶梯，下次断线快速重连。
-                    if connected_at.elapsed() >= Duration::from_secs(30) {
-                        failures = 0;
-                    }
-                }
-                Err(error) => {
-                    let retryable = error.retryable();
-                    let _ = output.send(Event::Disconnected {
-                        message: error.to_string(),
-                        retryable,
-                    }).await;
-                    if !retryable {
-                        // 凭据错误 / 身份不匹配不会靠重试解决，交给用户重新配对。
-                        return;
+                    command = commands_rx.recv() => {
+                        let Some(command) = command else { return };
+                        if handle.send(command).is_err() {
+                            return;
+                        }
                     }
                 }
             }
-            let delay = backoff(failures);
-            failures = failures.saturating_add(1);
-            tokio::time::sleep(delay).await;
-        }
-    })
+        },
+    )
     .boxed()
 }
 
-/// 探测 → 校验身份/协议 → 认证。顺序由传输层固定，凭据不会先发给地址上的其它服务。
-async fn connect(target: &ConnectTarget) -> Result<RemoteConnection, ConnectError> {
-    let descriptor =
-        aacode_client::fetch_descriptor(&target.route, target.expected_server_id.as_deref())
-            .await?;
-    aacode_client::connect(&target.route, descriptor, &target.credential).await
-}
-
-/// 指数退避 + 抖动：1s 起、300s 封顶（t3code 的 supervisor 同款区间）。
-fn backoff(failures: u32) -> Duration {
-    let ceiling_ms = 1_000u64.saturating_mul(1u64 << failures.min(8)).min(300_000);
-    let jitter = (std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.subsec_nanos() as u64)
-        .unwrap_or(0))
-        % (ceiling_ms / 2 + 1);
-    Duration::from_millis(ceiling_ms / 2 + jitter)
+/// 运行时事件 → UI 事件；返回 false 表示 UI 已停止接收。
+async fn forward(
+    output: &mut futures_mpsc::Sender<Event>,
+    event: RuntimeEvent,
+    commands: &mpsc::UnboundedSender<ClientMessage>,
+) -> bool {
+    let event = match event {
+        RuntimeEvent::StateChanged(ConnectionState::Ready {
+            descriptor,
+            client_id,
+        }) => Event::Connected {
+            descriptor,
+            client_id,
+            outgoing: commands.clone(),
+        },
+        RuntimeEvent::StateChanged(ConnectionState::Reconnecting { attempt, reason }) => {
+            Event::Reconnecting { attempt, reason }
+        }
+        // 发起连接时状态栏已经有「连接 host…」，这些中间阶段不用单独展示。
+        RuntimeEvent::StateChanged(
+            ConnectionState::Disconnected
+            | ConnectionState::Connecting
+            | ConnectionState::Authenticating,
+        ) => return true,
+        RuntimeEvent::Host(message) => Event::Host(message),
+        RuntimeEvent::Failed { reason } => Event::Failed(reason),
+        RuntimeEvent::Warning(message) => Event::Warning(message),
+    };
+    output.send(event).await.is_ok()
 }

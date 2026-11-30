@@ -122,7 +122,10 @@ name = "aacode-cli"
 version = "0.1.0"
 dependencies = [
  "aacode_client",
+ "aacode_config",
  "aacode_protocol",
+ "aacode_runtime",
+ "aacode_storage",
  "acp_runtime",
  "acp_types",
  "dirs",

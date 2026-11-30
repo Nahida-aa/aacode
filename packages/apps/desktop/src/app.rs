@@ -464,8 +464,12 @@ impl App {
         ];
         if let Some(target) = &self.connection.active {
             subs.push(
-                crate::server_client::subscription(target.clone())
-                    .map(|event| Message::Connection(connection::Message::Event(event))),
+                crate::server_client::subscription(
+                    target.clone(),
+                    self.connection.catalog.clone(),
+                    self.connection.credentials.clone(),
+                )
+                .map(|event| Message::Connection(connection::Message::Event(event))),
             );
         }
         Subscription::batch(subs)
@@ -576,7 +580,6 @@ mod tests {
             crate::server_client::Event::Connected {
                 descriptor,
                 client_id: "c1".into(),
-                credential: "t1".into(),
                 outgoing,
             },
         )));
@@ -865,7 +868,6 @@ mod tests {
             crate::server_client::Event::Connected {
                 descriptor,
                 client_id: "c".into(),
-                credential: "t".into(),
                 outgoing,
             },
         )));

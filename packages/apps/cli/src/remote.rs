@@ -1,11 +1,17 @@
 //! `aacode-cli remote`：连 aacode-server 的远端 REPL。
 //!
-//! 握手与传输由 `aacode_client` 负责（和桌面端同一条路径），这里只剩 REPL 逻辑。
+//! 连接、退避与重连由 `aacode_runtime` 负责（和桌面端同一份实现），
+//! 这里只剩 REPL 逻辑。
 
 use std::io::BufRead;
 
 use aacode_client::Route;
 use aacode_protocol::{ClientMessage, HostMessage, Project};
+use aacode_runtime::{
+    ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
+    Credentials, Event as RemoteEvent, RetryPolicy,
+};
+use aacode_storage::FileStorage;
 
 /// stdin 的一行，或 EOF（管道结束）。EOF 不代表退出——agent 可能还在慢慢回。
 enum RemoteInput {
@@ -14,37 +20,35 @@ enum RemoteInput {
 }
 
 pub async fn run(host: &str, code: &str) -> Result<(), String> {
-    let route = Route::bearer(host);
-    // 探测（不发凭据）→ 认证；顺序由传输层固定，配对码不会发给地址上的其它服务。
-    let descriptor = aacode_client::fetch_descriptor(&route, None)
-        .await
-        .map_err(|error| error.to_string())?;
-    let connection = aacode_client::connect(&route, descriptor, code)
-        .await
-        .map_err(|error| error.to_string())?;
-    let aacode_client::RemoteConnection {
-        descriptor,
-        client_id,
-        outgoing,
-        mut incoming,
-        ..
-    } = connection;
-    eprintln!("连接成功：{} ({})", descriptor.label, descriptor.server_id);
-    eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
-    // 发命令走客户端库的无界通道；连接断了就是明确的错误。
-    let send = |message: ClientMessage| {
-        outgoing
-            .send(message)
-            .map_err(|_| "连接已断开，命令未发送".to_owned())
+    // 目录与凭据和桌面端共用一份数据根：CLI 只是同一台机器上的另一个入口。
+    let store = FileStorage::new(aacode_config::home());
+    let catalog = match ConnectionCatalog::load(store.clone()).await {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            eprintln!("warning: {error}；按空目录启动");
+            ConnectionCatalog::empty(store.clone())
+        }
     };
-    // 认证已在握手里完成，先拉一轮基础列表。
-    for message in [
-        ClientMessage::AgentList,
-        ClientMessage::ProjectList { after_sequence: None },
-        ClientMessage::SessionList,
-    ] {
-        send(message)?;
-    }
+    let credentials = match Credentials::load(store.clone()).await {
+        Ok(credentials) => credentials,
+        Err(error) => {
+            eprintln!("warning: {error}；需要重新配对");
+            Credentials::empty(store)
+        }
+    };
+    let started = ConnectionManager::start(
+        ClientConnector,
+        ConnectTarget::new(Route::bearer(host), code),
+        catalog,
+        credentials,
+        RetryPolicy::default(),
+    );
+    let handle = started.handle.clone();
+    let mut events = started.events;
+    let mut manager = Box::pin(started.manager.run());
+
+    // 发命令走 manager 的句柄：连接没就绪时排队，断开时由 manager 重连。
+    let send = |message: ClientMessage| handle.send(message);
 
     let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<RemoteInput>();
     tokio::spawn(async move {
@@ -74,10 +78,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
         }
     });
 
-    let my_client_id = Some(client_id);
-    /// 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
+    let mut my_client_id: Option<String> = None;
+    // 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
     let mut select_next_created = false;
-    /// `/new` 交互流程：先选项目，再选 agent。
+    // `/new` 交互流程：先选项目，再选 agent。
     let mut awaiting_project = false;
     let mut awaiting_new_agent = false;
     let mut pending_project: Option<String> = None;
@@ -94,8 +98,46 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut pending_prompts: Vec<String> = Vec::new();
     loop {
         tokio::select! {
-            message = incoming.recv() => {
-                let Some(message) = message else { break };
+            _ = manager.as_mut() => {
+                // manager 退出（不可重试失败）：把排队的事件读完，给出退出原因。
+                while let Ok(event) = events.try_recv() {
+                    match event {
+                        RemoteEvent::Failed { reason } => return Err(format!("连接失败: {reason}")),
+                        RemoteEvent::Warning(message) => eprintln!("warning: {message}"),
+                        _ => {}
+                    }
+                }
+                return Err("连接已停止".to_owned());
+            }
+            event = events.recv() => {
+                let Some(event) = event else { break };
+                let message = match event {
+                    RemoteEvent::Host(message) => message,
+                    RemoteEvent::StateChanged(ConnectionState::Ready { descriptor, client_id }) => {
+                        eprintln!("连接成功：{} ({})", descriptor.label, descriptor.server_id);
+                        eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
+                        my_client_id = Some(client_id);
+                        // 每次连成都先拉一轮基础列表（重连后也重新对齐）。
+                        for message in [
+                            ClientMessage::AgentList,
+                            ClientMessage::ProjectList { after_sequence: None },
+                            ClientMessage::SessionList,
+                        ] {
+                            send(message)?;
+                        }
+                        continue;
+                    }
+                    RemoteEvent::StateChanged(ConnectionState::Reconnecting { attempt, reason }) => {
+                        eprintln!("{reason}（第 {attempt} 次重试）");
+                        continue;
+                    }
+                    RemoteEvent::StateChanged(_) => continue,
+                    RemoteEvent::Failed { reason } => return Err(format!("连接失败: {reason}")),
+                    RemoteEvent::Warning(message) => {
+                        eprintln!("warning: {message}");
+                        continue;
+                    }
+                };
                 match message {
                     // 握手（Auth/AuthResult）已经由 aacode_client 消费，这里不会收到。
                     HostMessage::AuthResult { .. } => {}

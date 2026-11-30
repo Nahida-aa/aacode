@@ -65,8 +65,6 @@ pub enum Message {
     LocalServerStarted(Result<crate::local_server::StartedServer, String>),
     /// 本机 server 崩溃后的自动重启结果。
     LocalServerRecovered(Result<crate::local_server::StartedServer, String>),
-    /// 连接目录 / 凭据落盘的结果（失败不阻断连接，只记录）。
-    ClientStateSaved(Result<(), String>),
     Event(server_client::Event),
 }
 
@@ -145,18 +143,10 @@ impl App {
                     }
                 }
             }
-            Message::ClientStateSaved(result) => {
-                // 目录/凭据写不进去不影响当前连接（下次连接会重写）。
-                if let Err(error) = result {
-                    eprintln!("[desktop] 保存连接状态失败: {error}");
-                }
-                Task::none()
-            }
             Message::Event(event) => match event {
                 server_client::Event::Connected {
                     descriptor,
                     client_id,
-                    credential,
                     outgoing,
                 } => {
                     self.connection.my_client_id = Some(client_id);
@@ -210,21 +200,7 @@ impl App {
                         "[desktop] 已连接 server {} ({})",
                         descriptor.label, descriptor.server_id
                     );
-                    // 目录与凭据分开落盘（需求 R8）；写失败只告警，不影响当前连接。
-                    let catalog = self.connection.catalog.clone();
-                    let credentials = self.connection.credentials.clone();
-                    let host = self.connection.connected_host.clone();
-                    let saved_descriptor = descriptor.clone();
-                    let save = Task::perform(
-                        async move {
-                            catalog.remember(&saved_descriptor, &host).await?;
-                            credentials
-                                .set(&saved_descriptor.server_id, &credential)
-                                .await
-                        },
-                        Message::ClientStateSaved,
-                    )
-                    .map(AppMessage::Connection);
+                    // 目录与凭据由 manager 在连接就绪时落盘（失败走 Warning），这里不再重复写。
                     let session = ServerSession { outgoing };
                     // 连接前登记在本地的项目补报到 server，避免被 Projects 快照覆盖掉。
                     for project in self
@@ -250,19 +226,14 @@ impl App {
                         let _ = session.outgoing.send(message);
                     }
                     self.connection.server = Some(session);
-                    save
+                    Task::none()
                 }
                 server_client::Event::Host(message) => self.handle_host_message(message),
-                server_client::Event::Disconnected { message, retryable } => {
+                server_client::Event::Reconnecting { attempt, reason } => {
                     self.connection.server = None;
-                    // 可重试时保留 subscription，退避循环还在跑；致命错误才停掉。
-                    if !retryable {
-                        self.connection.active = None;
-                    }
                     // 自己拉起的 dev server 退出：自动重启（t3code DesktopBackend 同款）。
                     // 复用/attach 的 server 不重启——那可能是用户手动起的，不该抢。
-                    if retryable
-                        && !self.connection.recovery_in_progress
+                    if !self.connection.recovery_in_progress
                         && crate::version::channel() == aacode_protocol::ServerChannel::Dev
                         && !self.connection.local_server_reused
                         && self.connection.local_server_pid.is_some()
@@ -277,17 +248,21 @@ impl App {
                             },
                         );
                     }
-                    let status = if retryable {
-                        format!("{message} 后台重试中…")
-                    } else {
-                        format!("连接失败: {message}")
-                    };
-                    self.connection.status = status.clone();
-                    if retryable {
-                        Task::none() // 重试中不弹 toast，避免刷屏
-                    } else {
-                        self.show_error_toast(status)
-                    }
+                    // 退避与重连是 manager 的活，这里只显示进度，不弹 toast（避免刷屏）。
+                    self.connection.status = format!("{reason}（第 {attempt} 次重试）");
+                    Task::none()
+                }
+                server_client::Event::Failed(reason) => {
+                    self.connection.server = None;
+                    self.connection.my_client_id = None;
+                    // manager 已停止，订阅也一并撤掉。
+                    self.connection.active = None;
+                    self.connection.status = format!("连接失败: {reason}");
+                    self.show_error_toast(format!("连接失败: {reason}"))
+                }
+                server_client::Event::Warning(message) => {
+                    eprintln!("[desktop] {message}");
+                    Task::none()
                 }
             },
         }
