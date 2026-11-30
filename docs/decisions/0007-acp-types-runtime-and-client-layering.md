@@ -13,7 +13,7 @@
 2. `aacode_contracts` 依赖 `acp_client`，于是浏览器端为了编译通过，需要绕 tokio / uuid
    的平台限制（`packages/acp_client/Cargo.toml` 的 wasm target 依赖就是补丁）。
 3. `aacode_transport` 把传输（`fetch_descriptor` / `connect`）、持久化（`ConnectionCatalog` /
-   `FileStorage` / `LocalStorage`）和凭据（`Route` 内嵌 credential）放在一个文件（601 行）。
+   `FileStorage` / `LocalStorage`）和凭据（`ConnectionTarget` 内嵌 credential）放在一个文件（601 行）。
 4. 连接状态没有 owner：desktop 在 `server_client.rs:96-113` 自己退避、`connection.rs:239-270`
    维护重试状态；CLI `remote.rs` 另写一套且没有重连。
 
@@ -41,7 +41,7 @@
    `acp_types`；spawn、session loop、能力探测、会话发现进 `acp_runtime`。
 2. **`aacode_contracts` 只依赖 `acp_types`**，禁止任何运行时依赖；浏览器/移动端的协议层
    是"天然可编译"，不再依赖平台补丁。
-3. **客户端三层**：`aacode_transport`（Route 不含凭据、descriptor 校验、WS 握手）→
+3. **客户端三层**：`aacode_transport`（ConnectionTarget 不含凭据、descriptor 校验、WS 握手）→
    `aacode_connection`（目录、凭据、连接 supervisor、事件流）→ 各端只做投影；
    `aacode_storage` 提供异步存储，平台实现注入。
 4. **单一重试 owner**：所有退避、重连、凭据失效判定只在 `aacode_connection`；

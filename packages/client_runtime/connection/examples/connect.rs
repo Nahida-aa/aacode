@@ -3,10 +3,10 @@
 //!
 //! 不给参数时用同机 server 写的引导文件（桌面端启动走的就是这条）。
 
-use aacode_transport::Route;
+use aacode_transport::ConnectionTarget;
 use aacode_contracts::ClientMessage;
 use aacode_connection::{
-    ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event, RetryPolicy,
 };
 use aacode_storage::FileStorage;
@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut args = std::env::args().skip(1);
     let target = match (args.next(), args.next()) {
-        (Some(host), Some(credential)) => ConnectTarget::new(Route::bearer(host), credential),
+        (Some(host), Some(credential)) => ConnectRequest::new(ConnectionTarget::bearer(host), credential),
         (Some(host), None) => {
             // 目录里记过这个 server 时，用保存的长效凭据（模拟启动自动重连）。
             let entry = catalog
@@ -31,11 +31,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let credential = credentials
                 .token(&entry.server_id)
                 .ok_or("该 server 没有保存的凭据：请用配对码连接一次")?;
-            ConnectTarget::new(Route::bearer(host), credential).expecting(entry.server_id)
+            ConnectRequest::new(ConnectionTarget::bearer(host), credential).expecting(entry.server_id)
         }
         (None, _) => {
             let bootstrap = aacode_connection::local_bootstrap(&home).ok_or("同机没有 server 引导文件")?;
-            ConnectTarget::new(Route::primary(bootstrap.host), bootstrap.token)
+            ConnectRequest::new(ConnectionTarget::primary(bootstrap.host), bootstrap.token)
                 .expecting(bootstrap.server_id)
         }
     };

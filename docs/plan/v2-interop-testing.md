@@ -10,9 +10,13 @@ SDK 实现协议，用命令行开关控制它声明的能力和发出的交互�
 
 ```bash
 cargo build -p aacode-fake-agent
-cargo run -p aacode-server -- --port=18930 \
-  target/debug/aacode-fake-agent --fork --subagent --permission --preload=3
+cargo run -p aacode-server -- up --port=18930
 ```
+
+> **待实现**：上面这条只补了 `up` 子命令，旧的「server 直接收 agent 路径参数」早已不支持。
+> 要按现在的方式重跑，需要先在 `settings.jsonc` 的 `agent_provider_instances` 里登记
+> fake agent（`command` = 二进制路径，`args` = 下表的开关），再启动 server。
+> 重跑后把新的命令与结论补回本节。
 
 开关：
 

@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 
 use aacode_contracts::{ClientMessage, HostMessage, ServerDescriptor};
 use aacode_connection::{
-    ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event as RuntimeEvent, RetryPolicy,
 };
 use aacode_storage::FileStorage;
@@ -40,7 +40,7 @@ pub enum Event {
 /// iced 只接受 `Hash` 的数据 + 函数指针 builder，所以目录/凭据这些共享句柄
 /// （内部都是 Arc）不参与 hash。
 struct Recipe {
-    target: ConnectTarget,
+    target: ConnectRequest,
     catalog: ConnectionCatalog<FileStorage>,
     credentials: Credentials<FileStorage>,
 }
@@ -53,7 +53,7 @@ impl Hash for Recipe {
 
 /// 连接目标变化时重建订阅（iced 按 data 的 hash 区分 subscription）。
 pub fn subscription(
-    target: ConnectTarget,
+    target: ConnectRequest,
     catalog: ConnectionCatalog<FileStorage>,
     credentials: Credentials<FileStorage>,
 ) -> Subscription<Event> {

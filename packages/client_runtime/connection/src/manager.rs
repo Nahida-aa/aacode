@@ -18,7 +18,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use aacode_transport::{ConnectError, RemoteConnection, Route};
+use aacode_transport::{ConnectError, RemoteConnection, ConnectionTarget};
 use aacode_contracts::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
@@ -50,11 +50,11 @@ pub fn local_client(kind: ClientKind, version: impl Into<String>) -> ClientInfo 
 
 /// 一次连接的完整输入：去哪、用哪份凭据、期望的对端身份、自报的客户端身份。
 ///
-/// 凭据不在 [`Route`] 里（路由只是地址提示，不是信任来源）；首次配对时
+/// 凭据不在 [`ConnectionTarget`] 里（路由只是地址提示，不是信任来源）；首次配对时
 /// `credential` 是配对码，认证成功后会被 server 下发的客户端凭据替换。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ConnectTarget {
-    pub route: Route,
+pub struct ConnectRequest {
+    pub target: ConnectionTarget,
     pub credential: String,
     /// 期望的 `server_id`：本机引导 / 目录重连时给出，首次配对时为 `None`。
     pub expected_server_id: Option<String>,
@@ -62,10 +62,10 @@ pub struct ConnectTarget {
     pub client: ClientInfo,
 }
 
-impl ConnectTarget {
-    pub fn new(route: Route, credential: impl Into<String>) -> Self {
+impl ConnectRequest {
+    pub fn new(target: ConnectionTarget, credential: impl Into<String>) -> Self {
         Self {
-            route,
+            target,
             credential: credential.into(),
             expected_server_id: None,
             client: ClientInfo::default(),
@@ -93,13 +93,13 @@ impl ConnectTarget {
 pub trait Connector {
     fn probe(
         &self,
-        route: &Route,
+        target: &ConnectionTarget,
         expected_server_id: Option<&str>,
     ) -> impl Future<Output = Result<ServerDescriptor, ConnectError>>;
 
     fn authenticate(
         &self,
-        route: &Route,
+        target: &ConnectionTarget,
         descriptor: &ServerDescriptor,
         credential: &str,
         client: &ClientInfo,
@@ -113,20 +113,20 @@ pub struct ClientConnector;
 impl Connector for ClientConnector {
     async fn probe(
         &self,
-        route: &Route,
+        target: &ConnectionTarget,
         expected_server_id: Option<&str>,
     ) -> Result<ServerDescriptor, ConnectError> {
-        aacode_transport::fetch_descriptor(route, expected_server_id).await
+        aacode_transport::fetch_descriptor(target, expected_server_id).await
     }
 
     async fn authenticate(
         &self,
-        route: &Route,
+        target: &ConnectionTarget,
         descriptor: &ServerDescriptor,
         credential: &str,
         client: &ClientInfo,
     ) -> Result<RemoteConnection, ConnectError> {
-        aacode_transport::connect(route, descriptor.clone(), credential, client).await
+        aacode_transport::connect(target, descriptor.clone(), credential, client).await
     }
 }
 
@@ -217,7 +217,7 @@ pub struct Started<C: Connector, S: Storage> {
 /// [`Event`] 并往 [`ConnectionHandle`] 里发命令。
 pub struct ConnectionManager<C: Connector, S: Storage> {
     connector: C,
-    target: ConnectTarget,
+    request: ConnectRequest,
     /// 当前使用的凭据：首次是配对码/引导令牌，认证成功后换成 server 下发的。
     credential: String,
     catalog: ConnectionCatalog<S>,
@@ -231,17 +231,17 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
     /// 组装 manager 与宿主侧的句柄/事件流。不做 spawn：跑在哪个 runtime 由宿主决定。
     pub fn start(
         connector: C,
-        target: ConnectTarget,
+        request: ConnectRequest,
         catalog: ConnectionCatalog<S>,
         credentials: Credentials<S>,
         policy: RetryPolicy,
     ) -> Started<C, S> {
         let (events_tx, events) = mpsc::unbounded_channel();
         let (commands_tx, commands) = mpsc::unbounded_channel();
-        let credential = target.credential.clone();
+        let credential = request.credential.clone();
         let manager = Self {
             connector,
-            target,
+            request,
             credential,
             catalog,
             credentials,
@@ -308,17 +308,17 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
         let descriptor = self
             .connector
             .probe(
-                &self.target.route,
-                self.target.expected_server_id.as_deref(),
+                &self.request.target,
+                self.request.expected_server_id.as_deref(),
             )
             .await?;
         self.emit(ConnectionState::Authenticating);
         self.connector
             .authenticate(
-                &self.target.route,
+                &self.request.target,
                 &descriptor,
                 &self.credential,
-                &self.target.client,
+                &self.request.client,
             )
             .await
     }
@@ -327,7 +327,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
     async fn persist_session(&mut self, connection: &RemoteConnection) {
         if let Err(error) = self
             .catalog
-            .remember(&connection.descriptor, self.target.route.address())
+            .remember(&connection.descriptor, self.request.target.address())
             .await
         {
             self.warn(format!("连接目录写入失败: {error}"));
@@ -496,7 +496,7 @@ mod tests {
     impl Connector for FakeConnector {
         async fn probe(
             &self,
-            _route: &Route,
+            _target: &ConnectionTarget,
             _expected_server_id: Option<&str>,
         ) -> Result<ServerDescriptor, ConnectError> {
             let next = self
@@ -520,7 +520,7 @@ mod tests {
 
         async fn authenticate(
             &self,
-            _route: &Route,
+            _target: &ConnectionTarget,
             descriptor: &ServerDescriptor,
             credential: &str,
             client: &ClientInfo,
@@ -584,7 +584,7 @@ mod tests {
     async fn start(connector: FakeConnector, store: MemoryStorage) -> (ConnectionHandle, mpsc::UnboundedReceiver<Event>) {
         let catalog = ConnectionCatalog::load(store.clone()).await.unwrap();
         let credentials = Credentials::load(store).await.unwrap();
-        let target = ConnectTarget::new(Route::bearer("127.0.0.1:19999"), "pairing-code")
+        let target = ConnectRequest::new(ConnectionTarget::bearer("127.0.0.1:19999"), "pairing-code")
             .expecting("s1")
             .identifying(local_client(ClientKind::Cli, "test"));
         let started = ConnectionManager::start(connector, target, catalog, credentials, fast_policy());

@@ -5,10 +5,10 @@
 
 use std::io::BufRead;
 
-use aacode_transport::Route;
+use aacode_transport::ConnectionTarget;
 use aacode_contracts::{ClientKind, ClientMessage, HostMessage, Project};
 use aacode_connection::{
-    ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event as RemoteEvent, RetryPolicy, local_client,
 };
 use aacode_storage::FileStorage;
@@ -38,7 +38,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     };
     let started = ConnectionManager::start(
         ClientConnector,
-        ConnectTarget::new(Route::bearer(host), code)
+        ConnectRequest::new(ConnectionTarget::bearer(host), code)
             .identifying(local_client(ClientKind::Cli, env!("CARGO_PKG_VERSION"))),
         catalog,
         credentials,

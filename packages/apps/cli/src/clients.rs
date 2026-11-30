@@ -6,10 +6,10 @@
 
 use std::time::Duration;
 
-use aacode_transport::Route;
+use aacode_transport::ConnectionTarget;
 use aacode_contracts::{ClientKind, ClientMessage, ClientSummary, HostMessage};
 use aacode_connection::{
-    ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionHandle, ConnectionManager,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
     ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started, local_client,
 };
 use aacode_storage::FileStorage;
@@ -109,7 +109,7 @@ fn resolve_target(
     code: Option<String>,
     catalog: &ConnectionCatalog<FileStorage>,
     credentials: &Credentials<FileStorage>,
-) -> Result<ConnectTarget, String> {
+) -> Result<ConnectRequest, String> {
     let bootstrap = aacode_connection::local_bootstrap(home);
     let (host, credential, expected) = match (host, code) {
         (Some(host), Some(code)) => (host, code, None),
@@ -136,7 +136,7 @@ fn resolve_target(
             (bootstrap.host, bootstrap.token, Some(bootstrap.server_id))
         }
     };
-    let mut target = ConnectTarget::new(Route::bearer(host), credential)
+    let mut target = ConnectRequest::new(ConnectionTarget::bearer(host), credential)
         .identifying(local_client(ClientKind::Cli, env!("CARGO_PKG_VERSION")));
     if let Some(server_id) = expected {
         target = target.expecting(server_id);

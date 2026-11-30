@@ -136,7 +136,7 @@ impl App {
         let auto = match aacode_connection::local_bootstrap(&crate::home()) {
             Some(bootstrap) => Some(
                 crate::connection::desktop_target(
-                    aacode_transport::Route::primary(bootstrap.host),
+                    aacode_transport::ConnectionTarget::primary(bootstrap.host),
                     bootstrap.token,
                 )
                 .expecting(bootstrap.server_id),
@@ -150,7 +150,7 @@ impl App {
                     let credential = credentials.token(&entry.server_id)?;
                     Some(
                         crate::connection::desktop_target(
-                            aacode_transport::Route::bearer(entry.host),
+                            aacode_transport::ConnectionTarget::bearer(entry.host),
                             credential,
                         )
                         .expecting(entry.server_id),
@@ -159,7 +159,7 @@ impl App {
         };
         let connected_host = auto
             .as_ref()
-            .map(|target| target.route.address().to_owned())
+            .map(|request| request.target.address().to_owned())
             .unwrap_or_default();
         // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
         let remote_host_default = if !connected_host.is_empty() {

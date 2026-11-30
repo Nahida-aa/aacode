@@ -46,7 +46,7 @@ server 监听 `0.0.0.0:19999`，能 spawn 外部 agent、以当前 OS 用户身�
    server 保存凭据摘要，支持列出与撤销；撤销即断开现有连接。
 3. **配对码一次性 + 有 TTL + 失败次数限制**；凭据只走用户可见通道（终端、引导文件、
    URL fragment、二维码），不进 query、日志、列表、读取接口。
-4. **`Route` 不带凭据**：握手顺序固定为「拉 descriptor → 校验 `server_id`/协议版本 → 发凭据」，
+4. **`ConnectionTarget` 不带凭据**：握手顺序固定为「拉 descriptor → 校验 `server_id`/协议版本 → 发凭据」，
    路由只是提示，不是信任来源。
 
 ## 后果

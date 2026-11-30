@@ -1,6 +1,6 @@
 //! aacode-server 的 Rust 传输层。
 //!
-//! - [`Route`]：怎么到达 server（本机引导 / 远端直连），**不带凭据**
+//! - [`ConnectionTarget`]：怎么到达 server（本机引导 / 远端直连），**不带凭据**
 //! - [`fetch_descriptor`]：配对前读 `GET /environment`，校验协议版本与期望身份
 //! - [`connect`]：在已校验的 descriptor 上做 WebSocket 握手 + 认证
 //! - [`RemoteConnection`]：认证后的命令 / 事件两个通道
@@ -41,7 +41,7 @@ use tokio::sync::mpsc;
 /// 变体自带自己需要的数据（对齐 t3code 的 `ConnectionTarget` 联合体）：
 /// 直连需要地址，中转只需要对端标识，SSH 需要凭据库里的 profile 引用。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Route {
+pub enum ConnectionTarget {
     /// 本机 server：引导文件里的 loopback 地址，凭据是 server 自签令牌。
     Primary { host: String },
     /// 远端直连：地址 + 凭据（配对码，或凭据库里保存的长效凭据）。
@@ -54,7 +54,7 @@ pub enum Route {
     Ssh { connection_id: String },
 }
 
-impl Route {
+impl ConnectionTarget {
     /// 本机引导（同机 server 写的 `local_server.json`）。
     pub fn primary(host: impl Into<String>) -> Self {
         Self::Primary { host: host.into() }
@@ -90,11 +90,11 @@ impl Route {
 }
 
 /// 直连地址（host:port）。中转与 SSH 的地址要等端点解析，这里明确拒绝。
-fn direct_host(route: &Route) -> Result<&str, ConnectError> {
-    match route {
-        Route::Primary { host } | Route::Bearer { host } => Ok(host),
-        Route::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
-        Route::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
+fn direct_host(target: &ConnectionTarget) -> Result<&str, ConnectError> {
+    match target {
+        ConnectionTarget::Primary { host } | ConnectionTarget::Bearer { host } => Ok(host),
+        ConnectionTarget::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
+        ConnectionTarget::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
     }
 }
 
@@ -209,10 +209,10 @@ fn check_descriptor(
 /// 配对前读 server 描述（native：reqwest）。
 #[cfg(feature = "native")]
 pub async fn fetch_descriptor(
-    route: &Route,
+    target: &ConnectionTarget,
     expected_server_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
-    let url = descriptor_url(direct_host(route)?);
+    let url = descriptor_url(direct_host(target)?);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -239,10 +239,10 @@ pub async fn fetch_descriptor(
 /// 配对前读 server 描述（browser：gloo-net fetch，浏览器自己管超时）。
 #[cfg(feature = "browser")]
 pub async fn fetch_descriptor(
-    route: &Route,
+    target: &ConnectionTarget,
     expected_server_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
-    let url = descriptor_url(direct_host(route)?);
+    let url = descriptor_url(direct_host(target)?);
     let response = gloo_net::http::Request::get(&url)
         .send()
         .await
@@ -267,18 +267,18 @@ pub async fn fetch_descriptor(
 /// 也保证「先校验身份再发凭据」不会被绕过。`client` 是自报身份（展示用），
 /// 其中的协议版本由这里按 [`PROTOCOL_VERSION`] 覆盖。
 pub async fn connect(
-    route: &Route,
+    target: &ConnectionTarget,
     descriptor: ServerDescriptor,
     credential: &str,
     client: &ClientInfo,
 ) -> Result<RemoteConnection, ConnectError> {
-    match route {
+    match target {
         // 两条直连路径目前共用同一条握手；relay / SSH 在实现前明确拒绝。
-        Route::Primary { host } | Route::Bearer { host } => {
+        ConnectionTarget::Primary { host } | ConnectionTarget::Bearer { host } => {
             handshake(host, descriptor, credential, client).await
         }
-        Route::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
-        Route::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
+        ConnectionTarget::Relay { .. } => Err(ConnectError::Unsupported("relay 接入尚未实现".into())),
+        ConnectionTarget::Ssh { .. } => Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into())),
     }
 }
 

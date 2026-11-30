@@ -31,10 +31,10 @@ pub(crate) async fn serve(
     web_dir: Option<PathBuf>,
 ) -> Result<(), String> {
     let app = Router::new()
-        .route("/healthz", get(|| async { "ok" }))
-        .route("/environment", get(environment_handler))
-        .route("/font", get(font_handler))
-        .route("/ws", get(ws_upgrade));
+        .target("/healthz", get(|| async { "ok" }))
+        .target("/environment", get(environment_handler))
+        .target("/font", get(font_handler))
+        .target("/ws", get(ws_upgrade));
 
     // Web 客户端：页面与 API 同源，浏览器不需要猜 server 地址，也没有 CORS。
     let app = match &web_dir {

@@ -5,9 +5,9 @@
 
 use iced::Task;
 
-use aacode_transport::Route;
+use aacode_transport::ConnectionTarget;
 use aacode_contracts::ClientKind;
-use aacode_connection::{ConnectTarget, ConnectionCatalog, Credentials, local_client};
+use aacode_connection::{ConnectRequest, ConnectionCatalog, Credentials, local_client};
 use aacode_storage::FileStorage;
 
 use crate::app::{App, Message as AppMessage};
@@ -17,8 +17,8 @@ use crate::sessions::PendingRequest;
 use crate::thread_status::ThreadStatus;
 
 /// 桌面端的连接目标：地址 + 凭据 + 自报身份（server 端「谁连过」列表用）。
-pub(crate) fn desktop_target(route: Route, credential: impl Into<String>) -> ConnectTarget {
-    ConnectTarget::new(route, credential).identifying(local_client(
+pub(crate) fn desktop_target(target: ConnectionTarget, credential: impl Into<String>) -> ConnectRequest {
+    ConnectRequest::new(target, credential).identifying(local_client(
         ClientKind::Desktop,
         crate::version::app_version(),
     ))
@@ -35,7 +35,7 @@ pub struct Connection {
     pub remote_host: String,
     pub remote_code: String,
     /// 当前订阅的连接目标（地址 + 凭据 + 期望身份）；Some 时启用 WS subscription。
-    pub active: Option<ConnectTarget>,
+    pub active: Option<ConnectRequest>,
     /// 当前连接的 host（自动连接时也要记住，供上报项目用）。
     pub connected_host: String,
     pub server: Option<ServerSession>,
@@ -92,7 +92,7 @@ impl App {
                 self.overlays.connect_menu = None;
                 // 手动连接走配对码/目录凭据，不声明期望身份（首次配对还不知道 server_id）。
                 self.connection.active =
-                    Some(desktop_target(Route::bearer(host.clone()), code));
+                    Some(desktop_target(ConnectionTarget::bearer(host.clone()), code));
                 self.connection.connected_host = host.clone();
                 self.connection.status = format!("连接 {host}…");
                 self.active_panel_mut().clear_chat();
@@ -111,7 +111,7 @@ impl App {
                         bootstrap.pid
                     );
                     self.connection.active = Some(
-                        desktop_target(Route::primary(bootstrap.host), bootstrap.token)
+                        desktop_target(ConnectionTarget::primary(bootstrap.host), bootstrap.token)
                             .expecting(bootstrap.server_id),
                     );
                     self.connection.status = "本机 server 已启动，正在连接…".to_owned();
@@ -137,7 +137,7 @@ impl App {
                         );
                         // active 变了（新端口/令牌）→ 订阅按新地址重建。
                         self.connection.active = Some(
-                            desktop_target(Route::primary(bootstrap.host), bootstrap.token)
+                            desktop_target(ConnectionTarget::primary(bootstrap.host), bootstrap.token)
                                 .expecting(bootstrap.server_id),
                         );
                         self.connection.status = "本机 server 已重启，正在连接…".to_owned();

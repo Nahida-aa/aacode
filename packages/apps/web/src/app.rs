@@ -9,12 +9,12 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use acp_types::SessionSummary;
-use aacode_transport::Route;
+use aacode_transport::ConnectionTarget;
 use aacode_contracts::{
     ClientInfo, ClientKind, ClientMessage, HostMessage, Project, ServerDescriptor,
 };
 use aacode_connection::{
-    ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionHandle, ConnectionManager,
+    ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
     ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started,
 };
 use aacode_storage::IndexedDbStorage;
@@ -582,7 +582,7 @@ async fn start_connection(generation: u64, request: Option<PairRequest>) -> Outc
         return Outcome::NeedsPairing;
     };
 
-    let target = ConnectTarget::new(Route::bearer(host), credential).identifying(web_client());
+    let target = ConnectRequest::new(ConnectionTarget::bearer(host), credential).identifying(web_client());
     let Started {
         manager,
         handle,

@@ -12,7 +12,7 @@
 | 类型库与 agent 运行时同包 | `acp_client` 同时导出 `entries`（纯投影）与 `spawn` / `session_loop`（`std::process` + `blocking`）：`packages/acp_client/src/lib.rs:5-45`、`spawn.rs:86-141` |
 | 协议层被进程栈污染 | `aacode_contracts` 依赖 `acp_client`，浏览器端被迫绕过 tokio/uuid 限制才能编译 |
 | 连接状态没有 owner | desktop 在 `server_client.rs:96-113` 自己退避、`connection.rs:239-270` 自己维护重试状态；CLI `remote.rs` 另写一套且没有重连；`aacode_transport` 只给裸通道 |
-| 传输与持久化耦合 | `packages/client`（现 `client_runtime/transport`）的 `src/lib.rs` 601 行：`Route` + 目录 + 文件存储 + 浏览器存储 + 握手 + `RemoteConnection` 全在一个文件 |
+| 传输与持久化耦合 | `packages/client`（现 `client_runtime/transport`）的 `src/lib.rs` 601 行：`ConnectionTarget` + 目录 + 文件存储 + 浏览器存储 + 握手 + `RemoteConnection` 全在一个文件 |
 | server 连接语义集中在一个文件 | `server/src/main.rs` 697 行：启动、WS 循环、Auth、分发、广播、HTTP；认证是循环里的 `code == state.code || code == state.access_token` |
 
 ## 2. 目标包图
@@ -35,7 +35,7 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 | `acp_runtime`（`packages/acp_runtime`） | spawn agent、session loop、`probe_capabilities`、`list_agent_sessions` | 被 client / protocol 依赖 |
 | `aacode_contracts`（`packages/contracts`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
 | `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
-| `aacode_transport`（`packages/client_runtime/transport`） | `Route`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
+| `aacode_transport`（`packages/client_runtime/transport`） | `ConnectionTarget`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
 | `aacode_connection`（`packages/client_runtime/connection`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
 
 目录上按层分组：`packages/client_runtime/{transport, connection}`（对齐 t3code `client-runtime` 的
@@ -44,10 +44,10 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 
 ## 3. 关键接口
 
-### 3.1 Route 不带凭据
+### 3.1 ConnectionTarget 不带凭据
 
 ```rust
-pub enum Route {                              // 变体自带数据，对齐 t3code ConnectionTarget
+pub enum ConnectionTarget {                              // 变体自带数据，对齐 t3code ConnectionTarget
     Primary { host: String },                 // 本机引导
     Bearer  { host: String },                 // 远端直连（凭据按 server_id 另取）
     Relay { environment_id: String },         // TODO：云端中转，未实现
@@ -110,7 +110,7 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - `Storage`、`FileStorage`、`LocalStorage`、`ConnectionCatalog` 从 `aacode_transport` 迁出。
 - 目录与凭据分成两个 store（需求 R8）；存储接口异步化（R9）。
 - 引入 `ConnectionManager`，用假 transport + 内存 storage 写状态机单测。
-- 验收：`packages/client_runtime/transport` 只剩 `Route`、`fetch_descriptor`、`connect` 和 `RemoteConnection`；
+- 验收：`packages/client_runtime/transport` 只剩 `ConnectionTarget`、`fetch_descriptor`、`connect` 和 `RemoteConnection`；
   目录/凭据代码零 `cfg(feature)`。
 
 ### P3 desktop / CLI 改用 `aacode_connection`（已完成）

@@ -19,7 +19,7 @@ use iced::{Element, Length, Task};
 /// `aacode_transport`），事件通道与桌面端同构。
 #[derive(Debug, Default)]
 struct App {
-    route: Option<aacode_transport::Route>,
+    target: Option<aacode_transport::ConnectionTarget>,
 }
 
 fn main() -> iced::Result {
@@ -34,8 +34,8 @@ fn update(_state: &mut App, _message: ()) -> Task<()> {
 }
 
 fn view(state: &App) -> Element<'_, ()> {
-    let status = match &state.route {
-        Some(route) => format!("已连接 {}", route.address()),
+    let status = match &state.target {
+        Some(target) => format!("已连接 {}", target.address()),
         None => "未连接：配对流程待实现".to_owned(),
     };
     container(
