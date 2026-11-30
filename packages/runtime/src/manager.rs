@@ -1,0 +1,762 @@
+//! 连接 supervisor：全仓唯一的退避与重连实现。
+//!
+//! 状态机：
+//!
+//! ```text
+//! Disconnected → Connecting → Authenticating → Ready
+//!                    ↑              │
+//!                    └── Reconnecting{attempt, reason} ←┘
+//! ```
+//!
+//! 对外只有三件事：状态变化、server 事件、不可重试的失败。
+//! 「凭据被拒 / 协议不兼容」（不可重试）与「网络断开」（可重试）由
+//! [`ConnectError::retryable`] 区分，调用方不再按错误文案猜（需求 R6）。
+//!
+//! 连接顺序固定为「探测对端（不带凭据）→ 校验身份/协议 → 才发送凭据」，
+//! 这样凭据不会发给地址上跑着的别的服务（ADR 0006）。
+
+use std::future::Future;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use aacode_client::{ConnectError, RemoteConnection, Route};
+use aacode_protocol::{ClientMessage, HostMessage, ServerDescriptor};
+use aacode_storage::Storage;
+use tokio::sync::mpsc;
+
+use crate::{ConnectionCatalog, Credentials};
+
+/// 一次连接的完整输入：去哪、用哪份凭据、期望的对端身份。
+///
+/// 凭据不在 [`Route`] 里（路由只是地址提示，不是信任来源）；首次配对时
+/// `credential` 是配对码，认证成功后会被 server 下发的长效凭据替换。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ConnectTarget {
+    pub route: Route,
+    pub credential: String,
+    /// 期望的 `server_id`：本机引导 / 目录重连时给出，首次配对时为 `None`。
+    pub expected_server_id: Option<String>,
+}
+
+impl ConnectTarget {
+    pub fn new(route: Route, credential: impl Into<String>) -> Self {
+        Self {
+            route,
+            credential: credential.into(),
+            expected_server_id: None,
+        }
+    }
+
+    /// 声明「地址上的服务必须是这个 server」：探测阶段就校验，不匹配不发明文凭据。
+    pub fn expecting(mut self, server_id: impl Into<String>) -> Self {
+        self.expected_server_id = Some(server_id.into());
+        self
+    }
+}
+
+/// 连接传输。
+///
+/// 真实现是 [`ClientConnector`]（走 `aacode_client` 的 HTTP 探测 + WS 握手），
+/// 测试用假实现替换，从而只测状态机。拆成两步是刻意的：先探测（不发凭据），
+/// 确认对端身份后再认证。
+pub trait Connector {
+    fn probe(
+        &self,
+        route: &Route,
+        expected_server_id: Option<&str>,
+    ) -> impl Future<Output = Result<ServerDescriptor, ConnectError>>;
+
+    fn authenticate(
+        &self,
+        route: &Route,
+        descriptor: &ServerDescriptor,
+        credential: &str,
+    ) -> impl Future<Output = Result<RemoteConnection, ConnectError>>;
+}
+
+/// 生产实现：`aacode_client` 的探测 + 握手。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClientConnector;
+
+impl Connector for ClientConnector {
+    async fn probe(
+        &self,
+        route: &Route,
+        expected_server_id: Option<&str>,
+    ) -> Result<ServerDescriptor, ConnectError> {
+        aacode_client::fetch_descriptor(route, expected_server_id).await
+    }
+
+    async fn authenticate(
+        &self,
+        route: &Route,
+        descriptor: &ServerDescriptor,
+        credential: &str,
+    ) -> Result<RemoteConnection, ConnectError> {
+        aacode_client::connect(route, descriptor.clone(), credential).await
+    }
+}
+
+/// 连接状态机对外可见的阶段。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionState {
+    /// 还没有开始连接（初始 / 不可重试失败后）。
+    Disconnected,
+    /// 探测对端（`GET /environment`），不发送凭据。
+    Connecting,
+    /// 已确认对端身份，正在做 WS 握手与认证。
+    Authenticating,
+    Ready {
+        descriptor: ServerDescriptor,
+        client_id: String,
+    },
+    /// 可重试的断开：`attempt` 从 1 开始递增，`reason` 给 UI 显示。
+    Reconnecting { attempt: u32, reason: String },
+}
+
+/// supervisor 交给宿主的消息。
+#[derive(Debug, Clone)]
+pub enum Event {
+    StateChanged(ConnectionState),
+    /// 已认证连接上的 server 事件。
+    Host(HostMessage),
+    /// 不可重试的失败（凭据被拒 / 协议或身份不匹配）：supervisor 已退出，
+    /// 需要用户重新配对或改地址。
+    Failed { reason: String },
+    /// 可恢复的问题（目录 / 凭据落盘失败等），不影响当前连接。
+    Warning(String),
+}
+
+/// 退避参数。
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    pub base: Duration,
+    pub max: Duration,
+    /// 连接稳定超过这个时长后，下一次断线从尝试 1 重新开始。
+    pub reset_after: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            base: Duration::from_secs(1),
+            max: Duration::from_secs(300),
+            reset_after: Duration::from_secs(30),
+        }
+    }
+}
+
+impl RetryPolicy {
+    /// 指数退避 + 抖动：`[ceiling/2, ceiling]`，ceiling 从 `2*base` 起、`max` 封顶。
+    fn delay(&self, attempt: u32) -> Duration {
+        let ceiling = (self.base * (1u32 << attempt.min(8))).min(self.max);
+        let ceiling_ms = ceiling.as_millis().max(1) as u64;
+        let jitter = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.subsec_nanos() as u64)
+            .unwrap_or(0)
+            % (ceiling_ms / 2 + 1);
+        Duration::from_millis(ceiling_ms / 2 + jitter)
+    }
+}
+
+/// 调用方手里的命令句柄：连接没就绪时命令先进队列，就绪后按序下发。
+#[derive(Debug, Clone)]
+pub struct ConnectionHandle {
+    commands: mpsc::UnboundedSender<ClientMessage>,
+}
+
+impl ConnectionHandle {
+    /// 发命令；`Err` 表示 supervisor 已退出（连接不可恢复）。
+    pub fn send(&self, message: ClientMessage) -> Result<(), String> {
+        self.commands
+            .send(message)
+            .map_err(|_| "连接已停止，命令未发送".to_owned())
+    }
+}
+
+/// [`ConnectionManager::start`] 的产物：manager 交给宿主 spawn，事件流与命令句柄留在宿主。
+pub struct Started<C: Connector, S: Storage> {
+    pub manager: ConnectionManager<C, S>,
+    pub handle: ConnectionHandle,
+    pub events: mpsc::UnboundedReceiver<Event>,
+}
+
+/// 连接 supervisor。
+///
+/// 唯一 owner：探测、认证、退避、重连、凭据更新都只在这里发生；宿主只消费
+/// [`Event`] 并往 [`ConnectionHandle`] 里发命令。
+pub struct ConnectionManager<C: Connector, S: Storage> {
+    connector: C,
+    target: ConnectTarget,
+    /// 当前使用的凭据：首次是配对码/引导令牌，认证成功后换成 server 下发的。
+    credential: String,
+    catalog: ConnectionCatalog<S>,
+    credentials: Credentials<S>,
+    policy: RetryPolicy,
+    events: mpsc::UnboundedSender<Event>,
+    commands: mpsc::UnboundedReceiver<ClientMessage>,
+}
+
+impl<C: Connector, S: Storage> ConnectionManager<C, S> {
+    /// 组装 manager 与宿主侧的句柄/事件流。不做 spawn：跑在哪个 runtime 由宿主决定。
+    pub fn start(
+        connector: C,
+        target: ConnectTarget,
+        catalog: ConnectionCatalog<S>,
+        credentials: Credentials<S>,
+        policy: RetryPolicy,
+    ) -> Started<C, S> {
+        let (events_tx, events) = mpsc::unbounded_channel();
+        let (commands_tx, commands) = mpsc::unbounded_channel();
+        let credential = target.credential.clone();
+        let manager = Self {
+            connector,
+            target,
+            credential,
+            catalog,
+            credentials,
+            policy,
+            events: events_tx,
+            commands,
+        };
+        Started {
+            manager,
+            handle: ConnectionHandle {
+                commands: commands_tx,
+            },
+            events,
+        }
+    }
+
+    /// 一直跑到「不可重试的失败」或宿主丢弃事件流 / 命令句柄为止。
+    pub async fn run(mut self) {
+        let mut attempt: u32 = 0;
+        self.emit(ConnectionState::Disconnected);
+        loop {
+            self.emit(ConnectionState::Connecting);
+            let reason = match self.connect_once().await {
+                Ok(connection) => {
+                    let stable_since = SystemTime::now();
+                    self.emit(ConnectionState::Ready {
+                        descriptor: connection.descriptor.clone(),
+                        client_id: connection.client_id.clone(),
+                    });
+                    self.persist_session(&connection).await;
+                    self.flush(&connection.outgoing);
+                    let Some(reason) = self.serve(connection).await else {
+                        // 宿主已经不要这个连接了（事件流/命令句柄关闭），别再重试。
+                        return;
+                    };
+                    if elapsed_since(stable_since) >= self.policy.reset_after {
+                        attempt = 0;
+                    }
+                    reason
+                }
+                Err(error) => {
+                    if !error.retryable() {
+                        self.emit(ConnectionState::Disconnected);
+                        let _ = self.events.send(Event::Failed {
+                            reason: error.to_string(),
+                        });
+                        return;
+                    }
+                    error.to_string()
+                }
+            };
+            attempt = attempt.saturating_add(1);
+            self.emit(ConnectionState::Reconnecting {
+                attempt,
+                reason,
+            });
+            tokio::time::sleep(self.policy.delay(attempt)).await;
+        }
+    }
+
+    /// 探测 → 认证。失败原样返回，由 `run` 决定重试还是停。
+    async fn connect_once(&mut self) -> Result<RemoteConnection, ConnectError> {
+        let descriptor = self
+            .connector
+            .probe(
+                &self.target.route,
+                self.target.expected_server_id.as_deref(),
+            )
+            .await?;
+        self.emit(ConnectionState::Authenticating);
+        self.connector
+            .authenticate(&self.target.route, &descriptor, &self.credential)
+            .await
+    }
+
+    /// 连接就绪后：记目录、记凭据，并检查凭据库是否需要更新。
+    async fn persist_session(&mut self, connection: &RemoteConnection) {
+        if let Err(error) = self
+            .catalog
+            .remember(&connection.descriptor, self.target.route.host())
+            .await
+        {
+            self.warn(format!("连接目录写入失败: {error}"));
+        }
+        if !connection.credential.is_empty() {
+            if let Err(error) = self
+                .credentials
+                .set(&connection.descriptor.server_id, &connection.credential)
+                .await
+            {
+                self.warn(format!("凭据写入失败: {error}"));
+            }
+            // 重试沿用 server 下发的长效凭据（配对码只在第一次有效）。
+            self.credential = connection.credential.clone();
+        }
+    }
+
+    /// 转发 server 事件、下发命令，直到连接断开或宿主离开。
+    ///
+    /// 返回 `Some(reason)` = 可重试断开；`None` = 宿主不再需要这个连接。
+    async fn serve(&mut self, connection: RemoteConnection) -> Option<String> {
+        let RemoteConnection {
+            mut incoming,
+            outgoing,
+            ..
+        } = connection;
+        loop {
+            tokio::select! {
+                message = incoming.recv() => match message {
+                    Some(message) => {
+                        if self.events.send(Event::Host(message)).is_err() {
+                            return None;
+                        }
+                    }
+                    None => return Some("连接已关闭，正在重连…".to_owned()),
+                },
+                command = self.commands.recv() => {
+                    // 命令句柄全部 drop 说明宿主已经不关心这条连接了。
+                    let Some(command) = command else { return None };
+                    if outgoing.send(command).is_err() {
+                        return Some("命令通道已关闭，正在重连…".to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    /// 把就绪前积压的命令按序补发（无界通道本身就是队列）。
+    fn flush(&mut self, outgoing: &mpsc::UnboundedSender<ClientMessage>) {
+        while let Ok(command) = self.commands.try_recv() {
+            if outgoing.send(command).is_err() {
+                break;
+            }
+        }
+    }
+
+    fn emit(&self, state: ConnectionState) {
+        let _ = self.events.send(Event::StateChanged(state));
+    }
+
+    fn warn(&self, message: String) {
+        let _ = self.events.send(Event::Warning(message));
+    }
+}
+
+fn elapsed_since(start: SystemTime) -> Duration {
+    SystemTime::now().duration_since(start).unwrap_or_default()
+}
+
+/// 测试专用的假 transport：按脚本返回探测/认证结果，并保留「server 端」通道。
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::*;
+    use crate::test_support::MemoryStorage;
+
+    #[derive(Debug, Clone)]
+    enum Step {
+        ProbeFails(ConnectError),
+        AuthFails(ConnectError),
+        Connects,
+    }
+
+    /// server 端：往 `events` 推 HostMessage，从 `commands` 收客户端命令。
+    struct Peer {
+        /// `None` = 模拟掉线（发送端已丢弃）。
+        events: Option<mpsc::UnboundedSender<HostMessage>>,
+        commands: mpsc::UnboundedReceiver<ClientMessage>,
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeConnector {
+        steps: Arc<Mutex<VecDeque<Step>>>,
+        peers: Arc<Mutex<Vec<Peer>>>,
+        seen_credentials: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeConnector {
+        fn scripted(steps: impl IntoIterator<Item = Step>) -> Self {
+            Self {
+                steps: Arc::new(Mutex::new(steps.into_iter().collect())),
+                peers: Arc::default(),
+                seen_credentials: Arc::default(),
+            }
+        }
+
+        fn peer_count(&self) -> usize {
+            self.peers.lock().unwrap_or_else(PoisonError::into_inner).len()
+        }
+
+        fn peers_guard(&self) -> std::sync::MutexGuard<'_, Vec<Peer>> {
+            self.peers.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn push_event(&self, index: usize, message: HostMessage) {
+            let peers = self.peers_guard();
+            let sender = peers
+                .get(index)
+                .and_then(|peer| peer.events.as_ref())
+                .expect("连接不存在或已断开");
+            sender.send(message).expect("server 端事件通道已关闭");
+        }
+
+        /// 等 server 端收到一条命令（manager 还没轮询命令通道时不要抢跑）。
+        async fn take_command(&self, index: usize) -> ClientMessage {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                {
+                    let mut peers = self.peers_guard();
+                    let peer = peers.get_mut(index).expect("连接不存在");
+                    if let Ok(command) = peer.commands.try_recv() {
+                        return command;
+                    }
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "server 端没收到命令"
+                );
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+
+        /// 模拟 server 掉线：丢掉这一条连接的事件发送端。
+        fn disconnect(&self, index: usize) {
+            let mut peers = self.peers_guard();
+            if let Some(peer) = peers.get_mut(index) {
+                peer.events = None;
+            }
+        }
+
+        fn credentials(&self) -> Vec<String> {
+            self.seen_credentials
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl Connector for FakeConnector {
+        async fn probe(
+            &self,
+            _route: &Route,
+            _expected_server_id: Option<&str>,
+        ) -> Result<ServerDescriptor, ConnectError> {
+            let next = self
+                .steps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .front()
+                .cloned();
+            match next {
+                Some(Step::ProbeFails(error)) => {
+                    self.steps
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .pop_front();
+                    Err(error)
+                }
+                // 认证失败也要先探测成功；Connects / 脚本耗尽都返回同一个 descriptor。
+                _ => Ok(descriptor()),
+            }
+        }
+
+        async fn authenticate(
+            &self,
+            _route: &Route,
+            descriptor: &ServerDescriptor,
+            credential: &str,
+        ) -> Result<RemoteConnection, ConnectError> {
+            self.seen_credentials
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(credential.to_owned());
+            let next = self
+                .steps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front();
+            if let Some(Step::AuthFails(error)) = next {
+                return Err(error);
+            }
+            let (events_tx, events_rx) = mpsc::unbounded_channel();
+            let (commands_tx, commands_rx) = mpsc::unbounded_channel();
+            self.peers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Peer {
+                    events: Some(events_tx),
+                    commands: commands_rx,
+                });
+            Ok(RemoteConnection {
+                descriptor: descriptor.clone(),
+                credential: "server-token".to_owned(),
+                client_id: "client-1".to_owned(),
+                outgoing: commands_tx,
+                incoming: events_rx,
+            })
+        }
+    }
+
+    fn descriptor() -> ServerDescriptor {
+        ServerDescriptor {
+            server_id: "s1".into(),
+            label: "测试 server".into(),
+            platform: "linux".into(),
+            machine: None,
+            version: "2027.1.1".into(),
+            channel: aacode_protocol::ServerChannel::Stable,
+            protocol_version: aacode_protocol::PROTOCOL_VERSION,
+            capabilities: aacode_protocol::ServerCapabilities {
+                agents: true,
+                session_import: true,
+                session_fork: true,
+                steering: true,
+            },
+        }
+    }
+
+    fn fast_policy() -> RetryPolicy {
+        RetryPolicy {
+            base: Duration::from_millis(1),
+            max: Duration::from_millis(5),
+            reset_after: Duration::from_secs(60),
+        }
+    }
+
+    async fn start(connector: FakeConnector, store: MemoryStorage) -> (ConnectionHandle, mpsc::UnboundedReceiver<Event>) {
+        let catalog = ConnectionCatalog::load(store.clone()).await.unwrap();
+        let credentials = Credentials::load(store).await.unwrap();
+        let target = ConnectTarget::new(Route::bearer("127.0.0.1:19999"), "pairing-code")
+            .expecting("s1");
+        let started = ConnectionManager::start(connector, target, catalog, credentials, fast_policy());
+        tokio::spawn(started.manager.run());
+        (started.handle, started.events)
+    }
+
+    /// 取下一条事件；超时直接失败（避免测试挂死）。
+    async fn next_event(events: &mut mpsc::UnboundedReceiver<Event>) -> Option<Event> {
+        tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("等待事件超时")
+    }
+
+    async fn next_state(events: &mut mpsc::UnboundedReceiver<Event>) -> Option<ConnectionState> {
+        loop {
+            match next_event(events).await {
+                Some(Event::StateChanged(state)) => return Some(state),
+                // Host / Warning 在状态断言里跳过。
+                Some(_) => continue,
+                None => return None,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn connects_and_forwards_both_directions() {
+        let connector = FakeConnector::scripted([Step::Connects]);
+        let store = MemoryStorage::default();
+        let (handle, mut events) = start(connector.clone(), store.clone()).await;
+
+        assert_eq!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Disconnected)
+        );
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Connecting));
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Authenticating));
+        match next_state(&mut events).await {
+            Some(ConnectionState::Ready { descriptor, client_id }) => {
+                assert_eq!(descriptor.server_id, "s1");
+                assert_eq!(client_id, "client-1");
+            }
+            other => panic!("期望 Ready，实际 {other:?}"),
+        }
+
+        // server → client
+        connector.push_event(
+            0,
+            HostMessage::Error {
+                message: "boom".into(),
+            },
+        );
+        match next_event(&mut events).await {
+            Some(Event::Host(HostMessage::Error { message })) => assert_eq!(message, "boom"),
+            other => panic!("期望 Host，实际 {other:?}"),
+        }
+
+        // client → server
+        handle
+            .send(ClientMessage::SessionList)
+            .expect("连接就绪后命令应能发出");
+        assert!(matches!(
+            connector.take_command(0).await,
+            ClientMessage::SessionList
+        ));
+
+        // 目录与凭据都落盘了，并且是分开的 key。
+        let catalog_text = store.load(crate::CATALOG_KEY).await.unwrap().unwrap();
+        assert!(catalog_text.contains("s1"));
+        assert!(!catalog_text.contains("server-token"), "目录不该含凭据");
+        let credentials_text = store.load(crate::CREDENTIALS_KEY).await.unwrap().unwrap();
+        assert!(credentials_text.contains("server-token"));
+    }
+
+    #[tokio::test]
+    async fn probe_failure_retries_then_connects() {
+        let connector = FakeConnector::scripted([
+            Step::ProbeFails(ConnectError::Unreachable("拒绝连接".into())),
+            Step::Connects,
+        ]);
+        let (_handle, mut events) = start(connector, MemoryStorage::default()).await;
+
+        assert_eq!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Disconnected)
+        );
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Connecting));
+        match next_state(&mut events).await {
+            Some(ConnectionState::Reconnecting { attempt, reason }) => {
+                assert_eq!(attempt, 1);
+                assert!(reason.contains("拒绝连接"));
+            }
+            other => panic!("期望 Reconnecting，实际 {other:?}"),
+        }
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Connecting));
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Authenticating));
+        assert!(matches!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Ready { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn auth_rejection_is_terminal() {
+        let connector = FakeConnector::scripted([Step::AuthFails(ConnectError::Rejected(
+            "认证失败: 配对码错误".into(),
+        ))]);
+        let (_handle, mut events) = start(connector, MemoryStorage::default()).await;
+
+        assert_eq!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Disconnected)
+        );
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Connecting));
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Authenticating));
+        // 不可重试失败：先回到 Disconnected（终态），再报原因。
+        assert_eq!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Disconnected)
+        );
+        match next_event(&mut events).await {
+            Some(Event::Failed { reason }) => {
+                assert!(reason.contains("配对码错误"), "实际: {reason}");
+            }
+            other => panic!("期望 Failed，实际 {other:?}"),
+        }
+        // supervisor 已退出：事件流关闭，且没有再出现 Reconnecting。
+        assert!(next_event(&mut events).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn disconnect_reconnects() {
+        let connector = FakeConnector::scripted([Step::Connects, Step::Connects]);
+        let (_handle, mut events) = start(connector.clone(), MemoryStorage::default()).await;
+
+        assert_eq!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Disconnected)
+        );
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Connecting));
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Authenticating));
+        assert!(matches!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Ready { .. })
+        ));
+
+        // server 端掉线：丢掉这一条连接的两端通道。
+        connector.disconnect(0);
+
+        match next_state(&mut events).await {
+            Some(ConnectionState::Reconnecting { attempt, .. }) => assert_eq!(attempt, 1),
+            other => panic!("期望 Reconnecting，实际 {other:?}"),
+        }
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Connecting));
+        assert_eq!(next_state(&mut events).await, Some(ConnectionState::Authenticating));
+        assert!(matches!(
+            next_state(&mut events).await,
+            Some(ConnectionState::Ready { .. })
+        ));
+        assert_eq!(connector.peer_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn commands_before_ready_are_queued_then_flushed() {
+        let connector = FakeConnector::scripted([
+            Step::ProbeFails(ConnectError::Unreachable("还没起来".into())),
+            Step::Connects,
+        ]);
+        let (handle, mut events) = start(connector.clone(), MemoryStorage::default()).await;
+
+        // 连接还没就绪就发命令：不该丢，也不该报错。
+        handle.send(ClientMessage::AgentList).unwrap();
+
+        loop {
+            match next_event(&mut events).await {
+                Some(Event::StateChanged(ConnectionState::Ready { .. })) => break,
+                Some(_) => continue,
+                None => panic!("supervisor 提前退出"),
+            }
+        }
+        let command = connector.take_command(0).await;
+        assert!(matches!(command, ClientMessage::AgentList));
+    }
+
+    #[tokio::test]
+    async fn reconnects_use_server_issued_credential() {
+        let connector = FakeConnector::scripted([Step::Connects, Step::Connects]);
+        let (_handle, mut events) = start(connector.clone(), MemoryStorage::default()).await;
+
+        loop {
+            match next_event(&mut events).await {
+                Some(Event::StateChanged(ConnectionState::Ready { .. })) => break,
+                Some(_) => continue,
+                None => panic!("supervisor 提前退出"),
+            }
+        }
+        connector.disconnect(0);
+        loop {
+            match next_event(&mut events).await {
+                Some(Event::StateChanged(ConnectionState::Ready { .. })) => break,
+                Some(_) => continue,
+                None => panic!("supervisor 提前退出"),
+            }
+        }
+        assert_eq!(connector.credentials(), vec!["pairing-code", "server-token"]);
+    }
+
+    #[test]
+    fn backoff_grows_and_is_capped() {
+        let policy = RetryPolicy::default();
+        let first = policy.delay(1);
+        let later = policy.delay(6);
+        assert!(first >= Duration::from_secs(1));
+        assert!(later <= Duration::from_secs(300));
+        assert!(later > first);
+    }
+}

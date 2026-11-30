@@ -14,8 +14,14 @@ enum RemoteInput {
 }
 
 pub async fn run(host: &str, code: &str) -> Result<(), String> {
-    let route = Route::Bearer { host: host.to_owned(), credential: code.to_owned() };
-    let connection = aacode_client::connect(&route).await?;
+    let route = Route::bearer(host);
+    // 探测（不发凭据）→ 认证；顺序由传输层固定，配对码不会发给地址上的其它服务。
+    let descriptor = aacode_client::fetch_descriptor(&route, None)
+        .await
+        .map_err(|error| error.to_string())?;
+    let connection = aacode_client::connect(&route, descriptor, code)
+        .await
+        .map_err(|error| error.to_string())?;
     let aacode_client::RemoteConnection {
         descriptor,
         client_id,

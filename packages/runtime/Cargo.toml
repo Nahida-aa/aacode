@@ -1,0 +1,29 @@
+[package]
+name = "aacode_runtime"
+version = "0.1.0"
+edition = "2024"
+
+# 客户端运行时的「连接那一层」：连接目录、凭据库、连接 supervisor。
+# 依赖方向固定：transport（aacode_client）→ 这里 → 桌面端 / CLI / Web / 移动端。
+# 目录与凭据只认 aacode_storage 的 key/value，不认平台 API；平台相关只有本机
+# 引导文件读取（bootstrap），由 `native` feature 隔离。
+#
+# browser 端构建：--no-default-features（bootstrap 只在同机桌面/CLI 用）。
+
+[dependencies]
+aacode_client = { workspace = true, default-features = false }
+aacode_protocol.workspace = true
+aacode_storage = { workspace = true, default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", default-features = false, features = ["sync", "time", "macros"] }
+
+[features]
+default = ["native"]
+# 传输与存储的实现由这里统一选：宿主（桌面端 / CLI / Web）只选一边。
+native = ["aacode_client/native", "aacode_storage/file"]
+browser = ["aacode_client/browser", "aacode_storage/web"]
+
+[dev-dependencies]
+aacode_config.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

@@ -5,6 +5,10 @@
 
 use iced::Task;
 
+use aacode_client::Route;
+use aacode_runtime::{ConnectTarget, ConnectionCatalog, Credentials};
+use aacode_storage::FileStorage;
+
 use crate::app::{App, Message as AppMessage};
 use crate::events;
 use crate::server_client;
@@ -21,12 +25,10 @@ pub struct ServerSession {
 pub struct Connection {
     pub remote_host: String,
     pub remote_code: String,
-    /// 当前订阅的 server route（本机引导 / 远端直连）；Some 时启用 WS subscription。
-    pub active: Option<aacode_client::Route>,
+    /// 当前订阅的连接目标（地址 + 凭据 + 期望身份）；Some 时启用 WS subscription。
+    pub active: Option<ConnectTarget>,
     /// 当前连接的 host（自动连接时也要记住，供上报项目用）。
     pub connected_host: String,
-    /// 同机引导文件里的 server_id；连接后校验，防止连错端口上的其它服务。
-    pub expected_server_id: Option<String>,
     pub server: Option<ServerSession>,
     /// server 分配给本次连接的 id（判断广播是不是自己发起的）。
     pub my_client_id: Option<String>,
@@ -45,7 +47,10 @@ pub struct Connection {
     /// 正在自动重启本机 server（防重复触发）。
     pub recovery_in_progress: bool,
     pub status: String,
-    pub catalog: aacode_client::ConnectionCatalog,
+    /// 展示用的连接目录（不含凭据）。
+    pub catalog: ConnectionCatalog<FileStorage>,
+    /// 凭据库（和目录分开落盘）。
+    pub credentials: Credentials<FileStorage>,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +65,8 @@ pub enum Message {
     LocalServerStarted(Result<crate::local_server::StartedServer, String>),
     /// 本机 server 崩溃后的自动重启结果。
     LocalServerRecovered(Result<crate::local_server::StartedServer, String>),
+    /// 连接目录 / 凭据落盘的结果（失败不阻断连接，只记录）。
+    ClientStateSaved(Result<(), String>),
     Event(server_client::Event),
 }
 
@@ -76,13 +83,10 @@ impl App {
             }
             Message::Connect { host, code } => {
                 self.overlays.connect_menu = None;
-                self.connection.active = Some(aacode_client::Route::Bearer {
-                    host: host.clone(),
-                    credential: code,
-                });
+                // 手动连接走配对码/目录凭据，不声明期望身份（首次配对还不知道 server_id）。
+                self.connection.active =
+                    Some(ConnectTarget::new(Route::bearer(host.clone()), code));
                 self.connection.connected_host = host.clone();
-                // 手动连接走配对码/目录令牌，不能再拿同机引导的 server_id 校验远端。
-                self.connection.expected_server_id = None;
                 self.connection.status = format!("连接 {host}…");
                 self.active_panel_mut().clear_chat();
                 Task::none()
@@ -90,7 +94,6 @@ impl App {
             Message::LocalServerStarted(result) => match result {
                 Ok(started) => {
                     let bootstrap = started.bootstrap;
-                    self.connection.expected_server_id = Some(bootstrap.server_id);
                     self.connection.connected_host = bootstrap.host.clone();
                     self.connection.local_server_pid = bootstrap.pid;
                     self.connection.local_server_reused = started.reused;
@@ -100,10 +103,10 @@ impl App {
                         bootstrap.host,
                         bootstrap.pid
                     );
-                    self.connection.active = Some(aacode_client::Route::Primary {
-                        host: bootstrap.host,
-                        credential: bootstrap.token,
-                    });
+                    self.connection.active = Some(
+                        ConnectTarget::new(Route::primary(bootstrap.host), bootstrap.token)
+                            .expecting(bootstrap.server_id),
+                    );
                     self.connection.status = "本机 server 已启动，正在连接…".to_owned();
                     Task::none()
                 }
@@ -118,7 +121,6 @@ impl App {
                 match result {
                     Ok(started) => {
                         let bootstrap = started.bootstrap;
-                        self.connection.expected_server_id = Some(bootstrap.server_id);
                         self.connection.connected_host = bootstrap.host.clone();
                         self.connection.local_server_pid = bootstrap.pid;
                         self.connection.local_server_reused = started.reused;
@@ -127,10 +129,10 @@ impl App {
                             bootstrap.host, bootstrap.pid
                         );
                         // active 变了（新端口/令牌）→ 订阅按新地址重建。
-                        self.connection.active = Some(aacode_client::Route::Primary {
-                            host: bootstrap.host,
-                            credential: bootstrap.token,
-                        });
+                        self.connection.active = Some(
+                            ConnectTarget::new(Route::primary(bootstrap.host), bootstrap.token)
+                                .expecting(bootstrap.server_id),
+                        );
                         self.connection.status = "本机 server 已重启，正在连接…".to_owned();
                         Task::none()
                     }
@@ -143,11 +145,18 @@ impl App {
                     }
                 }
             }
+            Message::ClientStateSaved(result) => {
+                // 目录/凭据写不进去不影响当前连接（下次连接会重写）。
+                if let Err(error) = result {
+                    eprintln!("[desktop] 保存连接状态失败: {error}");
+                }
+                Task::none()
+            }
             Message::Event(event) => match event {
                 server_client::Event::Connected {
                     descriptor,
                     client_id,
-                    access_token,
+                    credential,
                     outgoing,
                 } => {
                     self.connection.my_client_id = Some(client_id);
@@ -201,13 +210,21 @@ impl App {
                         "[desktop] 已连接 server {} ({})",
                         descriptor.label, descriptor.server_id
                     );
-                    if let Err(error) = self.connection.catalog.remember(
-                        &descriptor,
-                        &self.connection.connected_host,
-                        Some(access_token),
-                    ) {
-                        eprintln!("记录连接失败: {error}");
-                    }
+                    // 目录与凭据分开落盘（需求 R8）；写失败只告警，不影响当前连接。
+                    let catalog = self.connection.catalog.clone();
+                    let credentials = self.connection.credentials.clone();
+                    let host = self.connection.connected_host.clone();
+                    let saved_descriptor = descriptor.clone();
+                    let save = Task::perform(
+                        async move {
+                            catalog.remember(&saved_descriptor, &host).await?;
+                            credentials
+                                .set(&saved_descriptor.server_id, &credential)
+                                .await
+                        },
+                        Message::ClientStateSaved,
+                    )
+                    .map(AppMessage::Connection);
                     let session = ServerSession { outgoing };
                     // 连接前登记在本地的项目补报到 server，避免被 Projects 快照覆盖掉。
                     for project in self
@@ -233,7 +250,7 @@ impl App {
                         let _ = session.outgoing.send(message);
                     }
                     self.connection.server = Some(session);
-                    Task::none()
+                    save
                 }
                 server_client::Event::Host(message) => self.handle_host_message(message),
                 server_client::Event::Disconnected { message, retryable } => {
@@ -241,7 +258,6 @@ impl App {
                     // 可重试时保留 subscription，退避循环还在跑；致命错误才停掉。
                     if !retryable {
                         self.connection.active = None;
-                        self.connection.expected_server_id = None;
                     }
                     // 自己拉起的 dev server 退出：自动重启（t3code DesktopBackend 同款）。
                     // 复用/attach 的 server 不重启——那可能是用户手动起的，不该抢。

@@ -1,23 +1,25 @@
 //! 桌面端 ↔ aacode-server 的 iced subscription。
 //!
-//! 传输与协议在 aacode_client / aacode_protocol；这里把长连接变成
-//! iced 事件流，并像 t3code 的 EnvironmentSupervisor 那样在后台持续重连。
+//! 传输与协议在 aacode_client / aacode_protocol；这里把长连接变成 iced 事件流，
+//! 并像 t3code 的 EnvironmentSupervisor 那样在后台持续重连（P3 交给
+//! `aacode_runtime::ConnectionManager`，届时这份退避会被删掉）。
 
 use std::time::Duration;
 
+use aacode_client::{ConnectError, RemoteConnection};
 use aacode_protocol::{ClientMessage, HostMessage, ServerDescriptor};
-use aacode_client::RemoteConnection;
+use aacode_runtime::ConnectTarget;
 use iced::futures::{SinkExt, StreamExt, stream::BoxStream};
 use iced::{Subscription, stream};
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// 握手完成：descriptor + 长效令牌 + 命令通道。
+    /// 握手完成：descriptor + server 下发的长效凭据 + 命令通道。
     Connected {
         descriptor: ServerDescriptor,
         client_id: String,
-        access_token: String,
+        credential: String,
         outgoing: mpsc::UnboundedSender<ClientMessage>,
     },
     Host(HostMessage),
@@ -26,43 +28,30 @@ pub enum Event {
     Disconnected { message: String, retryable: bool },
 }
 
-/// route/身份变化时重建订阅（iced 按 data 身份区分 subscription）。
-pub fn subscription(
-    route: aacode_client::Route,
-    expected_server_id: Option<String>,
-) -> Subscription<Event> {
-    Subscription::run_with((route, expected_server_id), build)
+/// 连接目标变化时重建订阅（iced 按 data 身份区分 subscription）。
+pub fn subscription(target: ConnectTarget) -> Subscription<Event> {
+    Subscription::run_with(target, build)
 }
 
-fn build(data: &(aacode_client::Route, Option<String>)) -> BoxStream<'static, Event> {
-    let route = data.0.clone();
-    let expected_server_id = data.1.clone();
+fn build(target: &ConnectTarget) -> BoxStream<'static, Event> {
+    let target = target.clone();
     stream::channel(64, |mut output: iced::futures::channel::mpsc::Sender<Event>| async move {
         let mut failures = 0u32;
         loop {
             let connected_at = std::time::Instant::now();
-            match aacode_client::connect(&route).await {
+            match connect(&target).await {
                 Ok(connection) => {
                     let RemoteConnection {
                         descriptor,
                         client_id,
-                        access_token,
+                        credential,
                         outgoing,
                         mut incoming,
                     } = connection;
-                    if expected_server_id.as_deref().is_some_and(
-                        |expected| expected != descriptor.server_id
-                    ) {
-                        let _ = output.send(Event::Disconnected {
-                            message: "server 身份不匹配：地址上的服务不是预期的 server".into(),
-                            retryable: false,
-                        }).await;
-                        return;
-                    }
                     let _ = output.send(Event::Connected {
                         descriptor,
                         client_id,
-                        access_token,
+                        credential,
                         outgoing,
                     }).await;
                     while let Some(message) = incoming.recv().await {
@@ -80,15 +69,13 @@ fn build(data: &(aacode_client::Route, Option<String>)) -> BoxStream<'static, Ev
                     }
                 }
                 Err(error) => {
-                    let blocked = error.contains("认证失败")
-                        || error.contains("不兼容")
-                        || error.contains("身份不匹配");
+                    let retryable = error.retryable();
                     let _ = output.send(Event::Disconnected {
-                        message: error,
-                        retryable: !blocked,
+                        message: error.to_string(),
+                        retryable,
                     }).await;
-                    if blocked {
-                        // 凭据错误不会靠重试解决，交给用户重新配对。
+                    if !retryable {
+                        // 凭据错误 / 身份不匹配不会靠重试解决，交给用户重新配对。
                         return;
                     }
                 }
@@ -99,6 +86,14 @@ fn build(data: &(aacode_client::Route, Option<String>)) -> BoxStream<'static, Ev
         }
     })
     .boxed()
+}
+
+/// 探测 → 校验身份/协议 → 认证。顺序由传输层固定，凭据不会先发给地址上的其它服务。
+async fn connect(target: &ConnectTarget) -> Result<RemoteConnection, ConnectError> {
+    let descriptor =
+        aacode_client::fetch_descriptor(&target.route, target.expected_server_id.as_deref())
+            .await?;
+    aacode_client::connect(&target.route, descriptor, &target.credential).await
 }
 
 /// 指数退避 + 抖动：1s 起、300s 封顶（t3code 的 supervisor 同款区间）。

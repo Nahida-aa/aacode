@@ -306,34 +306,50 @@ impl App {
                 Task::none()
             }
             Message::ServerConnect(server_id) => {
-                // 目录里的 server 用保存的长效令牌连接（与启动时自动连接同一条路径）。
+                // 目录里的 server 用保存的长效凭据连接（与启动时自动连接同一条路径）。
                 let Some(entry) = self
                     .connection
                     .catalog
                     .entries()
-                    .iter()
+                    .into_iter()
                     .find(|entry| entry.server_id == server_id)
-                    .cloned()
                 else {
                     return Task::none();
                 };
-                let Some(route) = entry.route() else {
+                let Some(credential) = self.connection.credentials.token(&entry.server_id) else {
                     let message =
-                        format!("{} 没有保存的令牌：请用配对码重新连接一次", entry.label);
+                        format!("{} 没有保存的凭据：请用配对码重新连接一次", entry.label);
                     self.connection.status = message.clone();
                     return self.show_error_toast(message);
                 };
                 self.overlays.connect_menu = None;
-                self.connection.active = Some(route);
+                self.connection.active = Some(
+                    aacode_runtime::ConnectTarget::new(
+                        aacode_client::Route::bearer(entry.host.clone()),
+                        credential,
+                    )
+                    .expecting(entry.server_id.clone()),
+                );
                 self.connection.connected_host = entry.host.clone();
-                // 目录里记录过 server_id，连接后仍要校验地址上的服务是不是它。
-                self.connection.expected_server_id = Some(entry.server_id.clone());
                 self.connection.status = format!("连接 {}…", entry.host);
                 self.active_panel_mut().clear_chat();
                 Task::none()
             }
             Message::ServerRemove(server_id) => {
-                if let Err(error) = self.connection.catalog.remove(&server_id) {
+                // 目录与凭据都要删：只删目录会留下一份没人用的凭据。
+                let catalog = self.connection.catalog.clone();
+                let credentials = self.connection.credentials.clone();
+                Task::perform(
+                    async move {
+                        credentials.remove(&server_id).await?;
+                        catalog.remove(&server_id).await
+                    },
+                    Message::ServerRemoved,
+                )
+                .map(AppMessage::Settings)
+            }
+            Message::ServerRemoved(result) => {
+                if let Err(error) = result {
                     return self.show_error_toast(format!("移除 server 失败: {error}"));
                 }
                 Task::none()
@@ -356,7 +372,7 @@ impl App {
             .connection
             .catalog
             .entries()
-            .iter()
+            .into_iter()
             .map(|entry| {
                 let connected = self.connection.server.is_some()
                     && self.connection.connected_host == entry.host;

@@ -72,7 +72,7 @@ pub enum Message {
     Tick,
 }
 
-/// 测试不要写用户的真实连接目录：并行测试会互相覆盖，也会污染真实配置。
+/// 测试不要写用户的真实连接状态：并行测试会互相覆盖，也会污染真实配置。
 #[cfg(test)]
 fn isolate_test_catalog() {
     use std::sync::Once;
@@ -82,9 +82,17 @@ fn isolate_test_catalog() {
         let _ = std::fs::create_dir_all(&dir);
         // SAFETY: Once 保证只设置一次，且发生在任何连接目录读写之前。
         unsafe {
-            std::env::set_var("AACODE_CONNECTIONS", dir.join("connections.json"));
+            std::env::set_var("AACODE_CONNECTIONS", dir);
         }
     });
+}
+
+/// 客户端本地状态（连接目录 / 凭据）的根目录：`$AACODE_CONNECTIONS` 供 dev 与测试隔离，
+/// 否则就是数据根（`--user-data-dir` 会改写）。
+fn client_state_root() -> std::path::PathBuf {
+    std::env::var_os("AACODE_CONNECTIONS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(crate::home)
 }
 
 impl App {
@@ -103,39 +111,55 @@ impl App {
         let message_editor_min_lines = settings.agent.message_editor_min_lines;
         let max_content_width = settings.agent.max_content_width;
 
-        // 连接目录损坏时不阻断启动：丢掉连接记录即可（下次连接会重新写入）。
-        // 路径由桌面端给（--user-data-dir 会改写 home），客户端库不自己猜。
-        let catalog_file = aacode_client::catalog_path(&crate::home());
-        let catalog_store = aacode_client::FileStorage::new(catalog_file);
-        let catalog = aacode_client::ConnectionCatalog::new(catalog_store.clone()).unwrap_or_else(
-            |error| {
-                eprintln!("[desktop] 连接目录不可用，按空目录启动: {error}");
-                aacode_client::ConnectionCatalog::empty(catalog_store)
-            },
-        );
+        // 客户端本地状态：连接目录与凭据分开落盘（需求 R8）。
+        // 路径由桌面端给（--user-data-dir 会改写 home），存储层不自己猜。
+        // boot 是同步路径，而 Storage 接口是异步的；文件实现是本地小文件同步读写，
+        // block_on 不会真的阻塞（浏览器端由自己的入口异步加载）。
+        let catalog_store = aacode_storage::FileStorage::new(client_state_root());
+        let catalog = iced::futures::executor::block_on(aacode_runtime::ConnectionCatalog::load(
+            catalog_store.clone(),
+        ))
+        .unwrap_or_else(|error| {
+            eprintln!("[desktop] 连接目录不可用，按空目录启动: {error}");
+            aacode_runtime::ConnectionCatalog::empty(catalog_store)
+        });
+        let credentials_store = aacode_storage::FileStorage::new(client_state_root());
+        let credentials = iced::futures::executor::block_on(aacode_runtime::Credentials::load(
+            credentials_store.clone(),
+        ))
+        .unwrap_or_else(|error| {
+            eprintln!("[desktop] 凭据库不可用，按空库启动（需要重新配对）: {error}");
+            aacode_runtime::Credentials::empty(credentials_store)
+        });
         // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
-        // 免配对码也不会连错端口）；否则用目录里保存的远端长效令牌。
-        let (auto, expected_server_id) = match aacode_client::local_bootstrap() {
-            Some(bootstrap) => (
-                Some(aacode_client::Route::Primary {
-                    host: bootstrap.host,
-                    credential: bootstrap.token,
+        // 免配对码也不会连错端口）；否则用目录里保存的远端长效凭据。
+        let auto = match aacode_runtime::local_bootstrap(&crate::home()) {
+            Some(bootstrap) => Some(
+                aacode_runtime::ConnectTarget::new(
+                    aacode_client::Route::primary(bootstrap.host),
+                    bootstrap.token,
+                )
+                .expecting(bootstrap.server_id),
+            ),
+            // 目录里的远端：地址可达且有长效凭据才自动连（否则等用户重新配对）。
+            None => catalog
+                .entries()
+                .into_iter()
+                .filter(|entry| std::net::TcpStream::connect(&entry.host).is_ok())
+                .find_map(|entry| {
+                    let credential = credentials.token(&entry.server_id)?;
+                    Some(
+                        aacode_runtime::ConnectTarget::new(
+                            aacode_client::Route::bearer(entry.host),
+                            credential,
+                        )
+                        .expecting(entry.server_id),
+                    )
                 }),
-                Some(bootstrap.server_id),
-            ),
-            // 目录里的远端：地址可达且有长效令牌才自动连（否则等用户重新配对）。
-            None => (
-                catalog
-                    .entries()
-                    .iter()
-                    .filter(|entry| std::net::TcpStream::connect(&entry.host).is_ok())
-                    .find_map(|entry| entry.route()),
-                None,
-            ),
         };
         let connected_host = auto
             .as_ref()
-            .map(|route| route.host().to_owned())
+            .map(|target| target.route.host().to_owned())
             .unwrap_or_default();
         // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
         let remote_host_default = if !connected_host.is_empty() {
@@ -143,8 +167,9 @@ impl App {
         } else {
             catalog
                 .entries()
-                .first()
-                .map(|entry| entry.host.clone())
+                .into_iter()
+                .next()
+                .map(|entry| entry.host)
                 .unwrap_or_default()
         };
         let initial_status = if auto.is_some() {
@@ -171,7 +196,6 @@ impl App {
                     remote_code: String::new(),
                     active: auto,
                     connected_host,
-                    expected_server_id,
                     server: None,
                     my_client_id: None,
                     server_label: None,
@@ -183,6 +207,7 @@ impl App {
                     recovery_in_progress: false,
                     status: initial_status,
                     catalog,
+                    credentials,
                 },
                 toast: ToastState::default(),
             },
@@ -437,13 +462,10 @@ impl App {
             iced::system::theme_changes().map(Message::SystemThemeChanged),
             iced::time::every(std::time::Duration::from_secs(30)).map(|_| Message::Tick),
         ];
-        if let Some(route) = &self.connection.active {
+        if let Some(target) = &self.connection.active {
             subs.push(
-                crate::server_client::subscription(
-                    route.clone(),
-                    self.connection.expected_server_id.clone(),
-                )
-                .map(|event| Message::Connection(connection::Message::Event(event))),
+                crate::server_client::subscription(target.clone())
+                    .map(|event| Message::Connection(connection::Message::Event(event))),
             );
         }
         Subscription::batch(subs)
@@ -554,7 +576,7 @@ mod tests {
             crate::server_client::Event::Connected {
                 descriptor,
                 client_id: "c1".into(),
-                access_token: "t1".into(),
+                credential: "t1".into(),
                 outgoing,
             },
         )));
@@ -843,7 +865,7 @@ mod tests {
             crate::server_client::Event::Connected {
                 descriptor,
                 client_id: "c".into(),
-                access_token: "t".into(),
+                credential: "t".into(),
                 outgoing,
             },
         )));

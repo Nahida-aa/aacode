@@ -6,8 +6,8 @@ edition = "2024"
 # aacode 移动端：连桌面 / 自建 host 上的 aacode-server 的远程客户端，
 # agent 进程留在 host 上，手机不执行 agent、不碰项目文件。
 #
-# 技术栈与桌面端同源：Rust + iced，握手/认证/重连都复用 aacode_client，
-# 协议类型直接共用 aacode_protocol（不新造 DTO）。
+# 技术栈与桌面端同源：Rust + iced，握手复用 aacode_client、目录/凭据/重连
+# 复用 aacode_runtime，协议类型直接共用 aacode_protocol（不新造 DTO）。
 #
 # 当前只是架子：占位界面 + 规划说明（见 README.md），
 # Android / iOS 构建工程与配对流程都还没接。

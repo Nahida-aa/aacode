@@ -1,0 +1,24 @@
+[package]
+name = "aacode_storage"
+version = "0.1.0"
+edition = "2024"
+
+# 客户端本地键值存储：按 key 读写一段文本，不认识连接目录 / 凭据等业务字段。
+#
+# 两套实现按 feature 二选一（互斥，见 src/lib.rs 的 compile_error）：
+# - file（默认）：每个 key 一个 `{root}/{key}.json`，0600，临时文件 + rename
+# - web：window.localStorage，item key 是 `{namespace}.{key}`
+#   构建：cargo check -p aacode_storage --target wasm32-unknown-unknown \
+#         --no-default-features --features web
+
+[dependencies]
+web-sys = { version = "0.3", features = ["Storage", "Window"], optional = true }
+
+[features]
+default = ["file"]
+file = []
+web = ["dep:web-sys"]
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }

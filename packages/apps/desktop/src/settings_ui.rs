@@ -139,6 +139,8 @@ pub enum Message {
     ServerConnect(String),
     /// 从连接目录里移除某个 server（参数是 server_id）。
     ServerRemove(String),
+    /// 移除结果（目录与凭据都删完才成功）。
+    ServerRemoved(Result<(), String>),
     /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
     WindowControl(WindowControl),
     DragWindow,

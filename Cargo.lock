@@ -141,7 +141,9 @@ dependencies = [
  "aacode_client",
  "aacode_config",
  "aacode_protocol",
+ "aacode_runtime",
  "aacode_settings",
+ "aacode_storage",
  "acp_types",
  "acp_ui",
  "iced",
@@ -206,19 +208,15 @@ dependencies = [
 name = "aacode_client"
 version = "0.1.0"
 dependencies = [
- "aacode_config",
  "aacode_protocol",
  "futures",
  "gloo-net",
  "gloo-timers",
  "js-sys",
  "reqwest",
- "serde",
- "serde_json",
  "tokio",
  "tokio-tungstenite",
  "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]
@@ -242,6 +240,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "aacode_runtime"
+version = "0.1.0"
+dependencies = [
+ "aacode_client",
+ "aacode_config",
+ "aacode_protocol",
+ "aacode_storage",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "aacode_settings"
 version = "0.1.0"
 dependencies = [
@@ -257,6 +268,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aacode_storage"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "tokio",
+ "web-sys",
 ]
 
 [[package]]

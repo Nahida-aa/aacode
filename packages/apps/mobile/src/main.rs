@@ -3,8 +3,8 @@
 //! 手机是远程客户端：连桌面 / 自建 host 上的 aacode-server，看会话、回消息、
 //! 处理权限请求；agent 进程留在 host 上，手机不执行 agent。
 //!
-//! 技术栈：Rust + iced（与桌面端同一套 UI 栈）；握手、认证、重连都走
-//! [`aacode_client`]，不做第二套传输。
+//! 技术栈：Rust + iced（与桌面端同一套 UI 栈）；握手走 [`aacode_client`]，
+//! 目录 / 凭据 / 重连走 [`aacode_runtime`]，不做第二套传输。
 //!
 //! 当前只有占位界面：配对、会话、权限 UI 与 Android / iOS 构建工程都还没做，
 //! 见同目录 README.md。
@@ -15,8 +15,8 @@ use iced::{Element, Length, Task};
 
 /// 计划中的连接：骨架阶段没有配对流程，保持为空。
 ///
-/// 配对落地后由 `aacode_client::connect(&route)` 建立，事件通道与
-/// 桌面端的 `server_client` / `connection` 同构。
+/// 配对落地后由 `aacode_runtime::ConnectionManager` 建立（握手仍走
+/// `aacode_client`），事件通道与桌面端同构。
 #[derive(Debug, Default)]
 struct App {
     route: Option<aacode_client::Route>,
