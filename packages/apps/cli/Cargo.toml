@@ -4,11 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 # 纯 ACP 客户端：连外部 agent。不依赖 LLM provider、不依赖自研 agent、不读设置。
+# remote REPL 的传输走 aacode_client（与桌面端同一条握手路径）。
 [dependencies]
 acp_client.workspace = true
+aacode_client.workspace = true
 aacode_protocol.workspace = true
-futures.workspace = true
-tokio-tungstenite.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true

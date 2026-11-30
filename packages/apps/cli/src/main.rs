@@ -8,7 +8,6 @@
 //! ```
 
 mod acp;
-mod protocol;
 mod remote;
 mod session_file;
 

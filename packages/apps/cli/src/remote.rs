@@ -1,11 +1,11 @@
 //! `aacode-cli remote`：连 aacode-server 的远端 REPL。
+//!
+//! 握手与传输由 `aacode_client` 负责（和桌面端同一条路径），这里只剩 REPL 逻辑。
 
 use std::io::BufRead;
 
-use futures::{SinkExt, StreamExt};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
-
-use crate::protocol::{ClientMessage, HostMessage};
+use aacode_client::Route;
+use aacode_protocol::{ClientMessage, HostMessage, Project};
 
 /// stdin 的一行，或 EOF（管道结束）。EOF 不代表退出——agent 可能还在慢慢回。
 enum RemoteInput {
@@ -14,22 +14,31 @@ enum RemoteInput {
 }
 
 pub async fn run(host: &str, code: &str) -> Result<(), String> {
-    let url = format!("ws://{}/ws", host.trim_end_matches('/'));
-    let (ws, _) = connect_async(&url)
-        .await
-        .map_err(|error| format!("连接 {url} 失败: {error}"))?;
-    let (mut writer, mut reader) = ws.split();
-
-    writer
-        .send(Message::Text(
-            ClientMessage::Auth {
-                code: code.to_owned(),
-                cwd: std::env::current_dir().ok()
-                    .map(|path| path.to_string_lossy().into_owned()),
-            }.to_json().into(),
-        ))
-        .await
-        .map_err(|error| error.to_string())?;
+    let route = Route::Bearer { host: host.to_owned(), credential: code.to_owned() };
+    let connection = aacode_client::connect(&route).await?;
+    let aacode_client::RemoteConnection {
+        descriptor,
+        client_id,
+        outgoing,
+        mut incoming,
+        ..
+    } = connection;
+    eprintln!("连接成功：{} ({})", descriptor.label, descriptor.server_id);
+    eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
+    // 发命令走客户端库的无界通道；连接断了就是明确的错误。
+    let send = |message: ClientMessage| {
+        outgoing
+            .send(message)
+            .map_err(|_| "连接已断开，命令未发送".to_owned())
+    };
+    // 认证已在握手里完成，先拉一轮基础列表。
+    for message in [
+        ClientMessage::AgentList,
+        ClientMessage::ProjectList { after_sequence: None },
+        ClientMessage::SessionList,
+    ] {
+        send(message)?;
+    }
 
     let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<RemoteInput>();
     tokio::spawn(async move {
@@ -59,8 +68,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
         }
     });
 
-    let mut authenticated = false;
-    let mut my_client_id: Option<String> = None;
+    let my_client_id = Some(client_id);
     /// 只有 /new、/fork 发起的 SessionCreated 才切换当前会话；导入是纯登记。
     let mut select_next_created = false;
     /// `/new` 交互流程：先选项目，再选 agent。
@@ -73,36 +81,18 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
         std::collections::HashMap::new();
     let mut known_sessions: Vec<acp_client::SessionSummary> = Vec::new();
     let mut agents: Vec<acp_client::AgentDescriptor> = Vec::new();
-    let mut projects: Vec<crate::protocol::Project> = Vec::new();
+    let mut projects: Vec<Project> = Vec::new();
     let mut recent_projects: Vec<String> = Vec::new();
     let mut agent_sessions: Vec<acp_client::DiscoveredAgentSession> = Vec::new();
     let mut importing = false;
     let mut pending_prompts: Vec<String> = Vec::new();
     loop {
         tokio::select! {
-            incoming = reader.next() => {
-                let Some(Ok(Message::Text(text))) = incoming else { break };
-                let Some(message) = HostMessage::from_json(&text) else { continue };
+            message = incoming.recv() => {
+                let Some(message) = message else { break };
                 match message {
-                    HostMessage::AuthResult { ok, reason, client_id, default_cwd: cwd, access_token: _ } => {
-                        if ok {
-                            my_client_id = client_id;
-                            let _ = cwd; // 旧字段：现在 cwd 从项目取
-                            eprintln!("连接成功。 (/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
-                            authenticated = true;
-                            writer.send(Message::Text(
-                                ClientMessage::AgentList.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
-                            writer.send(Message::Text(
-                                ClientMessage::ProjectList { after_sequence: None }.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
-                            writer.send(Message::Text(
-                                ClientMessage::SessionList.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
-                        } else {
-                            return Err(format!("认证失败: {}", reason.unwrap_or_default()));
-                        }
-                    }
+                    // 握手（Auth/AuthResult）已经由 aacode_client 消费，这里不会收到。
+                    HostMessage::AuthResult { .. } => {}
                     HostMessage::SessionListed { sessions } => {
                         known_sessions = sessions;
                         print_sessions(&known_sessions);
@@ -129,10 +119,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             select_next_created = false;
                             current_session = Some(session_id.clone());
                             for prompt in pending_prompts.drain(..) {
-                                writer.send(Message::Text(
-                                    ClientMessage::Prompt { session_id: session_id.clone(), text: prompt, steer: true }
-                                        .to_json().into()
-                                )).await.map_err(|error| error.to_string())?;
+                                send(ClientMessage::Prompt {
+                                    session_id: session_id.clone(),
+                                    text: prompt,
+                                    steer: true,
+                                })?;
                             }
                         }
                     }
@@ -145,21 +136,17 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             .map(|option| option.id.clone());
                         eprintln!("权限请求: {} -> {}", prompt.title,
                             option_id.as_deref().unwrap_or("取消"));
-                        writer.send(Message::Text(
-                            ClientMessage::PermissionDecision {
-                                session_id,
-                                decision: acp_client::PermissionDecision { option_id },
-                            }.to_json().into()
-                        )).await.map_err(|error| error.to_string())?;
+                        send(ClientMessage::PermissionDecision {
+                            session_id,
+                            decision: acp_client::PermissionDecision { option_id },
+                        })?;
                     }
                     HostMessage::ElicitationRequest { session_id, prompt } => {
                         eprintln!("信息请求: {:?} -> 拒绝", prompt.mode);
-                        writer.send(Message::Text(
-                            ClientMessage::ElicitationDecision {
-                                session_id,
-                                decision: acp_client::ElicitationDecision::Decline,
-                            }.to_json().into()
-                        )).await.map_err(|error| error.to_string())?;
+                        send(ClientMessage::ElicitationDecision {
+                            session_id,
+                            decision: acp_client::ElicitationDecision::Decline,
+                        })?;
                     }
                     HostMessage::TurnEnd { stop_reason, .. } => {
                         eprintln!("[结束: {}]", stop_reason.unwrap_or_else(|| "?".into()))
@@ -260,9 +247,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     }
                     HostMessage::WorktreeCreated { project, .. } => {
                         eprintln!("worktree 已创建：{} ({})", project.title, project.path);
-                        writer.send(Message::Text(
-                            ClientMessage::ProjectList { after_sequence: None }.to_json().into()
-                        )).await.map_err(|error| error.to_string())?;
+                        send(ClientMessage::ProjectList { after_sequence: None })?;
                     }
                     HostMessage::Error { message } => eprintln!("error: {message}"),
                 }
@@ -275,12 +260,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         stdin_open = false; // 禁用 line 分支，避免 closed channel 忙循环
                     }
                     RemoteInput::Line(line) => {
-                        if !authenticated { continue; }
                         if line == "/exit" { break; }
                         if line == "/agents" {
-                            writer.send(Message::Text(
-                                ClientMessage::AgentList.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            send(ClientMessage::AgentList)?;
                             continue;
                         }
                         if awaiting_project || awaiting_new_agent {
@@ -318,10 +300,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(&agents, Some(requested)) {
                                 Ok(agent) => {
                                     select_next_created = true;
-                                    writer.send(Message::Text(
-                                        ClientMessage::SessionNew { agent, project_id }
-                                            .to_json().into()
-                                    )).await.map_err(|error| error.to_string())?;
+                                    send(ClientMessage::SessionNew { agent, project_id })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -354,12 +333,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(&agents, Some(agent)) {
                                 Ok(agent) => {
                                     select_next_created = true;
-                                    writer.send(Message::Text(
-                                        ClientMessage::SessionNew {
-                                            agent,
-                                            project_id: project_id.to_owned(),
-                                        }.to_json().into()
-                                    )).await.map_err(|error| error.to_string())?;
+                                    send(ClientMessage::SessionNew {
+                                        agent,
+                                        project_id: project_id.to_owned(),
+                                    })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -372,15 +349,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     .and_then(|options| options.iter()
                                         .find(|option| option.category == "model")),
                             ) {
-                                writer.send(Message::Text(
-                                    ClientMessage::ConfigOptionSelect {
-                                        session_id: session_id.clone(),
-                                        config_id: option.config_id.clone(),
-                                        value: acp_client::ConfigOptionValueChoice::Id {
-                                            value: value.trim().to_owned(),
-                                        },
-                                    }.to_json().into()
-                                )).await.map_err(|error| error.to_string())?;
+                                send(ClientMessage::ConfigOptionSelect {
+                                    session_id: session_id.clone(),
+                                    config_id: option.config_id.clone(),
+                                    value: acp_client::ConfigOptionValueChoice::Id {
+                                        value: value.trim().to_owned(),
+                                    },
+                                })?;
                             } else {
                                 eprintln!("当前会话没有模型选项");
                             }
@@ -390,29 +365,23 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let parts: Vec<String> = rest.split_whitespace()
                                 .map(str::to_owned).collect();
                             if let Some((command, args)) = parts.split_first() {
-                                writer.send(Message::Text(
-                                    ClientMessage::AgentAdd {
-                                        command: command.clone(),
-                                        args: args.to_vec(),
-                                        name: None,
-                                    }.to_json().into()
-                                )).await.map_err(|error| error.to_string())?;
+                                send(ClientMessage::AgentAdd {
+                                    command: command.clone(),
+                                    args: args.to_vec(),
+                                    name: None,
+                                })?;
                             }
                             continue;
                         }
                         if line == "/projects" {
-                            writer.send(Message::Text(
-                                ClientMessage::ProjectList { after_sequence: None }.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            send(ClientMessage::ProjectList { after_sequence: None })?;
                             continue;
                         }
                         if let Some(path) = line.strip_prefix("/project add ") {
-                            writer.send(Message::Text(
-                                ClientMessage::ProjectAdd {
-                                    path: path.trim().to_owned(),
-                                    title: None,
-                                }.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            send(ClientMessage::ProjectAdd {
+                                path: path.trim().to_owned(),
+                                title: None,
+                            })?;
                             continue;
                         }
                         if let Some(rest) = line.strip_prefix("/project rename ") {
@@ -420,33 +389,23 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let id = parts.next().unwrap_or("").trim().to_owned();
                             let title = parts.next().unwrap_or("").trim().to_owned();
                             if !id.is_empty() && !title.is_empty() {
-                                writer.send(Message::Text(
-                                    ClientMessage::ProjectUpdate { id, title }.to_json().into()
-                                )).await.map_err(|error| error.to_string())?;
+                                send(ClientMessage::ProjectUpdate { id, title })?;
                             }
                             continue;
                         }
                         if let Some(id) = line.strip_prefix("/project remove ") {
-                            writer.send(Message::Text(
-                                ClientMessage::ProjectRemove { id: id.trim().to_owned() }
-                                    .to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            send(ClientMessage::ProjectRemove { id: id.trim().to_owned() })?;
                             continue;
                         }
                         if let Some(path) = line.strip_prefix("/project browse ") {
-                            writer.send(Message::Text(
-                                ClientMessage::ProjectBrowse { path: path.trim().to_owned() }
-                                    .to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            send(ClientMessage::ProjectBrowse { path: path.trim().to_owned() })?;
                             continue;
                         }
                         if importing {
                             importing = false;
                             match parse_import_selection(&line, &agent_sessions, &agents) {
                                 Ok(selections) => {
-                                    writer.send(Message::Text(
-                                        ClientMessage::SessionImport { selections }.to_json().into()
-                                    )).await.map_err(|error| error.to_string())?;
+                                    send(ClientMessage::SessionImport { selections })?;
                                 }
                                 Err(error) => eprintln!("导入选择无效: {error}"),
                             }
@@ -459,9 +418,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     .filter(|name| !name.is_empty()).collect::<Vec<_>>())
                                 .unwrap_or_default();
                             importing = true;
-                            writer.send(Message::Text(
-                                ClientMessage::AgentListSessions { agents: selected }.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            send(ClientMessage::AgentListSessions { agents: selected })?;
                             continue;
                         }
                         if line == "/help" {
@@ -476,9 +433,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let requested = line.strip_prefix("/capabilities ").map(str::trim);
                             match pick_agent(&agents, requested) {
                                 Ok(agent) => {
-                                    writer.send(Message::Text(
-                                        ClientMessage::Capabilities { agent }.to_json().into()
-                                    )).await.map_err(|error| error.to_string())?;
+                                    send(ClientMessage::Capabilities { agent })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -496,10 +451,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(&agents, Some(requested)) {
                                 Ok(agent) => {
                                     select_next_created = true;
-                                    writer.send(Message::Text(
-                                        ClientMessage::SessionFork { agent, parent_session_id: parent }
-                                            .to_json().into()
-                                    )).await.map_err(|error| error.to_string())?;
+                                    send(ClientMessage::SessionFork {
+                                        agent,
+                                        parent_session_id: parent,
+                                    })?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -507,17 +462,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if line == "/close" {
                             if let Some(id) = current_session.clone() {
-                                writer.send(Message::Text(
-                                    ClientMessage::SessionClose { session_id: id }.to_json().into()
-                                )).await.map_err(|error| error.to_string())?;
+                                send(ClientMessage::SessionClose { session_id: id })?;
                             }
                             continue;
                         }
                         if line == "/sessions" {
                             // 重新查询，拿到最新的元信息（含归档标记）。
-                            writer.send(Message::Text(
-                                ClientMessage::SessionList.to_json().into()
-                            )).await.map_err(|error| error.to_string())?;
+                            send(ClientMessage::SessionList)?;
                             continue;
                         }
                         if line == "/archive" {
@@ -540,9 +491,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             eprintln!("没有会话：输入 /new 创建后再发消息。消息未发送：{line}");
                             continue;
                         };
-                        writer.send(Message::Text(
-                            ClientMessage::Prompt { session_id, text: line, steer: true }.to_json().into(),
-                        )).await.map_err(|error| error.to_string())?;
+                        send(ClientMessage::Prompt { session_id, text: line, steer: true })?;
                     }
                 }
             }
@@ -670,7 +619,7 @@ fn print_sessions(sessions: &[acp_client::SessionSummary]) {
     }
 }
 
-fn print_projects(projects: &[crate::protocol::Project], recent: &[String]) {
+fn print_projects(projects: &[Project], recent: &[String]) {
     if projects.is_empty() {
         eprintln!("还没有项目。输入 /project add <path> 添加（server 所在设备上的绝对路径）。");
         return;

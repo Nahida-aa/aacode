@@ -121,14 +121,13 @@ dependencies = [
 name = "aacode-cli"
 version = "0.1.0"
 dependencies = [
+ "aacode_client",
  "aacode_protocol",
  "acp_client",
  "dirs",
- "futures",
  "serde",
  "serde_json",
  "tokio",
- "tokio-tungstenite",
 ]
 
 [[package]]
