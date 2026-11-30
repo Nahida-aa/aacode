@@ -2,7 +2,7 @@
 
 use std::net::SocketAddr;
 
-pub use aacode_protocol::AuthPolicy;
+pub use aacode_contracts::AuthPolicy;
 
 /// 桌面端拉起 server 时设置的环境变量（见 `packages/apps/desktop/src/local_server.rs`）。
 pub const MANAGED_BY_ENV: &str = "AACODE_SERVER_MANAGED_BY";

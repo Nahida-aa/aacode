@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aacode_protocol::LocalBootstrap;
+use aacode_contracts::LocalBootstrap;
 
 /// 引导文件位置：`$AACODE_LOCAL_SERVER` 优先，否则 `{home}/local_server.json`。
 pub fn bootstrap_path(home: &Path) -> PathBuf {

@@ -7,7 +7,7 @@ edition = "2024"
 # 基于 aa-stack 的 aa_git（git CLI）与 aa_fs（文件系统），不依赖 iced / server。
 
 [dependencies]
-aacode_protocol.workspace = true
+aacode_contracts.workspace = true
 aa_git.workspace = true
 aa_fs.workspace = true
 

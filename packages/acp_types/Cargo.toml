@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 # ACP 领域类型：纯 serde DTO、thread 投影、permission / elicitation 提示结构。
-# 刻意不依赖进程、stdio、tokio runtime：协议层（aacode_protocol）与浏览器端
+# 刻意不依赖进程、stdio、tokio runtime：协议层（aacode_contracts）与浏览器端
 # 只依赖这一层，agent 进程相关的一切在 acp_runtime。
 
 [dependencies]

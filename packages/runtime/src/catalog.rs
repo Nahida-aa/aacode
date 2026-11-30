@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
-use aacode_protocol::ServerDescriptor;
+use aacode_contracts::ServerDescriptor;
 use aacode_storage::Storage;
 use serde::{Deserialize, Serialize};
 
@@ -134,9 +134,9 @@ mod tests {
             platform: "linux".into(),
             machine: Some("desktop".into()),
             version: "2027.1.1".into(),
-            channel: aacode_protocol::ServerChannel::Stable,
-            protocol_version: aacode_protocol::PROTOCOL_VERSION,
-            auth: aacode_protocol::AuthPolicy::RemoteReachable,
+            channel: aacode_contracts::ServerChannel::Stable,
+            protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            auth: aacode_contracts::AuthPolicy::RemoteReachable,
         }
     }
 

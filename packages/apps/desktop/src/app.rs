@@ -277,7 +277,7 @@ impl App {
             return;
         };
         if let Some(server) = &self.connection.server {
-            let _ = server.outgoing.send(aacode_protocol::ClientMessage::ConfigOptionSelect {
+            let _ = server.outgoing.send(aacode_contracts::ClientMessage::ConfigOptionSelect {
                 session_id,
                 config_id,
                 value: acp_types::ConfigOptionValueChoice::Id { value },
@@ -328,7 +328,7 @@ impl App {
                 if let (Some(session_id), Some(server)) =
                     (self.sessions.current.clone(), &self.connection.server)
                 {
-                    let _ = server.outgoing.send(aacode_protocol::ClientMessage::Cancel {
+                    let _ = server.outgoing.send(aacode_contracts::ClientMessage::Cancel {
                         session_id,
                     });
                 }
@@ -342,7 +342,7 @@ impl App {
                             if let acp_types::ConfigOptionKind::Boolean { current_value } = &option.kind {
                                 if let Some(server) = &self.connection.server {
                                     let _ = server.outgoing.send(
-                                        aacode_protocol::ClientMessage::ConfigOptionSelect {
+                                        aacode_contracts::ClientMessage::ConfigOptionSelect {
                                             session_id,
                                             config_id: option.config_id.clone(),
                                             value: acp_types::ConfigOptionValueChoice::Boolean {
@@ -620,9 +620,9 @@ mod tests {
     use super::*;
 
     /// 已连上 server、且 server 配了一个 agent 的 app（握手最小版）。
-    fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_protocol::ClientMessage>)
+    fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMessage>)
     {
-        use aacode_protocol::ServerDescriptor;
+        use aacode_contracts::ServerDescriptor;
         use acp_types::AgentDescriptor;
 
         let (mut app, _) = App::boot();
@@ -633,9 +633,9 @@ mod tests {
             platform: "linux".into(),
             machine: None,
             version: "0.1.0".into(),
-            channel: aacode_protocol::ServerChannel::Stable,
+            channel: aacode_contracts::ServerChannel::Stable,
             protocol_version: 1,
-            auth: aacode_protocol::AuthPolicy::RemoteReachable,
+            auth: aacode_contracts::AuthPolicy::RemoteReachable,
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {
@@ -646,7 +646,7 @@ mod tests {
         )));
         let agent = AgentDescriptor::local("fake", "aacode-fake-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(aacode_protocol::HostMessage::Agents {
+            crate::server_client::Event::Host(aacode_contracts::HostMessage::Agents {
                 agents: vec![agent],
                 revision: 1,
             }),
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn gui_renders_server_projects_and_new_thread_uses_current_agent() {
-        use aacode_protocol::HostMessage;
+        use aacode_contracts::HostMessage;
 
         let (mut app, mut rx) = connected_app();
         let project = crate::overlays::test_project("p1", "tmp-project", Some("main"));
@@ -705,7 +705,7 @@ mod tests {
         assert!(app.overlays.new_thread_menu.is_none(), "选择后菜单应关闭");
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMessage::SessionNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p1");
                 found = true;
@@ -718,7 +718,7 @@ mod tests {
     /// server 建好 worktree 后：切到新项目，并在当前 agent 下起一条新会话。
     #[test]
     fn worktree_created_switches_project_and_starts_thread() {
-        use aacode_protocol::HostMessage;
+        use aacode_contracts::HostMessage;
 
         let (mut app, mut rx) = connected_app();
         let _ = app.update(Message::Connection(connection::Message::Event(
@@ -741,7 +741,7 @@ mod tests {
 
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_protocol::ClientMessage::SessionNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMessage::SessionNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p2");
                 found = true;
@@ -823,7 +823,7 @@ mod tests {
     /// 权限请求不再被自动批准：状态停在 Approval，用户点按钮后才回传决策。
     #[test]
     fn permission_request_waits_for_user_decision() {
-        use aacode_protocol::HostMessage;
+        use aacode_contracts::HostMessage;
         use acp_types::{PermissionOptionInfo, PermissionPrompt};
 
         let (mut app, mut outgoing) = connect_test_server();
@@ -866,14 +866,14 @@ mod tests {
         );
         assert!(matches!(
             outgoing.try_recv(),
-            Ok(aacode_protocol::ClientMessage::PermissionDecision { .. })
+            Ok(aacode_contracts::ClientMessage::PermissionDecision { .. })
         ));
     }
 
     /// ACP 的 state update / TurnEnd 驱动侧边栏状态。
     #[test]
     fn acp_state_updates_thread_status() {
-        use aacode_protocol::HostMessage;
+        use aacode_contracts::HostMessage;
         use acp_types::{ThreadEntry, ThreadState};
 
         let (mut app, _) = connect_test_server();
@@ -904,9 +904,9 @@ mod tests {
 
     fn connect_test_server() -> (
         App,
-        tokio::sync::mpsc::UnboundedReceiver<aacode_protocol::ClientMessage>,
+        tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMessage>,
     ) {
-        use aacode_protocol::ServerDescriptor;
+        use aacode_contracts::ServerDescriptor;
 
         let (mut app, _) = App::boot();
         let (outgoing, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -916,9 +916,9 @@ mod tests {
             platform: "linux".into(),
             machine: None,
             version: "0.1".into(),
-            channel: aacode_protocol::ServerChannel::Stable,
+            channel: aacode_contracts::ServerChannel::Stable,
             protocol_version: 1,
-            auth: aacode_protocol::AuthPolicy::RemoteReachable,
+            auth: aacode_contracts::AuthPolicy::RemoteReachable,
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {

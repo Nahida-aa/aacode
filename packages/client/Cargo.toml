@@ -13,7 +13,7 @@ edition = "2024"
 #         --no-default-features --features browser
 
 [dependencies]
-aacode_protocol.workspace = true
+aacode_contracts.workspace = true
 futures.workspace = true
 gloo-net = { version = "0.6", default-features = false, features = ["http", "json", "websocket"], optional = true }
 gloo-timers = { version = "0.3", features = ["futures"], optional = true }

@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use aacode_protocol::LocalBootstrap;
+use aacode_contracts::LocalBootstrap;
 use aacode_runtime::read_bootstrap;
 
 /// 我们拉起的 server 子进程，进程存活期间必须持有（kill_on_drop 在 Drop 时杀掉）。
@@ -34,7 +34,7 @@ fn server_binary() -> PathBuf {
 
 /// dev 构建：默认自己起一份，避免连到上一次构建的旧进程。
 fn is_dev() -> bool {
-    crate::version::channel() == aacode_protocol::ServerChannel::Dev
+    crate::version::channel() == aacode_contracts::ServerChannel::Dev
 }
 
 /// `AACODE_ATTACH_LOCAL=1`：dev 下改为连已有 server（手动在另一个终端起的那个）。

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use aa_fs::{CreateOptions, Fs};
-use aacode_protocol::RepositorySummary;
+use aacode_contracts::RepositorySummary;
 
 /// Zed `git.worktree_directory` 的默认值：仓库旁边的 `worktrees` 目录。
 const WORKTREE_DIRECTORY: &str = "worktrees";

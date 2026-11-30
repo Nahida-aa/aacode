@@ -9,7 +9,7 @@
 //! 当前只有占位界面：配对、会话、权限 UI 与 Android / iOS 构建工程都还没做，
 //! 见同目录 README.md。
 
-use aacode_protocol::PROTOCOL_VERSION;
+use aacode_contracts::PROTOCOL_VERSION;
 use iced::widget::{button, column, container, text};
 use iced::{Element, Length, Task};
 

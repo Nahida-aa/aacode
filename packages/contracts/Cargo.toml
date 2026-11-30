@@ -1,9 +1,9 @@
 [package]
-name = "aacode_protocol"
+name = "aacode_contracts"
 version = "0.1.0"
 edition = "2024"
 
-# client↔server 的 UI 同步协议：server / CLI / GUI 共用一份，避免三份拷贝漂移。
+# client↔server 的 wire 契约：server / CLI / GUI 共用一份，避免三份拷贝漂移。
 
 [dependencies]
 acp_types.workspace = true

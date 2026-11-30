@@ -16,7 +16,7 @@ pub use policy::AuthPolicy;
 
 use std::net::SocketAddr;
 
-use aacode_protocol::{
+use aacode_contracts::{
     AuthFailure, AuthSource, ClientInfo, ClientSummary, PROTOCOL_VERSION, protocol_compatible,
 };
 use tokio::sync::broadcast;
@@ -208,7 +208,7 @@ pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Auth, AuthAttempt, AuthPolicy, Session};
-    use aacode_protocol::{
+    use aacode_contracts::{
         AuthFailure, AuthSource, ClientInfo, ClientKind, PROTOCOL_VERSION,
     };
     use std::net::SocketAddr;

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use acp_runtime::SessionInput;
 use acp_types::ConfigOptionChoice;
-use aacode_protocol::{ClientMessage, HostMessage, Project};
+use aacode_contracts::{ClientMessage, HostMessage, Project};
 use aacode_worktree::{create_linked_worktree, repository_summary};
 use axum::{
     extract::{

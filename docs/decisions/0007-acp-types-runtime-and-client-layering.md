@@ -10,7 +10,7 @@
 
 1. `acp_client` 同时是类型库与 agent 运行时：`lib.rs:5-45` 把 `entries`（纯投影）与
    `spawn` / `session_loop`（`std::process` + `blocking`）一起导出。
-2. `aacode_protocol` 依赖 `acp_client`，于是浏览器端为了编译通过，需要绕 tokio / uuid
+2. `aacode_contracts` 依赖 `acp_client`，于是浏览器端为了编译通过，需要绕 tokio / uuid
    的平台限制（`packages/acp_client/Cargo.toml` 的 wasm target 依赖就是补丁）。
 3. `aacode_client` 把传输（`fetch_descriptor` / `connect`）、持久化（`ConnectionCatalog` /
    `FileStorage` / `LocalStorage`）和凭据（`Route` 内嵌 credential）放在一个文件（601 行）。
@@ -20,8 +20,8 @@
 ## 当时的想法（选项）
 
 - **A. 继续用 feature 门控现有三个包**：改动小，但 `acp_client` 仍是两种职责的混合体，
-  `aacode_protocol` 依旧把运行时依赖拖进客户端；每加一个端就多一处 `cfg` 分支。
-- **B. 按 crate 重切**（采纳）：`acp_types` / `acp_runtime` / `aacode_protocol` /
+  `aacode_contracts` 依旧把运行时依赖拖进客户端；每加一个端就多一处 `cfg` 分支。
+- **B. 按 crate 重切**（采纳）：`acp_types` / `acp_runtime` / `aacode_contracts` /
   `aacode_storage` / `aacode_transport` / `aacode_runtime`，依赖单向。
 - **C. 保持 monolith，只抽一个 client-runtime**：解决重连重复，但协议层仍依赖进程栈，
   浏览器/移动端继续背平台补丁。
@@ -29,7 +29,7 @@
 ## 验证
 
 - `wasm32-unknown-unknown` 编译曾因 `uuid` 随机源与 `tokio/rt-multi-thread` 失败；
-  这两项都来自 `aacode_protocol → acp_client → agent-client-protocol` 这条链。
+  这两项都来自 `aacode_contracts → acp_client → agent-client-protocol` 这条链。
   协议层需要的只是 DTO，不需要 spawn 能力。
 - 纯投影模块（`entries.rs` 294 行、`config_options.rs` 124 行）与运行时模块
   （`spawn.rs` 182 行、`session_loop.rs` 597 行）在文件层面已可分开。
@@ -39,7 +39,7 @@
 
 1. **拆 `acp_types` 与 `acp_runtime`**：DTO、事件投影、permission/elicitation 提示结构进
    `acp_types`；spawn、session loop、能力探测、会话发现进 `acp_runtime`。
-2. **`aacode_protocol` 只依赖 `acp_types`**，禁止任何运行时依赖；浏览器/移动端的协议层
+2. **`aacode_contracts` 只依赖 `acp_types`**，禁止任何运行时依赖；浏览器/移动端的协议层
    是"天然可编译"，不再依赖平台补丁。
 3. **客户端三层**：`aacode_transport`（Route 不含凭据、descriptor 校验、WS 握手）→
    `aacode_runtime`（目录、凭据、连接 supervisor、事件流）→ 各端只做投影；

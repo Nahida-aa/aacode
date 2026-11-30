@@ -6,7 +6,7 @@
 use std::io::BufRead;
 
 use aacode_client::Route;
-use aacode_protocol::{ClientKind, ClientMessage, HostMessage, Project};
+use aacode_contracts::{ClientKind, ClientMessage, HostMessage, Project};
 use aacode_runtime::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event as RemoteEvent, RetryPolicy, local_client,

@@ -1,6 +1,6 @@
 //! ACP 领域类型：纯数据与纯投影，不认识进程、stdio、tokio runtime。
 //!
-//! 协议层（`aacode_protocol`）只依赖这一层；需要 spawn agent、跑 session 循环、
+//! 协议层（`aacode_contracts`）只依赖这一层；需要 spawn agent、跑 session 循环、
 //! 探测能力的部分在 `acp_runtime`。
 
 pub mod agent_info;

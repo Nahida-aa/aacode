@@ -11,7 +11,7 @@ acp_runtime.workspace = true
 acp_types.workspace = true
 aacode_agents.workspace = true
 aacode_config.workspace = true
-aacode_protocol.workspace = true
+aacode_contracts.workspace = true
 aacode_worktree.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time"] }
 axum.workspace = true

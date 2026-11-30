@@ -28,7 +28,7 @@ compile_error!(
 #[cfg(feature = "native")]
 use std::time::Duration;
 
-use aacode_protocol::{
+use aacode_contracts::{
     AuthFailure, ClientInfo, ClientMessage, HostMessage, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_MIN,
     ServerDescriptor, protocol_compatible,
 };

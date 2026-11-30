@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use aacode_protocol::{Project, ProjectEntry};
+use aacode_contracts::{Project, ProjectEntry};
 
 const MAX_ENTRIES: usize = 500;
 

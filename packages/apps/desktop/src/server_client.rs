@@ -6,7 +6,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use aacode_protocol::{ClientMessage, HostMessage, ServerDescriptor};
+use aacode_contracts::{ClientMessage, HostMessage, ServerDescriptor};
 use aacode_runtime::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionManager, ConnectionState,
     Credentials, Event as RuntimeEvent, RetryPolicy,

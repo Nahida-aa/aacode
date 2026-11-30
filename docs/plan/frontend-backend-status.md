@@ -13,7 +13,7 @@
 
 ```text
 desktop (iced GUI)  ─┐
-aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_protocol) ─→ aacode-server
+aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_contracts) ─→ aacode-server
 远端 CLI/手机(未来) ─┘                                              │
                                                                     │ ACP
                                                                     ▼
@@ -26,7 +26,7 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_protocol) ─→ aa
   （`docs/architecture-boundaries.md:12-16`）。
 - **传输**：axum Router 承载 `GET /healthz`、`GET /environment`、`GET /ws`
   （`packages/apps/server/src/main.rs:120-127`）；不再有裸 `TcpStream`。
-- **协议**：`aacode_protocol`（`packages/protocol/src/lib.rs`）是唯一 wire 契约，
+- **协议**：`aacode_contracts`（`packages/contracts/src/lib.rs`）是唯一 wire 契约，
   server / CLI / desktop 共用；载荷复用 `acp_client` 领域类型（有意的技术债，
   `docs/plan/remote-minimal-design.md:189`）。ADR 0004 决定不迁 fnrpc。
 - **desktop 只走 server 一条路径**：没有本地直连 agent 的并存路径；
@@ -90,7 +90,7 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_protocol) ─→ aa
 ## 5. 编译实测（2026-11-30）
 
 ```sh
-cargo check -p aacode-desktop -p aacode-server -p aacode_protocol \
+cargo check -p aacode-desktop -p aacode-server -p aacode_contracts \
   -p aacode_client -p aacode_worktree -p acp_types -p acp_runtime -p aacode-cli
 # Finished —— 核心链路与 CLI 全部通过
 ```

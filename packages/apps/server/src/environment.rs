@@ -3,7 +3,7 @@
 //! 对齐 t3code 的 `/.well-known/t3/environment`：未认证、轻量、配对前可读。
 //! server_id 落到配置文件，跨重启稳定；客户端用它做连接目录的 key。
 
-pub use aacode_protocol::{
+pub use aacode_contracts::{
     AuthPolicy, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
 };
 
@@ -371,7 +371,7 @@ fn local_bootstrap_path() -> Result<std::path::PathBuf, String> {
 /// server 启动成功后写引导文件：GUI 同机自动连接只读这里，
 /// 不会误连默认端口上的其它服务。
 pub fn write_local_bootstrap(server_id: &str, host: &str, token: &str) -> Result<(), String> {
-    use aacode_protocol::LocalBootstrap;
+    use aacode_contracts::LocalBootstrap;
 
     let path = local_bootstrap_path()?;
     let bootstrap = LocalBootstrap {

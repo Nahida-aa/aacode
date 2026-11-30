@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use aacode_client::Route;
-use aacode_protocol::{ClientKind, ClientMessage, ClientSummary, HostMessage};
+use aacode_contracts::{ClientKind, ClientMessage, ClientSummary, HostMessage};
 use aacode_runtime::{
     ClientConnector, ConnectTarget, ConnectionCatalog, ConnectionHandle, ConnectionManager,
     ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started, local_client,

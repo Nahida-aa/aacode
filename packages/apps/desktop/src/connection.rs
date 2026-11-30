@@ -6,7 +6,7 @@
 use iced::Task;
 
 use aacode_client::Route;
-use aacode_protocol::ClientKind;
+use aacode_contracts::ClientKind;
 use aacode_runtime::{ConnectTarget, ConnectionCatalog, Credentials, local_client};
 use aacode_storage::FileStorage;
 
@@ -27,7 +27,7 @@ pub(crate) fn desktop_target(route: Route, credential: impl Into<String>) -> Con
 /// 已连接 server 的句柄。命令通道由 subscription 建立后回传。
 #[derive(Debug)]
 pub struct ServerSession {
-    pub outgoing: tokio::sync::mpsc::UnboundedSender<aacode_protocol::ClientMessage>,
+    pub outgoing: tokio::sync::mpsc::UnboundedSender<aacode_contracts::ClientMessage>,
 }
 
 /// 应用状态：连接与 server 句柄。
@@ -48,7 +48,7 @@ pub struct Connection {
     /// server 版本（ServerDescriptor.version），用于和桌面端自己的版本比对。
     pub server_version: Option<String>,
     /// server 发布通道：dev 构建之间版本串天然不同，不做版本不一致提示。
-    pub server_channel: Option<aacode_protocol::ServerChannel>,
+    pub server_channel: Option<aacode_contracts::ServerChannel>,
     /// 本机 server 进程 pid（dev 下用来确认连的是哪一个）。
     pub local_server_pid: Option<u32>,
     /// 是否复用了已经在跑的 server（而不是本次拉起的）。
@@ -168,12 +168,12 @@ impl App {
                     // 兼容性不看版本号（那是 protocol_version 的活），这里只回答「谁更新」。
                     let client_version = crate::version::app_version();
                     let version_note =
-                        if descriptor.channel == aacode_protocol::ServerChannel::Dev
-                            || crate::version::channel() == aacode_protocol::ServerChannel::Dev
+                        if descriptor.channel == aacode_contracts::ServerChannel::Dev
+                            || crate::version::channel() == aacode_contracts::ServerChannel::Dev
                         {
                             format!(" · v{} · dev", descriptor.version)
                         } else {
-                            match aacode_protocol::compare_versions(
+                            match aacode_contracts::compare_versions(
                                 &descriptor.version,
                                 &client_version,
                             ) {
@@ -190,7 +190,7 @@ impl App {
                         };
                     // dev 下把「连的是哪个本机进程」也显示出来：手动起的和桌面端起的很容易混。
                     let local_note = if crate::version::channel()
-                        == aacode_protocol::ServerChannel::Dev
+                        == aacode_contracts::ServerChannel::Dev
                     {
                         match (self.connection.local_server_reused, self.connection.local_server_pid)
                         {
@@ -220,17 +220,17 @@ impl App {
                     {
                         let _ = session
                             .outgoing
-                            .send(aacode_protocol::ClientMessage::ProjectAdd {
+                            .send(aacode_contracts::ClientMessage::ProjectAdd {
                                 path: project.path.clone(),
                                 title: Some(project.title.clone()),
                             });
                     }
                     for message in [
-                        aacode_protocol::ClientMessage::AgentList,
-                        aacode_protocol::ClientMessage::ProjectList {
+                        aacode_contracts::ClientMessage::AgentList,
+                        aacode_contracts::ClientMessage::ProjectList {
                             after_sequence: self.projects.sequence,
                         },
-                        aacode_protocol::ClientMessage::SessionList,
+                        aacode_contracts::ClientMessage::SessionList,
                     ] {
                         let _ = session.outgoing.send(message);
                     }
@@ -243,7 +243,7 @@ impl App {
                     // 自己拉起的 dev server 退出：自动重启（t3code DesktopBackend 同款）。
                     // 复用/attach 的 server 不重启——那可能是用户手动起的，不该抢。
                     if !self.connection.recovery_in_progress
-                        && crate::version::channel() == aacode_protocol::ServerChannel::Dev
+                        && crate::version::channel() == aacode_contracts::ServerChannel::Dev
                         && !self.connection.local_server_reused
                         && self.connection.local_server_pid.is_some()
                         && crate::local_server::owned_server_exited()
@@ -278,8 +278,8 @@ impl App {
     }
 
     /// 把 server 推送翻译成 GUI 状态与侧边栏内容。
-    fn handle_host_message(&mut self, message: aacode_protocol::HostMessage) -> Task<AppMessage> {
-        use aacode_protocol::HostMessage;
+    fn handle_host_message(&mut self, message: aacode_contracts::HostMessage) -> Task<AppMessage> {
+        use aacode_contracts::HostMessage;
         match message {
             HostMessage::SessionListed { sessions } => {
                 self.sessions.server_sessions = sessions;
@@ -325,7 +325,7 @@ impl App {
                     for agent in ready_agents {
                         let _ = session
                             .outgoing
-                            .send(aacode_protocol::ClientMessage::Capabilities { agent });
+                            .send(aacode_contracts::ClientMessage::Capabilities { agent });
                     }
                 }
                 self.connection.status = if self.sessions.agents.is_empty() {

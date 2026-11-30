@@ -1,5 +1,5 @@
-//! client↔server 的 UI 同步协议。
-//! 载荷直接复用 acp_types 领域类型；server / CLI / GUI 共用这一份。
+//! client↔server 的 wire 契约。
+//! 载荷直接复用 acp_types 领域类型；server / CLI / GUI 共用这一份，两端都依赖它。
 
 use acp_types::{
     AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, ConfigOption,

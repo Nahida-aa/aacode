@@ -19,7 +19,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use aacode_client::{ConnectError, RemoteConnection, Route};
-use aacode_protocol::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
+use aacode_contracts::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
 
@@ -567,9 +567,9 @@ mod tests {
             platform: "linux".into(),
             machine: None,
             version: "2027.1.1".into(),
-            channel: aacode_protocol::ServerChannel::Stable,
-            protocol_version: aacode_protocol::PROTOCOL_VERSION,
-            auth: aacode_protocol::AuthPolicy::RemoteReachable,
+            channel: aacode_contracts::ServerChannel::Stable,
+            protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            auth: aacode_contracts::AuthPolicy::RemoteReachable,
         }
     }
 

@@ -23,7 +23,7 @@ pub struct NewThreadMenu {
     pub project_id: String,
     /// 项目所在仓库摘要。Zed 在 `project.repositories(cx).is_empty()` 时
     /// 连分隔线和 worktree 子菜单都不画，所以这里要在打开菜单时算好。
-    pub repository: Option<aacode_protocol::RepositorySummary>,
+    pub repository: Option<aacode_contracts::RepositorySummary>,
     /// `Create New Worktree…` 子菜单左上角；None = 未展开。
     pub worktree_menu: Option<iced::Point>,
 }
@@ -39,7 +39,7 @@ pub struct WorktreeDialog {
     /// 输入中的 worktree 名。
     pub name: String,
     /// 所在仓库，用来提示目标目录。
-    pub repository: aacode_protocol::RepositorySummary,
+    pub repository: aacode_contracts::RepositorySummary,
 }
 
 /// 菜单宽度（Zed `CONTEXT_MENU_MIN_WIDTH`）。
@@ -163,7 +163,7 @@ impl App {
                 };
                 let _ = session
                     .outgoing
-                    .send(aacode_protocol::ClientMessage::WorktreeCreate {
+                    .send(aacode_contracts::ClientMessage::WorktreeCreate {
                         project_id: dialog.project_id.clone(),
                         name: name.clone(),
                         base_branch: dialog.base_branch.clone(),
@@ -430,7 +430,7 @@ fn new_thread_menu_overlay<'a>(
     theme: &'a AppTheme,
     viewport: iced::Size,
     menu: &'a NewThreadMenu,
-    project: Option<&'a aacode_protocol::Project>,
+    project: Option<&'a aacode_contracts::Project>,
     is_active: bool,
 ) -> Element<'a, AppMessage> {
     let margin = NEW_THREAD_MENU_MARGIN;
@@ -494,9 +494,9 @@ fn new_thread_menu_overlay<'a>(
 /// `header("New Thread In…")` + workspace 行（带 Check）+ 分隔线 + worktree 子菜单触发器。
 fn new_thread_menu_content<'a>(
     theme: &'a AppTheme,
-    project: Option<&'a aacode_protocol::Project>,
+    project: Option<&'a aacode_contracts::Project>,
     is_active: bool,
-    repository: &'a Option<aacode_protocol::RepositorySummary>,
+    repository: &'a Option<aacode_contracts::RepositorySummary>,
 ) -> Element<'a, AppMessage> {
     let colors = theme.colors();
 
@@ -565,7 +565,7 @@ fn new_thread_menu_content<'a>(
 /// - 项目根在仓库子目录里：显示 `文件夹/worktree`。
 fn new_thread_workspace_label<'a>(
     theme: &'a AppTheme,
-    project: Option<&'a aacode_protocol::Project>,
+    project: Option<&'a aacode_contracts::Project>,
 ) -> Element<'a, AppMessage> {
     let colors = theme.colors();
     let Some(project) = project else {
@@ -595,7 +595,7 @@ struct WorkspaceMenuLabel {
     secondary: Option<String>,
 }
 
-fn workspace_menu_label(project: &aacode_protocol::Project) -> WorkspaceMenuLabel {
+fn workspace_menu_label(project: &aacode_contracts::Project) -> WorkspaceMenuLabel {
     let folder = folder_name(&project.path).unwrap_or_else(|| project.title.clone());
     let Some(repository) = &project.repository else {
         return WorkspaceMenuLabel {
@@ -639,7 +639,7 @@ fn trim_end_slash(path: &str) -> &str {
 /// 以及当前分支（不同才出现）。
 fn new_thread_worktree_content<'a>(
     theme: &'a AppTheme,
-    repository: &'a aacode_protocol::RepositorySummary,
+    repository: &'a aacode_contracts::RepositorySummary,
 ) -> Element<'a, AppMessage> {
     let mut items = column![].spacing(0);
     for branch in worktree_base_branches(repository) {
@@ -654,7 +654,7 @@ fn new_thread_worktree_content<'a>(
 }
 
 /// 可作 base 的分支：默认分支在前，当前分支不同则追加；detached HEAD 不列。
-fn worktree_base_branches(repository: &aacode_protocol::RepositorySummary) -> Vec<String> {
+fn worktree_base_branches(repository: &aacode_contracts::RepositorySummary) -> Vec<String> {
     let mut branches = vec![repository.default_branch.clone()];
     if repository.current_branch != "HEAD" && !branches.contains(&repository.current_branch) {
         branches.push(repository.current_branch.clone());
@@ -810,14 +810,14 @@ pub(crate) fn test_project(
     id: &str,
     title: &str,
     repository: Option<&str>,
-) -> aacode_protocol::Project {
+) -> aacode_contracts::Project {
     let root = format!("/tmp/aacode-{id}");
-    aacode_protocol::Project {
+    aacode_contracts::Project {
         id: id.to_owned(),
         path: root.clone(),
         title: title.to_owned(),
         created_at: "0".into(),
-        repository: repository.map(|branch| aacode_protocol::RepositorySummary {
+        repository: repository.map(|branch| aacode_contracts::RepositorySummary {
             root: root.clone(),
             default_branch: branch.to_owned(),
             current_branch: branch.to_owned(),
@@ -939,7 +939,7 @@ mod tests {
     /// 菜单行的标签随 git 状态变化（Zed `workspace_menu_worktree_labels`）。
     #[test]
     fn workspace_row_label_follows_repository_state() {
-        use aacode_protocol::{Project, RepositorySummary};
+        use aacode_contracts::{Project, RepositorySummary};
 
         let project = |path: &str, repository: Option<RepositorySummary>| Project {
             id: "p1".into(),

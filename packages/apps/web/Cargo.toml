@@ -10,7 +10,7 @@ edition = "2024"
 # server 用 `aacode-server up --web-dir=<dist>` 托管，并在启动信息里给出带配对码的地址。
 #
 # 传输 / 存储 / 重连与桌面端同源：aacode_client(browser) + aacode_storage(web) +
-# aacode_runtime，协议直接用 aacode_protocol，不新造 DTO。
+# aacode_runtime，协议直接用 aacode_contracts，不新造 DTO。
 
 [dependencies]
 # 条目投影是纯逻辑，native 目标也要能编译与单测。
@@ -18,7 +18,7 @@ acp_types.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 aacode_client = { workspace = true, default-features = false, features = ["browser"] }
-aacode_protocol.workspace = true
+aacode_contracts.workspace = true
 aacode_runtime = { workspace = true, default-features = false, features = ["browser"] }
 aacode_storage = { workspace = true, default-features = false, features = ["web"] }
 # iced 的 web 出口：wgpu 打开渲染后端，webgl 走浏览器 WebGL，字体随包（浏览器没有系统字体）。

@@ -134,7 +134,7 @@ impl App {
             let id = self.sessions.current.clone().unwrap();
             let _ = session
                 .outgoing
-                .send(aacode_protocol::ClientMessage::Prompt {
+                .send(aacode_contracts::ClientMessage::Prompt {
                     session_id: id,
                     text,
                     steer: true,
@@ -155,7 +155,7 @@ impl App {
             (Some(agent), Some(session)) => {
                 let _ = session
                     .outgoing
-                    .send(aacode_protocol::ClientMessage::SessionNew { agent, project_id, model: None });
+                    .send(aacode_contracts::ClientMessage::SessionNew { agent, project_id, model: None });
             }
             _ => {
                 self.connection.status = "需要先连接 server 才能新建会话".to_owned();
@@ -305,7 +305,7 @@ impl App {
                     let _ =
                         server
                             .outgoing
-                            .send(aacode_protocol::ClientMessage::PermissionDecision {
+                            .send(aacode_contracts::ClientMessage::PermissionDecision {
                                 session_id,
                                 decision: acp_types::PermissionDecision { option_id },
                             });
@@ -324,7 +324,7 @@ impl App {
                     let _ =
                         server
                             .outgoing
-                            .send(aacode_protocol::ClientMessage::ElicitationDecision {
+                            .send(aacode_contracts::ClientMessage::ElicitationDecision {
                                 session_id,
                                 decision,
                             });

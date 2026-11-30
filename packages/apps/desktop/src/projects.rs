@@ -15,7 +15,7 @@ use crate::sidebar::{ProjectGroupInfo, ThreadInfo};
 /// 应用状态：项目相关。
 #[derive(Debug, Default)]
 pub struct Projects {
-    pub list: Vec<aacode_protocol::Project>,
+    pub list: Vec<aacode_contracts::Project>,
     pub recent: Vec<String>,
     /// 已应用的项目增量版本号；用于忽略过期广播和断线续传。
     pub sequence: Option<u64>,
@@ -69,7 +69,7 @@ impl App {
                 if let Some(session) = &self.connection.server {
                     let _ = session
                         .outgoing
-                        .send(aacode_protocol::ClientMessage::ProjectAdd {
+                        .send(aacode_contracts::ClientMessage::ProjectAdd {
                             path: path.to_string_lossy().into_owned(),
                             title: None,
                         });
@@ -80,7 +80,7 @@ impl App {
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "project".into());
-                    self.projects.list.push(aacode_protocol::Project {
+                    self.projects.list.push(aacode_contracts::Project {
                         id: id.clone(),
                         path: path.to_string_lossy().into_owned(),
                         title,
@@ -142,7 +142,7 @@ impl App {
     }
 
     /// 追加/更新项目：同 id 或同路径的 local 占位被 server 项目替换。
-    pub(crate) fn upsert_project(&mut self, project: aacode_protocol::Project) {
+    pub(crate) fn upsert_project(&mut self, project: aacode_contracts::Project) {
         self.projects.list.retain(|item| {
             item.id != project.id && !(item.id.starts_with("local:") && item.path == project.path)
         });

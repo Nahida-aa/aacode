@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aacode_protocol::{
+use aacode_contracts::{
     AuthFailure, ClientInfo, ClientKind, ClientMessage, HostMessage, PROTOCOL_VERSION,
 };
 use futures::{SinkExt, StreamExt};

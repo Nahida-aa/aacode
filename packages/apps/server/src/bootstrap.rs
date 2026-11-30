@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use aacode_protocol::HostMessage;
+use aacode_contracts::HostMessage;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 

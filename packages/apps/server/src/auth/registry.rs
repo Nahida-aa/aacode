@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use aacode_protocol::{AuthSource, ClientInfo, ClientKind, ClientSummary};
+use aacode_contracts::{AuthSource, ClientInfo, ClientKind, ClientSummary};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -250,7 +250,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::{ClientRegistry, format_utc};
-    use aacode_protocol::{AuthSource, ClientInfo, ClientKind};
+    use aacode_contracts::{AuthSource, ClientInfo, ClientKind};
 
     fn registry() -> ClientRegistry {
         let dir = std::env::temp_dir().join(format!("aacode-registry-{:x}", rand::random::<u64>()));
@@ -262,7 +262,7 @@ mod tests {
             label: label.to_owned(),
             kind: ClientKind::Cli,
             version: "2027.1.1".to_owned(),
-            protocol_version: aacode_protocol::PROTOCOL_VERSION,
+            protocol_version: aacode_contracts::PROTOCOL_VERSION,
         }
     }
 

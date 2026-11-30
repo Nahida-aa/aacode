@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aacode_protocol::HostMessage;
+use aacode_contracts::HostMessage;
 use axum::body::Bytes;
 use tokio::sync::broadcast;
 

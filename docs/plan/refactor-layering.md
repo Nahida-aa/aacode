@@ -10,7 +10,7 @@
 | 问题 | 证据 |
 |---|---|
 | 类型库与 agent 运行时同包 | `acp_client` 同时导出 `entries`（纯投影）与 `spawn` / `session_loop`（`std::process` + `blocking`）：`packages/acp_client/src/lib.rs:5-45`、`spawn.rs:86-141` |
-| 协议层被进程栈污染 | `aacode_protocol` 依赖 `acp_client`，浏览器端被迫绕过 tokio/uuid 限制才能编译 |
+| 协议层被进程栈污染 | `aacode_contracts` 依赖 `acp_client`，浏览器端被迫绕过 tokio/uuid 限制才能编译 |
 | 连接状态没有 owner | desktop 在 `server_client.rs:96-113` 自己退避、`connection.rs:239-270` 自己维护重试状态；CLI `remote.rs` 另写一套且没有重连；`aacode_client` 只给裸通道 |
 | 传输与持久化耦合 | `packages/client/src/lib.rs` 601 行：`Route` + 目录 + 文件存储 + 浏览器存储 + 握手 + `RemoteConnection` 全在一个文件 |
 | server 连接语义集中在一个文件 | `server/src/main.rs` 697 行：启动、WS 循环、Auth、分发、广播、HTTP；认证是循环里的 `code == state.code || code == state.access_token` |
@@ -18,7 +18,7 @@
 ## 2. 目标包图
 
 ```text
-acp_types ──────────────► aacode_protocol ──────────────┐
+acp_types ──────────────► aacode_contracts ──────────────┐
    ▲                                                     │
    └── acp_runtime ─────► server                         │
                                                          │
@@ -27,13 +27,13 @@ aacode_storage ◄── aacode_runtime ──► desktop / cli / web / mobile
                 aacode_transport
 ```
 
-依赖单向，**不允许反向**：`aacode_protocol` 不认识 `acp_runtime`；`aacode_transport` 不认识目录与凭据；`aacode_runtime` 不认识任何平台 API。
+依赖单向，**不允许反向**：`aacode_contracts` 不认识 `acp_runtime`；`aacode_transport` 不认识目录与凭据；`aacode_runtime` 不认识任何平台 API。
 
 | 包（目录） | 只负责 | 禁止 |
 |---|---|---|
 | `acp_types`（`packages/acp_types`） | 纯 serde DTO、线程投影、permission/elicitation 提示结构 | 进程、stdio、tokio runtime |
 | `acp_runtime`（`packages/acp_runtime`） | spawn agent、session loop、`probe_capabilities`、`list_agent_sessions` | 被 client / protocol 依赖 |
-| `aacode_protocol`（`packages/protocol`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
+| `aacode_contracts`（`packages/contracts`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
 | `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
 | `aacode_transport`（`packages/transport`，由 `packages/client` 更名） | `Route`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
 | `aacode_runtime`（`packages/runtime`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
@@ -91,9 +91,9 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - `acp_runtime`（`packages/acp_runtime`）：`spawn`、`session`、`session_v1`、`session_loop`、
   `probe_capabilities`、`list_agent_sessions`、权限 / elicitation 交互通道；
   `AcpAgentSpec::from_descriptor` 取代 `AgentDescriptor::spec()`。
-- `aacode_protocol` 只依赖 `acp_types`；desktop / agents / CLI / server 按需分别依赖两个包。
+- `aacode_contracts` 只依赖 `acp_types`；desktop / agents / CLI / server 按需分别依赖两个包。
 - 验收：`cargo check --workspace --all-targets`、`cargo test --workspace` 通过；
-  `cargo tree -p aacode_protocol --target wasm32-unknown-unknown` 里没有
+  `cargo tree -p aacode_contracts --target wasm32-unknown-unknown` 里没有
   `blocking` / `async-process` / `tokio` / `libc` / `uuid`——协议层已完全脱离进程栈与随机源。
 
 ### P2 拆 `aacode_storage` / `aacode_runtime`（已完成）
@@ -159,7 +159,7 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
     `ServeDir` 静态托管、`default_web_dir`、`find_system_font`。
   - `ws.rs`：`ws_upgrade` + `handle_client`（认证后的全部 `ClientMessage` 分发）+ `with_repository`。
   - `auth/`：策略、配对码、客户端登记表与撤销（不含命令分发）。
-- 删除 `server/src/protocol.rs`，全部引用直接用 `aacode_protocol`。
+- 删除 `server/src/protocol.rs`，全部引用直接用 `aacode_contracts`。
 - 验收：`main.rs` < 150 行（实际 39 行）；单文件不再同时持有认证与命令分发。
   `cargo check -p aacode-server --all-targets`、`cargo test -p aacode-server`（39 项）通过。
 

@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use acp_types::SessionSummary;
 use aacode_client::Route;
-use aacode_protocol::{
+use aacode_contracts::{
     ClientInfo, ClientKind, ClientMessage, HostMessage, Project, ServerDescriptor,
 };
 use aacode_runtime::{
