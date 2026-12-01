@@ -65,6 +65,10 @@
     与 `EventLog.sequence`（壳/线程各一条游标命名空间）
   - 所以 t3code `coveredRunOrdinals: { from, to }` 要表达的东西，
     我们可以用条目序号 / revision 范围等价表达（是否需要取决于 §4 的审核结果）
+  - **但两者都是会话内计数**：条目从不落盘，重开线程由 agent 重放后重建，
+    `revision` 从 0 重新计，`EventLog.sequence` 也是内存里的一条环形缓冲——
+    它们不是 t3code 那种跨重启稳定、可持久引用的 run 身份。真要做持久覆盖追踪，
+    得把区间随 pending 一起落盘（或另存稳定 id），不能直接拿 revision 当外键
 - `ThreadEntry` 只有 `UserText` / `Assistant` / `ToolCall` / `ContextCompaction` / `State` / `Usage`
 - `thread_store.rs` 的 `handle()` 已实现 `session/resume`（v2 直调 + `replayFrom: Start`；v1 翻译为 `session/load`）
 
