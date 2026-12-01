@@ -20,6 +20,8 @@ pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabiliti
 pub use agent_client_protocol_schema::v2::ElicitationContentValue;
 pub use agent_client_protocol_schema::v2::Implementation as V2Implementation;
 pub use agent_client_protocol_schema::v2::InitializeResponse as V2InitializeResponse;
+/// `_meta` 的协议原生类型；v1/v2 同型（`serde_json::Map<String, serde_json::Value>`）。
+pub use agent_client_protocol_schema::v2::Meta;
 pub use agent_client_protocol_schema::v2::ProvidersCapabilities as V2ProvidersCapabilities;
 pub use agent_client_protocol_schema::v2::SessionUpdate as V2Update;
 /// ACP 协议版本（v1/v2 共用同一 schema 原生类型）。

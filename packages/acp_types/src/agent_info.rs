@@ -286,6 +286,14 @@ impl AcpSessionCapabilitiesView<'_> {
 pub struct AcpAgentCapabilitiesView<'a>(&'a AcpInitializeResponse);
 
 impl<'a> AcpAgentCapabilitiesView<'a> {
+    /// 协议原生的 `_meta`（v1/v2 `AgentCapabilities.meta` 同型，均为 `serde_json::Map`）。
+    pub fn meta(self) -> Option<&'a crate::Meta> {
+        match self.0 {
+            AcpInitializeResponse::V1(init) => init.agent_capabilities.meta.as_ref(),
+            AcpInitializeResponse::V2(init) => init.capabilities.meta.as_ref(),
+        }
+    }
+
     /// 协议原生的 providers 能力声明（v2 `AgentCapabilities.providers`，unstable；v1 返回 None）。
     pub fn providers(self) -> Option<&'a crate::V2ProvidersCapabilities> {
         match self.0 {
