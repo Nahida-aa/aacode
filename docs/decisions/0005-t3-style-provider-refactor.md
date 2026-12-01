@@ -157,15 +157,15 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
 - 端到端实测：fake-agent（`--fork`）返回 `protocol=v2 list=是 resume=是 close=是 fork=是`，
   首次探测广播一次、两次命令直发两次；缓存文件写入正确。
 
-补充（2026-12-01）：`AcpProbeCapabilities` 这个可序列化投影层的必要性来自
-**缓存需要序列化**，不是「统一展示」。Zed 同样要统一展示 v1/v2 agent，但它靠
+补充（2026-12-01）：我们比 Zed 多的是一个**需求**（能力要缓存到磁盘，需要可序列化表示），
+不是"多了一个层"，也不应限定该需求的实现方式。Zed 同样要统一展示 v1/v2 agent，靠
 `Rc<dyn AgentConnection>` trait 接口 + 已有统一数据结构解决（`agent_connection_store.rs:27-29`、
-`connection.rs:495-503`），能力只作为运行时字段存于连接、无 serde derive，明确注释
-「A snapshot belongs to the live process, not to a session or a saved agent configuration」
-（`connection.rs:210`）。`dyn AgentConnection` 无法 serialize，而我们要把能力缓存到磁盘，
-因此必须有可序列化的统一结构。投影层兼做展示统一是合理副作用，不是必要性。
-因此当前设计是：`AcpProbeCapabilities`（可序列化投影，负责缓存）+ `initialize_response`/
-`providers`（协议原生字段，负责保真与协议升级）并存，不要因为「看起来重复」删掉任何一方。
+`connection.rs:495-503`）；统一展示不是我们特有。Zed 的能力只作为运行时字段存于连接、
+无 serde derive，明确注释「A snapshot belongs to the live process, not to a session or a
+saved agent configuration」（`connection.rs:210`）。`dyn AgentConnection` 无法 serialize，
+满足不了我们的缓存需求；但满足序列化的方式不止当前的可序列化结构一种。
+因此当前设计里协议原生字段（`initialize_response`/`providers`）负责保真与协议升级，
+序列化表示与之并存，不要因为「看起来重复」删掉任何一方。
 
 第 2 步（模型目录 + deferred session）仍未做，需要单独决策。
 

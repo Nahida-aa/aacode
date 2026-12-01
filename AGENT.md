@@ -8,15 +8,15 @@
 
 只有在协议类型**确实无法表达**我们的扩展时，才定义新结构，并且应把协议原生类型**嵌入**新结构，而不是把它的字段拆散重抄。
 
-### 可序列化投影层的必要性（Zed 对照）
+### 缓存序列化需求（Zed 对照）
 
-我们有一个 Zed 没有的可序列化投影层 `AcpProbeCapabilities`：它的必要性来自**缓存需要序列化**，而不是"统一展示"。
+我们比 Zed 多的是一个**需求**：能力要缓存到磁盘（TTL + 冷启动水合），因此需要可序列化表示；不是"多了一个层"，也不应把这个需求限定为某种实现方式。
 
-- Zed 同样要统一展示来自 v1/v2 的 agent，但它靠 `Rc<dyn AgentConnection>` trait 接口 + 已有的统一数据结构（如 `AgentSessionInfo`）解决，不依赖一个可序列化的能力结构；
-- Zed 的能力只作为运行时字段存于连接（v1 `agent_capabilities`、v2 `initialize_response`），均无 serde derive；重连走重新 `connect → initialize`，能力重新获取。它明确注释「A snapshot belongs to the live process, not to a session or a saved agent configuration」；
-- `dyn AgentConnection` 无法 serialize，而 aacode 要把能力缓存到磁盘（TTL + 冷启动水合），因此必须有可序列化的统一结构。投影层同时兼做展示统一是合理设计，但那是副作用，不是必要性。
+- Zed 同样要统一展示来自 v1/v2 的 agent，靠 `Rc<dyn AgentConnection>` trait 接口 + 已有的统一数据结构（如 `AgentSessionInfo`）解决；统一展示不是我们特有的需求。
+- Zed 的能力只作为运行时字段存于连接（v1 `agent_capabilities`、v2 `initialize_response`），均无 serde derive；重连走重新 `connect → initialize`，能力重新获取。它明确注释「A snapshot belongs to the live process, not to a session or a saved agent configuration」。
+- 我们没有照搬 Zed 的 trait 对象方案，是因为 `dyn AgentConnection` 无法 serialize、满足不了缓存需求；但满足该需求的方式不止一种（当前用可序列化的 `AcpProbeCapabilities`，也可以是别的可序列化表示）。不要把这个需求与某个具体结构绑定。
 
-结论：投影层负责序列化，原生类型字段（如 `initialize_response`、`providers`）负责保真与协议升级——两者并存是正确设计，不要因为"看起来重复"而删掉任何一方。
+结论：协议原生字段（如 `initialize_response`、`providers`）负责保真与协议升级；序列化表示与原生字段并存是合理设计，不要因为"看起来重复"就删掉任何一方。
 
 参考源码与文档：
 - ACP schema crate：`agent-client-protocol-schema`（本机 `~/.cargo/registry/src/` 下，当前 1.21.2），v1/v2 `agent.rs` 是能力/initialize 类型的权威定义。
