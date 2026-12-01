@@ -191,6 +191,11 @@ impl App {
                 if self.settings.window == Some(window_id) {
                     return Task::none();
                 }
+                // 标题栏标题正在编辑时，Enter 交给输入框的 on_submit 处理，
+                // 不要当成「发送提示词」。
+                if self.chrome.title_editing {
+                    return Task::none();
+                }
                 if let Some(text) = self
                     .active_panel_mut()
                     .update(acp_ui::Message::PromptEnter(newline))

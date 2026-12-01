@@ -5,11 +5,21 @@
 
 use aa_ui_iced::{WindowButtonLayout, WindowControl};
 use iced::widget::{column, container, row};
-use iced::{Element, Length, Task, window};
+use iced::{window, Element, Length, Task};
 use workspace::SidebarSide;
 
 use crate::app::{App, Message as AppMessage};
 use crate::settings_ui;
+
+/// 标题栏标题输入框的 iced Id：双击进入编辑时用它聚焦。
+fn title_input_id() -> iced::widget::Id {
+    iced::widget::Id::from("title-bar-thread-title")
+}
+
+/// 非编辑态标题容器的 Id（测试定位 / 双击命中）。
+fn title_label_id() -> iced::widget::Id {
+    iced::widget::Id::from("title-bar-thread-label")
+}
 
 /// 应用状态：窗口级 UI（指针、焦点、拖拽、按钮布局）。
 #[derive(Debug)]
@@ -25,6 +35,10 @@ pub struct Chrome {
     pub viewport: iced::Size,
     /// 主窗口焦点（标题栏活跃/非活跃取色）。
     pub main_focused: bool,
+    /// 标题栏线程标题处于编辑态（双击进入）。
+    pub title_editing: bool,
+    /// 编辑态输入框的内容。
+    pub title_buffer: String,
 }
 
 impl Chrome {
@@ -36,6 +50,8 @@ impl Chrome {
             last_cursor: None,
             viewport: iced::Size::new(1280.0, 800.0),
             main_focused: true,
+            title_editing: false,
+            title_buffer: String::new(),
         }
     }
 }
@@ -56,6 +72,16 @@ pub enum Message {
     WindowClosed(window::Id),
     /// 点搜索按钮（占位，还没设计搜索行为）。
     Search,
+    /// 双击标题栏中的线程标题，进入编辑态（消息携带当前标题作为初值）。
+    TitleBeginEdit(String),
+    /// 标题输入框内容变化。
+    TitleEdit(String),
+    /// 提交标题（Enter）。失焦提交尚未接入，见 TODO。
+    TitleCommit,
+    /// 取消编辑（Esc）。
+    TitleCancel,
+    /// 全局 Esc 按键（仅编辑态才取消；由 events::on_event 转发）。
+    TitleEscapePressed,
 }
 
 impl App {
@@ -139,6 +165,98 @@ impl App {
                 Task::none()
             }
             Message::Search => Task::none(),
+            Message::TitleBeginEdit(title) => {
+                self.chrome.title_editing = true;
+                self.chrome.title_buffer = title;
+                iced::widget::operation::focus::<AppMessage>(title_input_id())
+            }
+            Message::TitleEdit(value) => {
+                self.chrome.title_buffer = value;
+                Task::none()
+            }
+            Message::TitleCommit => {
+                self.chrome.title_editing = false;
+                // TODO: 提交标题 —— 写本地 title_override（Zed
+                // thread_metadata_store::set_title_override 同款），协议层若 agent
+                // 支持 set_title 再同步；当前只有交互骨架，不改会话数据。
+                Task::none()
+            }
+            Message::TitleCancel => {
+                self.chrome.title_editing = false;
+                Task::none()
+            }
+            Message::TitleEscapePressed => {
+                if self.chrome.title_editing {
+                    self.chrome.title_editing = false;
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// 标题栏里的线程标题（当前会话的 title，没定则 "New Thread"）。
+    fn current_title(&self) -> String {
+        self.sessions
+            .current
+            .as_deref()
+            .and_then(|id| {
+                self.sessions
+                    .server_sessions
+                    .iter()
+                    .find(|session| session.thread_id == id)
+            })
+            .and_then(|session| session.title.as_deref())
+            .unwrap_or("New Thread")
+            .to_owned()
+    }
+
+    /// 标题栏线程标题：非编辑态是 hover 高亮的按钮（双击进编辑），
+    /// 编辑态是带 id 的文本输入框（Enter 提交 / Esc 取消）。
+    fn view_title(&self) -> Element<'_, AppMessage> {
+        let colors = self.theme_palette.colors();
+        if self.chrome.title_editing {
+            iced::widget::text_input("", &self.chrome.title_buffer)
+                .id(title_input_id())
+                .size(13.)
+                .width(iced::Length::Fixed(240.0))
+                .padding([2, 4])
+                .on_input(|value| AppMessage::Chrome(Message::TitleEdit(value)))
+                .on_submit(AppMessage::Chrome(Message::TitleCommit))
+                .style(move |_, _| iced::widget::text_input::Style {
+                    background: iced::Background::Color(colors.element_background),
+                    border: iced::Border {
+                        color: colors.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    icon: colors.text_muted,
+                    placeholder: colors.text_placeholder,
+                    value: colors.text,
+                    selection: colors.text_accent,
+                })
+                .into()
+        } else {
+            let title = self.current_title();
+            // hover 高亮走 button::Status（技术态不进 App 业务状态）；
+            // 无 on_press 让 button 吃掉按下事件，避免触发整条标题栏的拖拽。
+            let button =
+                iced::widget::button(iced::widget::text(title).size(13.).color(colors.text))
+                    .padding([2, 4])
+                    .style(move |_, status| iced::widget::button::Style {
+                        background: match status {
+                            iced::widget::button::Status::Hovered => {
+                                Some(iced::Background::Color(colors.ghost_element_hover))
+                            }
+                            _ => None,
+                        },
+                        text_color: colors.text,
+                        ..iced::widget::button::Style::default()
+                    });
+            iced::widget::container(iced::widget::mouse_area(button).on_double_click(
+                AppMessage::Chrome(Message::TitleBeginEdit(self.current_title())),
+            ))
+            .id(title_label_id())
+            .into()
         }
     }
 
@@ -179,28 +297,10 @@ impl App {
             );
         }
 
-        // 标题用当前 Thread 的标题；标题还没定（title=None）或无选中会话时
-        // 显示 "New Thread"，不再叫 "Agent"，也不把内部 id（s1）当用户标题。
-        let title_text = self
-            .sessions
-            .current
-            .as_deref()
-            .and_then(|id| {
-                self.sessions
-                    .server_sessions
-                    .iter()
-                    .find(|session| session.thread_id == id)
-            })
-            .and_then(|session| session.title.as_deref())
-            .unwrap_or("New Thread")
-            .to_owned();
-        let title = iced::widget::text(title_text)
-            .size(13.)
-            .color(self.theme_palette.colors().text);
         let mut title_bar = aa_ui_iced::TitleBar::new(&self.theme_palette)
             .focused(self.chrome.main_focused)
             .left(maybe_element(left_toggle))
-            .left(title)
+            .left(self.view_title())
             .window_controls(true)
             .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
             .hide_right_controls(self.workspace.is_open(SidebarSide::Right))
@@ -496,5 +596,84 @@ mod tests {
             task.units() > 0,
             "按下缩放热区后应交给 winit 的 drag_resize_window"
         );
+    }
+
+    #[test]
+    fn title_edit_enter_edit_then_commit_or_cancel() {
+        let (mut app, _) = App::boot();
+        assert!(!app.chrome.title_editing);
+
+        // 双击带当前标题进入编辑态，并返回聚焦输入框的 Task。
+        let task = app.update(AppMessage::Chrome(Message::TitleBeginEdit(
+            "原 标题".into(),
+        )));
+        assert!(app.chrome.title_editing);
+        assert_eq!(app.chrome.title_buffer, "原 标题");
+        assert!(task.units() > 0, "进入编辑态应聚焦输入框");
+
+        // 输入只改 buffer，不退出编辑态。
+        let _ = app.update(AppMessage::Chrome(Message::TitleEdit("新标题".into())));
+        assert!(app.chrome.title_editing);
+        assert_eq!(app.chrome.title_buffer, "新标题");
+
+        // 提交退出编辑态，且当前不改会话数据（TODO 骨架）。
+        let _ = app.update(AppMessage::Chrome(Message::TitleCommit));
+        assert!(!app.chrome.title_editing);
+
+        // 再进一次，Esc 取消也退出编辑态。
+        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("x".into())));
+        assert!(app.chrome.title_editing);
+        let _ = app.update(AppMessage::Chrome(Message::TitleEscapePressed));
+        assert!(!app.chrome.title_editing);
+    }
+
+    #[test]
+    fn escape_outside_edit_is_noop() {
+        let (mut app, _) = App::boot();
+        let _ = app.update(AppMessage::Chrome(Message::TitleEscapePressed));
+        assert!(!app.chrome.title_editing);
+    }
+
+    #[test]
+    fn double_click_title_enters_edit_without_maximizing() {
+        let (app, _) = App::boot();
+        let id = window::Id::unique();
+        let mut ui = iced_test::simulator(app.view_title_bar(id));
+        // 两次连续 click 构成双击；iced 的 mouse_area 双击判定只看事件序列。
+        let _ = ui.click(iced_test::selector::id(title_label_id()));
+        let _ = ui.click(iced_test::selector::id(title_label_id()));
+        let messages: Vec<_> = ui.into_messages().collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, AppMessage::Chrome(Message::TitleBeginEdit(_)))),
+            "双击标题应进入编辑态"
+        );
+        assert!(
+            !messages.iter().any(|m| matches!(
+                m,
+                AppMessage::Chrome(Message::WindowControl(_, WindowControl::Maximize))
+            )),
+            "双击标题不应同时触发窗口最大化"
+        );
+    }
+
+    #[test]
+    fn title_bar_switches_between_label_and_input() {
+        let (mut app, _) = App::boot();
+        let id = window::Id::unique();
+
+        // 非编辑态：标题是文字，没有输入框。
+        {
+            let mut ui = iced_test::simulator(app.view_title_bar(id));
+            assert!(ui.find(iced_test::selector::id(title_input_id())).is_err());
+        }
+
+        // 编辑态：标题位置渲染出输入框。
+        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("标题".into())));
+        {
+            let mut ui = iced_test::simulator(app.view_title_bar(id));
+            assert!(ui.find(iced_test::selector::id(title_input_id())).is_ok());
+        }
     }
 }

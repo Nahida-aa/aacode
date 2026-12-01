@@ -24,6 +24,10 @@ pub fn on_event(
             modifiers.shift() || modifiers.control() || modifiers.command(),
             window_id,
         ))),
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            ..
+        }) => Some(AppMessage::Chrome(chrome::Message::TitleEscapePressed)),
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(
             AppMessage::Chrome(chrome::Message::CursorMoved(position, window_id)),
         ),
