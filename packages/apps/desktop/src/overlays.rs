@@ -511,7 +511,14 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
         ),
     ]
     // Zed footer 用 `gap_1`（4px），不是旧版的 2px。
-    .spacing(4);
+    .spacing(4)
+    // Zed 的分割线是 footer 容器自己的 border_t_1，下面紧跟 `p_1p5`(6px)
+    // 内边距。aacode 把分割线做成了独立元素，所以要在这里补上那 6px，
+    // 否则分割线和第一个按钮贴在一起。
+    .padding(iced::Padding {
+        top: 6.0,
+        ..iced::Padding::ZERO
+    });
 
     column![search_box, divider, recent, rule, buttons]
         .spacing(0)
