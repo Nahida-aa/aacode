@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 use crate::Storage;
 
+/// 临时文件名序号：保证同一进程内并发写入也不会共用同一个临时文件。
+static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// 文件存储：所有 key 落在调用方给的根目录下。
 ///
 /// 根目录由宿主决定（桌面端是 `--user-data-dir` 改写后的 home，CLI 是
@@ -52,9 +55,13 @@ impl Storage for FileStorage {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
         }
-        // 临时文件必须每进程唯一：固定名字会让并发写入（多实例/并行测试）
-        // 互相截断，rename 之后得到一个半截的 JSON。
-        let temp = path.with_file_name(format!(".{key}.{}.tmp", std::process::id()));
+        // 临时文件必须每次写入唯一：固定名字会让并发写入互相截断或抢走彼此的临时文件，
+        // rename 时拿到 ENOENT（多实例 / 同进程两个任务同时写同一个 key）。
+        let temp = path.with_file_name(format!(
+            ".{key}.{}.{}.tmp",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::write(&temp, value)
             .map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
         restrict_permissions(&temp);
@@ -114,6 +121,41 @@ mod tests {
             })
             .count();
         assert_eq!(leftovers, 0);
+    }
+
+    /// 并发写同一个 key 不能因为临时文件重名而失败（曾经 rename 报 ENOENT）。
+    #[test]
+    fn concurrent_saves_of_same_key_succeed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let threads: Vec<_> = (0..8)
+            .map(|index| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .build()
+                        .unwrap();
+                    let store = FileStorage::new(root);
+                    for round in 0..25 {
+                        runtime
+                            .block_on(store.save(
+                                "shell.env",
+                                &format!("{{\"n\":{index},\"r\":{round}}}"),
+                            ))
+                            .expect("并发写入不应失败");
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert!(tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(FileStorage::new(dir.path()).load("shell.env"))
+            .unwrap()
+            .is_some());
     }
 
     #[cfg(unix)]

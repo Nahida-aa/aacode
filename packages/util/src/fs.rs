@@ -11,13 +11,21 @@ pub fn write_private(path: &Path, text: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
     }
-    let temp = path.with_extension("tmp");
+    // 每次写入用唯一临时名：固定 `.tmp` 在并发写同一个文件时会互相抢走临时文件，
+    // rename 报 ENOENT（多实例 / 同进程两个任务同时写）。
+    let temp = path.with_extension(format!(
+        "{}.tmp",
+        NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     std::fs::write(&temp, text).map_err(|error| format!("写入 {} 失败: {error}", temp.display()))?;
     std::fs::rename(&temp, path)
         .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))?;
     restrict_private(path);
     Ok(())
 }
+
+/// 临时文件名序号（只需进程内唯一）。
+static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 把已有文件收紧到 0600（旧版本可能写成 644）。
 pub fn restrict_private(path: &Path) {
