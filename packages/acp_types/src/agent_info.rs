@@ -283,6 +283,22 @@ impl AcpInitializeResponse {
             Self::V2(init) => init.capabilities.providers.as_ref(),
         }
     }
+
+    /// 本次 probe 协商到的协议版本（直接读 initialize 响应原生字段）。
+    pub fn protocol_version(&self) -> crate::ProtocolVersion {
+        match self {
+            Self::V1(init) => init.protocol_version,
+            Self::V2(init) => init.protocol_version,
+        }
+    }
+
+    /// agent 自报版本（v1 `agentInfo.version`，v2 `info.version`；v1 缺省时为 None）。
+    pub fn agent_version(&self) -> Option<&str> {
+        match self {
+            Self::V1(init) => init.agent_info.as_ref().map(|info| info.version.as_str()),
+            Self::V2(init) => Some(init.info.version.as_str()),
+        }
+    }
 }
 
 /// 一次 probe 的配置/目录结果（对应 T3 AcpRegistryProbeResult 中有协议意义的部分）。
@@ -300,11 +316,6 @@ pub struct AcpConfigurationProbeResult {
     /// V1/V2 显式区分，未探测到时为 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initialize_response: Option<AcpInitializeResponse>,
-    /// 本次 probe 协商到的协议版本（ACP 原生类型）。
-    pub protocol_version: crate::ProtocolVersion,
-    /// agent 自报版本（initialize 的 agentInfo.version），用于模型 options 缓存失效。
-    #[serde(default)]
-    pub agent_version: Option<String>,
     #[serde(default)]
     pub models: Vec<AgentModelInfo>,
     /// 模型列表是否来自 configOptions 的 model select。
@@ -323,8 +334,6 @@ impl Default for AcpConfigurationProbeResult {
     fn default() -> Self {
         Self {
             initialize_response: None,
-            protocol_version: crate::ProtocolVersion::V2,
-            agent_version: None,
             models: Vec::new(),
             models_discovered_from_select: false,
             model_options: std::collections::BTreeMap::new(),

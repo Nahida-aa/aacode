@@ -69,8 +69,6 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
             )).block_task().await?;
             let mut result = AcpConfigurationProbeResult {
                 initialize_response: Some(AcpInitializeResponse::V2(init.clone())),
-                protocol_version: init.protocol_version,
-                agent_version: Some(init.info.version.clone()),
                 ..Default::default()
             };
             if init.capabilities.session.is_some() {
@@ -204,9 +202,6 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
             )).block_task().await?;
             let mut result = AcpConfigurationProbeResult {
                 initialize_response: Some(AcpInitializeResponse::V1(init.clone())),
-                // v1/v2 的 InitializeResponse.protocol_version 是同一 schema 原生类型。
-                protocol_version: init.protocol_version,
-                agent_version: init.agent_info.as_ref().map(|info| info.version.clone()),
                 ..Default::default()
             };
 

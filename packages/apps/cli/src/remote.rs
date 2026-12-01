@@ -175,7 +175,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 let init = capabilities.initialize_response.as_ref();
                                 eprintln!(
                                     "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={} models={}",
-                                    capabilities.protocol_version.as_u16(),
+                                    init.map(|r| r.protocol_version().as_u16())
+                                        .unwrap_or_default(),
                                     yes(init.is_some_and(|r| r.load())),
                                     yes(init.is_some_and(|r| r.list())),
                                     yes(init.is_some_and(|r| r.resume())),

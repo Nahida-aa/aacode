@@ -160,7 +160,11 @@ impl AcpEnrichmentCache {
         };
         // options 独立水合：binding/version 不匹配就留空，不拖累模型列表。
         if capabilities.model_options.is_empty() {
-            if let Some(options) = self.read_model_options(sig, capabilities.agent_version.as_deref()) {
+            let version = capabilities
+                .initialize_response
+                .as_ref()
+                .and_then(|response| response.agent_version());
+            if let Some(options) = self.read_model_options(sig, version) {
                 capabilities.model_options = options;
             }
         }
@@ -223,7 +227,11 @@ impl AcpEnrichmentCache {
         if !capabilities.model_options.is_empty() {
             let options = LearnedModelOptions {
                 binding: sig.to_owned(),
-                version: capabilities.agent_version.clone(),
+                version: capabilities
+                    .initialize_response
+                    .as_ref()
+                    .and_then(|response| response.agent_version())
+                    .map(str::to_owned),
                 models: capabilities.model_options.clone(),
             };
             if let Err(error) = self.write_json(
@@ -324,7 +332,6 @@ mod tests {
             signature: sig.clone(),
             result: AcpConfigurationProbeResult {
                 initialize_response: Some(acp_types::AcpInitializeResponse::V1(init)),
-                protocol_version: acp_types::ProtocolVersion::V1,
                 ..Default::default()
             },
         };
@@ -340,7 +347,10 @@ mod tests {
             notify: None,
         };
         let hit = cache.cached("opencode", &sig).expect("应从磁盘水合");
-        assert_eq!(hit.protocol_version, acp_types::ProtocolVersion::V1);
+        assert_eq!(
+            hit.initialize_response.as_ref().unwrap().protocol_version(),
+            acp_types::ProtocolVersion::V1
+        );
         assert!(hit.initialize_response.as_ref().is_some_and(|r| r.list()));
         // 签名不同则不命中（防止旧能力被用到新命令上）。
         let mut other = spec.clone();
