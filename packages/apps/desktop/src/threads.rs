@@ -83,8 +83,11 @@ pub enum Message {
     ToggleExpand,
     ToggleFollow,
     ToggleModelMenu,
+    DismissModelMenu,
     ToggleThoughtLevelMenu,
+    DismissThoughtLevelMenu,
     ToggleModeMenu,
+    DismissModeMenu,
     ToggleFastMode,
     StopGeneration,
     SelectModel(String),
@@ -286,10 +289,20 @@ impl App {
                     .update(acp_ui::Message::ToggleModelMenu);
                 Task::none()
             }
+            Message::DismissModelMenu => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::DismissModelMenu);
+                Task::none()
+            }
             Message::ToggleThoughtLevelMenu => {
                 self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleThoughtLevelMenu);
+                Task::none()
+            }
+            Message::DismissThoughtLevelMenu => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::DismissThoughtLevelMenu);
                 Task::none()
             }
             Message::ToggleFastMode => {
@@ -312,6 +325,11 @@ impl App {
                 self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleModeMenu);
+                Task::none()
+            }
+            Message::DismissModeMenu => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::DismissModeMenu);
                 Task::none()
             }
             Message::SelectMode(value) => {

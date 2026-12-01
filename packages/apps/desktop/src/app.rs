@@ -383,11 +383,20 @@ impl App {
             acp_ui::Message::ToggleModelMenu => {
                 self.update_sessions(SessionsMessage::ToggleModelMenu)
             }
+            acp_ui::Message::DismissModelMenu => {
+                self.update_sessions(SessionsMessage::DismissModelMenu)
+            }
             acp_ui::Message::ToggleThoughtLevelMenu => {
                 self.update_sessions(SessionsMessage::ToggleThoughtLevelMenu)
             }
+            acp_ui::Message::DismissThoughtLevelMenu => {
+                self.update_sessions(SessionsMessage::DismissThoughtLevelMenu)
+            }
             acp_ui::Message::ToggleModeMenu => {
                 self.update_sessions(SessionsMessage::ToggleModeMenu)
+            }
+            acp_ui::Message::DismissModeMenu => {
+                self.update_sessions(SessionsMessage::DismissModeMenu)
             }
             acp_ui::Message::SelectModel(name) => {
                 let task = self.update_sessions(SessionsMessage::SelectModel(name.clone()));
@@ -633,6 +642,7 @@ impl App {
                 self.message_editor_min_lines,
                 self.max_content_width,
                 self.chrome.viewport.width,
+                self.chrome.viewport.height,
             )
             .map(Message::AgentPanel);
 

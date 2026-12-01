@@ -50,12 +50,15 @@ pub enum Message {
     ToggleExpand,
     ToggleFollow,
     ToggleModelMenu,
+    DismissModelMenu,
     SelectModel(String),
     /// 打开/选择思考档位（Zed 消息编辑器左组 response control）。
     ToggleThoughtLevelMenu,
+    DismissThoughtLevelMenu,
     SelectThoughtLevel(String),
     /// 打开/选择 agent mode（ACP category=mode 的 select option，Zed mode_selector）。
     ToggleModeMenu,
+    DismissModeMenu,
     SelectMode(String),
     /// 切换 Fast Mode（ACP category=speed 的 boolean option）。
     ToggleFastMode,
@@ -363,6 +366,10 @@ impl AgentPanel {
                 None
             }
             Message::ToggleModelMenu => {
+                if self.model_menu.is_some() {
+                    self.model_menu = None;
+                    return None;
+                }
                 let mut menu = ContextMenu::new(self.menu_anchor);
                 if self.models.is_empty() {
                     menu = menu.entry(
@@ -388,6 +395,10 @@ impl AgentPanel {
                 self.model_menu = Some(menu);
                 None
             }
+            Message::DismissModelMenu => {
+                self.model_menu = None;
+                None
+            }
             Message::SelectModel(model_id) => {
                 // 从 UiModel 里查显示名，避免把 id 当显示名。
                 if let Some(model) = self.models.iter().find(|m| m.value == model_id) {
@@ -400,6 +411,10 @@ impl AgentPanel {
                 None
             }
             Message::ToggleThoughtLevelMenu => {
+                if self.thought_level_menu.is_some() {
+                    self.thought_level_menu = None;
+                    return None;
+                }
                 let levels = self
                     .models
                     .iter()
@@ -417,12 +432,20 @@ impl AgentPanel {
                 self.thought_level_menu = Some(menu);
                 None
             }
+            Message::DismissThoughtLevelMenu => {
+                self.thought_level_menu = None;
+                None
+            }
             Message::SelectThoughtLevel(level) => {
                 self.selected_thought_level = Some(level);
                 self.thought_level_menu = None;
                 None
             }
             Message::ToggleModeMenu => {
+                if self.mode_menu.is_some() {
+                    self.mode_menu = None;
+                    return None;
+                }
                 let mut menu = ContextMenu::new(self.menu_anchor);
                 for (value, name) in self.modes.clone() {
                     menu = menu.entry(
@@ -435,6 +458,10 @@ impl AgentPanel {
                     menu = menu.entry(ContextMenuEntry::new("No modes reported"));
                 }
                 self.mode_menu = Some(menu);
+                None
+            }
+            Message::DismissModeMenu => {
+                self.mode_menu = None;
                 None
             }
             Message::SelectMode(value) => {
@@ -473,8 +500,10 @@ impl AgentPanel {
         min_lines: usize,
         max_content_width: Option<usize>,
         viewport_width: f32,
+        viewport_height: f32,
     ) -> Element<'a, Message> {
         let colors = theme.colors();
+        let viewport = iced::Size::new(viewport_width, viewport_height);
 
         // 用户：右对齐气泡、最长 4/5、Zed 的 12px buffer 字体 + editor_background。
         // 助手：t3code 式纯文本（无背景/边框、左对齐通栏、14px UI 字体、宽松行距）。
@@ -657,22 +686,34 @@ impl AgentPanel {
                 .into_element(theme)
             )
             .id("aacode-plus"),
-            iced::widget::container(
-                Tooltip::new(
-                    IconButton::new(aa_icons::IconName::Crosshair, Some(Message::ToggleFollow))
-                        .icon_size(IconSize::Small)
-                        .icon_color(colors.text_muted)
-                        .toggle_state(self.following)
-                        .selected_icon_color(colors.text_accent)
-                        .into_element(theme),
+            iced::widget::container({
+                let follow = IconButton::new(
+                    aa_icons::IconName::Crosshair,
+                    Some(Message::ToggleFollow),
+                )
+                .icon_size(IconSize::Small)
+                .icon_color(colors.text_muted)
+                .toggle_state(self.following)
+                .selected_icon_color(colors.text_accent)
+                .into_element(theme);
+                // Zed render_follow_toggle：未关注时用 with_meta 带第二行功能说明；
+                // 已关注时只有 title（key_binding 无绑定时不显示）。
+                let tooltip = Tooltip::new(
+                    follow,
                     if self.following {
                         "Stop Following"
                     } else {
                         "Follow Agent"
                     },
-                )
-                .into_element(theme)
-            )
+                );
+                if self.following {
+                    tooltip.into_element(theme)
+                } else {
+                    tooltip
+                        .meta("Track the agent's location as it reads and edits files.")
+                        .into_element(theme)
+                }
+            })
             .id("aacode-follow"),
         ];
         // Zed 左组 response controls 顺序：Fast Mode → Thought Level。
@@ -936,19 +977,38 @@ impl AgentPanel {
         .into();
 
         let mut layers: Vec<Element<'a, Message>> = vec![content];
+        // Zed 的 PopoverMenu(ContextMenu)：外壳按窗口坐标锚定并 snap 回窗口，
+        // 里面装的是菜单本体。用 PopoverMenu 而不是 ContextMenu::overlay ——
+        // 后者的定位基准是所在 Stack（panel 内容区），不是窗口。
         if let Some(menu) = &self.model_menu {
-            layers.push(menu.overlay(theme, Message::SelectModel(self.model.clone())));
+            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .content(menu.element(theme));
+            layers.push(popover.overlay(theme, viewport, Message::DismissModelMenu));
         }
         if let Some(menu) = &self.thought_level_menu {
-            layers.push(menu.overlay(
-                theme,
-                Message::SelectThoughtLevel(
-                    self.selected_thought_level.clone().unwrap_or_default(),
-                ),
-            ));
+            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .content(menu.element(theme));
+            layers.push(
+                popover.overlay(theme, viewport, Message::DismissThoughtLevelMenu),
+            );
+        }
+        if let Some(menu) = &self.mode_menu {
+            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .content(menu.element(theme));
+            layers.push(popover.overlay(theme, viewport, Message::DismissModeMenu));
         }
         if let Some(menu) = &self.mention_menu {
-            layers.push(menu.overlay(theme, Message::DismissMention));
+            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .content(menu.element(theme));
+            layers.push(popover.overlay(theme, viewport, Message::DismissMention));
         }
         if layers.len() == 1 {
             layers.pop().unwrap()
@@ -968,7 +1028,7 @@ mod bounds_tests {
         let mut panel = AgentPanel::new("test");
         panel.push_user("hello");
         let width = 1000.0_f32;
-        let element = panel.view(&theme, None, 4, None, width);
+        let element = panel.view(&theme, None, 4, None, width, 768.0);
         let mut simulator = iced_test::Simulator::with_size(
             iced_test::core::Settings::default(),
             iced::Size::new(width, 768.0),
@@ -1004,6 +1064,31 @@ mod bounds_tests {
         );
     }
 
+    /// 再点一次按钮应收起菜单，且不能把当前档位清空（之前点第二次其实是
+    /// 命中 dismiss 层、发 SelectThoughtLevel("")，导致按钮文字消失）。
+    #[test]
+    fn toggling_thought_level_menu_twice_keeps_selection() {
+        let mut panel = AgentPanel::new("test");
+        panel.set_models(vec![UiModel {
+            value: "m1".into(),
+            name: "Model 1".into(),
+            current: true,
+            thought_levels: vec!["low".into(), "high".into()],
+        }]);
+        let _ = panel.update(Message::SelectThoughtLevel("high".into()));
+        let _ = panel.update(Message::ToggleThoughtLevelMenu);
+        assert!(panel.thought_level_menu.is_some());
+        let _ = panel.update(Message::ToggleThoughtLevelMenu);
+        assert!(panel.thought_level_menu.is_none());
+        assert_eq!(panel.selected_thought_level.as_deref(), Some("high"));
+
+        // dismiss 走专用消息，同样不能改 selection。
+        let _ = panel.update(Message::ToggleThoughtLevelMenu);
+        let _ = panel.update(Message::DismissThoughtLevelMenu);
+        assert!(panel.thought_level_menu.is_none());
+        assert_eq!(panel.selected_thought_level.as_deref(), Some("high"));
+    }
+
     /// 打开思考档位菜单后渲染：展开态会画 ChevronUp，必须随 aa_icons 内嵌，
     /// 否则 image_handle 在运行时 panic。
     #[test]
@@ -1017,7 +1102,7 @@ mod bounds_tests {
             thought_levels: vec!["low".into(), "high".into()],
         }]);
         let _ = panel.update(Message::ToggleThoughtLevelMenu);
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, None, 4, None, 1024.0, 768.0);
         let mut simulator = iced_test::simulator(element);
         assert!(
             simulator.find(iced_test::selector::id("aacode-thought-level")).is_ok(),
@@ -1029,7 +1114,7 @@ mod bounds_tests {
     fn mode_selector_renders_only_when_agent_declares_mode_option() {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = AgentPanel::new("test");
-        let absent = panel.view(&theme, None, 4, None, 1024.0);
+        let absent = panel.view(&theme, None, 4, None, 1024.0, 768.0);
         assert!(
             iced_test::simulator(absent)
                 .find(iced_test::selector::id("aacode-mode"))
@@ -1041,7 +1126,7 @@ mod bounds_tests {
             vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
             Some("agent".into()),
         );
-        let present = panel.view(&theme, None, 4, None, 1024.0);
+        let present = panel.view(&theme, None, 4, None, 1024.0, 768.0);
         assert!(
             iced_test::simulator(present)
                 .find(iced_test::selector::id("aacode-mode"))
@@ -1077,7 +1162,7 @@ mod bounds_tests {
                 current: true,
                 thought_levels: vec!["low".into(), "high".into()],
             }]);
-            let element = panel.view(&theme, None, 4, None, width);
+            let element = panel.view(&theme, None, 4, None, width, 768.0);
             let mut simulator = iced_test::Simulator::with_size(
                 iced_test::core::Settings::default(),
                 iced::Size::new(width, 768.0),
