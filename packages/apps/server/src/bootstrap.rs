@@ -198,7 +198,6 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         &bootstrap_host,
         &local_token,
         web_pairing_code.as_deref(),
-        crate::auth::policy::managed_by_desktop(),
     )?;
     // 运行态文件：给「同 home 已有 server」的报错和排查提供 pid/端口/版本。
     write_server_runtime(&home, &descriptor, local_addr.port())?;

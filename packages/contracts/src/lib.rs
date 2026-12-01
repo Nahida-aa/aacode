@@ -751,10 +751,6 @@ pub struct LocalBootstrap {
     /// 本机浏览器也要凭据（`DesktopManagedLocal` 不信任 loopback），桌面端据此
     /// 打印 `http://host/#token=CODE`，打开即完成配对，不用手抄终端里的码。
     pub pairing_code: Option<String>,
-    /// 是否由桌面端拉起（`AACODE_SERVER_MANAGED_BY=desktop`）。
-    ///
-    /// dev 接管规则用得到：桌面端拉起的可以放心停掉换新；用户手动起的不能被抢。
-    pub managed: bool,
 }
 
 #[cfg(test)]

@@ -65,36 +65,22 @@ fn existing_server() -> Option<LocalBootstrap> {
 
 /// 确保有一个可用的本机 server。
 ///
-/// **dev：最新启动的桌面端接管 server** —— 已有的一律停掉，用当前二进制起一份新的。
-/// 这样每次 `just dev` 都跑最新构建；之前那个桌面端发现断线后会走
-/// [`rejoin_local_server`] 连到这个新 server 上。同时开两个 `just dev` 也不会打架：
-/// 后启动的那个换掉 server，先启动的自动跟过去。
+/// **dev：最新启动的桌面端接管 server** —— 已有的 dev server 一律停掉，用当前二进制
+/// 起一份新的。验收标准就是「新开的 `just dev` 连到的 server 一定是新构建」；之前那个
+/// 桌面端断线后走 [`rejoin_local_server`] 连过来。server 重启不等于工作丢失：
+/// agent 会话由 ACP 侧 resume，客户端重连后按需取回。
 ///
 /// stable：有就复用，没有才起（用户手动起的 stable server 不该被抢）。
 /// attach 模式（dev）要求 server 必须已经在跑。
 pub async fn ensure_local_server() -> Result<StartedServer, String> {
     let existing = existing_server();
     if is_dev() && !attach_requested() {
-        match &existing {
-            Some(bootstrap) if bootstrap.managed => stop_server(bootstrap).await,
-            // 用户手动起的 server 不抢：复用即可（改了 server 代码不会自动生效，
-            // 版本提示会说明这一点）。
-            Some(bootstrap) => {
-                eprintln!(
-                    "[desktop] 复用（手动启动的）本机 server: {} pid={:?}",
-                    bootstrap.host, bootstrap.pid
-                );
-                log_web_url(bootstrap);
-                return Ok(StartedServer {
-                    bootstrap: bootstrap.clone(),
-                    reused: true,
-                });
-            }
-            None => {}
+        if let Some(bootstrap) = &existing {
+            stop_server(bootstrap).await;
         }
         // 引导文件可能是残留的（进程已死 / 刚被停掉）：先删，避免 spawn 读到旧内容。
         let _ = std::fs::remove_file(bootstrap_path());
-        return spawn(true).await;
+        return spawn_or_join(true).await;
     }
     if let Some(bootstrap) = existing {
         eprintln!(
@@ -115,29 +101,27 @@ pub async fn ensure_local_server() -> Result<StartedServer, String> {
         );
     }
     let _ = std::fs::remove_file(bootstrap_path());
-    spawn(false).await
+    spawn_or_join(false).await
 }
 
-/// 断线后重新找 server：先等「接管者刚起的新 server」，等不到才自己起。
-///
-/// 这是接管语义的自愈面：A 的 server 被 B 换掉后，A 读到的是 B 写下的引导文件，
-/// 连过去即可；反过来 B 退出、没人接手时，A 在这里把 server 重新拉起来。
-pub async fn rejoin_local_server() -> Result<StartedServer, String> {
-    // 10s 足够覆盖一次「停旧 + 起新（含等引导文件）」；等不到就自己接管。
-    for _ in 0..50 {
-        if let Some(bootstrap) = existing_server() {
-            eprintln!(
-                "[desktop] 已连上新的本机 server: {} pid={:?}",
-                bootstrap.host, bootstrap.pid
-            );
-            return Ok(StartedServer {
-                bootstrap,
-                reused: true,
-            });
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+/// 起 server；抢不到 home 锁（另一个桌面端同时启动并赢了）就等它的引导文件连过去。
+async fn spawn_or_join(dev: bool) -> Result<StartedServer, String> {
+    match spawn(dev).await {
+        Ok(started) => Ok(started),
+        Err(error) => match wait_for_bootstrap().await {
+            Some(bootstrap) => {
+                eprintln!(
+                    "[desktop] 另一个桌面端已拉起本机 server，连过去: {} pid={:?}",
+                    bootstrap.host, bootstrap.pid
+                );
+                Ok(StartedServer {
+                    bootstrap,
+                    reused: true,
+                })
+            }
+            None => Err(error),
+        },
     }
-    ensure_local_server().await
 }
 
 /// 停掉一个在跑的本机 server（dev 接管用）。
@@ -171,6 +155,32 @@ async fn stop_server(bootstrap: &LocalBootstrap) {
         .status();
     // 给它一点时间释放端口与 flock。
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+}
+
+/// 断线后重新找 server：先等接管者刚起的新 server，等不到才自己起。
+pub async fn rejoin_local_server() -> Result<StartedServer, String> {
+    if let Some(bootstrap) = wait_for_bootstrap().await {
+        eprintln!(
+            "[desktop] 已连上新的本机 server: {} pid={:?}",
+            bootstrap.host, bootstrap.pid
+        );
+        return Ok(StartedServer {
+            bootstrap,
+            reused: true,
+        });
+    }
+    ensure_local_server().await
+}
+
+/// 等别的桌面端写出可用的引导文件（最多 10s）。
+async fn wait_for_bootstrap() -> Option<LocalBootstrap> {
+    for _ in 0..50 {
+        if let Some(bootstrap) = existing_server() {
+            return Some(bootstrap);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    None
 }
 
 /// 拉起 server 并等它写出引导文件。
