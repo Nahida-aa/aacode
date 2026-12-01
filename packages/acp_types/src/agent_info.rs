@@ -270,7 +270,7 @@ impl Default for AcpProbeCapabilities {
 pub struct AcpConfigurationProbeResult {
     pub capabilities: AcpProbeCapabilities,
     /// 本次 probe 协商到的协议版本（ACP 原生类型）。
-    pub protocol_version: crate::V2ProtocolVersion,
+    pub protocol_version: crate::ProtocolVersion,
     /// agent 自报版本（initialize 的 agentInfo.version），用于模型 options 缓存失效。
     #[serde(default)]
     pub agent_version: Option<String>,
@@ -292,7 +292,7 @@ impl Default for AcpConfigurationProbeResult {
     fn default() -> Self {
         Self {
             capabilities: AcpProbeCapabilities::default(),
-            protocol_version: crate::V2ProtocolVersion::V2,
+            protocol_version: crate::ProtocolVersion::V2,
             agent_version: None,
             models: Vec::new(),
             models_discovered_from_select: false,
