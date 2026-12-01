@@ -412,6 +412,9 @@ impl App {
             }
             SidebarMessage::Search => self.update_chrome(chrome::Message::Search),
             SidebarMessage::AddProject => self.update_overlays(overlays::Message::OpenProjectMenu),
+            SidebarMessage::OpenProject => {
+                self.update_projects(crate::projects::Message::OpenLocalFolder)
+            }
             SidebarMessage::ActivateThread(id) => {
                 self.update_sessions(threads::Message::ActivateThread(id))
             }
