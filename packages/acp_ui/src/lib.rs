@@ -1031,29 +1031,30 @@ impl AgentPanel {
                 .id("aacode-overflow"),
             );
         }
-        if !self.models.is_empty() {
-            right_actions = right_actions.push(
-                iced::widget::container(
-                    Tooltip::new(
-                        {
-                            let button = Button::new(
-                                self.model.clone(),
-                                Some(Message::ToggleModelMenu),
-                            )
-                            .end_icon(aa_icons::IconName::ChevronDown);
-                            // 模型按钮左侧显示当前 agent 图标（品牌图标或通用 fallback）。
-                            match self.agent_icon {
-                                Some(icon) => button.start_icon(icon).into_element(theme),
-                                None => button.into_element(theme),
-                            }
-                        },
-                        "Change Model",
-                    )
-                    .into_element(theme),
+        // 模型按钮始终显示：未连上 server / 没有模型信息时 self.model 保持初值
+        // "Select a Model"（对齐 t3code ComposerModelControl 的 "Choose model"），
+        // 点开菜单显示 "No models reported"。
+        right_actions = right_actions.push(
+            iced::widget::container(
+                Tooltip::new(
+                    {
+                        let button = Button::new(
+                            self.model.clone(),
+                            Some(Message::ToggleModelMenu),
+                        )
+                        .end_icon(aa_icons::IconName::ChevronDown);
+                        // 模型按钮左侧显示当前 agent 图标（品牌图标或通用 fallback）。
+                        match self.agent_icon {
+                            Some(icon) => button.start_icon(icon).into_element(theme),
+                            None => button.into_element(theme),
+                        }
+                    },
+                    "Change Model",
                 )
-                .id("aacode-model"),
-            );
-        }
+                .into_element(theme),
+            )
+            .id("aacode-model"),
+        );
         let send_icon = if stop_generation {
             aa_icons::IconName::Stop
         } else {
@@ -1332,6 +1333,22 @@ mod bounds_tests {
                 .find(iced_test::selector::id("aacode-mode"))
                 .is_ok(),
             "agent 声明 mode option 后应渲染 mode 按钮"
+        );
+    }
+
+    /// 未连上 server / 没有模型信息时按钮仍显示，文案保持 "Select a Model"
+    /// （对齐 t3code ComposerModelControl 的 "Choose model"）。
+    #[test]
+    fn model_button_shows_placeholder_without_model_info() {
+        let theme = aa_theme_iced::Theme::dark();
+        let panel = AgentPanel::new("test");
+        assert_eq!(panel.model, "Select a Model");
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(element)
+                .find(iced_test::selector::id("aacode-model"))
+                .is_ok(),
+            "没有模型信息时也应渲染模型按钮"
         );
     }
 

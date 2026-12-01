@@ -132,7 +132,14 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 ### 2.3 下发路径
 
 `ServerConfig.settings.defaultModelSelection` 随 `subscribeServerConfig` 的 Snapshot
-下发到客户端；客户端解析时再与本地草稿 / sticky / provider 的 isDefault 合并。
+下发到客户端（**服务端持久存储**的配置，客户端只缓存收到的那份）；客户端解析时再与
+客户端内存里的草稿、sticky（上次选择）以及 provider 的 isDefault 合并。
+
+注意区分两种存储：`defaultModelSelection` / `defaultModelSelection`（项目级）是**服务端持久存储**
+的配置（t3code 客户端与 server 常常同机，但配置归 server 的 settings 文件所有，经 RPC 下发）；
+`sticky` / 草稿是**客户端内存态**。`thread.modelSelection` 也是**服务端持久存储**的线程数据
+（`OrchestrationV2AppThread.modelSelection`，由 `apps/server/src/` 写入、thread 快照下发），
+不是客户端独立持久化的选择。
 
 ---
 
@@ -262,3 +269,42 @@ aacode **没有直接对应物**：`ServerConfig` 有 `agents` + `settings`（�
 - on-demand 拉取避免 Snapshot 膨胀（t3code 用 opt-in 开关；我们开发版无兼容负担，
   可直接设计成按需拉取，见 §1.3 差异 2）；
 - TTL + `rescannedAt` 式的失效通知。
+
+---
+
+## 六、未连接 server 时：消息编辑器与模型按钮
+
+> 核实日期：2026-12-02。问题：一开始就没连上 server 时，消息编辑器和模型按钮怎么显示？
+
+### 6.1 t3code
+
+**消息编辑器照常显示、草稿仍可编辑**：
+- `ThreadDetailScreen.tsx:1968` 的 `<ThreadComposer>` 没有连接状态门槛，
+  `connectionState` 只是作为 prop 传入；
+- `ThreadComposer.tsx:511` 的 `canSend` 条件是
+  `(props.canOperateThread || props.connectionState !== "connected")`
+  —— 未连接时即使不能操作线程也允许编辑；
+- 发送按钮从 "Send" 变成 **"Queue"**（`composerSendPresentation.ts:30`：
+  `deliveryDeferred = connectionState !== "connected"`），消息进队列，重连后投递；
+- 文案明确（ThreadComposer.tsx:1173）："You can still edit your draft."
+
+**模型按钮也显示，无模型信息时显示占位**：
+- `currentModelSelection = props.selectedThread.modelSelection`（:345）——
+  来自 **server 持久存储**的线程数据（`OrchestrationV2AppThread.modelSelection`，
+  `apps/server/src/` 写入，thread 快照下发），不是客户端独立持久化的选择；
+- `buildModelOptions(serverConfigForCwd(props.serverConfig, ...))`（:624）：
+  未连接 → `serverConfig = null` → `config?.providers ?? []` → 选项列表为空；
+- `ComposerModelControl.tsx:42` 的 label 优先级：
+  `modelOption?.label ?? selection?.model ?? "Choose model"`
+  —— 有线程数据就显示 model 字符串；冷启动未收到任何线程数据则显示 **"Choose model"**。
+
+### 6.2 aacode（本次对齐后）
+
+- 消息编辑器：草稿存在 `acp_ui::AgentPanel.draft`（客户端内存态），不依赖 server；
+  发送走 `ClientMethod::Prompt`，未连接时会失败——**尚无 Queue/重连补发机制**
+  （这是与 t3code 的差异，未在本方案中引入）。
+- 模型按钮：**原先** `if !self.models.is_empty()` 才渲染，未连接时直接消失；
+  **已改为始终渲染**，`self.model` 初值 `"Select a Model"` 作为占位
+  （对齐 t3code 的 "Choose model"），点开菜单显示 "No models reported"。
+  当前模型 id 仍是 **server 持久存储**的 `thread_store.model` 经 config options 下发，
+  与 t3code 性质一致。
