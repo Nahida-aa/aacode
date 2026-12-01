@@ -219,44 +219,48 @@ pub enum AcpInitializeResponse {
     V2(crate::V2InitializeResponse),
 }
 
-impl AcpInitializeResponse {
+/// session 级能力视图：只持有 initialize 响应引用，直接读协议原生字段。
+#[derive(Debug, Clone, Copy)]
+pub struct AcpSessionCapabilitiesView<'a>(&'a AcpInitializeResponse);
+
+impl AcpSessionCapabilitiesView<'_> {
     /// `session/load`：v1 读顶层 `loadSession` bool；v2 以 `capabilities.session` 存在为准。
-    pub fn load(&self) -> bool {
-        match self {
-            Self::V1(init) => init.agent_capabilities.load_session,
-            Self::V2(init) => init.capabilities.session.is_some(),
+    pub fn load(self) -> bool {
+        match self.0 {
+            AcpInitializeResponse::V1(init) => init.agent_capabilities.load_session,
+            AcpInitializeResponse::V2(init) => init.capabilities.session.is_some(),
         }
     }
 
     /// `session/list`：v1 读 `sessionCapabilities.list`；v2 属 session baseline。
-    pub fn list(&self) -> bool {
-        match self {
-            Self::V1(init) => init.agent_capabilities.session_capabilities.list.is_some(),
-            Self::V2(init) => init.capabilities.session.is_some(),
+    pub fn list(self) -> bool {
+        match self.0 {
+            AcpInitializeResponse::V1(init) => init.agent_capabilities.session_capabilities.list.is_some(),
+            AcpInitializeResponse::V2(init) => init.capabilities.session.is_some(),
         }
     }
 
     /// `session/resume`：v1 读 `sessionCapabilities.resume`；v2 属 session baseline。
-    pub fn resume(&self) -> bool {
-        match self {
-            Self::V1(init) => init.agent_capabilities.session_capabilities.resume.is_some(),
-            Self::V2(init) => init.capabilities.session.is_some(),
+    pub fn resume(self) -> bool {
+        match self.0 {
+            AcpInitializeResponse::V1(init) => init.agent_capabilities.session_capabilities.resume.is_some(),
+            AcpInitializeResponse::V2(init) => init.capabilities.session.is_some(),
         }
     }
 
     /// `session/close`：v1 读 `sessionCapabilities.close`；v2 属 session baseline。
-    pub fn close(&self) -> bool {
-        match self {
-            Self::V1(init) => init.agent_capabilities.session_capabilities.close.is_some(),
-            Self::V2(init) => init.capabilities.session.is_some(),
+    pub fn close(self) -> bool {
+        match self.0 {
+            AcpInitializeResponse::V1(init) => init.agent_capabilities.session_capabilities.close.is_some(),
+            AcpInitializeResponse::V2(init) => init.capabilities.session.is_some(),
         }
     }
 
     /// `session/delete`：v1/v2 均读各自的 `delete` 子能力。
-    pub fn delete(&self) -> bool {
-        match self {
-            Self::V1(init) => init.agent_capabilities.session_capabilities.delete.is_some(),
-            Self::V2(init) => init
+    pub fn delete(self) -> bool {
+        match self.0 {
+            AcpInitializeResponse::V1(init) => init.agent_capabilities.session_capabilities.delete.is_some(),
+            AcpInitializeResponse::V2(init) => init
                 .capabilities
                 .session
                 .as_ref()
@@ -265,23 +269,41 @@ impl AcpInitializeResponse {
     }
 
     /// `session/fork`：v1/v2 均读各自的 `fork` 子能力（unstable）。
-    pub fn fork(&self) -> bool {
-        match self {
-            Self::V1(init) => init.agent_capabilities.session_capabilities.fork.is_some(),
-            Self::V2(init) => init
+    pub fn fork(self) -> bool {
+        match self.0 {
+            AcpInitializeResponse::V1(init) => init.agent_capabilities.session_capabilities.fork.is_some(),
+            AcpInitializeResponse::V2(init) => init
                 .capabilities
                 .session
                 .as_ref()
                 .is_some_and(|session| session.fork.is_some()),
         }
     }
+}
 
+/// agent 级能力视图：只持有 initialize 响应引用，直接读协议原生字段。
+#[derive(Debug, Clone, Copy)]
+pub struct AcpAgentCapabilitiesView<'a>(&'a AcpInitializeResponse);
+
+impl<'a> AcpAgentCapabilitiesView<'a> {
     /// 协议原生的 providers 能力声明（v2 `AgentCapabilities.providers`，unstable；v1 返回 None）。
-    pub fn providers(&self) -> Option<&crate::V2ProvidersCapabilities> {
-        match self {
-            Self::V1(_) => None,
-            Self::V2(init) => init.capabilities.providers.as_ref(),
+    pub fn providers(self) -> Option<&'a crate::V2ProvidersCapabilities> {
+        match self.0 {
+            AcpInitializeResponse::V1(_) => None,
+            AcpInitializeResponse::V2(init) => init.capabilities.providers.as_ref(),
         }
+    }
+}
+
+impl AcpInitializeResponse {
+    /// session 相关能力（load/list/resume/close/delete/fork）。
+    pub fn session_capabilities(&self) -> AcpSessionCapabilitiesView<'_> {
+        AcpSessionCapabilitiesView(self)
+    }
+
+    /// agent 级能力（providers 等）。
+    pub fn agent_capabilities(&self) -> AcpAgentCapabilitiesView<'_> {
+        AcpAgentCapabilitiesView(self)
     }
 
     /// 本次 probe 协商到的协议版本（直接读 initialize 响应原生字段）。

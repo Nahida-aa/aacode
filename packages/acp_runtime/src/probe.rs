@@ -130,7 +130,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                         }
                         // 清理探测 session：优先 delete（若声明），否则 close（只释放不删）。
                         let sid = setup.session.session_id().clone();
-                        if result.initialize_response.delete() {
+                        if result.initialize_response.session_capabilities().delete() {
                             let _ = connection
                                 .send_request(acp_v2::DeleteSessionRequest::new(sid))
                                 .block_task().await;
@@ -270,7 +270,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                         }
                     }
                     let sid = sid;
-                    if result.initialize_response.delete() {
+                    if result.initialize_response.session_capabilities().delete() {
                         let _ = connection
                             .send_request(acp_v1::DeleteSessionRequest::new(sid))
                             .block_task().await;
