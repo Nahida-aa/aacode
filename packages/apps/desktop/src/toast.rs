@@ -69,8 +69,11 @@ impl App {
     }
 
     /// 弹一条错误通知（带复制按钮）。
+    ///
+    /// Zed 的错误/警告走右下角 Notification（需手动关闭），不是底部居中的
+    /// Toast，所以这里转发到 notification；调用点无需逐个改动。
     pub(crate) fn show_error_toast(&mut self, text: impl Into<String>) -> Task<AppMessage> {
-        self.update_toast(Message::Show(Box::new(Toast::error(text))))
+        self.show_error_notification(text)
     }
 }
 
@@ -96,9 +99,12 @@ mod tests {
     fn error_toast_carries_copy_text() {
         let (mut app, _) = App::boot();
         let _ = app.show_error_toast("连接断开: http://127.0.0.1:19999");
-        let toast = app.toast.toast.as_ref().unwrap();
+        // 错误已迁移到右下角 Notification：底部 toast 不再被占用，
+        // 通知卡片带可复制原文。
+        assert!(app.toast.toast.is_none());
+        let notification = app.notifications.items.first().unwrap();
         assert_eq!(
-            toast.copy_text.as_deref(),
+            notification.copy_text.as_deref(),
             Some("连接断开: http://127.0.0.1:19999")
         );
     }

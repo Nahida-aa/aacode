@@ -1434,7 +1434,7 @@ mod tests {
         // 空名字：报错但弹层留着，方便接着输入。
         let _ = app.update(AppMessage::Overlays(Message::WorktreeNameSubmit));
         assert!(app.overlays.worktree_dialog.is_some());
-        assert!(app.toast.toast.is_some(), "空名字应给提示");
+        assert!(!app.notifications.items.is_empty(), "空名字应给提示");
 
         // 有名字但没有 server：同样留在弹层里报错（路径只能在 server 侧解释）。
         let _ = app.update(AppMessage::Overlays(Message::WorktreeNameChanged(

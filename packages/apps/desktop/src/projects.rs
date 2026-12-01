@@ -218,8 +218,12 @@ mod tests {
     fn opening_folder_without_server_is_rejected() {
         let (mut app, _) = App::boot();
         let _ = app.update(AppMessage::Projects(Message::OpenLocalFolder));
-        let toast = app.toast.toast.as_ref().expect("应提示未连接");
-        assert!(toast.message.contains("未连接 server"), "{}", toast.message);
+        let notification = app.notifications.items.first().expect("应提示未连接");
+        assert!(
+            notification.message.contains("未连接 server"),
+            "{}",
+            notification.message,
+        );
 
         // 目录框是异步的：期间连接断开也只能拒绝，不能造出 server 不认识的项目。
         let _ = app.update(AppMessage::Projects(Message::FolderPicked(Some(
