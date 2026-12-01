@@ -6,7 +6,7 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    message_editor, Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip,
+    Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, message_editor,
 };
 use iced::widget::text_editor;
 use iced::{Element, Length};
@@ -343,8 +343,7 @@ impl AgentPanel {
                 let mut menu = ContextMenu::new(position);
                 if self.models.is_empty() {
                     menu = menu.entry(
-                        ContextMenuEntry::new("No models reported")
-                            .on_press(Message::SelectModel("Select a Model".to_owned())),
+                        ContextMenuEntry::new("No models reported").on_press(Message::SelectModel("Select a Model".to_owned())),
                     );
                 } else {
                     for model in &self.models {
@@ -388,9 +387,7 @@ impl AgentPanel {
                 for level in &levels {
                     menu = menu.entry(
                         ContextMenuEntry::new(level.clone())
-                            .selected(
-                                self.selected_thought_level.as_deref() == Some(level.as_str()),
-                            )
+                            .selected(self.selected_thought_level.as_deref() == Some(level.as_str()))
                             .on_press(Message::SelectThoughtLevel(level.clone())),
                     );
                 }
@@ -440,89 +437,85 @@ impl AgentPanel {
         // 助手：t3code 式纯文本（无背景/边框、左对齐通栏、14px UI 字体、宽松行距）。
         // 工具/系统：独立成行，不塞进助手正文。
         let chat = iced::widget::scrollable(
-            iced::widget::column(self.entries.iter().map(|entry| {
-                match entry {
-                    ChatEntry::User(text) => {
-                        let bubble = iced::widget::container(
-                            iced::widget::text(text.clone())
-                                .size(12.)
-                                .font(aa_ui_iced::buffer_font())
-                                .color(colors.text),
-                        )
-                        .padding(iced::Padding {
-                            top: 12.0,
-                            right: 8.0,
-                            bottom: 12.0,
-                            left: 8.0,
-                        })
-                        .style(move |_| iced::widget::container::Style {
-                            background: Some(iced::Background::Color(colors.editor_background)),
-                            border: iced::Border {
-                                color: colors.border,
-                                width: 1.0,
-                                radius: 6.0.into(),
-                            },
-                            ..iced::widget::container::Style::default()
-                        })
-                        .id(iced::widget::Id::from("aacode-user-message"));
-                        // 左侧 padding 吃掉 1/5 视口宽 => 气泡最长 4/5，靠右。
-                        iced::widget::container(bubble)
-                            .width(Length::Fill)
-                            .align_x(iced::alignment::Horizontal::Right)
-                            .padding(iced::Padding {
-                                top: 0.0,
-                                right: 16.0,
-                                bottom: 0.0,
-                                left: viewport_width * 0.2,
-                            })
-                            .into()
-                    }
-                    ChatEntry::Assistant(text) => iced::widget::container(
+            iced::widget::column(self.entries.iter().map(|entry| match entry {
+                ChatEntry::User(text) => {
+                    let bubble = iced::widget::container(
                         iced::widget::text(text.clone())
-                            .size(14.)
-                            .line_height(iced::widget::text::LineHeight::Relative(1.625))
+                            .size(12.)
+                            .font(aa_ui_iced::buffer_font())
                             .color(colors.text),
                     )
-                    .width(Length::Fill)
                     .padding(iced::Padding {
-                        top: 2.0,
-                        right: 4.0,
-                        bottom: 2.0,
-                        left: 4.0,
+                        top: 12.0,
+                        right: 8.0,
+                        bottom: 12.0,
+                        left: 8.0,
                     })
-                    .id(iced::widget::Id::from("aacode-assistant-message"))
-                    .into(),
-                    ChatEntry::ToolCall { title, status } => iced::widget::container(
-                        iced::widget::row![
-                            iced::widget::text("⚙").size(12).color(colors.icon_muted),
-                            iced::widget::text(format!("{title} · {status}"))
-                                .size(12)
-                                .color(colors.text_muted),
-                        ]
-                        .spacing(6),
-                    )
-                    .width(Length::Fill)
-                    .padding(iced::Padding {
-                        top: 2.0,
-                        right: 16.0,
-                        bottom: 2.0,
-                        left: 16.0,
+                    .style(move |_| iced::widget::container::Style {
+                        background: Some(iced::Background::Color(colors.editor_background)),
+                        border: iced::Border {
+                            color: colors.border,
+                            width: 1.0,
+                            radius: 6.0.into(),
+                        },
+                        ..iced::widget::container::Style::default()
                     })
-                    .into(),
-                    ChatEntry::System(text) => iced::widget::container(
-                        iced::widget::text(text.clone())
+                    .id(iced::widget::Id::from("aacode-user-message"));
+                    // 左侧 padding 吃掉 1/5 视口宽 => 气泡最长 4/5，靠右。
+                    iced::widget::container(bubble)
+                        .width(Length::Fill)
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .padding(iced::Padding {
+                            top: 0.0,
+                            right: 16.0,
+                            bottom: 0.0,
+                            left: viewport_width * 0.2,
+                        })
+                        .into()
+                }
+                ChatEntry::Assistant(text) => iced::widget::container(
+                    iced::widget::text(text.clone())
+                        .size(14.)
+                        .line_height(iced::widget::text::LineHeight::Relative(1.625))
+                        .color(colors.text),
+                )
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 4.0,
+                    bottom: 2.0,
+                    left: 4.0,
+                })
+                .id(iced::widget::Id::from("aacode-assistant-message"))
+                .into(),
+                ChatEntry::ToolCall { title, status } => iced::widget::container(
+                    iced::widget::row![
+                        iced::widget::text("⚙").size(12).color(colors.icon_muted),
+                        iced::widget::text(format!("{title} · {status}"))
                             .size(12)
                             .color(colors.text_muted),
-                    )
-                    .width(Length::Fill)
-                    .padding(iced::Padding {
-                        top: 2.0,
-                        right: 16.0,
-                        bottom: 2.0,
-                        left: 16.0,
-                    })
-                    .into(),
-                }
+                    ]
+                    .spacing(6),
+                )
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 16.0,
+                    bottom: 2.0,
+                    left: 16.0,
+                })
+                .into(),
+                ChatEntry::System(text) => iced::widget::container(
+                    iced::widget::text(text.clone()).size(12).color(colors.text_muted),
+                )
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 16.0,
+                    bottom: 2.0,
+                    left: 16.0,
+                })
+                .into(),
             }))
             .spacing(12)
             .padding([16, 20]),
@@ -788,7 +781,7 @@ impl AgentPanel {
                     send_tooltip,
                 )
                 .key_binding("Enter")
-                .into_element(theme),
+                .into_element(theme)
             )
             .id("aacode-send"),
         );
