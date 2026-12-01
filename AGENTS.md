@@ -45,6 +45,14 @@
 
 代码本身同样：不要因为注释或命名就相信某个结构的语义，以实际定义和调用点为准。
 
+## 会话恢复统一叫 `session/resume`
+
+讨论 ACP 会话恢复时，**统一用 `session/resume` 这个说法**，不要在文档/设计讨论里说"ACP 有 `session/load` / 导入会话的能力"：
+
+- ACP 的语义是**恢复一个已存在的 session**（按 session id），不是"导入任意会话内容"；session id 属于具体 agent，跨 agent 不能用它恢复。
+- 实现细节（仅内部适配，不作为协议能力讨论）：v2 直接调 `session/resume` 并用 `replayFrom: Start` 请求全量重放（见 `acp_runtime/src/connection.rs`）；v1 没有等价方法，翻译为 `session/load`（历史重放语义相同）。
+- 代码注释/类型名保留协议原生命名（`loadSession` capability、`LoadSessionRequest`）没问题——它们是协议事实；但**设计讨论与文档里说"恢复/重放"**，不要说"导入会话"。
+
 ## 提交
 
 - 改动后自行提交；**允许跨仓库分别提交**（例如 aacode 与 aa-stack 同时有改动时，各仓库各提交一次）。
