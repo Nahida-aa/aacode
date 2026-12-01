@@ -651,7 +651,6 @@ impl App {
                 self.message_editor_min_lines,
                 self.max_content_width,
                 self.chrome.viewport.width,
-                self.chrome.viewport.height,
             )
             .map(Message::AgentPanel);
 
