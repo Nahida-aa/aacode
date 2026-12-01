@@ -2,7 +2,8 @@
 
 > 日期：2026-12-02
 > 状态：**待审核（第二轮）**——§2.1/§4.1 已按「run/attempt 有等价物」修正；
-> §4.5 是第二轮新增决策点（切换前的历史在 UI 上恢复不了）；§7 是第一轮审核记录
+> **阶段 B/C 改为「新线程 + 交接」（原线程不动）**，§4.5 随之消解；
+> §7 是第一轮审核记录
 > 对照：t3code `apps/server/src/orchestration-v2/ProviderSwitchService.ts` /
 > `ProviderSessionTransitionPolicy.ts` / `ContextHandoffDelivery.ts` /
 > `packages/provider-core/src/server/handoffBudget.ts`
@@ -77,7 +78,7 @@
 | t3code | 我们 | 说明 |
 |---|---|---|
 | `switch_model_in_session` | 已有：`ConfigOptionSelect` | 同 agent 换模型，现成 |
-| `create_with_handoff` | 本计划：切 agent + handoff 文本 | 跨 agent |
+| `create_with_handoff` | 本计划：新线程 + handoff | 跨 agent：原线程不动，新线程继续 |
 | `restart_and_resume` | 不需要（同一 agent 的 resume 已有） | 我们的 resume 在重连/导入时用 |
 | Handoff 持久化记录 | **简化：一次性 pending 文本** | 见 §4.1 |
 | `alreadyDeliveredItemIds` | **简化：一次性消费即清** | 见 §4.2 |
@@ -98,34 +99,44 @@
   `"Context handoff from previous agent (...):\n<历史>\n\nUser message:\n<当前输入>"`
 - 6 个单元测试（提取、优先级、渲染、无历史、token 估算、选中判重）
 
-### 阶段 B：server 侧切换与注入
+### 阶段 B：server 侧「新线程 + 交接」（原线程不动）
 
-1. `contracts`：新增 `ClientMethod::ThreadSwitchAgent { thread_id, agent, model }` + Request 类型
-2. `thread_store.rs`：
-   - `ThreadStore` 加 `pending_handoffs: Mutex<HashMap<String, Handoff>>`
-   - pending 的值记 `{ agent, text }`（目标 agent + 文本）：**只在「线程当前 agent == 目标
-     agent」时消费**，否则丢弃——避免切回旧 agent 时把属于新 agent 的交接误注进旧 agent
-     的会话；`ThreadClose` 时一并清掉，防止线程复用时串上下文
-   - `switch_agent(thread_id, agent, model)`：
+> 方案调整（作者提议，2026-12-02）：不再「同线程换 agent」，改为**选中别的 agent 的模型时
+> 自动用 handoff 建一个新线程并切过去，原线程原样保留**。这消掉了 §4.5 的恢复问题，
+> 也消掉了「关旧 session / 清 agent_session_id / 正在跑回合要 cancel」三个坑。
+
+1. `contracts`：新增 `ClientMethod::ThreadContinue { parent_thread_id, agent, model }`
+   + Request 类型；应答复用 `ThreadCreated`。`project_id` / `cwd` 由 server 从父线程复制，
+   客户端不传。
+2. `handoff.rs`：把 `build_handoff(entries, user_text, cap)` 拆成
+   `build_context(entries, cap) -> Option<String>`（**只含历史，不含用户文本**）。
+   原因：建线程时还不知道用户的下一句话，用户文本在第一次 prompt 时才拼上
+   （对齐 t3code `composePrompt`：`${context}\n\nUser message:\n${userText}`）。
+3. `thread_store.rs`：
+   - 加 `pending_handoffs: Mutex<HashMap<String, String>>`（新线程 id → 交接上下文）；
+     `ThreadClose` 时清掉
+   - `create_continued(parent_id, agent, model)`：
      - 校验 agent 可用（`agents.spec`）
-     - 关闭旧 session（drop handle → session loop 退出）
-     - 改 `meta[thread_id].agent` = 新 agent、清 `agent_session_id`、更新 `models`
-     - 调 `snapshot(thread_id)` 取历史 → `build_handoff` → 存 `pending_handoffs[thread_id]`
-     - 持久化 + 发布 shell 更新（客户端刷新 agent 图标/config options）
-   - `prompt` 路径（`ws.rs` 的 `ClientMethod::Prompt`）：若 `pending_handoffs` 有该项，
-     取出 handoff 直接作为本次 `SessionInput` 的 `text`（**不再拼用户文本**：
-     `build_handoff` 已经把 `User message:\n<当前输入>` 放在末尾，对齐 t3code
-     `composePrompt`），然后走正常 `SessionInput`
-3. `ws.rs`：分发 `ThreadSwitchAgent`
-4. server 测试：切换后 meta.agent 变了、handoff 在下一次 prompt 里被消费一次
+     - 读父线程 summary，复制 `project_id` / `cwd`；标题沿用父标题并加 agent 后缀（可调）
+     - `create(agent, project_id, cwd, model)` 建**惰性**线程（不立刻起 agent 进程）
+     - `handle(parent_id).await` 确保父会话已打开（订阅本身就会打开，见 `ws.rs:814`），
+       再 `snapshot(parent_id)` 取历史 → `build_context(cap)` → 存 pending；
+       父历史为空（从未聊过）就不存
+     - 持久化 + 发布壳；**父线程的 meta / session / 条目一律不动**
+   - `prompt` 路径（`ws.rs` 的 `ClientMethod::Prompt`）：若该线程有 pending，
+     取出 context，`text = format!("{context}\n\nUser message:\n{user_text}")`，
+     消费即清，然后走正常 `SessionInput`
+4. `ws.rs`：分发 `ThreadContinue`
+5. server 测试：新线程 agent 正确、父线程 meta 不变、pending 只被消费一次
 
 ### 阶段 C：客户端接线
 
-1. `acp_ui`：`SelectModel` 携带 agent 信息（或新增 `SelectModelForAgent { agent, value }`）；
-   跨 agent 菜单项不再 disabled；UI 只更新显示（server 状态由 `ThreadSwitchAgent` 负责）
-2. `desktop`：`app.rs` 处理跨 agent 选择 → 发 `ThreadSwitchAgent`；
-   `connection.rs` 收到 config options / shell 更新后刷新模型列表与图标
-3. 测试：跨 agent 选择发出正确的方法调用
+1. `acp_ui`：跨 agent 的模型项不再 disabled，改为可点并标明「在新线程中继续」；
+   `SelectModel` 携带 agent（或新增 `SelectModelInAgent { agent, value }`），
+   让上层区分「同 agent 换模型」和「跨 agent 新开线程」
+2. `desktop`：同 agent → 现有 `ConfigOptionSet`；跨 agent → 发 `ThreadContinue`，
+   收到 `ThreadCreated` 后订阅并切到新线程（原线程保持原位、仍在侧边栏）
+3. 测试：跨 agent 选择发出 `ThreadContinue`，新线程出现并成为当前
 
 ---
 
@@ -168,9 +179,13 @@ A→B 的交接丢失——但 B 的历史本来就没产生（没发 prompt）�
 理由：我们的 `UsageInfo` 是客户端展示用的投影，不是 agent 侧权威 token 计数。
 后续可按需加配置项（`T3CODE_CONTEXT_HANDOFF_TOKEN_CAP` 同款）。
 
-### 4.5（第二轮新增）切换前后的历史在 UI 上怎么续接
+### 4.5（第二轮新增，**已由「新线程」方案消解**）切换前后的历史在 UI 上怎么续接
 
-**核实过的事实**：
+> 结论更新：阶段 B 改成「跨 agent 时新建线程、原线程原样保留」后，本节的问题消失——
+> 切回旧 agent 就是切回旧线程，旧线程的 session id / 条目都没被动过；不需要 per-agent
+> session id，也不需要持久化条目。下面保留原分析，用来解释「为什么不能同线程换 agent」。
+
+**如果**坚持同线程换 agent，事实是：
 
 - 线程条目只在 server 内存里（`ThreadStore.threads: HashMap<thread_id, AcpThread>`），
   **从不落盘**（`thread_store.rs:105`）；线程元数据只存**一个** `agent` + **一个**
@@ -191,8 +206,8 @@ A→B 的交接丢失——但 B 的历史本来就没产生（没发 prompt）�
 | 2. 每 agent 留一个 session id | 元数据改 `agent_sessions: { agent → session_id }`，切回时 resume 旧 session | 切回旧 agent 时由 agent 自己重放回它的历史；不碰条目持久化 | 元数据结构改动；要求 agent 侧会话仍可 resume；时间线仍是「当前 agent 的会话」，跨 agent 不合并 |
 | 3. 自己持久化条目流 | 落盘 `ThreadEntry` 列表 | 完整的跨 agent 连续时间线 | 违背「条目归 agent 所有」的现有设计，与 agent 重放内容重复，最重 |
 
-**建议**：阶段 B 先按 1 落地；2 作为紧接着的增强（解决「切回去上下文没了」）；
-3 不做，除非出现「跨 agent 必须有连续时间线」的强需求。
+**建议（已被阶段 B 采纳）**：改为「新线程 + 交接」——原线程完全不动，新线程继承
+project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
 
 ---
 
@@ -202,13 +217,15 @@ A→B 的交接丢失——但 B 的历史本来就没产生（没发 prompt）�
    可能与它自己的工具/推理状态不兼容（t3code 也承认 "native tool/reasoning state are not replayed"）。
 2. **工具调用历史不带**：交接里只有 UserText / Assistant 文本，工具结果丢失——
    这是有意的（对齐 t3code），但要让用户知道"新 agent 不记得工具做了什么"。
-3. **session id 清理 = 旧历史不可见**：切换后 `agent_session_id` 清掉，旧 agent 的 session
-   在我们这边失去引用；切回旧 agent 会开新 session。再加上条目从不落盘，线程重开 / 重启后
-   UI 只剩当前 agent 的会话内容——详见 §4.5（当前方案不恢复切换前的条目）。
-4. **并发**：切换与 prompt 可能并发到达；需要在 `ThreadStore` 层用同一把锁保证顺序。
-5. **切换时必须处理「正在跑回合」**：`ThreadState::Running` 时先 `cancel` 并等会话回到
-   Idle 再关旧 session，否则旧 agent 可能继续把条目录进正在被改投的记录里；
-   计划阶段 B 需要补这条（t3code 的 transition policy 里对应的就是 reject/restart 分支）。
+3. **原线程不受影响**：跨 agent 改成新建线程后，旧线程的 agent / session id / 条目都不动，
+   切回旧 agent 就是切回旧线程（§4.5 的问题消失）。
+4. **并发**：新建线程要读父线程条目，两者可能并发；`create_continued` 里先 `handle(parent)`
+   再 `snapshot`，取到的是当时的快照。
+5. **父线程正在跑回合**：读到的历史是中间态（缺最后一段输出）。可接受——交接是尽力而为；
+   若想更稳，可在 `ThreadState::Running` 时给客户端提示「等这一轮结束再切换」。
+6. **链式交接会重复**：A→B→C 时，B 的条目里第一条 user 文本就是 A 的交接块，C 的交接会
+   再把它带上。预算选择是「新的优先」，旧块会被先挤掉，所以不会无限膨胀；若要更干净，
+   可在 `ThreadSummary` 记 `continued_from` + 交接文本，生成交接时跳过父线程的首条交接。
 
 ---
 
@@ -216,8 +233,9 @@ A→B 的交接丢失——但 B 的历史本来就没产生（没发 prompt）�
 
 - [x] 审核 §4 的四项简化
 - [x] 审核后提交阶段 A 代码（handoff.rs + main.rs 注册）
-- [ ] 阶段 B：contracts + thread_store + ws.rs + server 测试（含 §5.5 的 running 处理）
-- [ ] 阶段 C：acp_ui + desktop + 测试
+- [ ] 阶段 A 补充：`build_handoff` 拆成 `build_context`（历史与用户文本分离）
+- [ ] 阶段 B：contracts `ThreadContinue` + `create_continued` + prompt 注入 + server 测试
+- [ ] 阶段 C：acp_ui 跨 agent 项可点并标明「新线程继续」+ desktop 接线 + 测试
 - [ ] 更新 `docs/compare/communication-architecture-and-default-model.md` 的对应段落
 - [ ] （可选）引入 handoff token cap 配置项
 
