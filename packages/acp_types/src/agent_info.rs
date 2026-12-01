@@ -225,6 +225,10 @@ pub struct AcpProbeCapabilities {
     pub close: bool,
     pub delete: bool,
     pub fork: bool,
+    /// 协议原生的 providers 能力声明（v2 `AgentCapabilities.providers`，unstable）。
+    /// 接口提前保留；当前无消费方。
+    #[serde(default)]
+    pub providers: Option<crate::V2ProvidersCapabilities>,
 }
 
 impl Default for AcpProbeCapabilities {
@@ -237,6 +241,7 @@ impl Default for AcpProbeCapabilities {
             close: false,
             delete: false,
             fork: false,
+            providers: None,
         }
     }
 }

@@ -16,6 +16,7 @@ pub mod permission;
 pub use agent_client_protocol_schema::MaybeUndefined;
 pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabilities;
 pub use agent_client_protocol_schema::v2::ElicitationContentValue;
+pub use agent_client_protocol_schema::v2::ProvidersCapabilities as V2ProvidersCapabilities;
 pub use agent_client_protocol_schema::v2::SessionUpdate as V2Update;
 pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2SessionNotification;
 

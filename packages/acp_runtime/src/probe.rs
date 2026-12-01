@@ -53,6 +53,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
             let mut result = AcpConfigurationProbeResult {
                 capabilities: AcpProbeCapabilities {
                     protocol: "v2".into(),
+                    providers: init.capabilities.providers.clone(),
                     ..Default::default()
                 },
                 agent_version: Some(init.info.version.clone()),
