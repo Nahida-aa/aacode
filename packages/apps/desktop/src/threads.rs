@@ -126,6 +126,16 @@ impl App {
         }
     }
 
+    /// 菜单锚点用点击时记录的指针位置（chrome.last_cursor）；没有鼠标事件时
+    /// 退回 acp_ui 的默认值。这样弹出菜单才贴着触发按钮，而不是写死坐标。
+    fn set_menu_anchor_from_cursor(&mut self) {
+        let position = self
+            .chrome
+            .last_cursor
+            .unwrap_or(iced::Point::new(400.0, 600.0));
+        self.active_panel_mut().set_menu_anchor(position);
+    }
+
     pub(crate) fn send_prompt_text(&mut self, text: String) -> Task<AppMessage> {
         if self.connection.server.is_some() && self.sessions.current.is_some() {
             self.active_panel_mut().push_user(text.clone());
@@ -185,6 +195,7 @@ impl App {
                 Task::none()
             }
             Message::PromptEdit(action) => {
+                self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::PromptEdit(action));
                 Task::none()
@@ -240,6 +251,7 @@ impl App {
                 )
             }
             Message::MentionOptions(options) => {
+                self.set_menu_anchor_from_cursor();
                 let position = self
                     .chrome
                     .last_cursor
@@ -269,11 +281,13 @@ impl App {
                 Task::none()
             }
             Message::ToggleModelMenu => {
+                self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleModelMenu);
                 Task::none()
             }
             Message::ToggleThoughtLevelMenu => {
+                self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleThoughtLevelMenu);
                 Task::none()
@@ -295,6 +309,7 @@ impl App {
                 Task::none()
             }
             Message::ToggleModeMenu => {
+                self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleModeMenu);
                 Task::none()

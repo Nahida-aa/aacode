@@ -195,6 +195,9 @@ pub struct AgentPanel {
     /// 上下文用量（Zed 右组 token usage 环形）。
     usage: Option<UiUsage>,
     expand_hovered: bool,
+    /// 菜单锚点（窗口坐标）：宿主在触发菜单时从 `chrome.last_cursor` 注入，
+    /// 替代之前写死的 (400,600)/(400,700)——那些坐标与触发按钮毫无关系。
+    menu_anchor: iced::Point,
 }
 
 impl AgentPanel {
@@ -220,7 +223,13 @@ impl AgentPanel {
             activity: None,
             usage: None,
             expand_hovered: false,
+            menu_anchor: iced::Point::new(400.0, 600.0),
         }
+    }
+
+    /// 宿主在触发菜单时注入锚点（窗口坐标，通常是 `chrome.last_cursor`）。
+    pub fn set_menu_anchor(&mut self, position: iced::Point) {
+        self.menu_anchor = position;
     }
 
     /// server 下发 capabilities / config options 后更新可选模型与思考档位。
@@ -309,11 +318,10 @@ impl AgentPanel {
                 self.draft.perform(action);
                 match trigger {
                     Some(true) => {
-                        self.mention_menu =
-                            Some(context_category_menu(iced::Point::new(400.0, 600.0)));
+                        self.mention_menu = Some(context_category_menu(self.menu_anchor));
                     }
                     Some(false) => {
-                        self.mention_menu = Some(slash_menu(iced::Point::new(400.0, 600.0)));
+                        self.mention_menu = Some(slash_menu(self.menu_anchor));
                     }
                     None => self.mention_menu = None,
                 }
@@ -355,8 +363,7 @@ impl AgentPanel {
                 None
             }
             Message::ToggleModelMenu => {
-                let position = iced::Point::new(400.0, 700.0);
-                let mut menu = ContextMenu::new(position);
+                let mut menu = ContextMenu::new(self.menu_anchor);
                 if self.models.is_empty() {
                     menu = menu.entry(
                         ContextMenuEntry::new("No models reported").on_press(Message::SelectModel("Select a Model".to_owned())),
@@ -399,7 +406,7 @@ impl AgentPanel {
                     .find(|m| Some(&m.value) == self.selected_model_id.as_ref())
                     .map(|m| m.thought_levels.clone())
                     .unwrap_or_default();
-                let mut menu = ContextMenu::new(iced::Point::new(400.0, 700.0));
+                let mut menu = ContextMenu::new(self.menu_anchor).header("Change Thinking Effort");
                 for level in &levels {
                     menu = menu.entry(
                         ContextMenuEntry::new(level.clone())
@@ -416,7 +423,7 @@ impl AgentPanel {
                 None
             }
             Message::ToggleModeMenu => {
-                let mut menu = ContextMenu::new(iced::Point::new(400.0, 700.0));
+                let mut menu = ContextMenu::new(self.menu_anchor);
                 for (value, name) in self.modes.clone() {
                     menu = menu.entry(
                         ContextMenuEntry::new(name)
@@ -975,6 +982,25 @@ mod bounds_tests {
         assert!(
             bounds.width <= width * 0.8 + 1.0,
             "用户消息最长占 4/5 宽: {bounds:?}"
+        );
+    }
+
+    /// 菜单锚点跟随宿主注入的坐标，不再写死 (400,700)。
+    #[test]
+    fn menu_position_follows_injected_anchor() {
+        let mut panel = AgentPanel::new("test");
+        panel.set_models(vec![UiModel {
+            value: "m1".into(),
+            name: "Model 1".into(),
+            current: true,
+            thought_levels: vec!["low".into(), "high".into()],
+        }]);
+        let anchor = iced::Point::new(123.0, 456.0);
+        panel.set_menu_anchor(anchor);
+        let _ = panel.update(Message::ToggleThoughtLevelMenu);
+        assert_eq!(
+            panel.thought_level_menu.as_ref().unwrap().position(),
+            anchor,
         );
     }
 
