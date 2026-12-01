@@ -12,7 +12,7 @@ use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     Divider, Icon, IconButton, IconSize, ThreadItem, WindowButtonLayout, WindowControl,
 };
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{column, container, row, text, Space};
 use iced::{Alignment, Element, Length};
 use workspace::{Sidebar, SidebarSide};
 
@@ -175,6 +175,7 @@ pub fn view<'a, Message: Clone + 'a>(
         .icon_size(IconSize::Small)
         .into_element(theme),
         "Add Project",
+        true, // Zed 同款：tooltip 跟随光标，而不是固定在按钮上方
     )];
     let header = crate::sidebar_header::view(
         theme,
@@ -264,12 +265,10 @@ pub fn view<'a, Message: Clone + 'a>(
                 // 第二行：左边「环境图标 + 名字 / agent 图标」，右边状态 + 持续时间。
                 // 对齐 t3code 的 metaLine，但 status 放在右侧（t3code 放标题行）。
                 let mut meta = row![].spacing(4).align_y(Alignment::Center).push(
-                    Icon::new(thread_status::server_icon(
-                        thread.server_machine.as_deref(),
-                    ))
-                    .size(IconSize::XSmall)
-                    .color(colors.icon_muted)
-                    .into_element::<Message>(theme),
+                    Icon::new(thread_status::server_icon(thread.server_machine.as_deref()))
+                        .size(IconSize::XSmall)
+                        .color(colors.icon_muted)
+                        .into_element::<Message>(theme),
                 );
                 if let Some(label) = &thread.server_label {
                     meta = meta.push(text(label.clone()).size(11).color(colors.text_muted));
