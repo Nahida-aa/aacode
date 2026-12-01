@@ -1,9 +1,9 @@
 # 为什么不在配方里单独跑 server：server 的生命周期归桌面端（退出即 kill、
 # 引导文件由桌面端指定，见 packages/apps/desktop/src/local_server.rs）。
 # 另开一个长期运行的 server，桌面端会复用那个旧进程，改了 server 代码也看不到效果。
-# 因此本机 server 是共享的：dev 可以同时开多个桌面端，后开的复用同一个 server
-# （日志里显示「复用已有的本机 server」）；server 在最后一个客户端断开后自己退出，
-# 不跟某个桌面端绑死，也不留孤儿进程（`just stop` 兜底）。
+# 因此本机 server 归「最新启动的桌面端」：后开的 just dev 会停掉旧的 server、
+# 用当前构建起一份新的，先开的桌面端自动连过去；server 在自己二进制被重新构建后
+# 也会自行退出，让桌面端换上新构建（最后一个客户端断开时同样退出，不留孤儿）。
 #
 # dev 用独立 home（.aacode-dev）：settings / server_id / 引导文件都不碰正式数据，
 # 同一个 home 只允许一个 server（server 侧 flock）。

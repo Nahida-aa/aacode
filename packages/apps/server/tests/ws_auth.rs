@@ -593,3 +593,44 @@ async fn shared_server_serves_many_clients_and_quits_after_last_leaves() {
         "最后一个客户端断开后 server 应自行退出"
     );
 }
+
+/// dev：可执行文件被替换（cargo build）后 server 自己退出，等桌面端用新构建拉起。
+#[tokio::test]
+async fn server_exits_when_its_binary_is_replaced() {
+    let home = std::env::temp_dir().join(format!("aacode-watch-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let bin_dir = home.join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("创建目录");
+    let binary = bin_dir.join("aacode-server");
+    std::fs::copy(env!("CARGO_BIN_EXE_aacode-server"), &binary).expect("复制二进制");
+
+    let mut child = tokio::process::Command::new(&binary)
+        .args(["up", "--bind=127.0.0.1", "--port=0"])
+        .env("AACODE_HOME", &home)
+        .env("AACODE_SERVER_WATCH_BINARY", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("启动 aacode-server");
+
+    // 引导文件写出 = 已经在服务。
+    let bootstrap = home.join("local_server.json");
+    for _ in 0..100 {
+        if bootstrap.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(bootstrap.exists(), "server 没起来");
+
+    // 模拟 cargo build 替换文件：运行中的可执行文件不能直接写，改成「写新的再 rename 覆盖」。
+    let replacement = bin_dir.join("aacode-server.new");
+    std::fs::copy(env!("CARGO_BIN_EXE_aacode-server"), &replacement).expect("复制新二进制");
+    std::fs::rename(&replacement, &binary).expect("替换二进制");
+
+    assert!(
+        timeout(Duration::from_secs(10), child.wait()).await.is_ok(),
+        "二进制更新后 server 应自行退出"
+    );
+}

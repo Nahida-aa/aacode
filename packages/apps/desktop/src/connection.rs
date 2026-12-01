@@ -159,7 +159,7 @@ impl App {
                         self.connection.local_server_pid = bootstrap.pid;
                         self.connection.local_server_reused = started.reused;
                         eprintln!(
-                            "[desktop] 本机 server 已重启: {} pid={:?}",
+                            "[desktop] 本机 server 已就绪: {} pid={:?}",
                             bootstrap.host, bootstrap.pid
                         );
                         // active 变了（新端口/令牌）→ 订阅按新地址重建。
@@ -167,14 +167,14 @@ impl App {
                             desktop_target(ConnectionTarget::primary(bootstrap.host), bootstrap.token)
                                 .expecting(bootstrap.server_id),
                         );
-                        self.connection.status = "本机 server 已重启，正在连接…".to_owned();
+                        self.connection.status = "本机 server 已就绪，正在连接…".to_owned();
                         Task::none()
                     }
                     Err(error) => {
-                        eprintln!("[desktop] 本机 server 重启失败: {error}");
-                        self.connection.status = format!("本机 server 已退出，重启失败: {error}");
+                        eprintln!("[desktop] 本机 server 重连失败: {error}");
+                        self.connection.status = format!("本机 server 已退出，重连失败: {error}");
                         self.show_error_toast(
-                            "本机 server 已退出且重启失败：请用 `just dev` 重新启动".to_owned(),
+                            "本机 server 已退出且重连失败：请用 `just dev` 重新启动".to_owned(),
                         )
                     }
                 }
@@ -282,18 +282,16 @@ impl App {
                 server_client::Event::Reconnecting { attempt, reason } => {
                     self.connection.server = None;
                     // 游标留着：重连时正是靠它续传，server 追不上会用快照纠正。
-                    // 自己拉起的 dev server 退出：自动重启（t3code DesktopBackend 同款）。
-                    // 复用/attach 的 server 不重启——那可能是用户手动起的，不该抢。
+                    // dev 的本机 server 归「最新启动的桌面端」：断线后先找接管者刚起的
+                    // 新 server 连过去，等不到才自己拉起（`local_server::rejoin_local_server`）。
                     if !self.connection.recovery_in_progress
                         && crate::version::channel() == aacode_contracts::ServerChannel::Dev
-                        && !self.connection.local_server_reused
                         && self.connection.local_server_pid.is_some()
-                        && crate::local_server::owned_server_exited()
                     {
                         self.connection.recovery_in_progress = true;
-                        self.connection.status = "本机 server 已退出，正在重启…".to_owned();
+                        self.connection.status = "本机 server 已断开，正在重新连接…".to_owned();
                         return Task::perform(
-                            crate::local_server::restart_owned_server(),
+                            crate::local_server::rejoin_local_server(),
                             |result| {
                                 AppMessage::Connection(Message::LocalServerRecovered(result))
                             },

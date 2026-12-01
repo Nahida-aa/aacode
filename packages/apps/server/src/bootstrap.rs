@@ -198,6 +198,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         &bootstrap_host,
         &local_token,
         web_pairing_code.as_deref(),
+        crate::auth::policy::managed_by_desktop(),
     )?;
     // 运行态文件：给「同 home 已有 server」的报错和排查提供 pid/端口/版本。
     write_server_runtime(&home, &descriptor, local_addr.port())?;
@@ -236,6 +237,10 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     if std::env::var_os(EXIT_WITH_CLIENTS_ENV).is_some() {
         watch_clients_and_exit(Arc::clone(&state.hub));
     }
+    // dev：二进制被替换（cargo build）就自己退出，由桌面端用新构建重新拉起。
+    if std::env::var_os(WATCH_BINARY_ENV).is_some() {
+        watch_binary_and_exit();
+    }
 
     http::serve(listener, state, web_dir).await
 }
@@ -245,6 +250,34 @@ const EXIT_WITH_CLIENTS_ENV: &str = "AACODE_SERVER_EXIT_WITH_CLIENTS";
 
 /// 等第一个客户端连上之后，连续这么久一个客户端都没有就自己退出。
 const IDLE_EXIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// 二进制被替换后自己退出（dev）：`cargo build` 不需要手动重启 server 就能生效。
+const WATCH_BINARY_ENV: &str = "AACODE_SERVER_WATCH_BINARY";
+
+/// 盯住自己的可执行文件：mtime 变了（重新构建）就退出，交给桌面端用新构建拉起。
+///
+/// 路径在启动时取一次：Linux 上 `/proc/self/exe` 在文件被替换后会带 "(deleted)"，
+/// 那时再取就查不到新文件了。读元数据失败（替换瞬间）当作「没变」，不要误退。
+fn watch_binary_and_exit() {
+    let Ok(path) = std::env::current_exe() else {
+        return;
+    };
+    let baseline = std::fs::metadata(&path)
+        .ok()
+        .and_then(|meta| meta.modified().ok());
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let current = std::fs::metadata(&path)
+                .ok()
+                .and_then(|meta| meta.modified().ok());
+            if current.is_some() && current != baseline {
+                eprintln!("可执行文件已更新，退出（dev）");
+                std::process::exit(0);
+            }
+        }
+    });
+}
 
 /// dev 共享 server 的生命周期：多开桌面端没问题，全部关掉也不留孤儿进程。
 ///

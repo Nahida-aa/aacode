@@ -63,14 +63,40 @@ fn existing_server() -> Option<LocalBootstrap> {
     read_bootstrap(&bootstrap_path()).filter(|bootstrap| probe_reachable(&bootstrap.host))
 }
 
-/// 若本机 server 已在跑（引导文件有效），直接复用；否则拉起并等它写出引导文件。
+/// 确保有一个可用的本机 server。
 ///
-/// 本机 server 是**共享的**：dev 允许多个桌面端同时连同一个 server，所以已有就复用，
-/// 不按启动顺序抢「所有权」。dev server 自己在最后一个客户端断开后退出（见 server 的
-/// `AACODE_SERVER_EXIT_WITH_CLIENTS`），所以也不会留下孤儿进程。
+/// **dev：最新启动的桌面端接管 server** —— 已有的一律停掉，用当前二进制起一份新的。
+/// 这样每次 `just dev` 都跑最新构建；之前那个桌面端发现断线后会走
+/// [`rejoin_local_server`] 连到这个新 server 上。同时开两个 `just dev` 也不会打架：
+/// 后启动的那个换掉 server，先启动的自动跟过去。
+///
+/// stable：有就复用，没有才起（用户手动起的 stable server 不该被抢）。
 /// attach 模式（dev）要求 server 必须已经在跑。
 pub async fn ensure_local_server() -> Result<StartedServer, String> {
-    if let Some(bootstrap) = existing_server() {
+    let existing = existing_server();
+    if is_dev() && !attach_requested() {
+        match &existing {
+            Some(bootstrap) if bootstrap.managed => stop_server(bootstrap).await,
+            // 用户手动起的 server 不抢：复用即可（改了 server 代码不会自动生效，
+            // 版本提示会说明这一点）。
+            Some(bootstrap) => {
+                eprintln!(
+                    "[desktop] 复用（手动启动的）本机 server: {} pid={:?}",
+                    bootstrap.host, bootstrap.pid
+                );
+                log_web_url(bootstrap);
+                return Ok(StartedServer {
+                    bootstrap: bootstrap.clone(),
+                    reused: true,
+                });
+            }
+            None => {}
+        }
+        // 引导文件可能是残留的（进程已死 / 刚被停掉）：先删，避免 spawn 读到旧内容。
+        let _ = std::fs::remove_file(bootstrap_path());
+        return spawn(true).await;
+    }
+    if let Some(bootstrap) = existing {
         eprintln!(
             "[desktop] 复用已有的本机 server: {} pid={:?}",
             bootstrap.host, bootstrap.pid
@@ -81,16 +107,70 @@ pub async fn ensure_local_server() -> Result<StartedServer, String> {
             reused: true,
         });
     }
-    if is_dev() && attach_requested() {
+    if is_dev() {
         // 显式要求 attach 却找不到：报错，而不是悄悄起一个新的让你以为连上了。
         return Err(
             "AACODE_ATTACH_LOCAL=1 但没有可用的本机 server：先在另一个终端启动 aacode-server"
                 .into(),
         );
     }
-    // 引导文件可能是残留的（进程已死）：先删掉，避免 spawn 的等待循环读到旧内容。
     let _ = std::fs::remove_file(bootstrap_path());
-    spawn(is_dev()).await
+    spawn(false).await
+}
+
+/// 断线后重新找 server：先等「接管者刚起的新 server」，等不到才自己起。
+///
+/// 这是接管语义的自愈面：A 的 server 被 B 换掉后，A 读到的是 B 写下的引导文件，
+/// 连过去即可；反过来 B 退出、没人接手时，A 在这里把 server 重新拉起来。
+pub async fn rejoin_local_server() -> Result<StartedServer, String> {
+    // 10s 足够覆盖一次「停旧 + 起新（含等引导文件）」；等不到就自己接管。
+    for _ in 0..50 {
+        if let Some(bootstrap) = existing_server() {
+            eprintln!(
+                "[desktop] 已连上新的本机 server: {} pid={:?}",
+                bootstrap.host, bootstrap.pid
+            );
+            return Ok(StartedServer {
+                bootstrap,
+                reused: true,
+            });
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    ensure_local_server().await
+}
+
+/// 停掉一个在跑的本机 server（dev 接管用）。
+///
+/// 不引 libc：和 `just stop` 一样走 `kill` 命令，先 TERM，端口不释放再 KILL。
+/// 必须等端口释放：新进程抢不到 home 锁会直接退出。
+async fn stop_server(bootstrap: &LocalBootstrap) {
+    let Some(pid) = bootstrap.pid else {
+        return;
+    };
+    eprintln!(
+        "[desktop] 接管本机 server，先停掉旧的: pid={pid} host={}",
+        bootstrap.host
+    );
+    let terminated = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !terminated {
+        return;
+    }
+    for _ in 0..25 {
+        if !probe_reachable(&bootstrap.host) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    // 给它一点时间释放端口与 flock。
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 }
 
 /// 拉起 server 并等它写出引导文件。
@@ -109,6 +189,8 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
     if dev {
         // dev 的 server 被多个桌面端共享：寿命交给它自己（最后一个客户端断开后退出）。
         command.env("AACODE_SERVER_EXIT_WITH_CLIENTS", "1");
+        // 二进制被替换（cargo build）就自己退出，由某个桌面端用新构建重新拉起。
+        command.env("AACODE_SERVER_WATCH_BINARY", "1");
     }
     let mut child = command
         // 不继承桌面端的 stdout/stderr：否则子进程会让测试/终端一直等管道 EOF。
@@ -186,38 +268,6 @@ pub fn stop_local_server() {
     }
 }
 
-/// 我们拉起的 server 是否已经退出（决定要不要自动重启）。
-pub fn owned_server_exited() -> bool {
-    let mut child = CHILD.lock().expect("server child 锁被污染");
-    match child.as_mut() {
-        Some(child) => matches!(child.try_wait(), Ok(Some(_))),
-        // 没持有 child = 复用了别人的 server，不归我们重启。
-        None => false,
-    }
-}
-
-/// 重启我们拉起的 dev server：退避重试，最多 3 次（对齐 t3code 的启动失败策略）。
-///
-/// 只处理「我们拉起、进程自己没了」的情况；复用/attach 的 server 由用户决定是否重启。
-pub async fn restart_owned_server() -> Result<StartedServer, String> {
-    // 已退出的 child 不再持有锁和引导文件，但句柄要丢掉，避免 try_wait 反复命中。
-    *CHILD.lock().expect("server child 锁被污染") = None;
-
-    let mut last = String::new();
-    for attempt in 0..3u32 {
-        if attempt > 0 {
-            // 500ms → 1s：太密会和端口/锁竞争，太慢则用户感觉卡死。
-            tokio::time::sleep(std::time::Duration::from_millis(500 * 2u64.pow(attempt - 1)))
-                .await;
-        }
-        match spawn(true).await {
-            Ok(started) => return Ok(started),
-            Err(error) => last = error,
-        }
-    }
-    Err(format!("已尝试 3 次：{last}"))
-}
-
 /// 引导文件可能陈旧：先确认那个地址真的能拿到描述，再当作「已在运行」。
 fn probe_reachable(host: &str) -> bool {
     // 同步探测用 std TcpStream 足够（只看端口是否有人监听），完整校验交给 /environment。
@@ -226,7 +276,7 @@ fn probe_reachable(host: &str) -> bool {
 
 #[cfg(test)]
 mod spawn_tests {
-    use super::{ensure_local_server, owned_server_exited, restart_owned_server};
+    use super::{ensure_local_server, rejoin_local_server};
 
     /// 手工跑：先设置 AACODE_HOME（建议临时目录）/ AACODE_SETTINGS / AACODE_SERVER_BIN，
     /// 再 `cargo test -p aacode-desktop -- --ignored`。
@@ -240,30 +290,23 @@ mod spawn_tests {
         eprintln!("bootstrap = {bootstrap:?}");
     }
 
-    /// 崩溃恢复：杀掉自己拉起的 server 后能重启出新的 pid。
+    /// 自愈：杀掉 server 后 rejoin 等不到接管者，会自己重新拉起。
     #[tokio::test]
     #[ignore = "需要外部环境变量和可用的 aacode-server 二进制"]
-    async fn restarts_after_owned_server_exits() {
+    async fn rejoins_by_spawning_when_nobody_took_over() {
         let first = ensure_local_server().await.expect("应能拉起本机 server");
         let pid = first.bootstrap.pid.expect("dev server 应带 pid");
-        // 用 kill 命令模拟崩溃（不为此给桌面端加 libc 依赖）。
+        // 模拟「被别的桌面端换掉」：只杀进程，不另起新的。
         let killed = std::process::Command::new("kill")
             .args(["-9", &pid.to_string()])
             .status()
             .expect("执行 kill 失败");
         assert!(killed.success(), "kill 未成功");
-        for _ in 0..50 {
-            if owned_server_exited() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        assert!(owned_server_exited(), "子进程应已退出");
 
-        let second = restart_owned_server().await.expect("应能自动重启");
+        let second = rejoin_local_server().await.expect("应能重新拉起");
         assert_ne!(second.bootstrap.pid, Some(pid), "pid 应该不同");
         assert!(!second.bootstrap.host.is_empty());
-        eprintln!("restarted = {second:?}");
+        eprintln!("rejoined = {second:?}");
 
         if let Some(pid) = second.bootstrap.pid {
             let _ = std::process::Command::new("kill")
