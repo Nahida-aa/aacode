@@ -61,6 +61,14 @@ pub struct UiModel {
     pub thought_levels: Vec<String>,
 }
 
+/// 一个 agent 的模型分组（模型菜单按 agent 分组，对齐 t3code groupByProvider）。
+#[derive(Debug, Clone)]
+pub struct UiModelGroup {
+    pub agent: String,
+    pub icon: Option<aa_icons::IconName>,
+    pub models: Vec<UiModel>,
+}
+
 /// agent 面板抛给宿主的消息。
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -215,12 +223,15 @@ pub struct AgentPanel {
     following: bool,
     /// 当前模型的显示名（不是 id）。
     model: String,
-    /// 当前 agent 的图标，显示在模型按钮左侧；None = 不显示。
+    /// 当前 agent 的名字与图标，显示在模型按钮左侧 / 分组菜单里。
+    agent_name: Option<String>,
     agent_icon: Option<aa_icons::IconName>,
     /// 当前选中的模型 id，用于发送 ConfigOptionSelect。
     selected_model_id: Option<String>,
     /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
     models: Vec<UiModel>,
+    /// 所有 agent 的模型分组（按 agent 分组展示，跨 agent 切换待阶段 2）。
+    model_groups: Vec<UiModelGroup>,
     /// 设置里该 agent 的默认模型 id；菜单里据此标注「默认」（None = 没配）。
     default_model: Option<String>,
     model_menu: Option<ContextMenu<Message>>,
@@ -259,9 +270,11 @@ impl AgentPanel {
             expanded: false,
             following: false,
             model: "Select a Model".to_owned(),
+            agent_name: None,
             agent_icon: None,
             selected_model_id: None,
             models: Vec::new(),
+            model_groups: Vec::new(),
             default_model: None,
             model_menu: None,
             selected_thought_level: None,
@@ -303,6 +316,16 @@ impl AgentPanel {
     /// 设置当前 agent 的图标（模型按钮左侧显示）。
     pub fn set_agent_icon(&mut self, icon: Option<aa_icons::IconName>) {
         self.agent_icon = icon;
+    }
+
+    /// 设置当前 agent 的名字（分组菜单里判断哪些模型可选）。
+    pub fn set_agent_name(&mut self, name: Option<String>) {
+        self.agent_name = name;
+    }
+
+    /// 设置所有 agent 的模型分组，供模型菜单按 agent 分组展示。
+    pub fn set_model_groups(&mut self, groups: Vec<UiModelGroup>) {
+        self.model_groups = groups;
     }
 
     /// 更新当前思考档位（候选从当前模型的 UiModel.thought_levels 读）。
@@ -438,11 +461,46 @@ impl AgentPanel {
                     return None;
                 }
                 let mut menu = ContextMenu::new(self.menu_anchor);
-                if self.models.is_empty() {
-                    menu = menu.entry(
-                        ContextMenuEntry::new("No models reported").on_press(Message::SelectModel("Select a Model".to_owned())),
-                    );
+                if self.model_groups.is_empty() && self.models.is_empty() {
+                    menu = menu.entry(ContextMenuEntry::new("No models reported"));
+                } else if !self.model_groups.is_empty() {
+                    // 按 agent 分组展示所有 provider 的模型（对齐 t3code groupByProvider）。
+                    // 只有当前 agent 的模型可点：跨 agent 切换需要重建 session（阶段 2），
+                    // 当前阶段禁用，避免「选了但没生效」的误导。
+                    for group in &self.model_groups {
+                        let is_current = self.agent_name.as_deref() == Some(group.agent.as_str());
+                        let mut entries = Vec::new();
+                        for model in &group.models {
+                            let mut hint = if model.thought_levels.is_empty() {
+                                String::new()
+                            } else if model.thought_levels.len() <= 3 {
+                                model.thought_levels.join(" · ")
+                            } else {
+                                format!("{} levels", model.thought_levels.len())
+                            };
+                            if self.default_model.as_deref() == Some(model.value.as_str()) {
+                                hint = if hint.is_empty() {
+                                    "默认".to_owned()
+                                } else {
+                                    format!("默认 · {hint}")
+                                };
+                            }
+                            let mut entry = ContextMenuEntry::new(model.name.clone())
+                                .selected(model.current)
+                                .end_slot(hint);
+                            if is_current {
+                                entry = entry.on_press(Message::SelectModel(model.value.clone()));
+                            } else {
+                                entry = entry.disabled();
+                            }
+                            entries.push(entry);
+                        }
+                        let parent = ContextMenuEntry::new(group.agent.clone())
+                            .submenu(entries);
+                        menu = menu.entry(parent);
+                    }
                 } else {
+                    // 兼容：未设置分组时仍按当前 agent 的平铺模型渲染。
                     for model in &self.models {
                         let mut hint = if model.thought_levels.is_empty() {
                             String::new()
@@ -451,13 +509,8 @@ impl AgentPanel {
                         } else {
                             format!("{} levels", model.thought_levels.len())
                         };
-                        // 默认模型来自设置（ACP 没有 isDefault 标记），只在这里标注。
                         if self.default_model.as_deref() == Some(model.value.as_str()) {
-                            hint = if hint.is_empty() {
-                                "默认".to_owned()
-                            } else {
-                                format!("默认 · {hint}")
-                            };
+                            hint = if hint.is_empty() { "默认".to_owned() } else { format!("默认 · {hint}") };
                         }
                         menu = menu.entry(
                             ContextMenuEntry::new(model.name.clone())
@@ -475,8 +528,20 @@ impl AgentPanel {
                 None
             }
             Message::SelectModel(model_id) => {
-                // 从 UiModel 里查显示名，避免把 id 当显示名。
-                if let Some(model) = self.models.iter().find(|m| m.value == model_id) {
+                // 从当前 agent 的模型列表查显示名，避免把 id 当显示名。
+                // 分组菜单里只有当前 agent 的模型可点，所以只查当前组。
+                let found = self
+                    .models
+                    .iter()
+                    .find(|m| m.value == model_id)
+                    .or_else(|| {
+                        self.model_groups
+                            .iter()
+                            .filter(|group| self.agent_name.as_deref() == Some(group.agent.as_str()))
+                            .flat_map(|group| group.models.iter())
+                            .find(|m| m.value == model_id)
+                    });
+                if let Some(model) = found {
                     self.model = model.name.clone();
                     self.selected_model_id = Some(model_id.clone());
                     // 切换模型后思考档位候选会变，清掉旧档位。
@@ -1350,6 +1415,36 @@ mod bounds_tests {
                 .is_ok(),
             "没有模型信息时也应渲染模型按钮"
         );
+    }
+
+    /// 多 agent 模型菜单按 agent 分组：设置分组后菜单能构建，当前 agent 的模型仍可选。
+    #[test]
+    fn model_menu_groups_agents_and_selects_current_agent_model() {
+        let mut panel = AgentPanel::new("test");
+        let model = |name: &str| UiModel {
+            value: name.to_owned(),
+            name: name.to_owned(),
+            current: false,
+            thought_levels: Vec::new(),
+        };
+        panel.set_agent_name(Some("opencode".to_owned()));
+        panel.set_model_groups(vec![
+            UiModelGroup {
+                agent: "opencode".to_owned(),
+                icon: None,
+                models: vec![model("opencode-model")],
+            },
+            UiModelGroup {
+                agent: "codex".to_owned(),
+                icon: None,
+                models: vec![model("codex-model")],
+            },
+        ]);
+        let _ = panel.update(Message::ToggleModelMenu);
+        assert!(panel.model_menu.is_some(), "分组菜单应能构建");
+        // 当前 agent 的模型可选（菜单项带 on_press）。
+        let _ = panel.update(Message::SelectModel("opencode-model".to_owned()));
+        assert_eq!(panel.selected_model_id.as_deref(), Some("opencode-model"));
     }
 
     #[test]

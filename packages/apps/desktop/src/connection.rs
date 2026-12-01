@@ -836,26 +836,40 @@ impl App {
             .iter()
             .map(|thread| (thread.thread_id.clone(), thread.agent.clone()))
             .collect();
+        self.sessions.agent_models.insert(agent.clone(), models.clone());
+        // 聚合所有 agent 的模型分组（对齐 t3code groupByProvider），菜单里按 agent 分组展示。
+        let model_groups: Vec<acp_ui::UiModelGroup> = self
+            .sessions
+            .agent_models
+            .iter()
+            .map(|(name, models)| acp_ui::UiModelGroup {
+                agent: name.clone(),
+                icon: Some(crate::thread_status::agent_button_icon(name)),
+                models: models.clone(),
+            })
+            .collect();
         for (thread_id, panel) in self.sessions.panels.iter_mut() {
             panel.set_models(models.clone());
             panel.set_default_model(default_model.clone());
-            if thread_agents
-                .get(thread_id)
-                .is_some_and(|owner| owner == &agent)
-            {
-                panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(&agent)));
+            panel.set_model_groups(model_groups.clone());
+            if let Some(owner) = thread_agents.get(thread_id) {
+                panel.set_agent_name(Some(owner.clone()));
+                panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(owner)));
             }
         }
         self.sessions.fallback_panel.set_models(models.clone());
         self.sessions
             .fallback_panel
             .set_default_model(default_model);
-        if self.sessions.selected_agent.as_deref() == Some(&agent) {
+        self.sessions.fallback_panel.set_model_groups(model_groups);
+        if let Some(owner) = self.sessions.selected_agent.as_deref() {
             self.sessions
                 .fallback_panel
-                .set_agent_icon(Some(crate::thread_status::agent_button_icon(&agent)));
+                .set_agent_name(Some(owner.to_owned()));
+            self.sessions
+                .fallback_panel
+                .set_agent_icon(Some(crate::thread_status::agent_button_icon(owner)));
         }
-        self.sessions.agent_models.insert(agent, models);
     }
 
     fn apply_config_options(&mut self, thread_id: String, options: Vec<acp_types::ConfigOption>) {
