@@ -15,6 +15,7 @@ pub mod permission;
 // 但不该各自直接依赖 agent-client-protocol。
 pub use agent_client_protocol_schema::MaybeUndefined;
 pub use agent_client_protocol_schema::v1::InitializeResponse as V1InitializeResponse;
+pub use agent_client_protocol_schema::v2::AvailableCommand as V2AvailableCommand;
 pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabilities;
 pub use agent_client_protocol_schema::v2::ElicitationContentValue;
 pub use agent_client_protocol_schema::v2::InitializeResponse as V2InitializeResponse;

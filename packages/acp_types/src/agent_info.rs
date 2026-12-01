@@ -282,6 +282,10 @@ pub struct AcpConfigurationProbeResult {
     /// model id → 该模型专属的 config options。
     #[serde(default)]
     pub model_options: std::collections::BTreeMap<String, Vec<crate::ConfigOption>>,
+    /// 探测 session 期间收到的 available_commands_update 里的 commands（ACP 原生类型）。
+    /// 只记录协议原始列表，不按 `$` 前缀等私有约定拆分 slash commands / skills。
+    #[serde(default)]
+    pub available_commands: Vec<crate::V2AvailableCommand>,
 }
 
 impl Default for AcpConfigurationProbeResult {
@@ -292,6 +296,7 @@ impl Default for AcpConfigurationProbeResult {
             models: Vec::new(),
             models_discovered_from_select: false,
             model_options: std::collections::BTreeMap::new(),
+            available_commands: Vec::new(),
         }
     }
 }

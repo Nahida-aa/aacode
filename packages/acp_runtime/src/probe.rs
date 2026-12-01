@@ -1,5 +1,7 @@
 //! 能力探测：连上 agent 只做 initialize，读出它声明的能力后断开。
 
+use std::sync::{Arc, Mutex};
+
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
@@ -42,9 +44,24 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
     use agent_client_protocol::v2::schema as acp_v2;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
+    let commands: Arc<Mutex<Vec<agent_client_protocol::v2::schema::AvailableCommand>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let commands_for_handler = Arc::clone(&commands);
     Client
         .v2()
         .name("aacode-acp-client")
+        .on_receive_notification(
+            async move |notification: agent_client_protocol::v2::schema::UpdateSessionNotification,
+                        _connection: V2ConnectionTo<agent_client_protocol::Agent>| {
+                if let agent_client_protocol::v2::schema::SessionUpdate::AvailableCommandsUpdate(update) = notification.update {
+                    if let Ok(mut collected) = commands_for_handler.lock() {
+                        *collected = update.available_commands;
+                    }
+                }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
         .connect_with(agent.transport, async move |connection: V2ConnectionTo<agent_client_protocol::Agent>| {
             let init = connection.send_request(acp_v2::InitializeRequest::new(
                 schema::ProtocolVersion::V2,
@@ -136,6 +153,9 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                         }
                     }
                 }
+            }
+            if let Ok(collected) = commands.lock() {
+                result.available_commands = collected.clone();
             }
             Ok(result)
         })
