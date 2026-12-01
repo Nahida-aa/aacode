@@ -377,6 +377,10 @@ impl App {
             ResponseResult::Ack => Task::none(),
             // 请求失败只影响发起方，按普通错误提示处理。
             ResponseResult::Error { message } => {
+                // 导入浮层在等这一份列表：清掉 loading，否则右栏会一直停在「Loading」。
+                if let Some(menu) = self.overlays.import_menu.as_mut() {
+                    menu.loading = None;
+                }
                 let text = format!("错误: {message}");
                 self.connection.status = text.clone();
                 if let Some(id) = self.sessions.current.clone() {
@@ -401,6 +405,26 @@ impl App {
             // （Zed `create_worktree_workspace` 也是打开新 workspace 后新建线程）。
             ResponseValue::WorktreeCreated { project } => self.open_created_worktree(project),
             ResponseValue::AgentSessions(sessions) => {
+                // 导入浮层正在等这份列表：接到对应 tab 上，不打扰全局状态栏。
+                if let Some(menu) = self.overlays.import_menu.as_mut()
+                    && menu.loading.is_some()
+                {
+                    let agent = menu.loading.take().expect("刚判过是 Some");
+                    for session in sessions {
+                        // 同一 agent 重复拉取时去重（`AgentListSessions` 也可能返回已导入的）。
+                        if !menu
+                            .sessions
+                            .iter()
+                            .any(|held| held.session.id == session.session.id)
+                        {
+                            menu.sessions.push(session);
+                        }
+                    }
+                    if !menu.loaded.contains(&agent) {
+                        menu.loaded.push(agent);
+                    }
+                    return Task::none();
+                }
                 self.connection.status = format!("agent 会话 {} 个", sessions.len());
                 Task::none()
             }

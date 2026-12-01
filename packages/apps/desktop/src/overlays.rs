@@ -49,12 +49,32 @@ const NEW_THREAD_MENU_ITEM_HEIGHT: f32 = 23.0;
 /// 菜单/子菜单贴窗口边缘时的最小留白（Zed `snap_to_window_with_margin(8)`）。
 const NEW_THREAD_MENU_MARGIN: f32 = 8.0;
 
+/// Import Threads 浮层：左栏竖直 tabs 列 agent（provider），右栏是该 agent 可导入的会话。
+///
+/// 对齐 t3code 设置页 Providers 的 master-detail：左边一行一个 provider（选中高亮），
+/// 右边是它自己的内容——那里是配置面板与 ACP 原生会话，这里是待导入的会话列表。
+#[derive(Debug)]
+pub struct ImportMenu {
+    /// 浮层锚点（复用触发按钮的右下角）。
+    pub anchor: iced::Point,
+    /// 当前 tab 的 agent 名。
+    pub selected: String,
+    /// 已经拉到的会话（多个 agent 混在一起，按 `agent` 过滤）。
+    pub sessions: Vec<acp_types::DiscoveredAgentSession>,
+    /// 正在为哪个 agent 拉会话；`None` = 空闲。
+    pub loading: Option<String>,
+    /// 已经拉过会话的 agent：切回旧 tab 不再请求。
+    pub loaded: Vec<String>,
+}
+
 /// 应用状态：所有菜单的锚点与输入。
 #[derive(Debug, Default)]
 pub struct Overlays {
     /// Add Project popover 的位置与搜索文本。
     pub project_menu: Option<iced::Point>,
     pub project_search: String,
+    /// Add Project → Import Threads 弹出的浮层。
+    pub import_menu: Option<ImportMenu>,
     /// 项目头 `+` 的 "New Thread In…" 菜单。
     pub new_thread_menu: Option<NewThreadMenu>,
     /// `Create New Worktree…` 的命名弹层。
@@ -68,8 +88,13 @@ pub enum Message {
     OpenProjectMenu,
     DismissProjectMenu,
     ProjectSearch(String),
-    /// 导入 agent 侧的既有会话（空 selections = 全部 agent 的全部会话）。
+    /// 导入 agent 侧的既有会话：先拉选中 agent 的会话列表（`ImportMenu`）。
     ImportThreads,
+    /// 导入浮层里切 agent（左栏竖直 tabs）。
+    ImportSelectAgent(String),
+    /// 导入浮层里确认：导入当前 agent 的全部会话。
+    ImportConfirm,
+    DismissImportMenu,
     OpenConnectMenu,
     DismissConnectMenu,
     NewThreadMenuCreate,
@@ -114,13 +139,66 @@ impl App {
                 if self.connection.server.is_none() {
                     return self.show_error_toast("未连接 server，无法导入会话");
                 }
-                // 协议里 `selections` 为空 = 全部 agent 的全部会话；server 按每个会话的 cwd
-                // 自动建项目，所以从「Add Project」进来是合适的。结果走壳流（线程 + 项目），
-                // 这里只给一句「已发出」的反馈，真正确认在 `Imported` 应答里。
-                self.send_method(aacode_contracts::ClientMethod::ThreadImport {
-                    selections: Vec::new(),
+                // 左栏列出 server 配置里的全部 provider，默认选第一个能用的。
+                let agents = self.projection.server_config().agents();
+                let first = agents
+                    .iter()
+                    .find(|agent| agent.status == acp_types::AgentStatus::Ready)
+                    .or_else(|| agents.first())
+                    .map(|agent| agent.name.clone());
+                let Some(first) = first else {
+                    return self.show_error_toast("server 上还没有 provider，无法导入会话");
+                };
+                let center = self
+                    .chrome
+                    .last_cursor
+                    .unwrap_or(iced::Point::new(80.0, 40.0));
+                self.overlays.import_menu = Some(ImportMenu {
+                    anchor: iced::Point::new(center.x + 11.0, center.y + 11.0),
+                    selected: first.clone(),
+                    sessions: Vec::new(),
+                    loading: Some(first.clone()),
+                    loaded: Vec::new(),
                 });
-                self.show_toast(aa_ui_iced::Toast::new("正在导入 agent 会话…"))
+                // 一次只问一个 agent：`AgentListSessions` 里任一 agent 失败会让整次调用失败。
+                self.send_method(aacode_contracts::ClientMethod::AgentListSessions {
+                    agents: vec![first],
+                });
+                Task::none()
+            }
+            Message::ImportSelectAgent(agent) => {
+                let Some(menu) = self.overlays.import_menu.as_mut() else {
+                    return Task::none();
+                };
+                menu.selected = agent.clone();
+                if menu.loaded.contains(&agent) || menu.loading.is_some() {
+                    return Task::none();
+                }
+                menu.loading = Some(agent.clone());
+                self.send_method(aacode_contracts::ClientMethod::AgentListSessions {
+                    agents: vec![agent],
+                });
+                Task::none()
+            }
+            Message::ImportConfirm => {
+                let Some(menu) = self.overlays.import_menu.take() else {
+                    return Task::none();
+                };
+                // `session_ids` 为空 = 该 agent 的全部会话；项目由 server 按会话 cwd 自动建。
+                self.send_method(aacode_contracts::ClientMethod::ThreadImport {
+                    selections: vec![acp_types::ImportSelection {
+                        agent: menu.selected.clone(),
+                        session_ids: Vec::new(),
+                    }],
+                });
+                self.show_toast(aa_ui_iced::Toast::new(format!(
+                    "正在导入 {} 的会话…",
+                    menu.selected
+                )))
+            }
+            Message::DismissImportMenu => {
+                self.overlays.import_menu = None;
+                Task::none()
             }
             Message::OpenConnectMenu => {
                 self.overlays.project_menu = None;
@@ -281,6 +359,18 @@ impl App {
                 AppMessage::Overlays(Message::DismissProjectMenu),
             ));
         }
+        if let Some(menu) = &self.overlays.import_menu {
+            let popover = PopoverMenu::new(menu.anchor)
+                .anchor(PopoverAnchor::TopRight)
+                .offset(iced::Vector::new(-4.0, 4.0))
+                .content(import_menu_content(self, menu))
+                .min_width(560.0);
+            stack = stack.push(popover.overlay(
+                &self.theme_palette,
+                self.chrome.viewport,
+                AppMessage::Overlays(Message::DismissImportMenu),
+            ));
+        }
         if let Some(dialog) = &self.overlays.worktree_dialog {
             let popover = PopoverMenu::new(dialog.anchor)
                 .anchor(PopoverAnchor::TopRight)
@@ -410,6 +500,167 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
     column![search_box, divider, recent, rule, buttons]
         .spacing(0)
         .into()
+}
+
+/// Import Threads 浮层内容：左栏竖直 tabs（每行一个 provider）+ 右栏该 provider 的会话。
+fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, AppMessage> {
+    let theme = &app.theme_palette;
+    let colors = theme.colors();
+
+    // —— 左栏：竖直 tabs。一行一个 provider，选中项用 ghost 背景，与设置页 Providers 同款。
+    let mut tabs = column![].spacing(0);
+    for agent in app.projection.server_config().agents() {
+        let selected = agent.name == menu.selected;
+        tabs = tabs.push(
+            button(
+                container(
+                    column![
+                        text(agent.label.clone().unwrap_or_else(|| agent.name.clone())).size(13.),
+                        // 状态只在非 Ready 时提示：列表里的噪声要压到最低。
+                        text(match agent.status {
+                            acp_types::AgentStatus::Ready => "",
+                            acp_types::AgentStatus::NotFound => "Not found",
+                            acp_types::AgentStatus::MissingRunner => "Missing runner",
+                            acp_types::AgentStatus::Unprepared => "Not prepared",
+                        })
+                        .size(11.)
+                        .color(colors.text_muted),
+                    ]
+                    .spacing(1),
+                )
+                .width(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Left),
+            )
+            .on_press(AppMessage::Overlays(Message::ImportSelectAgent(
+                agent.name.clone(),
+            )))
+            .width(Length::Fill)
+            .padding([6, 8])
+            .style(move |_theme, status| button::Style {
+                background: if selected
+                    || matches!(status, button::Status::Hovered | button::Status::Pressed)
+                {
+                    Some(iced::Background::Color(colors.ghost_element_hover))
+                } else {
+                    None
+                },
+                text_color: if selected { colors.text } else { colors.text_muted },
+                border: iced::Border::default(),
+                shadow: iced::Shadow::default(),
+                snap: false,
+            }),
+        );
+    }
+    let agents_empty = app.projection.server_config().agents().is_empty();
+    if agents_empty {
+        tabs = tabs.push(
+            container(text("No providers").size(12.).color(colors.text_muted)).padding([6, 8]),
+        );
+    }
+    let left = container(iced::widget::scrollable(tabs).height(260.))
+        .width(Length::Fixed(150.0))
+        .height(Length::Fixed(260.0));
+
+    // —— 右栏：当前 provider 的会话。
+    let loading = menu.loading.as_deref() == Some(menu.selected.as_str());
+    let sessions: Vec<&acp_types::DiscoveredAgentSession> = menu
+        .sessions
+        .iter()
+        .filter(|session| session.agent == menu.selected)
+        .collect();
+    let mut rows = column![].spacing(0);
+    if loading {
+        rows = rows.push(
+            container(text("Loading sessions…").size(12.).color(colors.text_muted))
+                .padding([8, 10]),
+        );
+    } else if sessions.is_empty() {
+        rows = rows.push(
+            container(
+                text("This provider reports no sessions to import.")
+                    .size(12.)
+                    .color(colors.text_muted),
+            )
+            .padding([8, 10]),
+        );
+    } else {
+        for session in &sessions {
+            rows = rows.push(
+                container(
+                    column![
+                        text(
+                            session
+                                .session
+                                .title
+                                .clone()
+                                .unwrap_or_else(|| session.session.id.clone())
+                        )
+                        .size(13.),
+                        text(session.session.cwd.clone())
+                            .size(11.)
+                            .color(colors.text_muted),
+                    ]
+                    .spacing(1),
+                )
+                .width(Length::Fill)
+                .padding([6, 10]),
+            );
+        }
+    }
+    let list = iced::widget::scrollable(rows).height(216.);
+
+    // 底栏：导入当前 provider 的全部会话（`session_ids` 为空 = 全部）。
+    let can_import = !loading && !sessions.is_empty();
+    let mut confirm = button(text(if sessions.is_empty() {
+        "Import".to_owned()
+    } else {
+        format!("Import {} sessions", sessions.len())
+    })
+    .size(13.))
+    .width(Length::Fill)
+    .padding([5, 8])
+    .style(move |_theme, status| button::Style {
+        background: match status {
+            button::Status::Hovered | button::Status::Pressed => {
+                Some(iced::Background::Color(colors.ghost_element_hover))
+            }
+            _ => None,
+        },
+        text_color: if can_import {
+            colors.text
+        } else {
+            colors.text_muted
+        },
+        border: iced::Border::default(),
+        shadow: iced::Shadow::default(),
+        snap: false,
+    });
+    if can_import {
+        confirm = confirm.on_press(AppMessage::Overlays(Message::ImportConfirm));
+    }
+    let right = column![
+        container(text(format!("Import threads from {}", menu.selected)).size(13.))
+            .padding([6, 10]),
+        aa_ui_iced::Divider::horizontal()
+            .color(colors.border_variant)
+            .into_element::<AppMessage>(theme),
+        list,
+        aa_ui_iced::Divider::horizontal()
+            .color(colors.border_variant)
+            .into_element::<AppMessage>(theme),
+        container(confirm).padding([2, 2]),
+    ]
+    .width(Length::Fill);
+
+    row![
+        left,
+        aa_ui_iced::Divider::vertical()
+            .color(colors.border_variant)
+            .into_element::<AppMessage>(theme),
+        right
+    ]
+    .spacing(0)
+    .into()
 }
 
 fn connect_popover_content<'a>(host: &'a str, code: &'a str) -> Element<'a, AppMessage> {

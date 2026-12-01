@@ -762,10 +762,10 @@ mod tests {
         (app, rx)
     }
 
-    /// Add Project 菜单里的「Import Threads」：收起菜单并发出导入请求
-    /// （空 selections = 全部 agent 的全部会话）。
+    /// Add Project 菜单里的「Import Threads」：收起菜单、打开导入浮层，
+    /// 并为默认 agent（第一个 Ready 的 provider）拉会话列表。
     #[test]
-    fn add_project_menu_imports_threads() {
+    fn add_project_menu_opens_import_menu_for_first_agent() {
         let (mut app, mut rx) = connected_app();
         let _ = app.update(Message::Overlays(crate::overlays::Message::OpenProjectMenu));
         assert!(app.overlays.project_menu.is_some());
@@ -774,13 +774,55 @@ mod tests {
 
         let _ = app.update(Message::Overlays(crate::overlays::Message::ImportThreads));
         assert!(app.overlays.project_menu.is_none(), "点按钮后应收起菜单");
+        let menu = app.overlays.import_menu.as_ref().expect("应打开导入浮层");
+        assert_eq!(menu.selected, "fake", "默认选中第一个 provider");
+        assert_eq!(menu.loading.as_deref(), Some("fake"));
+        assert!(
+            matches!(
+                rx.try_recv(),
+                Ok(aacode_contracts::ClientMethod::AgentListSessions { agents })
+                    if agents == vec!["fake".to_owned()]
+            ),
+            "应只问选中的那个 agent"
+        );
+    }
+
+    /// 导入浮层：会话列表落到右栏，确认后按 agent 导入（空 session_ids = 该 agent 全部）。
+    #[test]
+    fn import_menu_confirm_imports_selected_agent() {
+        let (mut app, mut rx) = connected_app();
+        let _ = app.update(Message::Overlays(crate::overlays::Message::ImportThreads));
+        while rx.try_recv().is_ok() {}
+
+        let session = acp_types::DiscoveredAgentSession {
+            agent: "fake".into(),
+            session: acp_types::DiscoveredSession {
+                id: "s1".into(),
+                cwd: "/tmp/project".into(),
+                additional_directories: Vec::new(),
+                title: Some("会话一".into()),
+                updated_at: None,
+            },
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(response(
+            aacode_contracts::ResponseValue::AgentSessions(vec![session]),
+        ))));
+        let menu = app.overlays.import_menu.as_ref().unwrap();
+        assert_eq!(menu.sessions.len(), 1);
+        assert!(menu.loading.is_none(), "应答到达后应清掉 loading");
+        assert_eq!(menu.loaded, vec!["fake".to_owned()]);
+
+        let _ = app.update(Message::Overlays(crate::overlays::Message::ImportConfirm));
+        assert!(app.overlays.import_menu.is_none(), "确认后应收起浮层");
         assert!(
             matches!(
                 rx.try_recv(),
                 Ok(aacode_contracts::ClientMethod::ThreadImport { selections })
-                    if selections.is_empty()
+                    if selections.len() == 1
+                        && selections[0].agent == "fake"
+                        && selections[0].session_ids.is_empty()
             ),
-            "应发出「导入全部会话」的请求"
+            "应按选中的 agent 导入全部会话"
         );
     }
 
