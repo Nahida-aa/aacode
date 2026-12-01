@@ -10,6 +10,7 @@ pub mod probe;
 pub mod session;
 pub mod session_loop;
 pub mod session_v1;
+pub mod set_title;
 pub mod spawn;
 
 pub use discovery::list_agent_sessions;
@@ -18,4 +19,5 @@ pub use permission::{PermissionChannels, PermissionClient, permission_channels};
 pub use probe::probe_capabilities;
 pub use session::{PromptOutcome, SessionError, run_prompt, run_prompt_auto, spawn_prompt_command};
 pub use session_loop::{Input as SessionInput, PromptMode, run_session_auto, run_session_v1, run_session_v2};
+pub use set_title::set_session_title;
 pub use spawn::{AcpAgentSpec, SpawnedAgent};

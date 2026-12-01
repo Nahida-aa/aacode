@@ -9,7 +9,7 @@ edition = "2024"
 
 [dependencies]
 acp_types = { path = "../acp_types" }
-agent-client-protocol = { version = "5.5.1", features = ["process", "stdio", "unstable_protocol_v2", "unstable_session_fork", "unstable_llm_providers"] }
+agent-client-protocol = { version = "5.5.1", features = ["process", "stdio", "unstable_protocol_v2", "unstable_session_fork", "unstable_llm_providers", "unstable_session_set_title"] }
 blocking = "1"
 libc = "0.2"
 thiserror = "2"
