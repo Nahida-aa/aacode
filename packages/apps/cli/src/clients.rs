@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use aacode_contracts::{ClientKind, ClientMessage, ClientSummary, HostMessage};
+use aacode_contracts::{
+    ClientKind, ClientMessage, ClientSummary, HostFrame, HostMessage, ResponseResult,
+};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
     ConnectionProfiles, ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy, Started,
@@ -187,10 +189,23 @@ async fn wait_for_list(
                             handle.send(command.clone())?;
                         }
                     }
-                    RuntimeEvent::Host(HostMessage::ClientsListed { clients }) => {
-                        return Ok(clients);
-                    }
-                    RuntimeEvent::Host(HostMessage::Error { message }) => return Err(message),
+                    RuntimeEvent::Host(frame) => match frame {
+                        HostFrame::Event {
+                            event: HostMessage::ClientsListed { clients },
+                            ..
+                        }
+                        | HostFrame::Response {
+                            result: ResponseResult::Ok {
+                                message: HostMessage::ClientsListed { clients },
+                            },
+                            ..
+                        } => return Ok(clients),
+                        HostFrame::Response {
+                            result: ResponseResult::Error { message },
+                            ..
+                        } => return Err(message),
+                        _ => {}
+                    },
                     RuntimeEvent::Failed { reason } => return Err(reason),
                     RuntimeEvent::Warning(message) => eprintln!("warning: {message}"),
                     _ => {}

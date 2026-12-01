@@ -18,8 +18,10 @@
 use std::future::Future;
 use std::time::Duration;
 
-use aacode_transport::{ConnectError, Endpoint, RemoteConnection};
-use aacode_contracts::{ClientInfo, ClientKind, ClientMessage, HostMessage, ServerDescriptor};
+use aacode_transport::{CommandSender, ConnectError, Endpoint, RemoteConnection};
+use aacode_contracts::{
+    ClientFrame, ClientInfo, ClientKind, ClientMessage, HostFrame, HostMessage, ServerDescriptor,
+};
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
 
@@ -186,8 +188,8 @@ pub enum ConnectionState {
 #[derive(Debug, Clone)]
 pub enum Event {
     StateChanged(ConnectionState),
-    /// 已认证连接上的 server 事件。
-    Host(HostMessage),
+    /// 已认证连接上的服务端帧（请求应答 / 推送）。
+    Host(HostFrame),
     /// 不可重试的失败（凭据被拒 / 协议或身份不匹配）：supervisor 已退出，
     /// 需要用户重新配对或改地址。
     Failed { reason: String },
@@ -435,7 +437,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
     }
 
     /// 把就绪前积压的命令按序补发（无界通道本身就是队列）。
-    fn flush(&mut self, outgoing: &mpsc::UnboundedSender<ClientMessage>) {
+    fn flush(&mut self, outgoing: &CommandSender) {
         while let Ok(command) = self.commands.try_recv() {
             if outgoing.send(command).is_err() {
                 break;
@@ -468,11 +470,11 @@ mod tests {
         Connects,
     }
 
-    /// server 端：往 `events` 推 HostMessage，从 `commands` 收客户端命令。
+    /// server 端：往 `events` 推帧，从 `commands` 收客户端帧。
     struct Peer {
         /// `None` = 模拟掉线（发送端已丢弃）。
-        events: Option<mpsc::UnboundedSender<HostMessage>>,
-        commands: mpsc::UnboundedReceiver<ClientMessage>,
+        events: Option<mpsc::UnboundedSender<HostFrame>>,
+        commands: mpsc::UnboundedReceiver<ClientFrame>,
     }
 
     #[derive(Clone, Default)]
@@ -507,11 +509,16 @@ mod tests {
                 .get(index)
                 .and_then(|peer| peer.events.as_ref())
                 .expect("连接不存在或已断开");
-            sender.send(message).expect("server 端事件通道已关闭");
+            sender
+                .send(HostFrame::Event {
+                    scope: aacode_contracts::EventScope::Shell { sequence: 0 },
+                    event: message,
+                })
+                .expect("server 端事件通道已关闭");
         }
 
         /// 等 server 端收到一条命令（manager 还没轮询命令通道时不要抢跑）。
-        async fn take_command(&self, index: usize) -> ClientMessage {
+        async fn take_command(&self, index: usize) -> ClientFrame {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
             loop {
                 {
@@ -601,7 +608,7 @@ mod tests {
                 return Err(error);
             }
             let (events_tx, events_rx) = mpsc::unbounded_channel();
-            let (commands_tx, commands_rx) = mpsc::unbounded_channel();
+            let (commands_tx, commands_rx) = mpsc::unbounded_channel::<ClientFrame>();
             self.peers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -613,7 +620,7 @@ mod tests {
                 descriptor: descriptor.clone(),
                 credential: "server-token".to_owned(),
                 client_id: "client-1".to_owned(),
-                outgoing: commands_tx,
+                outgoing: CommandSender::new(commands_tx),
                 incoming: events_rx,
             })
         }
@@ -714,7 +721,9 @@ mod tests {
             },
         );
         match next_event(&mut events).await {
-            Some(Event::Host(HostMessage::Error { message })) => assert_eq!(message, "boom"),
+            Some(Event::Host(HostFrame::Event { event: HostMessage::Error { message }, .. })) => {
+                assert_eq!(message, "boom")
+            }
             other => panic!("期望 Host，实际 {other:?}"),
         }
 
@@ -723,7 +732,7 @@ mod tests {
             .send(ClientMessage::ThreadList)
             .expect("连接就绪后命令应能发出");
         assert!(matches!(
-            connector.take_command(0).await,
+            connector.take_command(0).await.message,
             ClientMessage::ThreadList
         ));
 
@@ -848,7 +857,7 @@ mod tests {
             }
         }
         let command = connector.take_command(0).await;
-        assert!(matches!(command, ClientMessage::AgentList));
+        assert!(matches!(command.message, ClientMessage::AgentList));
     }
 
     #[tokio::test]

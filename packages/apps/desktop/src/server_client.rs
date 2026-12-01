@@ -6,7 +6,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use aacode_contracts::{ClientMessage, HostMessage, ServerDescriptor};
+use aacode_contracts::{ClientMessage, HostFrame, ServerDescriptor};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
     ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy,
@@ -26,7 +26,7 @@ pub enum Event {
         client_id: String,
         outgoing: mpsc::UnboundedSender<ClientMessage>,
     },
-    Host(HostMessage),
+    Host(HostFrame),
     /// 可重试的断开，manager 正在退避重连。
     Reconnecting { attempt: u32, reason: String },
     /// 不可重试的失败（凭据被拒 / 身份或协议不匹配），manager 已停止。

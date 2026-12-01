@@ -76,7 +76,7 @@ pub async fn run_session_v1<F>(
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
 where
-    F: FnMut(ThreadEntry) + Send + 'static,
+    F: FnMut(u64, ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
     let projection = thread;
@@ -94,12 +94,13 @@ where
                         _conn: ConnectionTo<agent_client_protocol::Agent>| {
                 let mut proj = projection_for_handler.lock().expect("projection 锁被污染");
                 let changed = apply_v1(&mut proj, notification.update);
-                drop(proj);
-                for entry in changed {
+                // 回调在投影锁内调用：序号分配与入队必须原子，否则并发发布会让客户端看到倒序。
+                for (sequence, entry) in changed {
                     if let Ok(mut callback) = on_entry_for_handler.lock() {
-                        callback(entry);
+                        callback(sequence, entry);
                     }
                 }
+                drop(proj);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
@@ -265,7 +266,7 @@ pub async fn run_session_v2<F>(
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
 where
-    F: FnMut(ThreadEntry) + Send + 'static,
+    F: FnMut(u64, ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
     let projection = thread;
@@ -318,12 +319,13 @@ where
                 }
                 let mut proj = projection_for_handler.lock().expect("projection 锁被污染");
                 let changed = proj.apply_with_changes(update.clone());
-                drop(proj);
-                for entry in changed {
+                // 回调在投影锁内调用：序号分配与入队必须原子，否则并发发布会让客户端看到倒序。
+                for (sequence, entry) in changed {
                     if let Ok(mut callback) = on_entry_for_handler.lock() {
-                        callback(entry);
+                        callback(sequence, entry);
                     }
                 }
+                drop(proj);
                 if is_idle {
                     if let v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle)) = update {
                         let _ = idle_for_handler.send(idle.stop_reason.map(|r| format!("{r:?}")));
@@ -538,7 +540,7 @@ pub async fn run_session_auto<F>(
     on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<(), SessionError>
 where
-    F: FnMut(ThreadEntry) + Send + 'static,
+    F: FnMut(u64, ThreadEntry) + Send + 'static,
 {
     // v2 会在 initialize 阶段就报版本不匹配；此时 input_rx 尚未消费任何回合，
     // 可以直接把同一个 receiver 交给 v1。
@@ -550,9 +552,9 @@ where
         cwd,
         Arc::clone(&thread),
         Arc::clone(&input_rx),
-        move |entry| {
+        move |sequence, entry| {
             if let Ok(mut callback) = v2_callback.lock() {
-                callback(entry);
+                callback(sequence, entry);
             }
         },
         Arc::clone(&cancel_rx),
@@ -576,9 +578,9 @@ where
                 cwd,
                 thread,
                 input_rx,
-                move |entry| {
+                move |sequence, entry| {
                     if let Ok(mut callback) = callback.lock() {
-                        callback(entry);
+                        callback(sequence, entry);
                     }
                 },
                 cancel_rx,

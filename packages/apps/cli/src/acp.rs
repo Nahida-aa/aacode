@@ -106,7 +106,7 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         effective_cwd,
         thread,
         std::sync::Arc::new(tokio::sync::Mutex::new(input_rx)),
-        move |entry| {
+        move |_sequence, entry| {
             if let ThreadEntry::Assistant { message_id, text } = &entry {
                 let mut printed = callback_printed.lock().expect("printed 锁被污染");
                 let at = printed.entry(message_id.clone()).or_insert(0);

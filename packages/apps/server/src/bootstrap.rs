@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use aacode_contracts::HostMessage;
 use tokio::net::TcpListener;
-use tokio::sync::broadcast;
 
 use crate::agents::AgentRegistry;
 use crate::auth::{self, Auth};
@@ -17,6 +16,7 @@ use crate::capability_cache::CapabilityCache;
 use crate::environment::{
     ServerDescriptor, descriptor, load_or_create_local_token, write_local_bootstrap,
 };
+use crate::hub::Hub;
 use crate::http;
 use crate::lock::ServerLock;
 use crate::project_registry::ProjectRegistry;
@@ -192,7 +192,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     // 运行态文件：给「同 home 已有 server」的报错和排查提供 pid/端口/版本。
     write_server_runtime(&home, &descriptor, local_addr.port())?;
 
-    let (broadcast_tx, _) = broadcast::channel::<HostMessage>(256);
+    let hub = Arc::new(Hub::new());
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     // Web 客户端在 wasm 里没有系统字体：把宿主机的某个中文字体原样发给它，
     // 否则页面上的中文全是方块。找不到就照常启动（只是缺字）。
@@ -207,20 +207,20 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         descriptor,
         projects,
         threads: Arc::new(
-            ThreadStore::load(broadcast_tx.clone(), Arc::clone(&agents))
+            ThreadStore::load(Arc::clone(&hub), Arc::clone(&agents))
                 .map_err(|error| format!("加载线程元数据失败: {error}"))?,
         ),
         agents: Arc::clone(&agents),
         capabilities: Arc::new(CapabilityCache::load(Some({
-            let tx = broadcast_tx.clone();
+            let hub = Arc::clone(&hub);
             Arc::new(move |agent: &str, capabilities: &acp_types::ProbedAgentCapabilities| {
-                let _ = tx.send(HostMessage::CapabilitiesResult {
+                hub.publish_shell(HostMessage::CapabilitiesResult {
                     agent: agent.to_owned(),
                     capabilities: capabilities.clone(),
                 });
             }) as Arc<dyn Fn(&str, &acp_types::ProbedAgentCapabilities) + Send + Sync>
         })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
-        broadcast_tx,
+        hub,
         cwd,
         web_font: web_font.map(|(_, font)| font),
     });

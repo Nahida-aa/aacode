@@ -52,7 +52,7 @@ pub async fn run_prompt<F>(
     permission_client: Option<Arc<PermissionClient>>,
 ) -> Result<PromptOutcome, SessionError>
 where
-    F: FnMut(ThreadEntry) + Send + 'static,
+    F: FnMut(u64, ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
     let (idle_tx, mut idle_rx) = unbounded_channel::<Option<String>>();
@@ -87,15 +87,17 @@ where
                     .lock()
                     .expect("projection 锁被污染");
                 let changed = projection.apply_with_changes(update.clone());
-                drop(projection);
-                for entry in changed {
+                // 回调在投影锁内调用：序号分配与入队必须原子，否则并发发布
+                // （例如权限请求任务）会让客户端看到倒序的事件。
+                for (sequence, entry) in changed {
                     if let Ok(mut list) = collected_for_handler.lock() {
                         list.push(entry.clone());
                     }
                     if let Ok(mut callback) = on_entry_for_handler.lock() {
-                        callback(entry.clone());
+                        callback(sequence, entry);
                     }
                 }
+                drop(projection);
                 if is_idle {
                     if let schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)) = update {
                         let _ = idle_tx_for_handler.send(idle.stop_reason.map(|reason| format!("{reason:?}")));
@@ -219,7 +221,7 @@ pub async fn run_prompt_auto<F>(
     permission_client: Option<Arc<crate::permission::PermissionClient>>,
 ) -> Result<PromptOutcome, SessionError>
 where
-    F: FnMut(ThreadEntry) + Send + 'static,
+    F: FnMut(u64, ThreadEntry) + Send + 'static,
 {
     let callback = Arc::new(Mutex::new(on_entry));
     let v2_callback = Arc::clone(&callback);
@@ -229,9 +231,9 @@ where
         spec,
         cwd,
         prompt,
-        move |entry| {
+        move |sequence, entry| {
             if let Ok(mut callback) = v2_callback.lock() {
-                callback(entry);
+                callback(sequence, entry);
             }
         },
         Arc::clone(&cancel_rx),
@@ -246,9 +248,9 @@ where
                 spec,
                 cwd,
                 prompt,
-                move |entry| {
+                move |sequence, entry| {
                     if let Ok(mut callback) = callback.lock() {
-                        callback(entry);
+                        callback(sequence, entry);
                     }
                 },
                 Arc::clone(&cancel_rx),
@@ -276,6 +278,6 @@ pub async fn spawn_prompt_command(
 ) -> Result<Vec<ThreadEntry>, SessionError> {
     let spec = AcpAgentSpec::from_command(command);
     let (_cancel_tx, cancel_rx) = unbounded_channel();
-    let outcome = run_prompt(&spec, cwd, prompt, |_| {}, Arc::new(tokio::sync::Mutex::new(cancel_rx)), None).await?;
+    let outcome = run_prompt(&spec, cwd, prompt, |_, _| {}, Arc::new(tokio::sync::Mutex::new(cancel_rx)), None).await?;
     Ok(outcome.entries)
 }

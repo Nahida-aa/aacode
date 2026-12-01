@@ -5,7 +5,9 @@
 
 use std::io::BufRead;
 
-use aacode_contracts::{ClientKind, ClientMessage, HostMessage, Project};
+use aacode_contracts::{
+    ClientKind, ClientMessage, HostFrame, HostMessage, Project, ResponseResult,
+};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
     ConnectionState, Credentials, Event as RemoteEvent, RetryPolicy, local_client,
@@ -120,7 +122,16 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
             event = events.recv() => {
                 let Some(event) = event else { break };
                 let message = match event {
-                    RemoteEvent::Host(message) => message,
+                    RemoteEvent::Host(frame) => match frame {
+                        HostFrame::Event { event, .. } => event,
+                        HostFrame::Response { result: ResponseResult::Ok { message }, .. } => message,
+                        // 修改类请求只回 Ack：结果靠事件广播体现，没有要打印的内容。
+                        HostFrame::Response { result: ResponseResult::Ack, .. } => continue,
+                        HostFrame::Response { result: ResponseResult::Error { message }, .. } => {
+                            eprintln!("error: {message}");
+                            continue;
+                        }
+                    },
                     RemoteEvent::StateChanged(ConnectionState::Ready { descriptor, client_id }) => {
                         eprintln!("连接成功：{} ({})", descriptor.label, descriptor.server_id);
                         eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
@@ -162,6 +173,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if let Some(id) = &current_thread {
                             eprintln!("当前: {id}");
+                            // 协议 v3：线程条目只推给打开过它的连接，所以要先订阅。
+                            send(ClientMessage::ThreadOpen { thread_id: id.clone() })?;
                         }
                     }
                     HostMessage::ThreadCreated { thread_id, origin, summary } => {
@@ -176,6 +189,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if mine && select_next_created {
                             select_next_created = false;
                             current_thread = Some(thread_id.clone());
+                            // 新会话同样要先订阅才收得到条目。
+                            send(ClientMessage::ThreadOpen { thread_id: thread_id.clone() })?;
                             for prompt in pending_prompts.drain(..) {
                                 send(ClientMessage::Prompt {
                                     thread_id: thread_id.clone(),
@@ -186,7 +201,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                     }
                     HostMessage::Entry { entry, .. } => println!("{}", render_entry(entry)),
-                    // CLI 不发 `ThreadOpen`：历史靠广播的条目逐条打印，不需要快照。
+                    // `ThreadOpen` 的应答是订阅时的快照；CLI 只打印实时条目，忽略它。
                     HostMessage::ThreadEntries { .. } => {}
                     HostMessage::PermissionRequest { thread_id, prompt } => {
                         // 远端最小版没有交互 UI：允许 Allow* 选项，否则取消。
@@ -544,6 +559,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             if known_threads.iter().any(|item| item.thread_id == id) {
                                 current_thread = Some(id.to_owned());
                                 eprintln!("当前会话: {id}");
+                                // 切会话 = 换订阅，否则收不到这个线程的条目。
+                                send(ClientMessage::ThreadOpen { thread_id: id.to_owned() })?;
                             } else {
                                 eprintln!("未知会话: {id}（先用 /sessions 查看）");
                             }

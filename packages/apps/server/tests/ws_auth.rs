@@ -6,10 +6,12 @@
 //! 凭据重启内复用（R5）、撤销后连接断开（R4）。
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aacode_contracts::{
-    AuthFailure, ClientInfo, ClientKind, ClientMessage, HostMessage, PROTOCOL_VERSION,
+    AuthFailure, ClientFrame, ClientInfo, ClientKind, ClientMessage, HostFrame, HostMessage,
+    PROTOCOL_VERSION, ResponseResult,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -106,17 +108,33 @@ async fn connect(port: u16) -> Socket {
 }
 
 async fn send(socket: &mut Socket, message: ClientMessage) {
+    // 请求号只用于归属应答，测试里递增即可。
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let frame = ClientFrame {
+        request_id: NEXT.fetch_add(1, Ordering::Relaxed),
+        message,
+    };
     socket
-        .send(Message::Text(message.to_json().into()))
+        .send(Message::Text(frame.to_json().into()))
         .await
-        .expect("发送 ClientMessage");
+        .expect("发送 ClientFrame");
 }
 
+/// 取下一条载荷：应答取 `Ok` 里的消息，应答错误折成 `HostMessage::Error`，
+/// 推送原样返回（顺序由 server 保证，测试按到达顺序断言）。
 async fn next_host(socket: &mut Socket) -> HostMessage {
     loop {
         match timeout(Duration::from_secs(10), socket.next()).await {
             Ok(Some(Ok(Message::Text(text)))) => {
-                return HostMessage::from_json(&text).expect("server 消息可解析");
+                let frame = HostFrame::from_json(&text).expect("server 帧可解析");
+                match frame {
+                    HostFrame::Event { event, .. } => return event,
+                    HostFrame::Response { result, .. } => match result {
+                        ResponseResult::Ok { message } => return message,
+                        ResponseResult::Ack => continue,
+                        ResponseResult::Error { message } => return HostMessage::Error { message },
+                    },
+                }
             }
             Ok(Some(Ok(Message::Close(_))) | None) => panic!("server 提前关闭连接"),
             Ok(Some(Ok(_))) => continue,
@@ -211,6 +229,27 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
     match next_host(&mut first).await {
         HostMessage::ThreadListed { threads } => assert!(threads.is_empty()),
         other => panic!("认证后应能列会话: {other:?}"),
+    }
+
+    // 打开线程走请求/应答：回快照 + 修订号（未知线程为空、序号 0）。
+    send(
+        &mut first,
+        ClientMessage::ThreadOpen {
+            thread_id: "s1".to_owned(),
+        },
+    )
+    .await;
+    match next_host(&mut first).await {
+        HostMessage::ThreadEntries {
+            thread_id,
+            entries,
+            sequence,
+        } => {
+            assert_eq!(thread_id, "s1");
+            assert!(entries.is_empty());
+            assert_eq!(sequence, 0);
+        }
+        other => panic!("ThreadOpen 应回条目快照: {other:?}"),
     }
 
     // 凭据复用：第二次连接直接用 client_token，不再消耗配对码，且是同一条记录（R5）。

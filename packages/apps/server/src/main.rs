@@ -12,6 +12,7 @@ mod bootstrap;
 mod capability_cache;
 mod environment;
 mod http;
+mod hub;
 mod lock;
 mod project_registry;
 mod thread_store;

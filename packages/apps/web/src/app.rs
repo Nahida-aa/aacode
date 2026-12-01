@@ -10,7 +10,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use acp_types::ThreadSummary;
 use aacode_contracts::{
-    ClientInfo, ClientKind, ClientMessage, HostMessage, Project, ServerDescriptor,
+    ClientInfo, ClientKind, ClientMessage, HostFrame, HostMessage, Project, ResponseResult,
+    ServerDescriptor,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
@@ -284,7 +285,7 @@ impl App {
                 }
                 Task::none()
             }
-            RuntimeEvent::Host(message) => self.on_host(message),
+            RuntimeEvent::Host(frame) => self.on_host_frame(frame),
             RuntimeEvent::Failed { reason } => {
                 // 不可重试：supervisor 已退出，等用户重新配对或改地址。
                 self.error = Some(reason);
@@ -297,6 +298,19 @@ impl App {
                 Task::none()
             }
         }
+    }
+
+    /// 应答与推送走同一套处理；Web 首版不做缺口检测（重连后靠 ThreadOpen 快照）。
+    fn on_host_frame(&mut self, frame: HostFrame) -> Task<Message> {
+        let message = match frame {
+            HostFrame::Event { event, .. } => event,
+            HostFrame::Response { result, .. } => match result {
+                ResponseResult::Ok { message } => message,
+                ResponseResult::Ack => return Task::none(),
+                ResponseResult::Error { message } => HostMessage::Error { message },
+            },
+        };
+        self.on_host(message)
     }
 
     fn on_host(&mut self, message: HostMessage) -> Task<Message> {
@@ -318,15 +332,19 @@ impl App {
                 {
                     self.sessions.push(summary);
                 }
-                self.selected = Some(thread_id);
+                self.selected = Some(thread_id.clone());
                 self.draft.clear();
                 self.notice = None;
+                // 协议 v3：条目只推给打开过该线程的连接，新建后先订阅。
+                return self.send(ClientMessage::ThreadOpen { thread_id });
             }
             HostMessage::Entry { thread_id, entry } => {
                 let lines = self.lines.entry(thread_id).or_default();
                 thread::upsert(lines, &entry);
             }
-            HostMessage::ThreadEntries { thread_id, entries } => {
+            HostMessage::ThreadEntries {
+                thread_id, entries, ..
+            } => {
                 // 快照是权威内容：先清空再按序重放，避免重连后重复堆叠。
                 let lines = self.lines.entry(thread_id).or_default();
                 lines.clear();

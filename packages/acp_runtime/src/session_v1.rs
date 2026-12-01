@@ -17,7 +17,10 @@ use crate::permission::PermissionClient;
 use crate::spawn::{AcpAgentSpec, SpawnedAgent};
 use crate::session::{PromptOutcome, SessionError};
 
-pub(crate) fn apply_v1(projection: &mut AcpThread, update: v1::SessionUpdate) -> Vec<ThreadEntry> {
+pub(crate) fn apply_v1(
+    projection: &mut AcpThread,
+    update: v1::SessionUpdate,
+) -> Vec<(u64, ThreadEntry)> {
     match from_v1(update) {
         Some(v2_update) => projection.apply_with_changes(v2_update),
         None => Vec::new(),
@@ -34,7 +37,7 @@ pub async fn run_prompt_v1<F>(
     permission_client: Option<Arc<PermissionClient>>,
 ) -> Result<PromptOutcome, SessionError>
 where
-    F: FnMut(ThreadEntry) + Send + 'static,
+    F: FnMut(u64, ThreadEntry) + Send + 'static,
 {
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
     let collected: Arc<Mutex<Vec<ThreadEntry>>> = Arc::new(Mutex::new(Vec::new()));
@@ -52,15 +55,16 @@ where
                         _conn: ConnectionTo<agent_client_protocol::Agent>| {
                 let mut proj = projection.lock().expect("projection 锁被污染");
                 let changed = apply_v1(&mut proj, notification.update);
-                drop(proj);
-                for entry in changed {
+                // 回调在投影锁内调用：序号分配与入队必须原子（见 v2 同名说明）。
+                for (sequence, entry) in changed {
                     if let Ok(mut list) = collected_for_handler.lock() {
                         list.push(entry.clone());
                     }
                     if let Ok(mut callback) = on_entry_for_handler.lock() {
-                        callback(entry.clone());
+                        callback(sequence, entry);
                     }
                 }
+                drop(proj);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),

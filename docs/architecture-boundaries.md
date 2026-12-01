@@ -5,15 +5,15 @@
 **Zed 和 t3code 都只是参照物，不是要复刻的产品。**
 
 - **Zed** 参照 UI 细节：`ThreadItem` 两行结构、sidebar/project panel 的层级、Divider/Popover/Tooltip 的尺寸与取色、主题语义令牌。
-- **t3code** 参照**架构形态**：独立 server 进程持有 environment / projects / sessions；客户端通过 WS 同步状态并消费广播；多个客户端可连同一个 server。
+- **t3code** 参照**架构形态**：独立 server 进程持有 environment / projects / sessions；客户端通过 WS 同步状态、按订阅消费线程事件；多个客户端可连同一个 server。
 
 ## 我们是什么
 
 一个**通用 ACP 客户端**：
 
 - agent 是外部 ACP 进程（如 zed agent、opencode 等），由 server 按配置 spawn/discover。
-- server 只做命令路由、会话/项目注册表、ACP agent 的生命周期，以及 `HostMessage` 广播。
-- desktop 是纯 GUI 客户端，只发 `ClientMessage`、消费 `HostMessage`。
+- server 只做命令路由、会话/项目注册表、ACP agent 的生命周期，以及按订阅推送 `HostFrame`。
+- desktop 是纯 GUI 客户端，只发 `ClientFrame`、消费 `HostFrame`（应答 + 推送）。
 
 ## 明确不做
 

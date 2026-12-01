@@ -235,6 +235,7 @@ impl App {
                     server_machine: None,
                     server_version: None,
                     server_channel: None,
+                    thread_sequences: std::collections::HashMap::new(),
                     local_server_pid: None,
                     local_server_reused: false,
                     recovery_in_progress: false,
@@ -654,6 +655,29 @@ impl App {
 mod tests {
     use super::*;
 
+    /// 测试用线程事件帧：带修订号，走缺口语义。
+    fn thread_event(
+        thread_id: &str,
+        sequence: u64,
+        event: aacode_contracts::HostMessage,
+    ) -> crate::server_client::Event {
+        crate::server_client::Event::Host(aacode_contracts::HostFrame::Event {
+            scope: aacode_contracts::EventScope::Thread {
+                thread_id: thread_id.to_owned(),
+                sequence,
+            },
+            event,
+        })
+    }
+
+    /// 测试用推送帧：全局作用域（测试不关心序号）。
+    fn host_event(message: aacode_contracts::HostMessage) -> crate::server_client::Event {
+        crate::server_client::Event::Host(aacode_contracts::HostFrame::Event {
+            scope: aacode_contracts::EventScope::Shell { sequence: 0 },
+            event: message,
+        })
+    }
+
     /// 已连上 server、且 server 配了一个 agent 的 app（握手最小版）。
     fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMessage>)
     {
@@ -681,7 +705,7 @@ mod tests {
         )));
         let agent = AgentDescriptor::local("fake", "aacode-fake-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(aacode_contracts::HostMessage::Agents {
+            host_event(aacode_contracts::HostMessage::Agents {
                 agents: vec![agent],
                 revision: 1,
             }),
@@ -696,14 +720,14 @@ mod tests {
         let (mut app, mut rx) = connected_app();
         let project = crate::overlays::test_project("p1", "tmp-project", Some("main"));
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::Projects {
+            host_event(HostMessage::Projects {
                 projects: vec![project],
                 recent: vec![],
                 sequence: 1,
             }),
         )));
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::ThreadListed { threads: vec![] }),
+            host_event(HostMessage::ThreadListed { threads: vec![] }),
         )));
 
         // 真正的 GUI 视图里能看到项目标题和空态文案。
@@ -757,7 +781,7 @@ mod tests {
 
         let (mut app, mut rx) = connected_app();
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::WorktreeCreated {
+            host_event(HostMessage::WorktreeCreated {
                 project: crate::overlays::test_project("p2", "nimble-sky", Some("nimble-sky")),
                 sequence: 2,
             }),
@@ -872,7 +896,7 @@ mod tests {
             }],
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::PermissionRequest {
+            host_event(HostMessage::PermissionRequest {
                 thread_id: "s1".into(),
                 prompt,
             }),
@@ -914,7 +938,7 @@ mod tests {
         let (mut app, _) = connect_test_server();
         let send = |app: &mut App, entry: ThreadEntry| {
             let _ = app.update(Message::Connection(connection::Message::Event(
-                crate::server_client::Event::Host(HostMessage::Entry {
+                host_event(HostMessage::Entry {
                     thread_id: "s1".into(),
                     entry,
                 }),
@@ -926,7 +950,7 @@ mod tests {
             Some(&crate::thread_status::ThreadStatus::Working)
         );
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::TurnEnd {
+            host_event(HostMessage::TurnEnd {
                 thread_id: "s1".into(),
                 stop_reason: None,
             }),
@@ -934,6 +958,42 @@ mod tests {
         assert_eq!(
             app.sessions.statuses.get("s1"),
             Some(&crate::thread_status::ThreadStatus::Waiting)
+        );
+    }
+
+    /// 序号缺口：丢掉这条事件并重发 ThreadOpen，靠快照重新对齐。
+    #[test]
+    fn thread_sequence_gap_reopens_thread() {
+        use aacode_contracts::{ClientMessage, HostMessage};
+
+        let (mut app, mut outgoing) = connected_app();
+        // 快照把序号对齐到 3。
+        let _ = app.update(Message::Connection(connection::Message::Event(host_event(
+            HostMessage::ThreadEntries {
+                thread_id: "s1".into(),
+                entries: Vec::new(),
+                sequence: 3,
+            },
+        ))));
+        while outgoing.try_recv().is_ok() {}
+
+        // 序号 5：缺了 4，不能直接应用。
+        let _ = app.update(Message::Connection(connection::Message::Event(thread_event(
+            "s1",
+            5,
+            HostMessage::TurnEnd {
+                thread_id: "s1".into(),
+                stop_reason: None,
+            },
+        ))));
+        assert!(matches!(
+            outgoing.try_recv(),
+            Ok(ClientMessage::ThreadOpen { thread_id }) if thread_id == "s1"
+        ));
+        assert_eq!(
+            app.sessions.statuses.get("s1"),
+            None,
+            "缺口事件不该被应用"
         );
     }
 
@@ -953,7 +1013,7 @@ mod tests {
             .insert("s2".into(), acp_ui::AgentPanel::new("s2"));
 
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::Entry {
+            host_event(HostMessage::Entry {
                 thread_id: "s2".into(),
                 entry: ThreadEntry::Assistant {
                     message_id: "m1".into(),
@@ -978,7 +1038,7 @@ mod tests {
 
         let (mut app, _) = connect_test_server();
         let _ = app.update(Message::Connection(connection::Message::Event(
-            crate::server_client::Event::Host(HostMessage::Entry {
+            host_event(HostMessage::Entry {
                 thread_id: "s9".into(),
                 entry: ThreadEntry::Assistant {
                     message_id: "m1".into(),

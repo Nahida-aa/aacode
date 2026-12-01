@@ -148,10 +148,10 @@ aacode-cli remote --host 192.168.1.10:19999 --code K7QM2
     → host 的 acp_client 发 ACP session/prompt
     → agent 推 session/update
     → acp_client 投影成 ThreadEntry
-    → host 广播 entry.append 给所有客户端
+    → host 按订阅推送 entry 给打开过该线程的客户端
 ```
 
-权限 / elicitation 同理：agent 请求经 `acp_client` channel 到 host，host 广播给所有客户端；
+权限 / elicitation 同理：agent 请求经 `acp_client` channel 到 host，host 推给打开该线程的客户端；
 最小版不做仲裁，第一个回的 decision 生效。
 
 ## 5. 阶段
@@ -231,7 +231,7 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 - `aacode_transport`：`/environment` 探测与协议版本校验、WebSocket 握手与命令/事件通道
 - `aacode_connection`：连接目录（多 server，按 server_id 分键）、凭据库、唯一重连 supervisor
 - 桌面端 `server_client.rs` 把长连接变成 iced `Subscription<Event>`：
-  `Connected { descriptor, outgoing }` / `Host(HostMessage)` / `Disconnected`
+  `Connected { descriptor, outgoing }` / `Host(HostFrame)` / `Disconnected`
 - App 在 update 里用 `outgoing.send(ClientMessage)` 发命令；server 事件驱动侧边栏
   线程列表、主区状态与聊天行。Add Project 浮层的 "Open Remote Folder" 现在打开
   host + 配对码输入浮层
@@ -244,6 +244,20 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 连上 server 后补报 `ProjectAdd`，由 server 项目快照接管；会话按
 `ThreadSummary.project_id` 归到对应项目。点项目标题可折叠/选中，
 New Thread 用当前项目 + 当前 agent 发 `ThreadNew`。
+
+### 线程增量协议（协议 v3）
+
+- 连接层分两帧：客户端 `ClientFrame { request_id, message }`，服务端
+  `HostFrame::Response { request_id, result }` / `HostFrame::Event { scope, event }`。
+  请求的应答（含错误）只回发起方；错误不再混进全局推送。
+- 订阅：`ThreadOpen` 之前收不到该线程的任何事件；打开后只收该线程的事件，
+  shell 事件（线程列表 / 项目 / agent / 客户端）发给所有已认证连接。
+- 序号：线程事件序号 = `AcpThread.revision`（每个条目 +1，严格连续），快照
+  `ThreadEntries.sequence` 同源；客户端发现缺口就重发 `ThreadOpen` 重同步。
+- 背压：每连接一条有界队列（1024），发不进去说明客户端跟不上，直接摘除连接，
+  由重连 + 快照自愈，不再静默丢消息。
+- 修改类请求（`ThreadNew` / `ProjectAdd` 等）只回 `Ack`，UI 仍靠事件广播更新；
+  列表 / 快照类请求必须走 `Response`。
 
 ### 项目增量协议（对齐 t3code 的 subscribeShell）
 

@@ -62,6 +62,8 @@ pub struct Connection {
     pub server_version: Option<String>,
     /// server 发布通道：dev 构建之间版本串天然不同，不做版本不一致提示。
     pub server_channel: Option<aacode_contracts::ServerChannel>,
+    /// 每个已打开线程最后应用到的修订号：用来发现缺口并重开线程拿快照。
+    pub thread_sequences: std::collections::HashMap<String, u64>,
     /// 本机 server 进程 pid（dev 下用来确认连的是哪一个）。
     pub local_server_pid: Option<u32>,
     /// 是否复用了已经在跑的 server（而不是本次拉起的）。
@@ -173,6 +175,8 @@ impl App {
                     outgoing,
                 } => {
                     self.connection.my_client_id = Some(client_id);
+                    // 新连接上的线程还没订阅，旧序号不再有意义（等 ThreadOpen 快照重置）。
+                    self.connection.thread_sequences.clear();
                     // 环境名/平台随握手拿到，线程列表第二行用（t3code 同款来源）。
                     self.connection.server_label = Some(descriptor.label.clone());
                     self.connection.server_machine = descriptor.machine.clone();
@@ -251,9 +255,10 @@ impl App {
                     self.connection.server = Some(session);
                     Task::none()
                 }
-                server_client::Event::Host(message) => self.handle_host_message(message),
+                server_client::Event::Host(frame) => self.handle_host_frame(frame),
                 server_client::Event::Reconnecting { attempt, reason } => {
                     self.connection.server = None;
+                    self.connection.thread_sequences.clear();
                     // 自己拉起的 dev server 退出：自动重启（t3code DesktopBackend 同款）。
                     // 复用/attach 的 server 不重启——那可能是用户手动起的，不该抢。
                     if !self.connection.recovery_in_progress
@@ -291,6 +296,57 @@ impl App {
         }
     }
 
+    /// 服务端帧入口：应答与推送都落到同一套 `HostMessage` 处理，
+    /// 推送另外按线程修订号去重 / 检测缺口。
+    fn handle_host_frame(&mut self, frame: aacode_contracts::HostFrame) -> Task<AppMessage> {
+        use aacode_contracts::{EventScope, HostFrame, HostMessage, ResponseResult};
+        let (scope, message) = match frame {
+            HostFrame::Event { scope, event } => (Some(scope), event),
+            HostFrame::Response { result, .. } => match result {
+                ResponseResult::Ok { message } => (None, message),
+                // 修改类请求的应答：结果靠事件广播体现，这里无事可做。
+                ResponseResult::Ack => return Task::none(),
+                // 请求失败只影响发起方，按普通错误提示处理。
+                ResponseResult::Error { message } => (None, HostMessage::Error { message }),
+            },
+        };
+        if let Some(EventScope::Thread { thread_id, sequence }) = scope
+            && !self.accept_thread_event(&thread_id, sequence)
+        {
+            return Task::none();
+        }
+        self.handle_host_message(message)
+    }
+
+    /// 线程事件按修订号应用：重复/更旧的丢弃，出现缺口就重开线程拿快照。
+    ///
+    /// 还没收到过快照的线程不拦截：带状态的请求（权限 / elicitation）比条目更重要，
+    /// 丢掉就再也没人重发；条目随后会被快照整体覆盖。
+    fn accept_thread_event(&mut self, thread_id: &str, sequence: u64) -> bool {
+        let Some(last) = self.connection.thread_sequences.get(thread_id).copied() else {
+            return true;
+        };
+        if sequence <= last {
+            return false;
+        }
+        if sequence == last + 1 {
+            self.connection
+                .thread_sequences
+                .insert(thread_id.to_owned(), sequence);
+            return true;
+        }
+        // 缺口：这条事件之前的内容都会丢，重开线程（快照 + 后续序号）自愈。
+        self.connection.thread_sequences.remove(thread_id);
+        if let Some(server) = self.connection.server.as_ref() {
+            let _ = server
+                .outgoing
+                .send(aacode_contracts::ClientMessage::ThreadOpen {
+                    thread_id: thread_id.to_owned(),
+                });
+        }
+        false
+    }
+
     /// 把 server 推送翻译成 GUI 状态与侧边栏内容。
     fn handle_host_message(&mut self, message: aacode_contracts::HostMessage) -> Task<AppMessage> {
         use aacode_contracts::HostMessage;
@@ -316,9 +372,16 @@ impl App {
                         .send(aacode_contracts::ClientMessage::ThreadOpen { thread_id: id });
                 }
             }
-            HostMessage::ThreadEntries { thread_id, entries } => {
+            HostMessage::ThreadEntries {
+                thread_id,
+                entries,
+                sequence,
+            } => {
                 // 快照是权威内容（server 持有的条目）：先清空再重放，
-                // 重连 / 切换会话后不会重复堆叠。
+                // 重连 / 切换会话后不会重复堆叠。修订号从快照重新对齐。
+                self.connection
+                    .thread_sequences
+                    .insert(thread_id.clone(), sequence);
                 let id = thread_id.clone();
                 let panel = self
                     .sessions

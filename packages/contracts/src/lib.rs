@@ -259,10 +259,12 @@ pub enum HostMessage {
     /// 会话列表。
     ThreadListed { threads: Vec<ThreadSummary> },
     /// 会话条目快照（`ThreadOpen` 的应答，只发给请求方）。
-    /// 客户端应用前先清空本地该会话的列表：重放/重连后不重复。
+    /// `sequence` 是快照对应的线程修订号：之后只应用 `sequence` 更大的线程事件，
+    /// 客户端先清空本地列表再重放，重连/重开后不重复。
     ThreadEntries {
         thread_id: String,
         entries: Vec<ThreadEntry>,
+        sequence: u64,
     },
     /// server 的 agent 列表（配置变更 / 后台探测完成后整体广播一次）。
     /// `revision` 单调递增：客户端丢弃比已收到的更旧的结果（先旧后新）。
@@ -334,18 +336,84 @@ impl ClientMessage {
     }
 }
 
+/// 客户端 → 服务端的一帧：请求 + 客户端自增的 `request_id`。
+///
+/// `request_id` 只用于把应答/错误归到具体请求（并发请求不会错配），
+/// 不代表顺序，也不参与重放。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientFrame {
+    pub request_id: u64,
+    pub message: ClientMessage,
+}
+
+/// 服务端 → 客户端的一帧。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HostFrame {
+    /// 对某条请求的应答。错误归这条请求，不再混进全局 `Error` 推送。
+    Response {
+        request_id: u64,
+        result: ResponseResult,
+    },
+    /// 推送：全局状态或某个线程的增量。
+    Event { scope: EventScope, event: HostMessage },
+}
+
+/// 应答结果。`ok` 必须带一条消息（哪怕是空列表），`ack` 用于无载荷的成功应答。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ResponseResult {
+    Ok { message: HostMessage },
+    Ack,
+    Error { message: String },
+}
+
+/// 事件所属的域与序号。客户端按它检测缺口并决定重同步范围。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub enum EventScope {
+    /// 全局：线程列表变化、项目、agent、客户端列表。
+    /// `sequence` 在整条连接生命周期内单调递增。
+    Shell { sequence: u64 },
+    /// 线程内：条目、回合、权限/elicitation 请求、config options。
+    /// `sequence` 是该线程实体的修订号：与快照同一个计数，严格 +1 连续。
+    Thread { thread_id: String, sequence: u64 },
+}
+
+impl ClientFrame {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).expect("协议消息可序列化")
+    }
+
+    pub fn from_json(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}
+
+impl HostFrame {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).expect("协议消息可序列化")
+    }
+
+    pub fn from_json(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}
+
 /// client↔server 协议版本；不兼容时客户端应明确报错。
 ///
 /// v2：认证改版（`Auth.credential` + `ClientInfo`、`AuthResult.client_token`、
 /// `/environment` 带认证策略、客户端列表/撤销）。
-pub const PROTOCOL_VERSION: u32 = 2;
+/// v3：连接层改版（`ClientFrame` / `HostFrame`、请求/应答与事件分离、
+/// 线程订阅、每线程修订号、每连接有界发送队列）。
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// 客户端支持的最低协议版本（含）。
 ///
 /// 用区间而不是等值判断：只要协议改动是向后兼容的（加字段、加可选消息），
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
-/// 认证改版是破坏性的，所以下限跟着抬到 v2。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 2;
+/// 认证与连接层改版都是破坏性的，所以下限跟着抬到 v3。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 3;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {

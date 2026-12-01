@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use aacode_contracts::HostMessage;
 use axum::body::Bytes;
-use tokio::sync::broadcast;
 
 use crate::agents::{AgentRegistry, AgentsSnapshot};
 use crate::auth::Auth;
 use crate::capability_cache::CapabilityCache;
 use crate::environment::ServerDescriptor;
+use crate::hub::Hub;
 use crate::project_registry::ProjectRegistry;
 use crate::thread_store::ThreadStore;
 
@@ -26,7 +26,7 @@ pub(crate) struct ServerState {
     pub(crate) agents: Arc<AgentRegistry>,
     /// 能力探测缓存：避免每次 Capabilities 都 spawn agent。
     pub(crate) capabilities: Arc<CapabilityCache>,
-    pub(crate) broadcast_tx: broadcast::Sender<HostMessage>,
+    pub(crate) hub: Arc<Hub>,
     pub(crate) cwd: PathBuf,
     /// 发给 Web 客户端的中文字体（见 [`crate::http::find_system_font`]）。
     pub(crate) web_font: Option<Bytes>,
@@ -35,7 +35,7 @@ pub(crate) struct ServerState {
 /// 广播一版 agent 列表；内容没变（`None`）就不发。
 pub(crate) fn broadcast_agents(state: &ServerState, changed: Option<AgentsSnapshot>) {
     if let Some(snapshot) = changed {
-        let _ = state.broadcast_tx.send(HostMessage::Agents {
+        state.hub.publish_shell(HostMessage::Agents {
             agents: snapshot.agents,
             revision: snapshot.revision,
         });
@@ -47,10 +47,10 @@ pub(crate) fn broadcast_agents(state: &ServerState, changed: Option<AgentsSnapsh
 /// 不阻塞当前请求：客户端先拿到旧快照，刷新完成后再收到 revision 更大的列表。
 pub(crate) fn spawn_agent_refresh(state: &Arc<ServerState>) {
     let agents = Arc::clone(&state.agents);
-    let broadcast_tx = state.broadcast_tx.clone();
+    let hub = Arc::clone(&state.hub);
     tokio::spawn(async move {
         if let Some(snapshot) = agents.refresh().await {
-            let _ = broadcast_tx.send(HostMessage::Agents {
+            hub.publish_shell(HostMessage::Agents {
                 agents: snapshot.agents,
                 revision: snapshot.revision,
             });

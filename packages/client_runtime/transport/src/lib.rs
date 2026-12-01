@@ -29,12 +29,16 @@ compile_error!(
     "feature \"native\" 不支持 wasm32：请用 --no-default-features --features browser"
 );
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 #[cfg(feature = "native")]
 use std::time::Duration;
 
 use aacode_contracts::{
-    AuthFailure, ClientInfo, ClientMessage, HostMessage, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_MIN,
-    ServerDescriptor, protocol_compatible,
+    AuthFailure, ClientFrame, ClientInfo, ClientMessage, HostFrame, HostMessage,
+    PROTOCOL_VERSION, ResponseResult, SUPPORTED_PROTOCOL_MIN, ServerDescriptor,
+    protocol_compatible,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
@@ -89,15 +93,45 @@ impl std::fmt::Display for ConnectError {
 
 impl std::error::Error for ConnectError {}
 
-/// 已建立并完成认证的连接：往 `outgoing` 发命令，从 `incoming` 收事件。
+/// 已建立并完成认证的连接：往 `outgoing` 发命令，从 `incoming` 收帧。
 pub struct RemoteConnection {
     pub descriptor: ServerDescriptor,
     /// 认证后应保存的凭据：server 下发的**本客户端**凭据（本机引导路径则是引导令牌）。
     pub credential: String,
     /// server 给本次连接的身份，用于判断广播消息是不是自己发起的。
     pub client_id: String,
-    pub outgoing: mpsc::UnboundedSender<ClientMessage>,
-    pub incoming: mpsc::UnboundedReceiver<HostMessage>,
+    pub outgoing: CommandSender,
+    /// 服务端帧：请求应答（带 `request_id`）与推送（带序号）分开。
+    pub incoming: mpsc::UnboundedReceiver<HostFrame>,
+}
+
+/// 命令发送端：每帧自动补一个自增 `request_id`，调用方据此认领应答。
+#[derive(Clone)]
+pub struct CommandSender {
+    tx: mpsc::UnboundedSender<ClientFrame>,
+    next: Arc<AtomicU64>,
+}
+
+impl CommandSender {
+    /// 包一条已建立的新通道（握手内部与测试替身都用它）。
+    pub fn new(tx: mpsc::UnboundedSender<ClientFrame>) -> Self {
+        Self {
+            tx,
+            next: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// 发一条客户端消息，返回它的请求号。`Err` = 连接已关闭。
+    pub fn send(&self, message: ClientMessage) -> Result<u64, String> {
+        let request_id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        self.tx
+            .send(ClientFrame {
+                request_id,
+                message,
+            })
+            .map_err(|_| "连接已关闭，命令未发送".to_owned())?;
+        Ok(request_id)
+    }
 }
 
 /// 探测地址：`GET /environment`（只支持明文 http，和 server 的监听方式一致）。
@@ -277,11 +311,18 @@ async fn handshake(
     let (mut writer, mut reader) = ws.split();
 
     writer
-        .send(Message::Text(auth_message(credential, client).to_json().into()))
+        .send(Message::Text(
+            ClientFrame {
+                request_id: 0,
+                message: auth_message(credential, client),
+            }
+            .to_json()
+            .into(),
+        ))
         .await
         .map_err(|error| ConnectError::Unreachable(error.to_string()))?;
 
-    // 等认证结果；其它消息先缓存，连接建立后按协议顺序回放。
+    // 等认证结果；其它帧先缓存，连接建立后按协议顺序回放。
     let mut pending = Vec::new();
     let (client_id, credential) = loop {
         let frame = tokio::time::timeout(AUTH_TIMEOUT, reader.next())
@@ -292,22 +333,22 @@ async fn handshake(
         let Some(Ok(Message::Text(text))) = frame else {
             return Err(ConnectError::Unreachable("认证期间连接断开".into()));
         };
-        let Some(message) = HostMessage::from_json(&text) else {
+        let Some(frame) = HostFrame::from_json(&text) else {
             continue;
         };
-        if let Some(result) = auth_result(&message)? {
+        if let Some(result) = auth_result(&frame)? {
             break result;
         }
-        pending.push(message);
+        pending.push(frame);
     };
 
-    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientMessage>();
-    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<HostMessage>();
+    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientFrame>();
+    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<HostFrame>();
 
     tokio::spawn(async move {
-        while let Some(message) = outgoing_rx.recv().await {
+        while let Some(frame) = outgoing_rx.recv().await {
             if writer
-                .send(Message::Text(message.to_json().into()))
+                .send(Message::Text(frame.to_json().into()))
                 .await
                 .is_err()
             {
@@ -316,14 +357,14 @@ async fn handshake(
         }
     });
     tokio::spawn(async move {
-        for message in pending {
-            let _ = incoming_tx.send(message);
+        for frame in pending {
+            let _ = incoming_tx.send(frame);
         }
         while let Some(Ok(Message::Text(text))) = reader.next().await {
-            let Some(message) = HostMessage::from_json(&text) else {
+            let Some(frame) = HostFrame::from_json(&text) else {
                 continue;
             };
-            if incoming_tx.send(message).is_err() {
+            if incoming_tx.send(frame).is_err() {
                 break;
             }
         }
@@ -333,7 +374,7 @@ async fn handshake(
         descriptor,
         credential,
         client_id,
-        outgoing: outgoing_tx,
+        outgoing: CommandSender::new(outgoing_tx),
         incoming: incoming_rx,
     })
 }
@@ -356,11 +397,17 @@ async fn handshake(
         .map_err(|error| ConnectError::Unreachable(format!("连接 {url} 失败: {error}")))?;
 
     socket
-        .send(Message::Text(auth_message(credential, client).to_json()))
+        .send(Message::Text(
+            ClientFrame {
+                request_id: 0,
+                message: auth_message(credential, client),
+            }
+            .to_json(),
+        ))
         .await
         .map_err(|error| ConnectError::Unreachable(error.to_string()))?;
 
-    // 等认证结果；其它消息先缓存，连接建立后按协议顺序回放。
+    // 等认证结果；其它帧先缓存，连接建立后按协议顺序回放。
     let mut pending = Vec::new();
     let (client_id, credential) = loop {
         // 浏览器没有 tokio runtime，超时用 gloo-timers。
@@ -380,35 +427,35 @@ async fn handshake(
         let Some(Ok(Message::Text(text))) = frame else {
             return Err(ConnectError::Unreachable("认证期间连接断开".into()));
         };
-        let Some(message) = HostMessage::from_json(&text) else {
+        let Some(frame) = HostFrame::from_json(&text) else {
             continue;
         };
-        if let Some(result) = auth_result(&message)? {
+        if let Some(result) = auth_result(&frame)? {
             break result;
         }
-        pending.push(message);
+        pending.push(frame);
     };
 
-    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientMessage>();
-    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<HostMessage>();
+    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientFrame>();
+    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<HostFrame>();
     let (mut writer, mut reader) = socket.split();
 
     wasm_bindgen_futures::spawn_local(async move {
-        while let Some(message) = outgoing_rx.recv().await {
-            if writer.send(Message::Text(message.to_json())).await.is_err() {
+        while let Some(frame) = outgoing_rx.recv().await {
+            if writer.send(Message::Text(frame.to_json())).await.is_err() {
                 break;
             }
         }
     });
     wasm_bindgen_futures::spawn_local(async move {
-        for message in pending {
-            let _ = incoming_tx.send(message);
+        for frame in pending {
+            let _ = incoming_tx.send(frame);
         }
         while let Some(Ok(Message::Text(text))) = reader.next().await {
-            let Some(message) = HostMessage::from_json(&text) else {
+            let Some(frame) = HostFrame::from_json(&text) else {
                 continue;
             };
-            if incoming_tx.send(message).is_err() {
+            if incoming_tx.send(frame).is_err() {
                 break;
             }
         }
@@ -418,7 +465,7 @@ async fn handshake(
         descriptor,
         credential,
         client_id,
-        outgoing: outgoing_tx,
+        outgoing: CommandSender::new(outgoing_tx),
         incoming: incoming_rx,
     })
 }
@@ -427,7 +474,18 @@ async fn handshake(
 ///
 /// 失败时按 server 给的分类转成 [`ConnectError::Rejected`]（R6：可区分、不泄密）；
 /// 成功时返回 (client_id, client_token)——`client_token` 是该客户端自己的长期凭据。
-fn auth_result(message: &HostMessage) -> Result<Option<(String, String)>, ConnectError> {
+fn auth_result(frame: &HostFrame) -> Result<Option<(String, String)>, ConnectError> {
+    let message = match frame {
+        // 认证期间的推送（例如 server 刚启动时的 agent 列表）与认证结果无关。
+        HostFrame::Event { .. } => return Ok(None),
+        HostFrame::Response { result, .. } => match result {
+            ResponseResult::Ok { message } => message,
+            ResponseResult::Ack => return Ok(None),
+            ResponseResult::Error { message } => {
+                return Err(ConnectError::Rejected(message.clone()));
+            }
+        },
+    };
     let HostMessage::AuthResult {
         ok,
         reason,
