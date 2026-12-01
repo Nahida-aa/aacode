@@ -629,7 +629,18 @@ impl App {
             .map(Message::AgentPanel);
 
         let title_bar = self.view_title_bar(window_id);
-        let mut main_column = iced::widget::column![title_bar];
+        // Zed Workspace 的 `#workspace` 容器带 `border_t_1()`（colors.border）——
+        // 标题栏正下方那条 1px 线，空内容时也显示。iced Border 不支持单边，
+        // 用 1px 高度的 container 代替。
+        let colors = self.theme_palette.colors();
+        let title_bar_divider = iced::widget::container(iced::widget::Space::new())
+            .width(Length::Fill)
+            .height(1.0)
+            .style(move |_| iced::widget::container::Style {
+                background: Some(iced::Background::Color(colors.border)),
+                ..iced::widget::container::Style::default()
+            });
+        let mut main_column = iced::widget::column![title_bar, title_bar_divider];
         if let Some(pending) = self.view_pending_request() {
             main_column = main_column.push(pending);
         }
