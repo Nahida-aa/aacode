@@ -28,10 +28,12 @@ struct Cached {
     capabilities: ProbedAgentCapabilities,
 }
 
-/// 每模型 options 的独立缓存（对齐 t3code 的 acp-model-options-*.json）。
-/// 与模型列表分开存：列表可能成功而 options 探测失败，两者独立失效。
+/// 每模型 options 的独立缓存，对应 T3 Code 的 `AcpRegistryLearnedModelOptions`
+/// （packages/provider-acp-registry/src/server/learnedModelOptions.ts:24）。
+/// 缓存文件 `acp-model-options-<hash>.json` 也与该类型同名同格式；与模型列表分开存：
+/// 列表可能成功而 options 探测失败，两者独立失效。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct StoredOptions {
+struct LearnedModelOptions {
     /// 绑定 agent 身份（spec 签名），变了就忽略旧缓存。
     binding: String,
     /// agent 自报版本，变了就清空重建。
@@ -178,7 +180,7 @@ impl CapabilityCache {
     ) -> Option<std::collections::BTreeMap<String, Vec<acp_types::ConfigOption>>> {
         let path = self.dir.join(model_options_file_name(binding));
         let text = std::fs::read_to_string(&path).ok()?;
-        let stored: StoredOptions = serde_json::from_str(&text).ok()?;
+        let stored: LearnedModelOptions = serde_json::from_str(&text).ok()?;
         if stored.binding != binding || stored.version.as_deref() != version {
             return None;
         }
@@ -218,7 +220,7 @@ impl CapabilityCache {
 
         // options 文件独立存，带 binding + version。
         if !capabilities.model_options.is_empty() {
-            let options = StoredOptions {
+            let options = LearnedModelOptions {
                 binding: sig.to_owned(),
                 version: capabilities.version.clone(),
                 models: capabilities.model_options.clone(),
@@ -264,7 +266,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aacode-options-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let binding = "sig-v1";
-        let stored = StoredOptions {
+        let stored = LearnedModelOptions {
             binding: binding.to_owned(),
             version: Some("2.188.0".into()),
             models: [(
