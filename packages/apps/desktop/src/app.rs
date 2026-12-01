@@ -1186,6 +1186,7 @@ mod tests {
             updated_at: None,
             archived: false,
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
         };
         app.projects.list = vec![project("p1", &alpha), project("p2", &beta)];
         app.sessions.server_sessions = vec![

@@ -266,6 +266,18 @@ pub struct ThreadNewRequest {
     pub model: Option<String>,
 }
 
+/// `ThreadContinue` 的请求载荷：跨 agent 用 handoff 新建线程，原线程原样保留。
+///
+/// `project_id` / `cwd` 由 server 从父线程复制，客户端不传。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadContinueRequest {
+    /// 交接上下文的来源线程。
+    pub parent_thread_id: String,
+    pub agent: String,
+    /// 新线程的模型；`None` = 用该 agent 的默认模型。
+    pub model: Option<String>,
+}
+
 /// `ProjectAdd` 的请求载荷（`path` 在 server 所在设备上校验）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectAddRequest {
@@ -396,6 +408,8 @@ pub enum ClientMethod {
     ThreadImport(ThreadImportRequest),
     /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
     ThreadNew(ThreadNewRequest),
+    /// 跨 agent 继续：用 handoff 新建线程，原线程原样保留。
+    ThreadContinue(ThreadContinueRequest),
     /// 列出项目（一次性快照；增量与续传都走 `SubscribeShell`）。
     ProjectList,
     /// 添加项目（path 在 server 所在设备上校验）。
@@ -885,7 +899,9 @@ impl ServerFrame {
 /// 每个方法的载荷是其 `XxxRequest` 结构，`aacode_rpc::Method` 据此绑定请求与应答类型。
 /// v6：server 配置增加用户设置子集（`ServerConfig.settings` / `settings_updated`），
 /// 用来下发按 agent 的默认模型。只加字段与一种事件，旧客户端解新 Snapshot 不受影响。
-pub const PROTOCOL_VERSION: u32 = 6;
+/// v7：新增 `ThreadContinue`（跨 agent 用 handoff 新建线程）与
+/// `ThreadSummary.parent`（fork / handoff 的来源）。只加方法、字段与可选值。
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// 客户端支持的最低协议版本（含）。
 ///

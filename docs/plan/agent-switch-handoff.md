@@ -126,11 +126,11 @@ pub struct ParentThread {
   （工具调用、状态、用量、压缩标记不带——t3code 也不带）
 - `estimate_text_tokens` = `ceil(bytes / 4)`；cap 默认 16k token / 64KB
 - `select_history`：优先级 最后 user → 最后 assistant → 第一 user → 从新往旧，按字节预算
-- `render_history` + `build_handoff`：渲染成
-  `"Context handoff from previous agent (...):\n<历史>\n\nUser message:\n<当前输入>"`
-- 6 个单元测试（提取、优先级、渲染、无历史、token 估算、选中判重）
+- `render_history` + `build_context(entries, cap)`：渲染交接上下文（**不含用户文本**）；
+  `compose_prompt(context, user_text)` 在发 prompt 时才拼上 `User message:\n<当前输入>`
+- 7 个单元测试（提取、优先级、渲染、无历史、token 估算、选中判重、prompt 拼装）
 
-### 阶段 B：server 侧「新线程 + 交接」（原线程不动）
+### 阶段 B：server 侧「新线程 + 交接」（原线程不动）——**已实现**
 
 > 方案调整（作者提议，2026-12-02）：不再「同线程换 agent」，改为**选中别的 agent 的模型时
 > 自动用 handoff 建一个新线程并切过去，原线程原样保留**。这消掉了 §4.5 的恢复问题，
@@ -159,7 +159,9 @@ pub struct ParentThread {
      取出 context，`text = format!("{context}\n\nUser message:\n{user_text}")`，
      消费即清，然后走正常 `SessionInput`
 4. `ws.rs`：分发 `ThreadContinue`
-5. server 测试：新线程 agent 正确、父线程 meta 不变、pending 只被消费一次
+5. server 测试：新线程记 `parent = Handoff` 且惰性、父线程元数据不变、pending 只消费一次、
+   fork 记 `parent = Fork` 且标题用父标题（`continue_records…` / `fork_records…` /
+   `pending_context_is_consumed_once…`）
 
 ### 阶段 C：客户端接线
 
@@ -169,7 +171,7 @@ pub struct ParentThread {
 2. `desktop`：同 agent → 现有 `ConfigOptionSet`；跨 agent → 发 `ThreadContinue`，
    收到 `ThreadCreated` 后订阅并切到新线程（原线程保持原位、仍在侧边栏）
 3. 测试：跨 agent 选择发出 `ThreadContinue`，新线程出现并成为当前
-4. 来源标记：按 `ThreadSummary.source` 显示「fork of X」/「handoff from X」；
+4. 来源标记：按 `ThreadSummary.parent` 显示「fork of X」/「handoff from X」；
    父线程不在列表里就不显示
 
 ---
@@ -184,7 +186,7 @@ pub struct ParentThread {
 **提案**：`pending_handoffs: HashMap<thread_id, String>`，下次 prompt 取出即删。
 
 理由：我们没有显式持久化的 run/attempt 实体，切换触发点唯一（用户点菜单），一次消费就够。
-风险：如果客户端发了 `ThreadSwitchAgent` 但崩溃、没发 prompt，pending handoff 会留着——
+风险：如果客户端发了 `ThreadContinue` 但崩溃、没发 prompt，pending handoff 会留着——
 下次任意 prompt 会带上旧 handoff（仍是旧历史，语义正确，只是时机延后）。可接受。
 若要精确追踪覆盖范围，可用 `AcpThread.revision` / 条目序号范围替代 t3code 的 `coveredRunOrdinals`
 （见 §2.1）——但一次性消费的简化方案下不需要。
@@ -268,9 +270,9 @@ project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
 
 - [x] 审核 §4 的四项简化
 - [x] 审核后提交阶段 A 代码（handoff.rs + main.rs 注册）
-- [ ] 阶段 A 补充：`build_handoff` 拆成 `build_context`（历史与用户文本分离）
-- [ ] 阶段 B：contracts `ThreadContinue` + `ParentThread` + `create_continued` + prompt 注入 + server 测试
-- [ ] 阶段 B 附带：fork 记录 `parent` 并把标题从 agent session id 改成父标题
+- [x] 阶段 A 补充：`build_handoff` 拆成 `build_context`（历史与用户文本分离）+ `compose_prompt`
+- [x] 阶段 B：contracts `ThreadContinue` + `ParentThread` + `create_continued` + prompt 注入 + server 测试
+- [x] 阶段 B 附带：fork 记录 `parent` 并把标题从 agent session id 改成父标题
 - [ ] 阶段 C：acp_ui 跨 agent 项可点并标明「新线程继续」+ desktop 接线 + 测试
 - [ ] 更新 `docs/compare/communication-architecture-and-default-model.md` 的对应段落
 - [ ] （可选）引入 handoff token cap 配置项

@@ -13,9 +13,9 @@ use aacode_contracts::{
     ClientSummary, ConfigOptionSetRequest, ElicitationDecideRequest, PermissionDecideRequest,
     Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest,
     ProjectUpdateRequest, PromptRequest, ResponseValue, SubscribeShellRequest,
-    SubscribeThreadRequest, ThreadCloseRequest, ThreadCreated, ThreadForkRequest,
-    ThreadImportRequest, ThreadNewRequest, ThreadSetTitleRequest, ThreadShell, ThreadTitleChanged,
-    UnsubscribeRequest, WorktreeCreateRequest, WorktreeCreated,
+    SubscribeThreadRequest, ThreadCloseRequest, ThreadContinueRequest, ThreadCreated,
+    ThreadForkRequest, ThreadImportRequest, ThreadNewRequest, ThreadSetTitleRequest, ThreadShell,
+    ThreadTitleChanged, UnsubscribeRequest, WorktreeCreateRequest, WorktreeCreated,
 };
 use acp_types::{AgentDescriptor, DiscoveredAgentSession, ImportedThread};
 
@@ -164,6 +164,8 @@ value_method! {
     AgentListSessions: AgentListSessionsRequest => ResponseValue::AgentSessions, Vec<DiscoveredAgentSession>;
     /// `ClientMethod::ThreadNew` → 新建出来的线程（只回发起方）。
     ThreadNew: ThreadNewRequest => ResponseValue::ThreadCreated, ThreadCreated;
+    /// `ClientMethod::ThreadContinue` → 跨 agent 交接出来的新线程（只回发起方）。
+    ThreadContinue: ThreadContinueRequest => ResponseValue::ThreadCreated, ThreadCreated;
     /// `ClientMethod::ThreadFork` → 分叉出来的线程（只回发起方）。
     ThreadFork: ThreadForkRequest => ResponseValue::ThreadCreated, ThreadCreated;
     /// `ClientMethod::ThreadImport` → 导入结果（每个 selection 一条）。

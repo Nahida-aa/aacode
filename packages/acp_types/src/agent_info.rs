@@ -177,6 +177,26 @@ pub enum AgentConnectionStatus {
     Connected,
 }
 
+/// 线程与父线程的关系。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadRelation {
+    /// 普通 fork：同 agent，由 ACP `session/fork` 分出来。
+    Fork,
+    /// 跨 agent 继续：新建线程，父线程历史以 handoff 文本注入第一条 prompt。
+    Handoff,
+}
+
+/// 父线程：本线程从哪个线程分出来。
+///
+/// 命名对齐 t3code 的 `parentThreadId` + `relationshipToParent`；
+/// 不用 `origin`（仓库里已被 git 远端语义占用）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ParentThread {
+    pub thread_id: String,
+    pub relation: ThreadRelation,
+}
+
 /// 会话摘要：client 列会话/切换会话用的元信息。
 /// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -194,6 +214,9 @@ pub struct ThreadSummary {
     pub archived: bool,
     /// 该线程与 agent 进程的连接状态（服务端维护，客户端只读）。
     pub agent_connection: AgentConnectionStatus,
+    /// 父线程（fork / handoff 的来源）；独立新建的线程为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ParentThread>,
 }
 
 /// 一次导入选择：`agent` + 该 agent 上要导入的会话 id。

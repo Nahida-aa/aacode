@@ -23,7 +23,8 @@ use aacode_contracts::{
     ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellEvent, ShellSnapshot,
     ShellStreamItem, StreamItem, SubscribeShellRequest, SubscribeThreadRequest, ThreadCloseRequest,
     ThreadCreated,
-    ThreadForkRequest, ThreadImportRequest, ThreadLocation, ThreadNewRequest, ThreadSetTitleRequest,
+    ThreadForkRequest, ThreadImportRequest, ThreadLocation, ThreadContinueRequest, ThreadNewRequest,
+    ThreadSetTitleRequest,
     ThreadSnapshot, ThreadStreamItem, ThreadTitleChanged, UnsubscribeRequest, WorktreeCreateRequest,
     WorktreeCreated,
 };
@@ -385,23 +386,14 @@ async fn dispatch(
                 Some(summary) => summary,
                 None => return not_found(ResourceKind::Thread, parent_thread_id.clone()),
             };
-            let parent_agent_id = match parent.agent_session_id.clone() {
-                Some(id) => id,
-                None => {
-                    return Some(Error(ResponseError::Unsupported {
-                        detail: format!("会话 {parent_thread_id} 还没连上 agent，无法 fork"),
-                    }));
-                }
-            };
-            // fork 继承父会话的工作目录。
+            if parent.agent_session_id.is_none() {
+                return Some(Error(ResponseError::Unsupported {
+                    detail: format!("会话 {parent_thread_id} 还没连上 agent，无法 fork"),
+                }));
+            }
             let id = match state
                 .threads
-                .create_fork(
-                    &agent,
-                    parent_agent_id,
-                    parent.project_id.clone(),
-                    PathBuf::from(&parent.cwd),
-                )
+                .create_fork(&agent, &parent)
                 .await
             {
                 Ok(id) => id,
@@ -575,12 +567,52 @@ async fn dispatch(
                 }),
             }
         }
+        ClientMethod::ThreadContinue(ThreadContinueRequest {
+            parent_thread_id,
+            agent,
+            model,
+        }) => {
+            // 跨 agent 不换原线程：新建一条线程，父线程的元数据 / 会话 / 条目都不动。
+            if state.threads.summary(&parent_thread_id).is_none() {
+                return not_found(ResourceKind::Thread, parent_thread_id);
+            }
+            // 模型语义与 ThreadNew 一致：显式选择优先，否则用该 agent 的默认模型。
+            let model = model.or_else(|| state.settings.default_model(&agent).map(str::to_owned));
+            let id = match state
+                .threads
+                .create_continued(&parent_thread_id, &agent, model)
+                .await
+            {
+                Ok(id) => id,
+                Err(message) => return Some(Error(ResponseError::rejected(message))),
+            };
+            let thread = match state.threads.summary(&id) {
+                Some(thread) => thread,
+                None => {
+                    return Some(Error(ResponseError::Internal {
+                        detail: "缺失会话元信息".to_owned(),
+                    }));
+                }
+            };
+            publish_thread_shell(state, thread.clone());
+            OkResponse {
+                value: ResponseValue::ThreadCreated(ThreadCreated {
+                    thread_id: id,
+                    thread,
+                }),
+            }
+        }
         ClientMethod::Prompt(PromptRequest {
             thread_id,
             text,
             steer,
         }) => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
+                // 跨 agent 接手的新线程：第一次 prompt 前拼上交接上下文（消费即清）。
+                let text = match state.threads.take_pending_context(&thread_id) {
+                    Some(context) => crate::handoff::compose_prompt(&context, &text),
+                    None => text,
+                };
                 let input = if steer {
                     SessionInput::steer(text)
                 } else {

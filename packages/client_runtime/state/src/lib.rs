@@ -299,6 +299,7 @@ mod tests {
             updated_at: None,
             archived: false,
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
         }
     }
 

@@ -6,7 +6,8 @@
 //! 跨 agent 没有协议级的交接手段，所以由我们自己在服务端做。
 //!
 //! 与 t3code 的差异（简化）：不保留 omitted item id 清单、不按 providerThread 的
-//! native context usage 调预算——我们只按固定 token 上限 + 当前用户文本做预算。
+//! native context usage 调预算——只按固定 token 上限选历史；用户文本在发 prompt 时
+//! 才拼上（见 [`compose_prompt`]），不计入这个预算。
 
 use acp_types::ThreadEntry;
 
@@ -116,32 +117,30 @@ pub fn select_history(messages: &[HistoricalMessage], budget_bytes: usize) -> Ve
 }
 
 /// 构造交接上下文：把选中的历史渲染成一段说明 + 消息文本。
+///
+/// **不含用户文本**：跨 agent 新线程是在用户发出下一句之前建立的，那时代还不知道
+/// 用户要说什么；用户文本由 [`compose_prompt`] 在真正发 prompt 时拼上。
 /// 返回 `None` 表示没有可交接的历史。
-pub fn build_handoff(
-    entries: &[ThreadEntry],
-    user_text: &str,
-    token_cap: usize,
-) -> Option<String> {
+pub fn build_context(entries: &[ThreadEntry], token_cap: usize) -> Option<String> {
     let messages = historical_messages(entries);
     if messages.is_empty() {
         return None;
     }
-    let cap_bytes = token_cap_to_bytes(token_cap);
-    let user_cost = user_text.len() + PER_MESSAGE_OVERHEAD;
-    let budget = cap_bytes.saturating_sub(user_cost);
-    if budget == 0 {
-        return None;
-    }
-    let selected = select_history(&messages, budget);
+    let selected = select_history(&messages, token_cap_to_bytes(token_cap));
     if selected.is_empty() {
         return None;
     }
     Some(format!(
-        "Context handoff from previous agent ({} messages retained, historical context only, not a new request):\n{}\n\nUser message:\n{}",
+        "Context handoff from previous agent ({} messages retained, historical context only, not a new request):\n{}",
         selected.len(),
         render_history(&selected),
-        user_text,
     ))
+}
+
+/// 拼出真正发给新 agent 的 prompt（对齐 t3code `composePrompt`）：
+/// 交接上下文在前，用户这一句在后。
+pub fn compose_prompt(context: &str, user_text: &str) -> String {
+    format!("{context}\n\nUser message:\n{user_text}")
 }
 
 #[cfg(test)]
@@ -192,18 +191,24 @@ mod tests {
     }
 
     #[test]
-    fn handoff_wraps_history_and_user_message() {
+    fn context_wraps_history_without_user_message() {
         let entries = vec![entry(Role::User, "previous question"), entry(Role::Assistant, "previous answer")];
-        let handoff = build_handoff(&entries, "current question", DEFAULT_HANDOFF_TOKEN_CAP).unwrap();
-        assert!(handoff.contains("previous question"));
-        assert!(handoff.contains("previous answer"));
-        assert!(handoff.contains("User message:\ncurrent question"));
-        assert!(handoff.contains("historical context only"));
+        let context = build_context(&entries, DEFAULT_HANDOFF_TOKEN_CAP).unwrap();
+        assert!(context.contains("previous question"));
+        assert!(context.contains("previous answer"));
+        assert!(context.contains("historical context only"));
+        assert!(!context.contains("User message:"));
     }
 
     #[test]
-    fn no_history_means_no_handoff() {
-        assert!(build_handoff(&[], "hi", DEFAULT_HANDOFF_TOKEN_CAP).is_none());
+    fn compose_prompt_appends_user_message() {
+        let prompt = compose_prompt("Context handoff …", "current question");
+        assert_eq!(prompt, "Context handoff …\n\nUser message:\ncurrent question");
+    }
+
+    #[test]
+    fn no_history_means_no_context() {
+        assert!(build_context(&[], DEFAULT_HANDOFF_TOKEN_CAP).is_none());
     }
 
     #[test]

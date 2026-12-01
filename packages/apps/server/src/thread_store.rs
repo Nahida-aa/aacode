@@ -19,7 +19,8 @@ use acp_runtime::{
 };
 use acp_types::{
     AcpThread, AgentConnectionStatus, ConfigOption, ConfigOptionChoice, ConfigOptionKind,
-    ConfigOptionValueChoice, ElicitationDecision, PermissionDecision, ThreadEntry, ThreadSummary,
+    ConfigOptionValueChoice, ElicitationDecision, ParentThread, PermissionDecision, ThreadEntry,
+    ThreadRelation, ThreadSummary,
 };
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
@@ -30,6 +31,7 @@ use aacode_contracts::{
 use aacode_rpc::{EventLog, Hub};
 
 use crate::agents::AgentRegistry;
+use crate::handoff::{DEFAULT_HANDOFF_TOKEN_CAP, build_context};
 
 /// 一个线程的所有入口。
 #[derive(Clone)]
@@ -85,6 +87,9 @@ struct StoredThread {
     /// 用户选中的模型；首次连上 agent 后应用。
     #[serde(default)]
     model: Option<String>,
+    /// 父线程（fork / handoff 的来源）。
+    #[serde(default)]
+    parent: Option<ParentThread>,
 }
 
 pub struct ThreadStore {
@@ -112,6 +117,8 @@ pub struct ThreadStore {
     imported: Mutex<HashMap<String, String>>,
     /// 用户选中的模型（内部 id → agent 模型 id），落盘后重启仍生效。
     models: Mutex<HashMap<String, String>>,
+    /// 待注入的 handoff 上下文：新线程 id → 文本。只活到第一次 prompt。
+    pending_handoffs: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
 }
 
@@ -208,6 +215,7 @@ impl ThreadStore {
                     updated_at: item.updated_at,
                     archived: item.archived,
                     agent_connection: AgentConnectionStatus::Disconnected,
+                    parent: item.parent,
                 },
             );
         }
@@ -224,6 +232,7 @@ impl ThreadStore {
             config_options: Mutex::new(HashMap::new()),
             imported: Mutex::new(imported),
             models: Mutex::new(models),
+            pending_handoffs: Mutex::new(HashMap::new()),
             next_id: Mutex::new(next_id),
         })
     }
@@ -253,6 +262,7 @@ impl ThreadStore {
                     .map(|(key, _)| key.clone())
                     .unwrap_or_default(),
                 model: models.get(&summary.thread_id).cloned(),
+                parent: summary.parent.clone(),
             })
             .collect();
         stored.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
@@ -390,6 +400,7 @@ impl ThreadStore {
             updated_at: None,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
+            parent: None,
         });
         if let Some(model) = model {
             self.models.lock().expect("model 锁被污染").insert(id.clone(), model);
@@ -399,25 +410,32 @@ impl ThreadStore {
     }
 
     /// fork：继承父会话的 cwd，立刻连 agent 并 fork（fork 的 session id 只有 agent 给）。
+    ///
+    /// 标题沿用 t3code 的 `{父标题} fork`（不再用 agent 的 session id）；
+    /// 并在元数据里记下父线程。
     pub async fn create_fork(
-        self: &Arc<Self>,
-        agent: &str,
-        parent_session_id: String,
-        project_id: Option<String>,
-        cwd: PathBuf,
+        self: &Arc<Self>, agent: &str, parent: &ThreadSummary,
     ) -> Result<String, String> {
         self.agents.spec(agent)?;
+        let parent_session_id = parent
+            .agent_session_id
+            .clone()
+            .ok_or_else(|| format!("会话 {} 还没连上 agent，无法 fork", parent.thread_id))?;
         let id = self.next_id();
         self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadSummary {
             thread_id: id.clone(),
-            project_id,
+            project_id: parent.project_id.clone(),
             agent_session_id: None,
             agent: agent.to_owned(),
-            cwd: cwd.to_string_lossy().into_owned(),
-            title: Some(format!("fork of {parent_session_id}")),
+            cwd: parent.cwd.clone(),
+            title: parent.title.as_ref().map(|title| format!("{title} fork")),
             updated_at: None,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
+            parent: Some(ParentThread {
+                thread_id: parent.thread_id.clone(),
+                relation: ThreadRelation::Fork,
+            }),
         });
         if self.open(&id, Some(parent_session_id)).await.is_none() {
             // fork 打不开：不留一条永远空白的线程。
@@ -426,6 +444,60 @@ impl ThreadStore {
         }
         self.persist_or_warn();
         Ok(id)
+    }
+
+    /// 跨 agent 继续：新建一条线程，把父线程的历史渲染成交接上下文，
+    /// 等这条线程的第一次 prompt 拼上（原线程的元数据 / 会话 / 条目都不动）。
+    ///
+    /// 新线程是惰性的：不 spawn agent，第一次交互才连。
+    pub async fn create_continued(
+        self: &Arc<Self>, parent_id: &str, agent: &str, model: Option<String>,
+    ) -> Result<String, String> {
+        self.agents.spec(agent)?;
+        let parent = self
+            .summary(parent_id)
+            .ok_or_else(|| format!("父线程 {parent_id} 不存在"))?;
+        let id = self.next_id();
+        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadSummary {
+            thread_id: id.clone(),
+            project_id: parent.project_id,
+            agent_session_id: None,
+            agent: agent.to_owned(),
+            cwd: parent.cwd,
+            title: parent.title.as_ref().map(|title| format!("{title} → {agent}")),
+            updated_at: None,
+            archived: false,
+            agent_connection: AgentConnectionStatus::Disconnected,
+            parent: Some(ParentThread {
+                thread_id: parent.thread_id,
+                relation: ThreadRelation::Handoff,
+            }),
+        });
+        if let Some(model) = model {
+            self.models.lock().expect("model 锁被污染").insert(id.clone(), model);
+        }
+        // 父会话通常已经打开（订阅线程就会连上）；万一没打开，这里补一次，
+        // 否则拿不到可交接的历史。失败不阻止建线程——新线程从空白开始。
+        if self.handle(parent_id).await.is_none() {
+            eprintln!("warning: 打开父线程 {parent_id} 失败，handoff 无历史可注入");
+        }
+        let (entries, _) = self.snapshot(parent_id);
+        if let Some(context) = build_context(&entries, DEFAULT_HANDOFF_TOKEN_CAP) {
+            self.pending_handoffs
+                .lock()
+                .expect("handoff 锁被污染")
+                .insert(id.clone(), context);
+        }
+        self.persist_or_warn();
+        Ok(id)
+    }
+
+    /// 取走待注入的 handoff 上下文（只消费一次）。
+    pub fn take_pending_context(&self, id: &str) -> Option<String> {
+        self.pending_handoffs
+            .lock()
+            .expect("handoff 锁被污染")
+            .remove(id)
     }
 
     /// 导入 = 惰性登记元数据，不启动 agent 进程。
@@ -459,6 +531,7 @@ impl ThreadStore {
             // 导入的会话直接进活跃列表：用户是主动把它们拉进来的，藏进归档看不见。
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
+            parent: None,
         });
         self.persist_or_warn();
         id
@@ -782,6 +855,7 @@ impl ThreadStore {
         self.config_options.lock().expect("config options 锁被污染").remove(id);
         self.imported.lock().expect("imported 锁被污染").retain(|_, value| value != id);
         self.opening.lock().expect("打开锁被污染").remove(id);
+        self.pending_handoffs.lock().expect("handoff 锁被污染").remove(id);
         self.persist_or_warn();
         if let Some(agent) = agent {
             self.publish_shell_update_for_agent(&agent);
@@ -800,9 +874,11 @@ mod tests {
 
     use super::*;
 
-    /// 进程内 v2 agent：只答 initialize / session/new，不起子进程。
+    /// 进程内 v2 agent：答 initialize / session/new / session/fork，不起子进程。
     async fn serve_fake_agent(agent: Channel) {
         let counter = Arc::new(AtomicUsize::new(0));
+        let new_counter = Arc::clone(&counter);
+        let fork_counter = Arc::clone(&counter);
         AgentRole
             .v2()
             .name("fake-agent")
@@ -830,8 +906,19 @@ mod tests {
                             _connection: agent_client_protocol::v2::ConnectionTo<
                                 agent_client_protocol::Client,
                             >| {
-                    let session_id = format!("a{}", counter.fetch_add(1, Ordering::SeqCst) + 1);
+                    let session_id = format!("a{}", new_counter.fetch_add(1, Ordering::SeqCst) + 1);
                     responder.respond(v2::NewSessionResponse::new(session_id))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |_request: v2::ForkSessionRequest,
+                            responder: agent_client_protocol::v2::Responder<v2::ForkSessionResponse>,
+                            _connection: agent_client_protocol::v2::ConnectionTo<
+                                agent_client_protocol::Client,
+                            >| {
+                    let session_id = format!("a{}", fork_counter.fetch_add(1, Ordering::SeqCst) + 1);
+                    responder.respond(v2::ForkSessionResponse::new(session_id))
                 },
                 agent_client_protocol::on_receive_request!(),
             )
@@ -871,6 +958,7 @@ mod tests {
             config_options: Mutex::new(HashMap::new()),
             imported: Mutex::new(HashMap::new()),
             models: Mutex::new(HashMap::new()),
+            pending_handoffs: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
         })
     }
@@ -1034,6 +1122,7 @@ mod tests {
             archived: true,
             imported_key: "claude/abc".to_owned(),
             model: Some("opus".to_owned()),
+            parent: None,
         }];
         write_stored(&path, &stored).unwrap();
         let read = read_stored(&path).unwrap();
@@ -1044,6 +1133,111 @@ mod tests {
         assert_eq!(read[0].model.as_deref(), Some("opus"));
         assert_eq!(read[0].title.as_deref(), Some("标题"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 跨 agent 继续：新线程记父线程、继承 project/cwd，原线程完全不变。
+    #[tokio::test]
+    async fn continued_thread_records_parent_and_keeps_parent_intact() {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let store = test_store(fake_connections(opened));
+        let parent = store
+            .create("fake", "p1", PathBuf::from("/tmp/parent"), None)
+            .await
+            .expect("建父线程");
+        store.handle(&parent).await.expect("打开父线程");
+        // fake agent 不上报标题，手动设一个（模拟 agent 回填的标题）。
+        store
+            .meta
+            .lock()
+            .expect("meta 锁被污染")
+            .get_mut(&parent)
+            .expect("父元信息")
+            .title = Some("旧会话".to_owned());
+        let before = store.summary(&parent).expect("父元信息");
+
+        let child = store
+            .create_continued(&parent, "fake", Some("m2".to_owned()))
+            .await
+            .expect("建继续线程");
+        let child_summary = store.summary(&child).expect("子元信息");
+
+        assert_eq!(
+            child_summary.parent,
+            Some(ParentThread {
+                thread_id: parent.clone(),
+                relation: ThreadRelation::Handoff,
+            }),
+        );
+        assert_eq!(child_summary.title.as_deref(), Some("旧会话 → fake"));
+        assert_eq!(child_summary.project_id, before.project_id);
+        assert_eq!(child_summary.cwd, before.cwd);
+        assert_eq!(
+            child_summary.agent_session_id, None,
+            "新线程是惰性的，第一次交互才连 agent"
+        );
+        assert_eq!(
+            store.summary(&parent),
+            Some(before),
+            "父线程的元数据（含 session id / 标题）不能被动"
+        );
+    }
+
+    /// fork：记 Fork 关系，标题用 `{父标题} fork`，父线程不变。
+    #[tokio::test]
+    async fn fork_records_parent_and_uses_parent_title() {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let store = test_store(fake_connections(opened));
+        let parent = store
+            .create("fake", "p1", PathBuf::from("/tmp/parent"), None)
+            .await
+            .expect("建父线程");
+        store.handle(&parent).await.expect("打开父线程");
+        store
+            .meta
+            .lock()
+            .expect("meta 锁被污染")
+            .get_mut(&parent)
+            .expect("父元信息")
+            .title = Some("旧会话".to_owned());
+        let before = store.summary(&parent).expect("父元信息");
+
+        let child = store.create_fork("fake", &before).await.expect("fork");
+        let child_summary = store.summary(&child).expect("子元信息");
+
+        assert_eq!(child_summary.title.as_deref(), Some("旧会话 fork"));
+        assert_eq!(
+            child_summary.parent,
+            Some(ParentThread {
+                thread_id: parent.clone(),
+                relation: ThreadRelation::Fork,
+            }),
+        );
+        assert_eq!(store.summary(&parent), Some(before), "父线程不变");
+    }
+
+    /// handoff 上下文只消费一次；线程关闭时也会清掉。
+    #[tokio::test]
+    async fn pending_context_is_consumed_once_and_cleared_on_close() {
+        let store = test_store(AgentConnectionStore::new());
+        let id = store
+            .create("fake", "p1", PathBuf::from("/tmp/pending"), None)
+            .await
+            .expect("建线程");
+        store
+            .pending_handoffs
+            .lock()
+            .expect("handoff 锁被污染")
+            .insert(id.clone(), "上下文".to_owned());
+        assert_eq!(store.take_pending_context(&id).as_deref(), Some("上下文"));
+        assert_eq!(store.take_pending_context(&id), None, "只能注入一次");
+
+        store
+            .pending_handoffs
+            .lock()
+            .expect("handoff 锁被污染")
+            .insert(id.clone(), "上下文".to_owned());
+        store.remove(&id).await;
+        assert_eq!(store.take_pending_context(&id), None, "关闭线程要清掉");
     }
 
     /// 文件不存在是空列表，不是错误（首次启动）。
