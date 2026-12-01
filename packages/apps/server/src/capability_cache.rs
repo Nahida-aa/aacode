@@ -160,10 +160,7 @@ impl AcpEnrichmentCache {
         };
         // options 独立水合：binding/version 不匹配就留空，不拖累模型列表。
         if capabilities.model_options.is_empty() {
-            let version = capabilities
-                .initialize_response
-                .as_ref()
-                .and_then(|response| response.agent_version());
+            let version = capabilities.initialize_response.agent_version();
             if let Some(options) = self.read_model_options(sig, version) {
                 capabilities.model_options = options;
             }
@@ -229,8 +226,7 @@ impl AcpEnrichmentCache {
                 binding: sig.to_owned(),
                 version: capabilities
                     .initialize_response
-                    .as_ref()
-                    .and_then(|response| response.agent_version())
+                    .agent_version()
                     .map(str::to_owned),
                 models: capabilities.model_options.clone(),
             };
@@ -331,7 +327,7 @@ mod tests {
         let cached = CacheEntry {
             signature: sig.clone(),
             result: AcpConfigurationProbeResult {
-                initialize_response: Some(acp_types::AcpInitializeResponse::V1(init)),
+                initialize_response: acp_types::AcpInitializeResponse::V1(init),
                 ..Default::default()
             },
         };
@@ -348,10 +344,10 @@ mod tests {
         };
         let hit = cache.cached("opencode", &sig).expect("应从磁盘水合");
         assert_eq!(
-            hit.initialize_response.as_ref().unwrap().protocol_version(),
+            hit.initialize_response.protocol_version(),
             acp_types::ProtocolVersion::V1
         );
-        assert!(hit.initialize_response.as_ref().is_some_and(|r| r.list()));
+        assert!(hit.initialize_response.list());
         // 签名不同则不命中（防止旧能力被用到新命令上）。
         let mut other = spec.clone();
         other.args.push("acp".into());

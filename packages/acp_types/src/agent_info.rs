@@ -313,9 +313,8 @@ impl AcpInitializeResponse {
 pub struct AcpConfigurationProbeResult {
     /// initialize 响应原文（ACP 原生类型，保真；协议升级自动跟进）。
     /// 这是能力的唯一来源：布尔能力位通过 `AcpInitializeResponse` 上的 helper 读取。
-    /// V1/V2 显式区分，未探测到时为 None。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initialize_response: Option<AcpInitializeResponse>,
+    /// V1/V2 显式区分；initialize 探测失败时整个 probe 失败，故此处必填。
+    pub initialize_response: crate::AcpInitializeResponse,
     #[serde(default)]
     pub models: Vec<AgentModelInfo>,
     /// 模型列表是否来自 configOptions 的 model select。
@@ -333,7 +332,14 @@ pub struct AcpConfigurationProbeResult {
 impl Default for AcpConfigurationProbeResult {
     fn default() -> Self {
         Self {
-            initialize_response: None,
+            // 真实结果由 probe 写入 initialize 原文；这里的占位仅满足 `..Default::default()`
+            // 先填其余字段、随后覆盖 `initialize_response` 的写法。
+            initialize_response: crate::AcpInitializeResponse::V2(
+                crate::V2InitializeResponse::new(
+                    crate::ProtocolVersion::V2,
+                    crate::V2Implementation::new("unknown", "unknown"),
+                ),
+            ),
             models: Vec::new(),
             models_discovered_from_select: false,
             model_options: std::collections::BTreeMap::new(),

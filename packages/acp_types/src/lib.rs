@@ -18,6 +18,7 @@ pub use agent_client_protocol_schema::v1::InitializeResponse as V1InitializeResp
 pub use agent_client_protocol_schema::v2::AvailableCommand as V2AvailableCommand;
 pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabilities;
 pub use agent_client_protocol_schema::v2::ElicitationContentValue;
+pub use agent_client_protocol_schema::v2::Implementation as V2Implementation;
 pub use agent_client_protocol_schema::v2::InitializeResponse as V2InitializeResponse;
 pub use agent_client_protocol_schema::v2::ProvidersCapabilities as V2ProvidersCapabilities;
 pub use agent_client_protocol_schema::v2::SessionUpdate as V2Update;

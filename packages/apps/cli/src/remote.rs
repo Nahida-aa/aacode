@@ -172,17 +172,16 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             }
                             ResponseValue::Capabilities { agent, capabilities } => {
                                 let yes = |value: bool| if value { "是" } else { "否" };
-                                let init = capabilities.initialize_response.as_ref();
+                                let init = &capabilities.initialize_response;
                                 eprintln!(
                                     "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={} models={}",
-                                    init.map(|r| r.protocol_version().as_u16())
-                                        .unwrap_or_default(),
-                                    yes(init.is_some_and(|r| r.load())),
-                                    yes(init.is_some_and(|r| r.list())),
-                                    yes(init.is_some_and(|r| r.resume())),
-                                    yes(init.is_some_and(|r| r.close())),
-                                    yes(init.is_some_and(|r| r.delete())),
-                                    yes(init.is_some_and(|r| r.fork())),
+                                    init.protocol_version().as_u16(),
+                                    yes(init.load()),
+                                    yes(init.list()),
+                                    yes(init.resume()),
+                                    yes(init.close()),
+                                    yes(init.delete()),
+                                    yes(init.fork()),
                                     capabilities.models.len(),
                                 );
                             }
