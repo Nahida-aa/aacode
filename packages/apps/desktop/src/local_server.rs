@@ -33,7 +33,7 @@ fn server_binary() -> PathBuf {
 }
 
 /// dev 构建：默认自己起一份，避免连到上一次构建的旧进程。
-fn is_dev() -> bool {
+pub(crate) fn is_dev() -> bool {
     crate::version::channel() == aacode_contracts::ServerChannel::Dev
 }
 
@@ -91,19 +91,47 @@ pub async fn ensure_local_server() -> Result<StartedServer, String> {
         return spawn(false).await;
     }
 
-    // dev 默认：自己起。同一 home 已有 server 时不抢锁，直接给出处置办法。
+    // dev 默认：自己起。同 home 还有上一轮的 server 就直接换掉——dev 下「复用它」
+    // 正是改完代码看不到效果的根源（见 justfile 顶部注释）：先按 pid 停掉，再起新的。
     if let Some(bootstrap) = existing {
-        let pid = bootstrap
-            .pid
-            .map(|pid| pid.to_string())
-            .unwrap_or_else(|| "未知".to_owned());
-        return Err(format!(
-            "{} 已有本机 server 在运行（pid {pid}）。\n\
-             复用它：`just dev-attach`；停掉它：`just stop`",
-            crate::home().display()
-        ));
+        stop_stale_server(&bootstrap).await;
     }
+    // 引导文件可能是残留的（进程已死）：先删掉，避免下面 spawn 的等待循环读到旧内容。
+    let _ = std::fs::remove_file(bootstrap_path());
     spawn(true).await
+}
+
+/// 停掉同 home 上一轮留下的 server（dev 换新用）。
+///
+/// 不引 libc：和 `just stop` 一样走 `kill` 命令，先 TERM，等不到端口释放再 KILL。
+/// 等端口释放是必要的：新进程抢不到 home 锁会直接退出。
+async fn stop_stale_server(bootstrap: &LocalBootstrap) {
+    let Some(pid) = bootstrap.pid else {
+        return;
+    };
+    eprintln!(
+        "[desktop] 换掉上一轮的 server: pid={pid} host={}",
+        bootstrap.host
+    );
+    let terminated = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !terminated {
+        return;
+    }
+    for _ in 0..25 {
+        if !probe_reachable(&bootstrap.host) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    // 给它一点时间释放端口与 flock。
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 }
 
 /// 拉起 server 并等它写出引导文件。

@@ -146,7 +146,16 @@ impl App {
         // 启动时后台自动连接：同机读 server 写的引导文件（含真实 host + 身份 + token，
         // 免配对码也不会连错端口）；否则用目录里保存的远端长效凭据。
         // 同时记下这次用的地址（上报项目、手动连接框默认值都按它）。
-        let auto = match aacode_connection::local_bootstrap(&crate::home()) {
+        //
+        // dev 例外：boot 不直接连引导文件——那可能是上一轮残留 server 的地址，
+        // 界面会看起来「连着旧进程」。本机 server 一律等 `ensure_local_server`
+        // 处理完（它会换掉残留进程）再连。
+        let local_bootstrap = if crate::local_server::is_dev() {
+            None
+        } else {
+            aacode_connection::local_bootstrap(&crate::home())
+        };
+        let auto = match local_bootstrap {
             Some(bootstrap) => Some((
                 crate::connection::desktop_target(
                     aacode_connection::ConnectionTarget::primary(bootstrap.host.clone()),

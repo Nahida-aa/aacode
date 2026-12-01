@@ -513,15 +513,27 @@ async fn shell_subscription_snapshot_increment_and_resume() {
     let _ = std::fs::remove_dir_all(&project_dir);
 }
 
+/// 读引导文件。server 是先打印启动信息再写文件，测试要等一下。
+async fn bootstrap(server: &Server) -> aacode_contracts::LocalBootstrap {
+    let path = server.home.join("local_server.json");
+    for _ in 0..100 {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(bootstrap) = serde_json::from_str(&text) {
+                return bootstrap;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("引导文件未写出: {}", path.display());
+}
+
 /// 桌面端拉起的 server（默认参数不指定 `--bind`，即 0.0.0.0 → 对外可达）：
 /// 引导文件里带当前配对码，桌面端据此打印 `http://host/#token=CODE`，
 /// 浏览器打开即配对，不用手抄终端里的码。
 #[tokio::test]
 async fn managed_local_bootstrap_carries_a_usable_pairing_code() {
     let server = Server::spawn("0.0.0.0", true).await;
-    let text = std::fs::read_to_string(server.home.join("local_server.json")).expect("读引导文件");
-    let bootstrap: aacode_contracts::LocalBootstrap =
-        serde_json::from_str(&text).expect("引导文件可解析");
+    let bootstrap = bootstrap(&server).await;
     let code = bootstrap.pairing_code.clone().expect("需要配对的 server 应写配对码");
     assert_eq!(code, server.code, "写的应是当前配对码");
 
@@ -536,8 +548,6 @@ async fn managed_local_bootstrap_carries_a_usable_pairing_code() {
 #[tokio::test]
 async fn loopback_trusting_bootstrap_has_no_pairing_code() {
     let server = Server::spawn("127.0.0.1", false).await;
-    let text = std::fs::read_to_string(server.home.join("local_server.json")).expect("读引导文件");
-    let bootstrap: aacode_contracts::LocalBootstrap =
-        serde_json::from_str(&text).expect("引导文件可解析");
+    let bootstrap = bootstrap(&server).await;
     assert!(bootstrap.pairing_code.is_none());
 }
