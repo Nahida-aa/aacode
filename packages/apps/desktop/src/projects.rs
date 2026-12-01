@@ -54,6 +54,12 @@ impl App {
         match message {
             Message::OpenLocalFolder => {
                 self.overlays.project_menu = None;
+                // 项目表归 server 管（对齐 t3code：创建/登记项目要求 environment 已连接，
+                // 否则只给一条错误提示）。本地 server 由桌面端托管，未连接只是启动/重启中
+                // 的临时状态，别在本地造一个 server 不认识的半截项目。
+                if self.connection.server.is_none() {
+                    return self.show_error_toast("未连接 server，无法打开项目");
+                }
                 // Zed 点按钮只是弹系统目录框；真正写库要等项目加载成功后由
                 // workspace 序列化触发（见 workspace.rs:1843 WorktreeAdded）。
                 // 我们暂时只把选中的目录放进内存，不做持久化。
@@ -73,39 +79,21 @@ impl App {
                 let Some(path) = path else {
                     return Task::none();
                 };
+                // 目录框是异步的：期间连接可能断开。项目仍然只能由 server 登记，
+                // 不让本地列表出现「server 不认识」的项目。
+                if self.connection.server.is_none() {
+                    return self.show_error_toast("未连接 server，无法打开项目");
+                }
                 self.projects.path = Some(path.clone());
                 // 本地目录也要登记到 server 的项目表，左栏才能按项目分组。
                 // 成功应答是 `Ack`，项目进列表走壳流的 `project.updated`。
-                if let Some(session) = &self.connection.server {
-                    self.projects.adding = Some(path.to_string_lossy().into_owned());
-                    let _ = session
-                        .outgoing
-                        .send(aacode_contracts::ClientMethod::ProjectAdd(
-                            aacode_contracts::ProjectAddRequest {
-                                path: path.to_string_lossy().into_owned(),
-                                title: None,
-                            },
-                        ));
-                } else {
-                    // 还没连 server：先在本地登记，左栏立刻有分组；连上后会被 server 项目覆盖。
-                    let id = format!("local:{}", path.to_string_lossy());
-                    let title = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "project".into());
-                    self.projects.list.push(aacode_contracts::Project {
-                        id: id.clone(),
+                self.projects.adding = Some(path.to_string_lossy().into_owned());
+                self.send_method(aacode_contracts::ClientMethod::ProjectAdd(
+                    aacode_contracts::ProjectAddRequest {
                         path: path.to_string_lossy().into_owned(),
-                        title,
-                        created_at: "0".into(),
-                        repository: None,
-                        // 本地占位只用于「还没连 server」的临时分组。
-                        opened: true,
-                    });
-                    self.projects.current = Some(id);
-                    self.rebuild_thread_groups();
-                    self.connection.status = "本地项目已登记；连接 server 后可新建会话".to_owned();
-                }
+                        title: None,
+                    },
+                ));
                 // Zed `starts_open()`：有 worktree 就自动展开项目面板。
                 if !self.workspace.is_open(SidebarSide::Right) {
                     self.workspace.toggle(SidebarSide::Right);
@@ -221,40 +209,23 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Message;
+    use crate::app::{App, Message as AppMessage};
 
+    /// 未连接 server：不打开目录框、不在本地登记项目（项目表归 server 管）。
+    /// 对齐 t3code：environment 未 connected 时不允许加项目。
     #[test]
-    fn folder_picked_sets_project_path() {
+    fn opening_folder_without_server_is_rejected() {
         let (mut app, _) = App::boot();
+        let _ = app.update(AppMessage::Projects(Message::OpenLocalFolder));
+        let toast = app.toast.toast.as_ref().expect("应提示未连接");
+        assert!(toast.message.contains("未连接 server"), "{}", toast.message);
+
+        // 目录框是异步的：期间连接断开也只能拒绝，不能造出 server 不认识的项目。
+        let _ = app.update(AppMessage::Projects(Message::FolderPicked(Some(
+            std::path::PathBuf::from("/tmp/proj"),
+        ))));
+        assert!(app.projects.list.is_empty());
         assert!(app.projects.path.is_none());
-        let _ = app.update(AppMessage::Projects(Message::FolderPicked(Some(
-            PathBuf::from("/tmp/proj"),
-        ))));
-        assert_eq!(
-            app.projects.path.as_deref(),
-            Some(std::path::Path::new("/tmp/proj"))
-        );
-        // 取消选择不覆盖已有项目。
-        let _ = app.update(AppMessage::Projects(Message::FolderPicked(None)));
-        assert_eq!(
-            app.projects.path.as_deref(),
-            Some(std::path::Path::new("/tmp/proj"))
-        );
-    }
-
-    #[test]
-    fn project_panel_button_switches_content_without_server() {
-        // 没有 server 时本地项目也登记到左栏，右栏切到项目面板。
-        let (mut app, _) = App::boot();
-        let _ = app.update(AppMessage::Projects(Message::FolderPicked(Some(
-            PathBuf::from("/tmp/proj"),
-        ))));
-        assert!(
-            app.projects
-                .list
-                .iter()
-                .any(|project| project.path == "/tmp/proj")
-        );
-        assert!(app.workspace.is_open(SidebarSide::Right));
     }
 }

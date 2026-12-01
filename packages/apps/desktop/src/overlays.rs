@@ -553,16 +553,12 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 || project.path.to_lowercase().contains(&query)
         })
         .collect();
-    let recent: Element<'_, AppMessage> = if recent.is_empty() {
-        container(text("Recently opened projects will show up here").color(colors.text_muted))
-            .padding(iced::Padding {
-                top: 8.0,
-                right: 8.0,
-                bottom: 8.0,
-                left: 8.0,
-            })
-            .width(Length::Fill)
-            .into()
+    let recent: Element<'_, AppMessage> = if app.connection.server.is_none() {
+        // 项目只能由 server 登记（对齐 t3code：未连接时不给「加项目」的路），
+        // 这里直接说清楚原因，别让用户点开目录框才被拒。
+        recent_hint("Connect to a server to open projects", theme)
+    } else if recent.is_empty() {
+        recent_hint("Recently opened projects will show up here", theme)
     } else {
         let mut rows = column![].spacing(0);
         for project in recent {
@@ -645,6 +641,20 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
 
     column![search_box, divider, recent, rule, buttons]
         .spacing(0)
+        .into()
+}
+
+/// picker 的提示行（空列表 / 未连接）：样式与 Zed 的空列表一致
+///（左右各 8px，`Label::color(Muted)`）。
+fn recent_hint<'a>(message: &'a str, theme: &'a AppTheme) -> Element<'a, AppMessage> {
+    container(text(message).color(theme.colors().text_muted))
+        .padding(iced::Padding {
+            top: 8.0,
+            right: 8.0,
+            bottom: 8.0,
+            left: 8.0,
+        })
+        .width(Length::Fill)
         .into()
 }
 
