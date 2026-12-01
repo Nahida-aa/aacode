@@ -21,83 +21,12 @@ use acp_types::AcpConfigurationProbeResult;
 /// 10 分钟足够避免重复 spawn，又不会长期用旧能力。
 const TTL: Duration = Duration::from_secs(600);
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct CacheEntry {
     /// 探测时的 spec 签名；变了就重新 probe。
     signature: String,
     /// probe 的配置/目录结果（能力位嵌套在 result.capabilities）。
     result: AcpConfigurationProbeResult,
-}
-
-/// 旧版磁盘缓存：能力位与模型字段平铺在 `capabilities` 下。
-/// 为了不因类型拆分让已有缓存失效，读取时迁移到新结构。
-#[derive(serde::Deserialize)]
-struct LegacyCacheEntry {
-    signature: String,
-    capabilities: LegacyResult,
-}
-
-#[derive(serde::Deserialize)]
-struct LegacyResult {
-    #[serde(default)]
-    protocol: String,
-    #[serde(default)]
-    load: bool,
-    #[serde(default)]
-    list: bool,
-    #[serde(default)]
-    resume: bool,
-    #[serde(default)]
-    close: bool,
-    #[serde(default)]
-    delete: bool,
-    #[serde(default)]
-    fork: bool,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default)]
-    models: Vec<acp_types::AgentModelInfo>,
-    #[serde(default)]
-    model_options: std::collections::BTreeMap<String, Vec<acp_types::ConfigOption>>,
-}
-
-#[derive(serde::Deserialize)]
-struct NewCacheEntry {
-    signature: String,
-    #[serde(alias = "capabilities")]
-    result: AcpConfigurationProbeResult,
-}
-
-impl<'de> serde::Deserialize<'de> for CacheEntry {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // 先落到 Value，再分别尝试新格式和旧格式（旧格式能力位平铺在 capabilities 下）。
-        let value = serde_json::Value::deserialize(deserializer)?;
-        if let Ok(new) = serde_json::from_value::<NewCacheEntry>(value.clone()) {
-            return Ok(CacheEntry { signature: new.signature, result: new.result });
-        }
-        let legacy: LegacyCacheEntry = serde_json::from_value(value)
-            .map_err(serde::de::Error::custom)?;
-        Ok(CacheEntry {
-            signature: legacy.signature,
-            result: AcpConfigurationProbeResult {
-                capabilities: acp_types::AcpProbeCapabilities {
-                    protocol: legacy.capabilities.protocol,
-                    load: legacy.capabilities.load,
-                    list: legacy.capabilities.list,
-                    resume: legacy.capabilities.resume,
-                    close: legacy.capabilities.close,
-                    delete: legacy.capabilities.delete,
-                    fork: legacy.capabilities.fork,
-                    providers: None,
-                    initialize_response: None,
-                },
-                agent_version: legacy.capabilities.version,
-                models: legacy.capabilities.models,
-                models_discovered_from_select: false,
-                model_options: legacy.capabilities.model_options,
-            },
-        })
-    }
 }
 
 /// 每模型 options 的独立缓存，对应 T3 Code 的 `AcpRegistryLearnedModelOptions`
@@ -420,29 +349,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn legacy_disk_cache_migrates_to_nested_result() {
-        // 旧格式：capabilities 平铺 protocol/load/version/models。
-        let legacy = r#"{
-            "signature": "sig-legacy",
-            "capabilities": {
-                "protocol": "v2",
-                "load": true,
-                "list": true,
-                "resume": false,
-                "close": true,
-                "delete": false,
-                "fork": false,
-                "version": "9.9.9",
-                "models": [],
-                "model_options": {}
-            }
-        }"#;
-        let entry: CacheEntry = serde_json::from_str(legacy).expect("旧缓存应能迁移");
-        assert_eq!(entry.signature, "sig-legacy");
-        assert_eq!(entry.result.capabilities.protocol, "v2");
-        assert!(entry.result.capabilities.load);
-        assert_eq!(entry.result.agent_version.as_deref(), Some("9.9.9"));
-        assert!(!entry.result.models_discovered_from_select);
-    }
 }

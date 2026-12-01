@@ -14,6 +14,7 @@ pub mod permission;
 // ACP schema 的对外门面：运行时与 server 需要直接命名这些类型，
 // 但不该各自直接依赖 agent-client-protocol。
 pub use agent_client_protocol_schema::MaybeUndefined;
+pub use agent_client_protocol_schema::v1::InitializeResponse as V1InitializeResponse;
 pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabilities;
 pub use agent_client_protocol_schema::v2::ElicitationContentValue;
 pub use agent_client_protocol_schema::v2::InitializeResponse as V2InitializeResponse;
@@ -22,7 +23,7 @@ pub use agent_client_protocol_schema::v2::SessionUpdate as V2Update;
 pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2SessionNotification;
 
 pub use agent_info::{
-    AcpConfigurationProbeResult, AcpProbeCapabilities, AgentDescriptor, AgentModelInfo,
+    AcpConfigurationProbeResult, AcpInitializeResponse, AcpProbeCapabilities, AgentDescriptor, AgentModelInfo,
     AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
     DistributionPreference, ImportedThread, ImportSelection, ThreadSummary,
 };

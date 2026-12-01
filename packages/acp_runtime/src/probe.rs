@@ -5,8 +5,8 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
 use acp_types::{
-    AcpConfigurationProbeResult, AcpProbeCapabilities, AgentModelInfo, ConfigOption,
-    config_options_from_v1, config_options_from_v2,
+    AcpConfigurationProbeResult, AcpInitializeResponse, AcpProbeCapabilities, AgentModelInfo,
+    ConfigOption, config_options_from_v1, config_options_from_v2,
 };
 
 use crate::session::{SessionError, is_v1_only};
@@ -54,7 +54,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                 capabilities: AcpProbeCapabilities {
                     protocol: "v2".into(),
                     providers: init.capabilities.providers.clone(),
-                    initialize_response: Some(init.clone()),
+                    initialize_response: Some(AcpInitializeResponse::V2(init.clone())),
                     ..Default::default()
                 },
                 agent_version: Some(init.info.version.clone()),
@@ -195,6 +195,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
             let mut result = AcpConfigurationProbeResult {
                 capabilities: AcpProbeCapabilities {
                     protocol: "v1".into(),
+                    initialize_response: Some(AcpInitializeResponse::V1(init.clone())),
                     ..Default::default()
                 },
                 agent_version: init.agent_info.as_ref().map(|info| info.version.clone()),

@@ -210,6 +210,15 @@ pub struct AgentModelInfo {
     pub current: bool,
 }
 
+/// 一次 probe 拿到的 initialize 响应原文，按协议版本区分。
+/// 显式 tag 而非 untagged：v1/v2 的 InitializeResponse 字段高度重叠，
+/// untagged 会误判版本；V1/V2 变体直接保留协议原生类型，协议升级自动跟进。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AcpInitializeResponse {
+    V1(crate::V1InitializeResponse),
+    V2(crate::V2InitializeResponse),
+}
+
 /// 一次 probe 的 ACP 协议能力位（initialize 声明；与模型/选项无关）。
 /// 对应 T3 sessionManagement 的扁平 booleans，外加 aacode 特有的 close/fork/protocol。
 ///
@@ -229,10 +238,10 @@ pub struct AcpProbeCapabilities {
     /// 接口提前保留；当前无消费方。
     #[serde(default)]
     pub providers: Option<crate::V2ProvidersCapabilities>,
-    /// v2 initialize 响应原文（ACP 原生类型，保真；协议升级自动跟进）。
-    /// v1 探测为 None。
+    /// initialize 响应原文（ACP 原生类型，保真；协议升级自动跟进）。
+    /// V1/V2 显式区分，未探测到时为 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initialize_response: Option<crate::V2InitializeResponse>,
+    pub initialize_response: Option<AcpInitializeResponse>,
 }
 
 impl Default for AcpProbeCapabilities {
@@ -268,7 +277,7 @@ pub struct AcpConfigurationProbeResult {
     #[serde(default)]
     pub models: Vec<AgentModelInfo>,
     /// 模型列表是否来自 configOptions 的 model select。
-    #[serde(default, alias = "models_from_model_select")]
+    #[serde(default)]
     pub models_discovered_from_select: bool,
     /// model id → 该模型专属的 config options。
     #[serde(default)]
