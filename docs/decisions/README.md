@@ -73,6 +73,7 @@ docs/decisions/
 | [0006](0006-auth-policy-and-credentials.md) | 认证按可达性分档（本机免配对 / 远端必须配对），凭据按客户端发放且可撤销 | accepted | 2026-11-30 |
 | [0007](0007-acp-types-runtime-and-client-layering.md) | 拆分 `acp_types` / `acp_runtime`；客户端按传输 / 会话 / 存储分层，重连只有一份 | accepted | 2026-11-30 |
 | [0008](0008-draft-thread-client-side-with-zed-timing.md) | 草稿线程纯客户端化（零 RPC / 零服务端状态），删除时机借鉴 Zed 的 UI 层规则；首条消息携带客户端预分配 id 当场 create+spawn | accepted | 2026-12-01 |
+| [0009](0009-thread-title-sync.md) | 会话标题同步：三层乐观更新（客户端即时 + server meta.title + agent 权威规范化回填）；失败回滚、无能力不写、不做周期对账 | accepted | 2026-12-01 |
 
 ## 相关文档
 
