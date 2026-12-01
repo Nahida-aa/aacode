@@ -547,6 +547,9 @@ async fn dispatch(
             }
             Ack
         }
+        // TODO(0009): 能力检测 + 乐观写入 + set_session_title 回填/回滚 + 广播。
+        // 当前只回敬请求，具体链路由后续步骤接上。
+        ClientMethod::ThreadSetTitle { .. } => Ack,
         ClientMethod::ThreadClose { thread_id } => {
             // 先取元信息：删除后列表里就没有它了，壳流要用它标 location。
             let summary = state.threads.summary(&thread_id).await;

@@ -265,6 +265,10 @@ pub enum ClientMethod {
     Cancel { thread_id: String },
     /// 关闭会话（结算所有 pending 交互）。
     ThreadClose { thread_id: String },
+    /// 改会话标题。server 按 agent 能力决定同步方式（0009）：
+    /// 有能力时乐观写入并调 `session/set_title`，成功回填规范化 title、失败回滚；
+    /// 无能力时不写 server / agent，只回 `Unsupported`。应答是 `ThreadTitleChanged`。
+    ThreadSetTitle { thread_id: String, title: String },
 }
 
 /// 认证结果。`client_token` 是**本客户端自己的**长效凭据（server 只保存摘要），
@@ -503,6 +507,22 @@ pub enum ResponseResult {
     Error { message: String },
 }
 
+/// 会话改名结果的三态（0009）。
+///
+/// 客户端收到后按 `status` 决定本地显示：`Applied` 用 `title`（agent 规范化后的最终值），
+/// `RolledBack` 用 `title`（改名前的旧值）并提示同步失败，`Unsupported` 保持原值并提示
+/// 该 ACP 不支持标题同步。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadTitleStatus {
+    /// agent 接受改名，`title` 是成功响应里的规范化值。
+    Applied,
+    /// agent 调用失败，服务端乐观写入已撤销，`title` 是改名前的旧值。
+    RolledBack,
+    /// agent 无 `session/set_title` 能力，未写 server / agent，`title` 是原值。
+    Unsupported,
+}
+
 /// 一元方法的返回值联合（每种方法只产生其一）。
 ///
 /// 用相邻标记（`type` + `value`）而不是内部标记：返回值里有列表与结构体两种形状，
@@ -536,6 +556,13 @@ pub enum ResponseValue {
     /// worktree 已创建并登记成项目（只发给发起方）。
     WorktreeCreated {
         project: Project,
+    },
+    /// 改名的最终结果（只回给发起方）。其它客户端的标题变化走壳流的
+    /// `thread.updated`；这里的 `status` 三态供发起方处理乐观显示 / 回滚 / 降级。
+    ThreadTitleChanged {
+        thread_id: String,
+        title: String,
+        status: ThreadTitleStatus,
     },
 }
 

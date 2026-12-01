@@ -210,6 +210,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 eprintln!("worktree 已创建：{} ({})", project.title, project.path);
                                 // 项目表由壳流的 `project.updated` 更新，不用再拉一次列表。
                             }
+                            // TODO(0009): CLI 暂不发起改名；收到也只忽略（标题由壳流更新）。
+                            ResponseValue::ThreadTitleChanged { .. } => {}
                         },
                     },
                     // 流项整条交给投影：顺序、快照 / 增量、缺口重订阅都在那一份里。
