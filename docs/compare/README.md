@@ -42,6 +42,7 @@ ADE 事实也记在这里。不要因为「Zed 是个 app」就把它的 wire/IR
 | [`herdr-app.md`](herdr-app.md) | herdr-app 调研：终端看板而非 ACP host，可借鉴窗口/运行时分离与 agent 状态模型 |
 | [`t3code-server-capabilities.md`](t3code-server-capabilities.md) | t3code server 能力清单与 ACP 适配原则：server 拥有能力，GUI 只是视图 |
 | [`t3-thread-history-and-runs.md`](t3-thread-history-and-runs.md) | t3code 的 Thread 历史分页（HTTP + cursor）与 Run/Attempt 运行模型；Zed 的「只存元数据、打开时重放」路线及 aacode 采用该路线的理由 |
+| [`acp-connection-state.md`](acp-connection-state.md) | 线程与 ACP 进程的连接状态：aacode 的 `ThreadSlot::{Live, Pending}` vs t3code 的 provider session 池；何时连、何时断（idle 回收 / 进程退出）、客户端能看到的字段 |
 | [`plan/remote-access-staging.md`](../plan/remote-access-staging.md) | 远程功能分层：先「另一客户端连桌面端」，后「一客户端连多设备」 |
 | [`plan/remote-minimal-design.md`](../plan/remote-minimal-design.md) | 远程最小版设计：host 在桌面端、WebSocket + 配对码、复用 acp_client 领域类型 |
 
