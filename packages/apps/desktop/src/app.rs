@@ -427,9 +427,6 @@ impl App {
             SidebarMessage::ProjectMore(id) => {
                 self.update_projects(projects::Message::ProjectMore(id))
             }
-            SidebarMessage::ProjectHovered(id, entered) => {
-                self.update_projects(projects::Message::ProjectHovered(id, entered))
-            }
         }
     }
 

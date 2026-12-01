@@ -34,8 +34,6 @@ pub enum Message {
     EntriesLoaded(Vec<Entry>),
     /// 选中/折叠一个项目分组。
     ActivateProject(String),
-    /// 项目头悬停进入/离开。
-    ProjectHovered(String, bool),
     /// 项目头的 `···`：项目菜单（暂未实现）。
     ProjectMore(String),
 }
@@ -126,12 +124,6 @@ impl App {
                     .map(|project| project.title.as_str())
                     .unwrap_or("?");
                 self.connection.status = format!("当前项目: {title}");
-                Task::none()
-            }
-            Message::ProjectHovered(id, entered) => {
-                if let Some(left) = self.workspace.left_mut() {
-                    left.set_hovered_project(if entered { Some(id) } else { None });
-                }
                 Task::none()
             }
             Message::ProjectMore(id) => {
