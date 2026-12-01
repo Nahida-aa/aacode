@@ -784,7 +784,7 @@ impl App {
             .push(base);
         stack = stack.push(self.view_sidebar_handles());
         stack = stack.push(self.view_overlays());
-        stack = stack.push(aa_ui_iced::toast_overlay(
+        stack = stack.push(aa_ui_iced::toast_layer(
             &self.theme_palette,
             self.toast.toast.as_ref(),
             Message::Toast(toast::Message::Dismiss(self.toast.epoch)),

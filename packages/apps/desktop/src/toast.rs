@@ -1,6 +1,6 @@
 //! 底部居中 status toast 的宿主状态与消息。
 //!
-//! 命名对应 Zed：`ToastLayer`（渲染层）= `aa_ui_iced::toast_overlay`；
+//! 命名对应 Zed：`ToastLayer`（渲染层）= `aa_ui_iced::toast_layer`；
 //! `Workspace::toggle_status_toast`（显示动作）= 本模块的 `show_status_toast`。
 //! 注意 Zed 另有 `Workspace::show_toast`——它是右下角 notification 的
 //! autohide 变体（5 秒消失），aacode 对应 `App::show_toast_notification`。
