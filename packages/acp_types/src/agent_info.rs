@@ -293,16 +293,16 @@ impl<'a> AcpAgentCapabilitiesView<'a> {
             AcpInitializeResponse::V2(init) => init.capabilities.providers.as_ref(),
         }
     }
+
+    /// session 相关能力（load/list/resume/close/delete/fork）。
+    pub fn session(self) -> AcpSessionCapabilitiesView<'a> {
+        AcpSessionCapabilitiesView(self.0)
+    }
 }
 
 impl AcpInitializeResponse {
-    /// session 相关能力（load/list/resume/close/delete/fork）。
-    pub fn session_capabilities(&self) -> AcpSessionCapabilitiesView<'_> {
-        AcpSessionCapabilitiesView(self)
-    }
-
-    /// agent 级能力（providers 等）。
-    pub fn agent_capabilities(&self) -> AcpAgentCapabilitiesView<'_> {
+    /// agent 级能力入口（providers、session 等）。
+    pub fn capabilities(&self) -> AcpAgentCapabilitiesView<'_> {
         AcpAgentCapabilitiesView(self)
     }
 

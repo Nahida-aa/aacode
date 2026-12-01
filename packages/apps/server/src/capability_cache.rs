@@ -347,7 +347,7 @@ mod tests {
             hit.initialize_response.protocol_version(),
             acp_types::ProtocolVersion::V1
         );
-        assert!(hit.initialize_response.session_capabilities().list());
+        assert!(hit.initialize_response.capabilities().session().list());
         // 签名不同则不命中（防止旧能力被用到新命令上）。
         let mut other = spec.clone();
         other.args.push("acp".into());

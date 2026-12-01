@@ -173,7 +173,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             ResponseValue::Capabilities { agent, capabilities } => {
                                 let yes = |value: bool| if value { "是" } else { "否" };
                                 let init = &capabilities.initialize_response;
-                                let sessions = init.session_capabilities();
+                                let sessions = init.capabilities().session();
                                 eprintln!(
                                     "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={} models={}",
                                     init.protocol_version().as_u16(),
