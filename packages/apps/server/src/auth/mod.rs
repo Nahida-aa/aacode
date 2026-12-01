@@ -209,7 +209,7 @@ pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 mod tests {
     use super::{Auth, AuthAttempt, AuthPolicy, Session};
     use aacode_contracts::{
-        AuthFailure, AuthSource, ClientInfo, ClientKind, PROTOCOL_VERSION,
+        AuthFailure, AuthSource, ClientInfo, ClientKind, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_MIN,
     };
     use std::net::SocketAddr;
 
@@ -366,7 +366,8 @@ mod tests {
     fn protocol_mismatch_is_its_own_failure() {
         let auth = auth(AuthPolicy::RemoteReachable);
         let mut old = client();
-        old.protocol_version = PROTOCOL_VERSION - 1;
+        // v6 是加法（只加字段与一种事件），下限仍是 v5；这里用真正的下限-1。
+        old.protocol_version = SUPPORTED_PROTOCOL_MIN - 1;
         assert_eq!(
             failure(auth.authenticate(&auth.pairing_code(), &old, remote())),
             AuthFailure::UnsupportedProtocol {

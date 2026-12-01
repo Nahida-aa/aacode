@@ -494,7 +494,7 @@ impl App {
                 Task::none()
             }
             Outcome::ThreadEvent { thread_id, event } => self.on_thread_event(&thread_id, event),
-            Outcome::AgentsChanged => self.persist_server_config_cache(),
+            Outcome::ServerConfigChanged { .. } => self.persist_server_config_cache(),
         }
     }
 

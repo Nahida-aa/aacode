@@ -219,6 +219,8 @@ pub struct AgentPanel {
     selected_model_id: Option<String>,
     /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
     models: Vec<UiModel>,
+    /// 设置里该 agent 的默认模型 id；菜单里据此标注「默认」（None = 没配）。
+    default_model: Option<String>,
     model_menu: Option<ContextMenu<Message>>,
     /// 当前思考档位与菜单（Zed thought_level response control）。
     selected_thought_level: Option<String>,
@@ -257,6 +259,7 @@ impl AgentPanel {
             model: "Select a Model".to_owned(),
             selected_model_id: None,
             models: Vec::new(),
+            default_model: None,
             model_menu: None,
             selected_thought_level: None,
             thought_level_menu: None,
@@ -287,6 +290,11 @@ impl AgentPanel {
             self.selected_model_id = Some(current.value.clone());
         }
         self.models = models;
+    }
+
+    /// 设置里该 agent 的默认模型：只用于菜单标注「默认」，不改变当前选择。
+    pub fn set_default_model(&mut self, model: Option<String>) {
+        self.default_model = model;
     }
 
     /// 更新当前思考档位（候选从当前模型的 UiModel.thought_levels 读）。
@@ -428,13 +436,21 @@ impl AgentPanel {
                     );
                 } else {
                     for model in &self.models {
-                        let hint = if model.thought_levels.is_empty() {
+                        let mut hint = if model.thought_levels.is_empty() {
                             String::new()
                         } else if model.thought_levels.len() <= 3 {
                             model.thought_levels.join(" · ")
                         } else {
                             format!("{} levels", model.thought_levels.len())
                         };
+                        // 默认模型来自设置（ACP 没有 isDefault 标记），只在这里标注。
+                        if self.default_model.as_deref() == Some(model.value.as_str()) {
+                            hint = if hint.is_empty() {
+                                "默认".to_owned()
+                            } else {
+                                format!("默认 · {hint}")
+                            };
+                        }
                         menu = menu.entry(
                             ContextMenuEntry::new(model.name.clone())
                                 .selected(model.current)

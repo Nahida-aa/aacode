@@ -288,8 +288,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 }
                             }
                             // server 配置流：整份覆盖，内容没变时投影不会通知。
-                            Outcome::AgentsChanged => {
-                                print_agents(state.server_config().agents());
+                            Outcome::ServerConfigChanged { agents, .. } => {
+                                if agents {
+                                    print_agents(state.server_config().agents());
+                                }
                                 if let Some(environment_id) = &environment_id {
                                     if let Err(error) = cache
                                         .save_server_config(

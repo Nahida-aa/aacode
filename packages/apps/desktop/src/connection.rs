@@ -426,8 +426,13 @@ impl App {
                 Task::none()
             }
             Outcome::ThreadEvent { thread_id, event } => self.apply_thread_event(thread_id, event),
-            Outcome::AgentsChanged => {
-                self.apply_agents();
+            Outcome::ServerConfigChanged { agents, settings } => {
+                if agents {
+                    self.apply_agents();
+                }
+                if settings {
+                    self.apply_default_models();
+                }
                 self.persist_server_config_cache()
             }
         }
@@ -701,6 +706,32 @@ impl App {
         }
     }
 
+    /// 设置里的默认模型变了：只重算模型菜单的「默认」标注，不重新探测能力。
+    pub(crate) fn apply_default_models(&mut self) {
+        let settings = self.projection.server_config().settings().clone();
+        // 面板与线程一一对应；线程属于哪个 agent 从壳读。
+        let thread_agents: std::collections::HashMap<String, String> = self
+            .sessions
+            .server_sessions
+            .iter()
+            .map(|thread| (thread.thread_id.clone(), thread.agent.clone()))
+            .collect();
+        for (thread_id, panel) in self.sessions.panels.iter_mut() {
+            let default = thread_agents
+                .get(thread_id)
+                .and_then(|agent| settings.default_model(agent))
+                .map(str::to_owned);
+            panel.set_default_model(default);
+        }
+        let fallback = self
+            .sessions
+            .selected_agent
+            .as_deref()
+            .and_then(|agent| settings.default_model(agent))
+            .map(str::to_owned);
+        self.sessions.fallback_panel.set_default_model(fallback);
+    }
+
     /// agent provider 列表变了：内容从投影读（去重与整份覆盖都在投影里）。
     pub(crate) fn apply_agents(&mut self) {
         let agents = self.projection.server_config().agents().to_vec();
@@ -777,11 +808,21 @@ impl App {
                 current: model.current,
             })
             .collect();
-        // 已打开的面板立即更新模型菜单。
+        // 已打开的面板立即更新模型菜单；「默认」标注来自设置（按 agent）。
+        let default_model = self
+            .projection
+            .server_config()
+            .settings()
+            .default_model(&agent)
+            .map(str::to_owned);
         for panel in self.sessions.panels.values_mut() {
             panel.set_models(models.clone());
+            panel.set_default_model(default_model.clone());
         }
         self.sessions.fallback_panel.set_models(models.clone());
+        self.sessions
+            .fallback_panel
+            .set_default_model(default_model);
         self.sessions.agent_models.insert(agent, models);
     }
 

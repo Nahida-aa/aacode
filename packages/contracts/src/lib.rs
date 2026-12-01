@@ -423,6 +423,46 @@ pub struct AuthResult {
     pub default_cwd: String,
 }
 
+/// 某个 agent 的默认模型（用户设置，不是 ACP 协议事实）。
+///
+/// 名字对齐 t3code 的 `ModelSelection.instanceId`，但我们叫 `agent`：
+/// 与 `ThreadSummary.agent` / `ConnectionRequest.agent` 保持一致，不引入
+/// 「provider 实例」这个说法。
+///
+/// 它**不参与协议协商**：只在 `session/new` 拿到 config options 之后作为会话
+/// 持久 model 字段的初值应用（见 `thread_store` 的 `apply_wanted_model`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentDefault {
+    /// agent id。
+    pub agent: String,
+    /// 模型 id（即 ACP `session/set_config_option` 的 value）。
+    pub model: String,
+    /// 同一选择里要一起应用的其它 config 选项（思考等级等）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ConfigOptionChoice>,
+}
+
+/// server 下发的用户设置子集。
+///
+/// 只放客户端**需要看到**的设置：ACP agent 归 server 管，客户端不必知道
+/// provider 密钥、代理这类本机配置。目前只有按 agent 的默认模型。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerSettings {
+    /// 按 agent 的默认模型；同一 agent 以第一条为准。
+    #[serde(default)]
+    pub default_models: Vec<AgentDefault>,
+}
+
+impl ServerSettings {
+    /// 某个 agent 的默认模型 id。
+    pub fn default_model(&self, agent: &str) -> Option<&str> {
+        self.default_models
+            .iter()
+            .find(|default| default.agent == agent)
+            .map(|default| default.model.as_str())
+    }
+}
+
 /// server 配置：一次订阅拿到的整份状态。
 ///
 /// 对齐 t3code 的 `ServerConfig`：wire 上**没有版本号**，靠「每连接先发一份 `Snapshot`」
@@ -431,6 +471,9 @@ pub struct AuthResult {
 pub struct ServerConfig {
     /// agent provider 列表：静态描述 + 探测到的状态，一起下发。
     pub agents: Vec<AgentDescriptor>,
+    /// 用户设置子集；未写过设置时是空结构，不是缺失。
+    #[serde(default)]
+    pub settings: ServerSettings,
 }
 
 /// 线程归属：活跃列表还是归档列表（serde: `active` / `archive`）。
@@ -566,9 +609,9 @@ pub enum ThreadStreamItem {
 /// server 配置流的一项。
 ///
 /// 对齐 t3code 的 `ServerConfigStreamEvent`：`snapshot` 是订阅起点（也是重连起点），
-/// 其余按「变化的来源」分开——现在只有探测结果（`agent_provider_statuses`）。
-/// 没有序号、没有重放：**每条连接收到的第一项一定是 `Snapshot`**，这条约定替代了版本号，
-/// 所以客户端不需要（也不该）比较「哪一份更新」。
+/// 其余按「变化的来源」分开——探测结果（`agent_provider_statuses`）与用户设置
+/// （`settings_updated`）。没有序号、没有重放：**每条连接收到的第一项一定是 `Snapshot`**，
+/// 这条约定替代了版本号，所以客户端不需要（也不该）比较「哪一份更新」。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ServerConfigItem {
@@ -579,6 +622,14 @@ pub enum ServerConfigItem {
     /// 探测（PATH / registry 索引）会独立改变状态与成员，与用户改配置无关，
     /// 所以单独成一种事件：只替换 `agents`，不动配置里的其它字段。
     AgentProviderStatuses { agents: Vec<AgentDescriptor> },
+    /// 用户设置整份覆盖（对齐 t3code `settingsUpdated`）。
+    ///
+    /// 通用通道：不按设置项各开一个事件（t3code 也没有 `DefaultModelChanged`），
+    /// 客户端整份替换 `settings` 即可。
+    ///
+    /// 现在 server 只在启动时读设置、没有写接口，所以这一项**暂无发送方**；
+    /// 等设置能运行时修改（或加文件监听）时复用，不必新增事件种类。
+    SettingsUpdated { settings: ServerSettings },
 }
 
 /// 一条流上的项：壳与线程各一条游标命名空间，server 配置流是整份覆盖。
@@ -818,7 +869,9 @@ impl ServerFrame {
 /// 客户端用 `after_sequence` 续传，server 重放不了就回 `snapshot-required`。
 /// v5：请求载荷结构化——`ClientMethod` 改为相邻标记（`method` + `payload`），
 /// 每个方法的载荷是其 `XxxRequest` 结构，`aacode_rpc::Method` 据此绑定请求与应答类型。
-pub const PROTOCOL_VERSION: u32 = 5;
+/// v6：server 配置增加用户设置子集（`ServerConfig.settings` / `settings_updated`），
+/// 用来下发按 agent 的默认模型。只加字段与一种事件，旧客户端解新 Snapshot 不受影响。
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// 客户端支持的最低协议版本（含）。
 ///
@@ -980,8 +1033,9 @@ pub struct LocalBootstrap {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuthFailure, AuthPolicy, ClientMethod, ClientRequest, ServerChannel, ServerDescriptor,
-        ThreadSetTitleRequest, UnsubscribeRequest, compare_versions, protocol_compatible,
+        AgentDefault, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, ServerChannel,
+        ServerConfigItem, ServerDescriptor, ServerSettings, ThreadSetTitleRequest,
+        UnsubscribeRequest, compare_versions, protocol_compatible,
     };
 
     fn descriptor_json() -> serde_json::Value {
@@ -1093,5 +1147,41 @@ mod tests {
             ClientMethod::Unsubscribe(UnsubscribeRequest { stream }) => assert_eq!(stream, 3),
             other => panic!("应解出 Unsubscribe：{other:?}"),
         }
+    }
+
+    /// 设置整份覆盖事件：`kind` 是 `settings_updated`，载荷是完整的 `settings`。
+    #[test]
+    fn settings_updated_replaces_wholesale() {
+        let settings = ServerSettings {
+            default_models: vec![AgentDefault {
+                agent: "opencode".into(),
+                model: "gpt-5".into(),
+                options: Vec::new(),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(ServerConfigItem::SettingsUpdated {
+                settings: settings.clone()
+            })
+            .unwrap(),
+            serde_json::json!({
+                "kind": "settings_updated",
+                "settings": {
+                    "default_models": [
+                        { "agent": "opencode", "model": "gpt-5" }
+                    ]
+                }
+            })
+        );
+        assert_eq!(settings.default_model("opencode"), Some("gpt-5"));
+        assert_eq!(settings.default_model("codex"), None);
+    }
+
+    /// 设置子集是加法：没带 `settings` 的 Snapshot（旧 server）按空设置解析。
+    #[test]
+    fn snapshot_without_settings_is_empty() {
+        let config: super::ServerConfig =
+            serde_json::from_value(serde_json::json!({ "agents": [] })).unwrap();
+        assert_eq!(config.settings, ServerSettings::default());
     }
 }

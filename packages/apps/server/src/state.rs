@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use acp_types::AgentDescriptor;
 use aacode_contracts::{
-    Project, ServerConfig, ServerConfigItem, ShellEvent, ShellStreamItem, ThreadLocation,
-    ThreadShell,
+    Project, ServerConfig, ServerConfigItem, ServerSettings, ShellEvent, ShellStreamItem,
+    ThreadLocation, ThreadShell,
 };
 use aacode_rpc::{EventLog, Hub};
 use aacode_worktree::repository_summary;
@@ -35,6 +35,8 @@ pub(crate) struct ServerState {
     pub(crate) hub: Arc<Hub>,
     /// 应用事件日志：壳与线程两条游标命名空间，负责重放与续传。
     pub(crate) log: Arc<EventLog>,
+    /// 用户设置里客户端需要看到的那一份（启动时读一次，见 [`crate::settings`]）。
+    pub(crate) settings: ServerSettings,
     pub(crate) cwd: PathBuf,
     /// 发给 Web 客户端的中文字体（见 [`crate::http::find_system_font`]）。
     pub(crate) web_font: Option<Bytes>,
@@ -80,6 +82,7 @@ pub(crate) fn server_config_snapshot(state: &ServerState) -> ServerConfigItem {
     ServerConfigItem::Snapshot {
         config: ServerConfig {
             agents: state.agents.list(),
+            settings: state.settings.clone(),
         },
     }
 }

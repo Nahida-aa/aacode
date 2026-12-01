@@ -847,7 +847,10 @@ mod tests {
             request_id: 4,
             item: aacode_contracts::StreamItem::ServerConfig(
                 aacode_contracts::ServerConfigItem::Snapshot {
-                    config: aacode_contracts::ServerConfig { agents },
+                    config: aacode_contracts::ServerConfig {
+                        agents,
+                        ..Default::default()
+                    },
                 },
             ),
         })

@@ -234,6 +234,8 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
                 .map_err(|error| format!("加载线程元数据失败: {error}"))?,
         ),
         agents: Arc::clone(&agents),
+        settings: crate::settings::load()
+            .map_err(|error| format!("加载用户设置失败: {error}"))?,
         // 能力只走一元应答：请求方自己就拿得到，其它客户端在 AgentList 之后会各自再问。
         capabilities: Arc::new(
             AcpEnrichmentCache::load(None).map_err(|error| format!("加载能力缓存失败: {error}"))?,

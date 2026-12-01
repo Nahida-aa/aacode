@@ -111,8 +111,11 @@ pub enum Outcome {
         thread_id: String,
         event: ThreadEvent,
     },
-    /// agent provider 列表变了（内容从 [`ClientState::server_config`] 读）。
-    AgentsChanged,
+    /// server 配置流有内容变化（新内容从 [`ClientState::server_config`] 读）。
+    ///
+    /// 分开报告 `agents` / `settings`：agent 列表变了要重新探测能力，
+    /// 设置变了只需重算界面上的默认模型标注，不必重新探测。
+    ServerConfigChanged { agents: bool, settings: bool },
     /// 需要发起的订阅（缺口续传 / 快照续不上）。
     Subscribe(Subscription),
 }
@@ -223,10 +226,13 @@ impl ClientState {
                 outcome
             }
             StreamItem::Thread { thread_id, item } => self.apply_thread(thread_id, item),
-            StreamItem::ServerConfig(item) => self
-                .server_config
-                .apply(item)
-                .then_some(Outcome::AgentsChanged),
+            StreamItem::ServerConfig(item) => {
+                let changes = self.server_config.apply(item);
+                changes.any().then_some(Outcome::ServerConfigChanged {
+                    agents: changes.agents,
+                    settings: changes.settings,
+                })
+            }
         }
     }
 
@@ -457,7 +463,10 @@ mod tests {
         let agent = |name: &str| AgentDescriptor::local(name, name, Vec::new());
         let snapshot = |agents: Vec<AgentDescriptor>| {
             StreamItem::ServerConfig(ServerConfigItem::Snapshot {
-                config: aacode_contracts::ServerConfig { agents },
+                config: aacode_contracts::ServerConfig {
+                    agents,
+                    ..Default::default()
+                },
             })
         };
         let statuses = |agents: Vec<AgentDescriptor>| {
@@ -467,7 +476,7 @@ mod tests {
         // 订阅起点：整份配置。
         assert!(matches!(
             state.apply(snapshot(vec![agent("a")])),
-            Some(Outcome::AgentsChanged)
+            Some(Outcome::ServerConfigChanged { agents: true, .. })
         ));
         assert!(state.server_config().is_loaded());
         assert_eq!(state.server_config().agents().len(), 1);
@@ -478,16 +487,68 @@ mod tests {
         // 成员变化：整份替换。
         assert!(matches!(
             state.apply(statuses(vec![agent("a"), agent("b")])),
-            Some(Outcome::AgentsChanged)
+            Some(Outcome::ServerConfigChanged { agents: true, .. })
         ));
         assert_eq!(state.server_config().agents().len(), 2);
 
         // 再次重连：新的 Snapshot 就是新基准（没有版本号要 reset）。
         assert!(matches!(
             state.apply(snapshot(vec![agent("c")])),
-            Some(Outcome::AgentsChanged)
+            Some(Outcome::ServerConfigChanged { agents: true, .. })
         ));
         assert_eq!(state.server_config().agents()[0].name, "c");
+    }
+
+    /// 设置整份覆盖：旧条目不会残留，内容相同不惊动 UI，agents 不受影响。
+    #[test]
+    fn settings_updated_replaces_wholesale() {
+        use aacode_contracts::{AgentDefault, ServerSettings};
+
+        let mut state = ClientState::new();
+        let settings = |models: Vec<AgentDefault>| {
+            StreamItem::ServerConfig(ServerConfigItem::SettingsUpdated {
+                settings: ServerSettings {
+                    default_models: models,
+                },
+            })
+        };
+        let default = |agent: &str, model: &str| AgentDefault {
+            agent: agent.into(),
+            model: model.into(),
+            options: Vec::new(),
+        };
+
+        // 订阅起点：空设置。
+        assert!(state
+            .apply(StreamItem::ServerConfig(ServerConfigItem::Snapshot {
+                config: aacode_contracts::ServerConfig::default(),
+            }))
+            .is_some());
+        assert!(state.server_config().settings().default_models.is_empty());
+
+        assert!(matches!(
+            state.apply(settings(vec![default("opencode", "gpt-5")])),
+            Some(Outcome::ServerConfigChanged {
+                agents: false,
+                settings: true
+            })
+        ));
+        assert_eq!(
+            state.server_config().settings().default_model("opencode"),
+            Some("gpt-5")
+        );
+
+        state.apply(settings(vec![default("codex", "o3")]));
+        assert_eq!(state.server_config().settings().default_model("opencode"), None);
+        assert_eq!(
+            state.server_config().settings().default_model("codex"),
+            Some("o3")
+        );
+
+        // 内容相同：不产生副作用。
+        assert!(state.apply(settings(vec![default("codex", "o3")])).is_none());
+        // 设置事件不动 agent 列表。
+        assert!(state.server_config().agents().is_empty());
     }
 
     #[test]
@@ -556,6 +617,7 @@ mod tests {
 
         let config = aacode_contracts::ServerConfig {
             agents: vec![AgentDescriptor::local("a", "a", Vec::new())],
+            ..Default::default()
         };
         let mut state = ClientState::new();
         state.restore_server_config(config.clone());
@@ -566,7 +628,7 @@ mod tests {
             state.apply(StreamItem::ServerConfig(ServerConfigItem::Snapshot {
                 config: config.clone()
             })),
-            Some(Outcome::AgentsChanged)
+            Some(Outcome::ServerConfigChanged { agents: true, .. })
         ));
         assert_eq!(state.server_config().source(), Source::Live);
         // 此后内容相同就不惊动 UI。

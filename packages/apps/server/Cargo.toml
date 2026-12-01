@@ -30,6 +30,8 @@ tower-http = { version = "0.6", features = ["fs"] }
 [dev-dependencies]
 # 进程内 fake agent（`Channel::duplex()`）：连接层测试用，不起子进程。
 agent-client-protocol = { version = "5.5.1", features = ["unstable_protocol_v2"] }
+# 设置解析测试用临时目录。
+tempfile = "3"
 # WS 级集成测试：真实起进程，从 loopback 当作「远端首次连接」。
 tokio = { workspace = true, features = ["process", "io-util"] }
 tokio-tungstenite.workspace = true

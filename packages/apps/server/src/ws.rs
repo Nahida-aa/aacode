@@ -550,6 +550,9 @@ async fn dispatch(
                 return not_found(ResourceKind::Project, project_id);
             };
             let cwd = PathBuf::from(&project.path);
+            // 显式选择优先；没选就用设置里该 agent 的默认模型。它只是会话 model
+            // 字段的初值，真正生效在 `session/new` 拿到 config options 之后。
+            let model = model.or_else(|| state.settings.default_model(&agent).map(str::to_owned));
             let id = match state.threads.create(&agent, &project.id, cwd, model).await {
                 Ok(id) => id,
                 Err(message) => return Some(Error(ResponseError::rejected(message))),

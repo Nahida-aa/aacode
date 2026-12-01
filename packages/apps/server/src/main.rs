@@ -14,6 +14,7 @@ mod environment;
 mod http;
 mod lock;
 mod project_registry;
+mod settings;
 mod thread_store;
 mod state;
 mod ws;

@@ -13,7 +13,7 @@
 
 | | t3code | aacode（现状） | 是否对齐 |
 |---|---|---|---|
-| 传输协议 | WebSocket + Effect RPC（`Rpc.make` 定义方法 + 运行时） | wire 类型在 `aacode_contracts`（serde tagged enum），**运行时在 `aacode_rpc`**（Hub/EventLog/ClientRpc） | **不同实现，语义对齐** |
+| 传输协议 | WebSocket + Effect RPC（`Rpc.make` 定义方法 + 运行时） | wire 类型在 `aacode_contracts`（serde tagged enum），**运行时在 `aacode_rpc`**（`Method` 方法级类型契约 + Hub/EventLog/ClientRpc） | **不同实现，语义对齐** |
 | 订阅命名 | `subscribeShell` / `subscribeThread` / `subscribeServerConfig` | 同名（snake_case wire） | 对齐 |
 | 快照基准 | 每连接第一条必是 Snapshot，无版本号 | 同样约定（无序号、先 Snapshot） | 对齐 |
 | 增量游标 | 客户端持有 `afterSequence`，server 可重放 | 客户端持有 `after_sequence`，可重放 | 对齐 |
@@ -61,13 +61,23 @@
 
 1. **RPC 框架不同**：t3code 用 Effect RPC。注意 **Schema 校验本身与我们的 serde derive 差不多**
    （都是 wire 类型的声明 + 运行时校验，Effect Schema 的 `optionalKey`/`withDecodingDefault`
-   对应 serde 的 `Option`/`#[serde(default)]`）；真正的差别是 `Rpc.make` 把方法名、
-   payload、成功/错误类型、是否流绑成声明式 RPC 方法，由框架生成路由，
-   而我们是 `ClientMethod` tagged enum + 手写 match 分发。
-   aacode 是 `aacode_contracts`（serde wire 类型）+ `aacode_rpc`（Hub/EventLog/ClientRpc 运行时）
-   的分层，与 Zed `proto` + `rpc` 同构。**保留现状**：引入默认模型不需要换 RPC 框架，
-   只需在 `ServerConfig` / `ServerConfigItem` 加字段/变体（运行时已有
-   `Hub::publish_server_config` 支持下发）。
+   对应 serde 的 `Option`/`#[serde(default)]`）。t3code 的 `Rpc.make` 把方法名、
+   payload、成功/错误类型、是否流绑成声明式 RPC 方法，由框架生成路由。
+
+   aacode 的分层是 `aacode_contracts`（serde wire 类型）+ `aacode_rpc`
+   （Hub/EventLog/ClientRpc 运行时），与 Zed `proto` + `rpc` 同构。
+   **方法级类型契约已补上**（2026-12-02）：`aacode_rpc::method::Method` trait 把
+   方法 → 请求/应答类型绑在编译期（`type Request`/`encode`、`type Response`/`decode`），
+   `call::<M>(request)` 直接拿到载荷，形状不符归 `RequestError::Malformed`；
+   请求载荷是独立结构，wire 用相邻标记（`method` + `payload`，协议 v5）；
+   错误侧 `ResponseError`（unauthenticated/not_found/unsupported/rejected/
+   title_rolled_back/internal）取代裸 `message: String`。这覆盖了 `Rpc.make` 的
+   「方法 → payload / 成功 / 错误类型」声明部分。
+
+   **仍保留的差异**：`ws.rs` 的分发是手写 match（已定案不做宏生成 dispatch），
+   匹配形状为 `ClientMethod::X(XRequest { .. })`；t3code 由框架生成路由。
+   引入默认模型**不需要**再动 RPC 框架，只需在 `ServerConfig` / `ServerConfigItem`
+   加字段/变体（运行时已有 `Hub::publish_server_config` 支持下发）。
 
    已补的两块（对齐 `Rpc.make` 的「方法 → payload / 成功 / 错误类型」声明）：
    `aacode_rpc::method` 的 `Method` trait 把**方法 → 请求 / 应答类型**绑在编译期
@@ -81,13 +91,20 @@
 2. **客户端能力开关不同**：t3code 的 subscribeServerConfig payload 有一组 opt-in
    开关（兼容老客户端）。aacode 是开发版、无存量用户（AGENTS.md 明确不做向后兼容），
    **不加这组开关**；新增字段直接进 Snapshot。
-3. **配置流事件粒度**：t3code 有多种 `ServerConfigStreamEvent`（providerStatuses /
-   workspaceSnapshots / settingsUpdated 等）；aacode 目前只有 `AgentProviderStatuses`。
-   默认模型属于"用户设置"，可**复用 Snapshot 全量下发**；若将来要支持运行时修改设置，
-   加一个**通用的 `SettingsUpdated { settings }`** 整份覆盖事件（对齐 t3code 的
-   `settingsUpdated`，[server.ts:911](/home/aa/repos/ade_ls/learn_ls/t3code/packages/contracts/src/server.ts:911)），
-   而不是为默认模型单设一个事件——t3code **没有** `DefaultModelChanged` 这种专用事件，
-   也不照搬它的全部事件种类。
+3. **配置流事件粒度**：t3code 的 `ServerConfigStreamEvent`（`server.ts:955-964`）共 8 种：
+   `snapshot` / `keybindingsUpdated` / `providerStatuses` / `providerStatusDeltas` /
+   `settingsUpdated` / `environmentThemesUpdated` / `usageLimitSourcesUpdated` /
+   `hostPressureUpdated`，每种都带 `version: 1` 的事件信封版本。
+   注意 **`workspaceSnapshots` 不是事件种类**：它是 `ServerConfig` 的字段（`server.ts:321`），
+   失效靠 `workspaceRescannedAt`（:326）。`settingsUpdated` 的载荷是
+   `{ settings: ServerSettings }`（`server.ts:875-877`、`:911-917`），整份覆盖。
+   aacode 目前只有 `AgentProviderStatuses`。默认模型属于"用户设置"，已按上面的结论实现：
+   `ServerConfig.settings` 随 Snapshot 全量下发，并加一个**通用的
+   `ServerConfigItem::SettingsUpdated { settings }`**（整份覆盖，对齐 t3code 的
+   `settingsUpdated`），而不是为默认模型单设一个 `DefaultModelChanged`——t3code
+   **没有**这种专用事件（已核实全仓无此类型），也不照搬它的全部事件种类。
+   当前 aacode 的 settings 只在启动时读一次、没有文件监听，也没有设置写接口，
+   所以这一项目前**没有发送方**：先建通道，等设置能运行时修改时复用。
 
 ---
 
@@ -152,27 +169,35 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 
 ### 3.2 通信契约（`packages/contracts/src/lib.rs`）
 
-- `ServerConfig` 加 `default_models: Vec<AgentDefault>`：
-  ```rust
-  struct AgentDefault { agent: String, model: String, options: Option<Vec<...>> }
-  ```
-  或复用 `acp_types::ConfigOptionChoice` 表达 choice（模型选择本质是
-  `session/set_config_option`）。比 t3code 的单槽更直白，不丢 agent 信息。
-- **不照搬 `instanceId` 字段名**——用 `agent`（见差异 1）。
-- `ModelSelection`（若需要）放 `aacode_contracts` 而非 `acp_types`：默认模型是
-  **设置**，不是 ACP 协议事实；`ConfigOptionChoice` 留 `acp_types` 是因为它投影协议字段。
+已实现（协议 v6）：
+
+```rust
+struct ServerConfig { agents: Vec<AgentDescriptor>, settings: ServerSettings }
+struct ServerSettings { default_models: Vec<AgentDefault> }
+struct AgentDefault { agent: String, model: String, options: Vec<ConfigOptionChoice> }
+enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, SettingsUpdated { settings } }
+```
+
+- 默认模型挂在 `ServerConfig.settings` 下，而不是 `ServerConfig.default_models`：
+  t3code 的载荷也是 `settingsUpdated { settings: ServerSettings }`，一个字段类别
+  对应一种事件，以后加设置项不用再改事件种类。
+- `options` 复用 `acp_types::ConfigOptionChoice`（模型选择本质是
+  `session/set_config_option`），`AgentDefault` / `ServerSettings` 本身放
+  `aacode_contracts`：它们是**设置**与 wire 形状，不是 ACP 协议事实。
+- **不照搬 `instanceId` 字段名**——用 `agent`（见差异 1），与 `ThreadSummary.agent` 一致。
 - 不改 RPC 框架、不加 opt-in 开关（差异见 §1.3）；下发走现成
   `Hub::publish_server_config`。
 
 ### 3.3 server 侧
 
-- `packages/settings` 的 `Settings` 有 `proxy` / `language_model_providers` /
-  `compaction` / `title_bar` / `agent` / `theme`（[settings.rs:88](/home/aa/repos/ide_ls/aacode/packages/settings/src/lib.rs:88)），
-  `agent_provider_instances` 由 `aacode_agents` 读同一份文件，**没有 default model 字段**；
-  新增配置 section 存按 agent 的默认；
-- 在 `subscribeServerConfig` 的 Snapshot 里下发；若将来支持运行时修改设置，加通用的
-  `ServerConfigItem::SettingsUpdated { settings }`（整份设置覆盖，对齐 t3code 的
-  `settingsUpdated`；不是为默认模型单设 `DefaultModelChanged`，t3code 没有这种专用事件）。
+- 新 section `agent_default_models`（与 `agent_provider_instances` 并列，同一份
+  `settings.jsonc`）：数组，每项 `{ "agent": …, "model": …, "options": []? }`；
+  同一 agent 重复、agent / model 为空都按配置错误拒绝，不静默挑一条。
+- 由 `packages/apps/server/src/settings.rs` 在启动时读一次（`packages/settings`
+  的 `Settings` 是 LLM 侧配置，server 不依赖它；`agent_provider_instances`
+  也是由 `aacode_agents` 直接读同一文件，同一套做法）。
+- 在 `subscribeServerConfig` 的 Snapshot 里整份下发；`SettingsUpdated` 通道已建，
+  但目前没有写接口 / 文件监听，所以暂无发送方。
 
 ### 3.4 解析链与时机
 
@@ -183,21 +208,25 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 - **不引入 sticky 第三层、不引入项目默认**（项目设置层是另一个子系统）；
 - **不写 provider isDefault 层**：ACP 无该标记，`session/new` 的 `currentValue`
   就是 agent 默认，不干预即正确（差异 2）；
-- 时机：会话建立、拿到 `config_options` 之后才应用（`session/new` 之前无法传模型）；
-  默认值作为 thread 持久 `model` 字段的初值，走现有 `apply_wanted_model`
-  （[thread_store.rs:612](/home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs:612)）。
+- 时机：`ThreadNew` 时把默认模型写成线程持久 `model` 字段的初值（显式传了 model
+  就不覆盖），会话建立、拿到 `config_options` 之后才由 `apply_wanted_model`
+  真正应用（`session/new` 之前无法传模型，
+  [thread_store.rs:612](/home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs:612)）；
+- 客户端投影侧按「`agents` / `settings` 两类变化分开报告」处理：agent 列表变了才
+  重新探测能力，设置变了只重算菜单标注。
 
 ### 3.5 UI（`acp_ui`）
 
-- 模型按钮旁不做「Default」徽章（ACP option 无默认标记）；在模型菜单里标注
-  「默认」项（来自设置里的 default_models）；
+- 模型按钮旁不做「Default」徽章（ACP option 无默认标记）；在模型菜单里给默认项
+  标「默认」（`set_default_model`，数据来自 `ServerConfig.settings.default_models`）；
 - acp_ui 仍只抛消息，不持有业务解析逻辑（见架构分层）。
 
 ---
 
 ## 四、待办与风险
 
-- 按 agent 的默认模型配置是新 section（`Settings` 没有现成字段）；
+- 设置目前只在 server 启动时读一次；运行时要改默认模型需加写接口或文件监听，
+  并沿已建的 `SettingsUpdated` 通道下发；
 - 命名硬约束：`instanceId` → `agent`，与 `ThreadSummary.agent` 保持一致；
 - 时序风险见 §3.4——默认模型只能作为 thread 持久 model 字段的初值，
   不要在 `session/new` 前解析；
