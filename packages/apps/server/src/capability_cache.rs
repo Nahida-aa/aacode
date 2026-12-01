@@ -320,11 +320,11 @@ mod tests {
             signature: sig.clone(),
             result: AcpConfigurationProbeResult {
                 capabilities: acp_types::AcpProbeCapabilities {
-                    protocol: "v1".into(),
                     load: true,
                     list: true,
                     ..Default::default()
                 },
+                protocol_version: acp_types::V2ProtocolVersion::V1,
                 ..Default::default()
             },
         };
@@ -340,7 +340,7 @@ mod tests {
             notify: None,
         };
         let hit = cache.cached("opencode", &sig).expect("应从磁盘水合");
-        assert_eq!(hit.capabilities.protocol, "v1");
+        assert_eq!(hit.protocol_version, acp_types::V2ProtocolVersion::V1);
         assert!(hit.capabilities.list);
         // 签名不同则不命中（防止旧能力被用到新命令上）。
         let mut other = spec.clone();

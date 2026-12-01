@@ -174,7 +174,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 let yes = |value: bool| if value { "是" } else { "否" };
                                 eprintln!(
                                     "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={} models={}",
-                                    capabilities.capabilities.protocol,
+                                    capabilities.protocol_version.as_u16(),
                                     yes(capabilities.capabilities.load),
                                     yes(capabilities.capabilities.list),
                                     yes(capabilities.capabilities.resume),

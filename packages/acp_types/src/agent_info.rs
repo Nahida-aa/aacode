@@ -220,14 +220,13 @@ pub enum AcpInitializeResponse {
 }
 
 /// 一次 probe 的 ACP 协议能力位（initialize 声明；与模型/选项无关）。
-/// 对应 T3 sessionManagement 的扁平 booleans，外加 aacode 特有的 close/fork/protocol。
+/// 对应 T3 sessionManagement 的扁平 booleans，外加 aacode 特有的 close/fork。
 ///
 /// v1/v2 字段名对齐 ACP schema：v1 的 `loadSession` 是顶层 bool，
 /// `list/delete/fork/resume/close` 是 `sessionCapabilities` 子字段；
 /// v2 的 `session` 整体存在即表示 baseline（含 list/resume/close），`delete` 是子能力。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AcpProbeCapabilities {
-    pub protocol: String,
     pub load: bool,
     pub list: bool,
     pub resume: bool,
@@ -247,7 +246,6 @@ pub struct AcpProbeCapabilities {
 impl Default for AcpProbeCapabilities {
     fn default() -> Self {
         Self {
-            protocol: String::new(),
             load: false,
             list: false,
             resume: false,
@@ -271,6 +269,8 @@ impl Default for AcpProbeCapabilities {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AcpConfigurationProbeResult {
     pub capabilities: AcpProbeCapabilities,
+    /// 本次 probe 协商到的协议版本（ACP 原生类型）。
+    pub protocol_version: crate::V2ProtocolVersion,
     /// agent 自报版本（initialize 的 agentInfo.version），用于模型 options 缓存失效。
     #[serde(default)]
     pub agent_version: Option<String>,
@@ -292,6 +292,7 @@ impl Default for AcpConfigurationProbeResult {
     fn default() -> Self {
         Self {
             capabilities: AcpProbeCapabilities::default(),
+            protocol_version: crate::V2ProtocolVersion::V2,
             agent_version: None,
             models: Vec::new(),
             models_discovered_from_select: false,

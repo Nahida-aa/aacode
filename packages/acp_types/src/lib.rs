@@ -21,6 +21,8 @@ pub use agent_client_protocol_schema::v2::ElicitationContentValue;
 pub use agent_client_protocol_schema::v2::InitializeResponse as V2InitializeResponse;
 pub use agent_client_protocol_schema::v2::ProvidersCapabilities as V2ProvidersCapabilities;
 pub use agent_client_protocol_schema::v2::SessionUpdate as V2Update;
+/// ACP 协议版本（v1/v2 共用同一原生类型），别名强调这是 schema 原生类型。
+pub use agent_client_protocol_schema::ProtocolVersion as V2ProtocolVersion;
 pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2SessionNotification;
 
 pub use agent_info::{
