@@ -110,6 +110,12 @@ pub fn agent_icon(name: &str) -> Option<aa_icons::IconName> {
     }
 }
 
+/// 模型按钮左侧图标：有品牌用品牌图标，无品牌用 ACP 通用 glyph
+/// （t3code `ProviderIcon` 的无品牌 fallback 同款做法）。
+pub fn agent_button_icon(name: &str) -> aa_icons::IconName {
+    agent_icon(name).unwrap_or(aa_icons::IconName::AcpRegistry)
+}
+
 /// t3code 的无图标 fallback：最多两个词的首字母并大写。
 pub fn agent_initials(name: &str) -> String {
     name.split(|c: char| !c.is_alphanumeric())
@@ -160,6 +166,12 @@ mod tests {
         assert!(agent_icon("zed").is_some());
         assert!(agent_icon("opencode").is_some());
         assert!(agent_icon("custom-agent").is_none());
+        // 模型按钮用通用 glyph 兜底（t3code ProviderIcon fallback），必须已内嵌。
+        assert_eq!(
+            agent_button_icon("custom-agent"),
+            aa_icons::IconName::AcpRegistry
+        );
+        assert!(agent_button_icon("custom-agent").svg_bytes().is_some());
         assert_eq!(agent_initials("Codex (hub)"), "CH");
         assert_eq!(agent_initials("work_codex"), "WC");
     }

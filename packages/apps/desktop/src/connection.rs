@@ -826,14 +826,33 @@ impl App {
             .settings()
             .default_model(&agent)
             .map(str::to_owned);
-        for panel in self.sessions.panels.values_mut() {
+        // 图标按面板所属 agent 设置：capability 探测是 per-agent 的，
+        // 不能把当前 agent 的图标套到所有面板上。
+        let thread_agents: std::collections::HashMap<String, String> = self
+            .sessions
+            .server_sessions
+            .iter()
+            .map(|thread| (thread.thread_id.clone(), thread.agent.clone()))
+            .collect();
+        for (thread_id, panel) in self.sessions.panels.iter_mut() {
             panel.set_models(models.clone());
             panel.set_default_model(default_model.clone());
+            if thread_agents
+                .get(thread_id)
+                .is_some_and(|owner| owner == &agent)
+            {
+                panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(&agent)));
+            }
         }
         self.sessions.fallback_panel.set_models(models.clone());
         self.sessions
             .fallback_panel
             .set_default_model(default_model);
+        if self.sessions.selected_agent.as_deref() == Some(&agent) {
+            self.sessions
+                .fallback_panel
+                .set_agent_icon(Some(crate::thread_status::agent_button_icon(&agent)));
+        }
         self.sessions.agent_models.insert(agent, models);
     }
 

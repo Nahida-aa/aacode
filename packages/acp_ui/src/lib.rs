@@ -215,6 +215,8 @@ pub struct AgentPanel {
     following: bool,
     /// 当前模型的显示名（不是 id）。
     model: String,
+    /// 当前 agent 的图标，显示在模型按钮左侧；None = 不显示。
+    agent_icon: Option<aa_icons::IconName>,
     /// 当前选中的模型 id，用于发送 ConfigOptionSelect。
     selected_model_id: Option<String>,
     /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
@@ -257,6 +259,7 @@ impl AgentPanel {
             expanded: false,
             following: false,
             model: "Select a Model".to_owned(),
+            agent_icon: None,
             selected_model_id: None,
             models: Vec::new(),
             default_model: None,
@@ -295,6 +298,11 @@ impl AgentPanel {
     /// 设置里该 agent 的默认模型：只用于菜单标注「默认」，不改变当前选择。
     pub fn set_default_model(&mut self, model: Option<String>) {
         self.default_model = model;
+    }
+
+    /// 设置当前 agent 的图标（模型按钮左侧显示）。
+    pub fn set_agent_icon(&mut self, icon: Option<aa_icons::IconName>) {
+        self.agent_icon = icon;
     }
 
     /// 更新当前思考档位（候选从当前模型的 UiModel.thought_levels 读）。
@@ -1027,9 +1035,18 @@ impl AgentPanel {
             right_actions = right_actions.push(
                 iced::widget::container(
                     Tooltip::new(
-                        Button::new(self.model.clone(), Some(Message::ToggleModelMenu))
-                            .end_icon(aa_icons::IconName::ChevronDown)
-                            .into_element(theme),
+                        {
+                            let button = Button::new(
+                                self.model.clone(),
+                                Some(Message::ToggleModelMenu),
+                            )
+                            .end_icon(aa_icons::IconName::ChevronDown);
+                            // 模型按钮左侧显示当前 agent 图标（品牌图标或通用 fallback）。
+                            match self.agent_icon {
+                                Some(icon) => button.start_icon(icon).into_element(theme),
+                                None => button.into_element(theme),
+                            }
+                        },
                         "Change Model",
                     )
                     .into_element(theme),
