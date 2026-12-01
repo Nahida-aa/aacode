@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use acp_types::{ThreadEntry, ThreadState, ThreadSummary};
+use acp_types::{ThreadEntry, ThreadState};
+use aacode_client_state::{ClientState, Outcome, Subscription};
 use aacode_contracts::{
-    AgentsSnapshot, ClientInfo, ClientKind, ClientMethod, Project, ResponseResult, ResponseValue,
-    ServerConfigItem, ServerDescriptor, ServerFrame, ShellSnapshot, ShellStreamItem, StreamItem,
-    ThreadEvent, ThreadStreamItem,
+    ClientInfo, ClientKind, ClientMethod, ResponseResult, ResponseValue, ServerDescriptor,
+    ServerFrame, ThreadEvent,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
@@ -21,70 +21,13 @@ use aacode_connection::{
 use aacode_storage::IndexedDbStorage;
 use iced::futures::{SinkExt, Stream};
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
-use iced::{Alignment, Element, Length, Subscription, Task};
+use iced::{Alignment, Element, Length, Subscription as IcedSubscription, Task};
 use tokio::sync::mpsc;
 
 use crate::pairing;
 use crate::thread::{self, Line};
 
 type Store = IndexedDbStorage;
-
-/// 一条流（壳一条、每个线程各一条）的序号推进结论。
-enum Step {
-    /// 序号连续，可以应用。
-    Apply,
-    /// 重复或重放期间的越序项：丢弃。
-    Drop,
-    /// 缺口：调用方应带游标重订阅。
-    Gap,
-}
-
-/// 订阅流的游标。
-///
-/// v4 的顺序保证是「快照 → 重放 → 实时」，所以只接受 `last + 1`：重复项直接丢弃
-/// （同一线程重复订阅、重放与实时重叠时会出现），缺口则重订阅让 server 从
-/// `last` 之后补齐——桌面端是同一套规则，Web 只是少了几个面板。
-#[derive(Debug, Default)]
-struct Cursor {
-    last: Option<u64>,
-    /// 已因缺口重订阅：等重放期间的非连续项都丢掉，免得越序应用。
-    awaiting_replay: bool,
-}
-
-impl Cursor {
-    fn accept(&mut self, sequence: u64) -> Step {
-        match self.last {
-            Some(last) if sequence <= last => Step::Drop,
-            Some(last) if sequence == last + 1 => {
-                self.last = Some(sequence);
-                self.awaiting_replay = false;
-                Step::Apply
-            }
-            Some(_) if self.awaiting_replay => Step::Drop,
-            Some(_) => {
-                self.awaiting_replay = true;
-                Step::Gap
-            }
-            // 还没有快照作起点：server 保证订阅先发快照，这里直接接受。
-            None => {
-                self.last = Some(sequence);
-                Step::Apply
-            }
-        }
-    }
-
-    /// 收到快照：整体替换本地状态，游标对齐到快照序号。
-    fn reset(&mut self, sequence: u64) {
-        self.last = Some(sequence);
-        self.awaiting_replay = false;
-    }
-
-    /// 收到 `snapshot-required`：游标作废，下次订阅不带游标。
-    fn invalidate(&mut self) {
-        self.last = None;
-        self.awaiting_replay = false;
-    }
-}
 
 /// supervisor → UI 的事件桥。
 ///
@@ -108,7 +51,7 @@ struct PairRequest {
 
 /// 后台启动连接的结果。
 #[derive(Debug, Clone)]
-pub enum Outcome {
+pub enum StartOutcome {
     /// 已经在连接（或重试）了；附带本地存储的告警（需求 R10）。
     Connecting(Option<String>),
     /// 连页面自己都不知道该连谁（没有 fragment、也没有 `location.host`）。
@@ -119,7 +62,7 @@ pub enum Outcome {
 pub enum Message {
     Started {
         generation: u64,
-        outcome: Outcome,
+        outcome: StartOutcome,
     },
     HostChanged(String),
     CodeChanged(String),
@@ -143,16 +86,9 @@ pub struct App {
     handle: Option<ConnectionHandle>,
     connection: ConnectionState,
     server: Option<ServerDescriptor>,
-    agents: Vec<String>,
-    /// agent 列表版本：比已收到的更旧的一版直接丢弃（server 的 `revision` 单调递增）。
-    agents_revision: u64,
-    projects: Vec<Project>,
-    sessions: Vec<ThreadSummary>,
+    /// 协议投影：壳（项目 / 线程表）、server 配置（agent 列表）、每条线程的游标。
+    projection: ClientState,
     selected: Option<String>,
-    /// 壳流的游标：重连后带它续传，server 重放不了才回 `snapshot-required`。
-    shell: Cursor,
-    /// 每个线程一条游标：切走再切回来、重连都靠它续传。
-    thread_cursors: HashMap<String, Cursor>,
     /// 每个会话的行：本地投影（协议条目是快照，见 [`crate::thread`]）。
     lines: HashMap<String, Vec<Line>>,
     draft: String,
@@ -210,13 +146,8 @@ impl App {
             handle: None,
             connection: ConnectionState::Disconnected,
             server: None,
-            agents: Vec::new(),
-            agents_revision: 0,
-            projects: Vec::new(),
-            sessions: Vec::new(),
+            projection: ClientState::new(),
             selected: None,
-            shell: Cursor::default(),
-            thread_cursors: HashMap::new(),
             lines: HashMap::new(),
             draft: String::new(),
             error: None,
@@ -237,11 +168,11 @@ impl App {
                     return Task::none();
                 }
                 match outcome {
-                    Outcome::Connecting(warning) => {
+                    StartOutcome::Connecting(warning) => {
                         self.connection = ConnectionState::Connecting;
                         self.notice = warning;
                     }
-                    Outcome::NeedsPairing => {
+                    StartOutcome::NeedsPairing => {
                         self.notice =
                             Some("需要配对码：地址已填好，输入 server 启动信息里的配对码".into());
                     }
@@ -274,11 +205,7 @@ impl App {
             Message::SelectThread(thread_id) => {
                 self.selected = Some(thread_id.clone());
                 // 条目只从线程流来：切换会话 = 换订阅，游标带这个线程上次追平的位置。
-                let after = self
-                    .thread_cursors
-                    .get(&thread_id)
-                    .and_then(|cursor| cursor.last);
-                self.resubscribe_thread(&thread_id, after)
+                self.resubscribe_thread(&thread_id)
             }
             Message::NewSession => self.new_session(),
             Message::DraftChanged(draft) => {
@@ -300,13 +227,10 @@ impl App {
         self.handle = None;
         self.connection = ConnectionState::Disconnected;
         self.server = None;
-        self.sessions.clear();
         self.lines.clear();
         self.selected = None;
-        // 重新配对可能换了一台 server：游标不能跨 server 复用。
-        self.shell = Cursor::default();
-        self.thread_cursors.clear();
-        self.agents_revision = 0;
+        // 重新配对可能换了一台 server：游标与 agent 版本号都不能跨 server 复用。
+        self.projection.reset();
         self.error = None;
         self.notice = None;
         if let Some(request) = &request {
@@ -342,21 +266,14 @@ impl App {
         Task::none()
     }
 
-    /// 重发壳订阅：`after` 为 `None` = 重新拿快照（首次连接或 `snapshot-required`）。
-    fn resubscribe_shell(&mut self, after: Option<u64>) -> Task<Message> {
-        self.send(ClientMethod::SubscribeShell {
-            after_sequence: after,
-            request_completion_marker: Some(true),
-        })
+    /// 重发壳订阅：带本地游标，`None` = 重新拿快照（首次连接或 `snapshot-required`）。
+    fn resubscribe_shell(&mut self) -> Task<Message> {
+        self.send(self.projection.shell_subscription().to_method())
     }
 
     /// 订阅/续传一个线程的流。
-    fn resubscribe_thread(&mut self, thread_id: &str, after: Option<u64>) -> Task<Message> {
-        self.send(ClientMethod::SubscribeThread {
-            thread_id: thread_id.to_owned(),
-            after_sequence: after,
-            request_completion_marker: Some(true),
-        })
+    fn resubscribe_thread(&mut self, thread_id: &str) -> Task<Message> {
+        self.send(self.projection.thread_subscription(thread_id).to_method())
     }
 
     fn on_runtime(&mut self, event: RuntimeEvent) -> Task<Message> {
@@ -371,10 +288,11 @@ impl App {
                     self.error = None;
                     // v4：状态只有订阅才有。带游标订阅壳，断线期间漏的增量由 server 重放；
                     // agent 列表是 server 配置，另走一条整份覆盖的流。
-                    let after = self.shell.last;
+                    // server 可能重启过：agent 的 revision 会从更小的值重新开始。
+                    self.projection.reset_server_config();
                     Task::batch(vec![
-                        self.resubscribe_shell(after),
-                        self.send(ClientMethod::SubscribeServerConfig),
+                        self.resubscribe_shell(),
+                        self.send(Subscription::ServerConfig.to_method()),
                     ])
                 } else {
                     Task::none()
@@ -412,21 +330,19 @@ impl App {
 
     fn on_value(&mut self, value: ResponseValue) -> Task<Message> {
         match value {
-            ResponseValue::Threads(threads) => self.sessions = threads,
+            // 一次性查询的应答只覆盖列表（壳流随后的增量仍按序号纠正它）。
+            ResponseValue::Threads(threads) => self.projection.set_threads(threads),
             // `/agents` 类查询的应答仍可用（同样按 revision 更新）。
-            ResponseValue::Agents(configured) => self.merge_agents(configured),
-            ResponseValue::Projects(projects) => self.projects = projects,
-            ResponseValue::ThreadCreated { thread_id, thread } => {
-                self.upsert_session(thread);
+            ResponseValue::Agents(configured) => {
+                self.projection.apply_agents(configured);
+            }
+            ResponseValue::Projects(projects) => self.projection.set_projects(projects),
+            ResponseValue::ThreadCreated { thread_id, .. } => {
                 self.selected = Some(thread_id.clone());
                 self.draft.clear();
                 self.notice = None;
                 // 新建后立刻订阅它的线程流：条目只从流来。
-                let after = self
-                    .thread_cursors
-                    .get(&thread_id)
-                    .and_then(|cursor| cursor.last);
-                return self.resubscribe_thread(&thread_id, after);
+                return self.resubscribe_thread(&thread_id);
             }
             // 模型选择、导入、worktree、客户端管理等桌面端能力 Web 首版不展示。
             _ => {}
@@ -434,126 +350,41 @@ impl App {
         Task::none()
     }
 
-    fn on_stream(&mut self, item: StreamItem) -> Task<Message> {
-        match item {
-            StreamItem::Shell(item) => self.on_shell(item),
-            // 线程项自带 thread_id：不用记订阅时的流 id。
-            StreamItem::Thread { thread_id, item } => self.on_thread(thread_id, item),
-            // server 配置：整份覆盖、无序号，不进壳游标。
-            StreamItem::ServerConfig(ServerConfigItem::Configured { agents }) => {
-                self.merge_agents(agents);
-                Task::none()
-            }
+    /// 流项整条交给投影：顺序、快照 / 增量、缺口重订阅都在那一份里。
+    fn on_stream(&mut self, item: aacode_contracts::StreamItem) -> Task<Message> {
+        match self.projection.apply(item) {
+            Some(outcome) => self.apply_outcome(outcome),
+            None => Task::none(),
         }
     }
 
-    fn on_shell(&mut self, item: ShellStreamItem) -> Task<Message> {
-        // 有号项统一先过游标：重复的丢、缺口的重订阅，别把越序状态画到界面上。
-        let sequence = match &item {
-            ShellStreamItem::ProjectUpdated { sequence, .. }
-            | ShellStreamItem::ProjectRemoved { sequence, .. }
-            | ShellStreamItem::ThreadUpdated { sequence, .. }
-            | ShellStreamItem::ThreadRemoved { sequence, .. } => Some(*sequence),
-            ShellStreamItem::Synchronized
-            | ShellStreamItem::SnapshotRequired
-            | ShellStreamItem::Snapshot { .. } => None,
-        };
-        if let Some(sequence) = sequence {
-            match self.shell.accept(sequence) {
-                Step::Apply => {}
-                Step::Drop => return Task::none(),
-                Step::Gap => {
-                    let after = self.shell.last;
-                    return self.resubscribe_shell(after);
-                }
-            }
-        }
-        match item {
-            ShellStreamItem::Synchronized => {}
-            ShellStreamItem::SnapshotRequired => {
-                // 重放不了（缺口太大 / 已被裁剪）：丢掉游标重新拿快照。
-                self.shell.invalidate();
-                return self.resubscribe_shell(None);
-            }
-            ShellStreamItem::Snapshot { snapshot } => {
-                let ShellSnapshot {
-                    snapshot_sequence,
-                    projects,
-                    threads,
-                    archived_threads,
-                } = snapshot;
-                self.shell.reset(snapshot_sequence);
-                self.projects = projects;
-                self.sessions = threads;
-                self.sessions.extend(archived_threads);
-            }
-            ShellStreamItem::ProjectUpdated { project, .. } => {
-                match self
-                    .projects
-                    .iter_mut()
-                    .find(|existing| existing.id == project.id)
-                {
-                    Some(existing) => *existing = project,
-                    None => self.projects.push(project),
-                }
-            }
-            ShellStreamItem::ProjectRemoved { project_id, .. } => {
-                self.projects.retain(|project| project.id != project_id);
-            }
-            ShellStreamItem::ThreadUpdated { thread, .. } => self.upsert_session(thread),
-            ShellStreamItem::ThreadRemoved { thread_id, .. } => {
-                self.sessions
-                    .retain(|session| session.thread_id != thread_id);
+    fn apply_outcome(&mut self, outcome: Outcome) -> Task<Message> {
+        match outcome {
+            Outcome::Subscribe(subscription) => self.send(subscription.to_method()),
+            // 壳的内容（项目 / 线程表）直接从投影读，这里没有要同步的副本。
+            Outcome::ShellSnapshot
+            | Outcome::ShellProjectUpdated(_)
+            | Outcome::ShellProjectRemoved(_)
+            | Outcome::ShellThreadUpdated(_)
+            | Outcome::ShellSynchronized => Task::none(),
+            Outcome::ShellThreadRemoved(thread_id) => {
                 self.lines.remove(&thread_id);
-                self.thread_cursors.remove(&thread_id);
                 if self.selected.as_deref() == Some(thread_id.as_str()) {
                     self.selected = None;
                 }
+                Task::none()
             }
-        }
-        Task::none()
-    }
-
-    fn on_thread(&mut self, thread_id: String, item: ThreadStreamItem) -> Task<Message> {
-        match item {
-            ThreadStreamItem::Synchronized => Task::none(),
-            ThreadStreamItem::SnapshotRequired => {
-                if let Some(cursor) = self.thread_cursors.get_mut(&thread_id) {
-                    cursor.invalidate();
-                }
-                self.resubscribe_thread(&thread_id, None)
-            }
-            ThreadStreamItem::Snapshot { snapshot } => {
+            Outcome::ThreadSnapshot { thread_id, snapshot } => {
                 // 快照是权威内容：先清空再按序重放，避免重连后重复堆叠。
-                let lines = self.lines.entry(thread_id.clone()).or_default();
+                let lines = self.lines.entry(thread_id).or_default();
                 lines.clear();
                 for entry in &snapshot.entries {
                     thread::upsert(lines, entry);
                 }
-                self.thread_cursors
-                    .entry(thread_id)
-                    .or_default()
-                    .reset(snapshot.snapshot_sequence);
                 Task::none()
             }
-            ThreadStreamItem::Event { sequence, event } => {
-                let step = self
-                    .thread_cursors
-                    .entry(thread_id.clone())
-                    .or_default()
-                    .accept(sequence);
-                match step {
-                    Step::Apply => self.on_thread_event(&thread_id, event),
-                    Step::Drop => Task::none(),
-                    Step::Gap => {
-                        let after = self
-                            .thread_cursors
-                            .get(&thread_id)
-                            .and_then(|cursor| cursor.last);
-                        self.resubscribe_thread(&thread_id, after)
-                    }
-                }
-            }
+            Outcome::ThreadEvent { thread_id, event } => self.on_thread_event(&thread_id, event),
+            Outcome::AgentsChanged => Task::none(),
         }
     }
 
@@ -593,36 +424,18 @@ impl App {
         Task::none()
     }
 
-    fn upsert_session(&mut self, session: ThreadSummary) {
-        match self
-            .sessions
-            .iter_mut()
-            .find(|existing| existing.thread_id == session.thread_id)
-        {
-            Some(existing) => *existing = session,
-            None => self.sessions.push(session),
-        }
-    }
-
-    /// agent 配置是整份覆盖：只按 `revision` 丢掉比已收到的更旧的一版。
-    fn merge_agents(&mut self, configured: AgentsSnapshot) {
-        if configured.revision < self.agents_revision {
-            return;
-        }
-        self.agents_revision = configured.revision;
-        self.agents = configured
-            .agents
-            .into_iter()
-            .map(|agent| agent.name)
-            .collect();
-    }
-
     fn new_session(&mut self) -> Task<Message> {
-        let Some(agent) = self.agents.first().cloned() else {
+        let Some(agent) = self
+            .projection
+            .server_config()
+            .agents()
+            .first()
+            .map(|agent| agent.name.clone())
+        else {
             self.notice = Some("server 上还没有可用 agent：先在桌面端配置".into());
             return Task::none();
         };
-        let Some(project) = self.projects.first().cloned() else {
+        let Some(project) = self.projection.shell().projects().first().cloned() else {
             self.notice = Some("server 上还没有项目：先在桌面端添加".into());
             return Task::none();
         };
@@ -652,8 +465,8 @@ impl App {
         task
     }
 
-    fn subscription(&self) -> Subscription<Message> {
-        Subscription::run(runtime_events)
+    fn subscription(&self) -> IcedSubscription<Message> {
+        IcedSubscription::run(runtime_events)
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -725,10 +538,10 @@ impl App {
         ]
         .spacing(8);
 
-        if self.sessions.is_empty() {
+        if self.projection.shell().threads().count() == 0 {
             list = list.push(text("还没有会话：点「新建」在 server 上开一个").size(12));
         }
-        for session in &self.sessions {
+        for session in self.projection.shell().threads() {
             let title = session.title.clone().unwrap_or_else(|| session.cwd.clone());
             list = list.push(
                 button(text(format!("{title} · {}", session.agent)))
@@ -742,9 +555,9 @@ impl App {
 
     fn view_thread(&self, thread_id: &str) -> Element<'_, Message> {
         let title = self
-            .sessions
-            .iter()
-            .find(|session| session.thread_id == thread_id)
+            .projection
+            .shell()
+            .thread(thread_id)
             .and_then(|session| session.title.clone())
             .unwrap_or_else(|| thread_id.to_owned());
 
@@ -811,7 +624,7 @@ fn runtime_events() -> impl Stream<Item = Message> {
 /// 后台组装连接：读本地目录/凭据 → 决定目标 → 起 supervisor。
 ///
 /// 目录与凭据只在这里出现，不进 UI 状态：它们不在浏览器里展示，也不需要跨消息传递。
-async fn start_connection(generation: u64, request: Option<PairRequest>) -> Outcome {
+async fn start_connection(generation: u64, request: Option<PairRequest>) -> StartOutcome {
     let store = Store::default();
     let mut warning = None;
 
@@ -838,7 +651,7 @@ async fn start_connection(generation: u64, request: Option<PairRequest>) -> Outc
     };
 
     let Some((host, credential)) = resolve_target(&catalog, &credentials, request) else {
-        return Outcome::NeedsPairing;
+        return StartOutcome::NeedsPairing;
     };
 
     // 浏览器侧只有「地址 + 凭据」两个输入（fragment / 同源默认值）：按配对处理，
@@ -860,7 +673,7 @@ async fn start_connection(generation: u64, request: Option<PairRequest>) -> Outc
     *lock(&HANDLE) = Some((generation, handle));
     wasm_bindgen_futures::spawn_local(manager.run());
     wasm_bindgen_futures::spawn_local(forward(generation, events));
-    Outcome::Connecting(warning)
+    StartOutcome::Connecting(warning)
 }
 
 /// 连谁：显式配对优先，其次用目录里最近一台还留着凭据的 server（需求 R5），

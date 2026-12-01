@@ -38,6 +38,9 @@ pub struct App {
     pub projects: Projects,
     pub sessions: Threads,
     pub connection: Connection,
+    /// 协议投影：壳（项目 / 线程表）、server 配置、每条线程的游标。
+    /// UI 状态仍在自己手里（项目列表混有本地占位、会话面板是 acp_ui 的），这里只做协议。
+    pub projection: aacode_client_state::ClientState,
     pub toast: ToastState,
 }
 
@@ -234,8 +237,6 @@ impl App {
                     server_machine: None,
                     server_version: None,
                     server_channel: None,
-                    shell_sequence: None,
-                    thread_sequences: std::collections::HashMap::new(),
                     local_server_pid: None,
                     local_server_reused: false,
                     recovery_in_progress: false,
@@ -244,6 +245,7 @@ impl App {
                     profiles,
                     credentials,
                 },
+                projection: aacode_client_state::ClientState::new(),
                 toast: ToastState::default(),
             },
             Task::batch([

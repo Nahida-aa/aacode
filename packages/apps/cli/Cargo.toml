@@ -12,6 +12,7 @@ aacode_transport.workspace = true
 aacode_util.workspace = true
 aacode_contracts.workspace = true
 aacode_connection.workspace = true
+aacode_client_state.workspace = true
 aacode_storage.workspace = true
 dirs.workspace = true
 serde.workspace = true

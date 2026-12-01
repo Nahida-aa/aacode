@@ -1,0 +1,12 @@
+[package]
+name = "aacode_client_state"
+version = "0.1.0"
+edition = "2024"
+
+# 客户端状态投影：桌面端 / CLI / Web 共用的一份「协议流项 → 状态 + 下一步动作」。
+# 依赖方向固定：contracts → 这里 → 各客户端；不依赖 UI，也不做 IO（wasm 与原生同一个 crate）。
+# 协议改动（加字段、加一种壳事件）只落在这里，不再牵动每个客户端。
+
+[dependencies]
+acp_types.workspace = true
+aacode_contracts.workspace = true

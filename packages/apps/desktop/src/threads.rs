@@ -29,8 +29,6 @@ pub struct Threads {
     pub agents: Vec<acp_types::AgentDescriptor>,
     /// 每个 agent 的可选模型（capabilities 探测结果）。
     pub agent_models: HashMap<String, Vec<acp_ui::UiModel>>,
-    /// agent 列表的版本号：后台探测完成会再推一版，旧版本直接丢。
-    pub agents_revision: u64,
     pub selected_agent: Option<String>,
     /// 每个会话一个 AgentPanel 实例（Zed ConversationView 同款）。
     pub panels: HashMap<String, acp_ui::AgentPanel>,
@@ -53,7 +51,6 @@ impl Default for Threads {
             config_options: HashMap::new(),
             agents: Vec::new(),
             agent_models: HashMap::new(),
-            agents_revision: 0,
             selected_agent: None,
             panels: HashMap::new(),
             fallback_panel: acp_ui::AgentPanel::new("none"),

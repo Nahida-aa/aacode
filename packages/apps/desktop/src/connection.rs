@@ -1,17 +1,15 @@
 //! 连接状态：本机/远端 server、握手、重连与服务端帧分发。
 //!
 //! 命令通道由 [`crate::server_client`] 的 subscription 建立后回传；这里只保存
-//! 句柄、维护订阅游标（壳一条、每线程一条），并把服务端帧翻译成项目/会话状态。
-//! UI 不直接碰 socket。
-
-use std::collections::HashMap;
+//! 句柄，把服务端帧交给 `aacode_client_state` 的投影（游标 / 快照 / 重订阅都在那里），
+//! 再按投影给出的结论更新 UI 状态。UI 不直接碰 socket。
 
 use iced::Task;
 
+use aacode_client_state::{Outcome, Subscription};
 use aacode_contracts::{
-    AgentsSnapshot, ClientKind, ClientMethod, Project, ResponseResult, ResponseValue,
-    ServerConfigItem, ServerFrame, ShellSnapshot, ShellStreamItem, StreamItem, ThreadEvent,
-    ThreadSnapshot, ThreadStreamItem,
+    ClientKind, ClientMethod, Project, ResponseResult, ResponseValue, ServerFrame, ThreadEvent,
+    ThreadSnapshot,
 };
 use aacode_connection::{
     ConnectRequest, ConnectionCatalog, ConnectionProfiles, ConnectionTarget, Credentials,
@@ -67,10 +65,6 @@ pub struct Connection {
     pub server_version: Option<String>,
     /// server 发布通道：dev 构建之间版本串天然不同，不做版本不一致提示。
     pub server_channel: Option<aacode_contracts::ServerChannel>,
-    /// 壳流（项目 / 线程壳 / agent）的游标：重连时用它续传，缺口时用它请 server 重放。
-    pub shell_sequence: Option<u64>,
-    /// 每个已订阅线程最后应用到的序号：重复丢弃、缺口重订阅。
-    pub thread_sequences: HashMap<String, u64>,
     /// 本机 server 进程 pid（dev 下用来确认连的是哪一个）。
     pub local_server_pid: Option<u32>,
     /// 是否复用了已经在跑的 server（而不是本次拉起的）。
@@ -118,6 +112,8 @@ impl App {
                 self.connection.active = Some(desktop_pairing(host.clone(), code));
                 self.connection.connected_host = host.clone();
                 self.connection.status = format!("连接 {host}…");
+                // 换一台 server：游标与 agent 版本号都不能沿用。
+                self.projection.reset();
                 self.active_panel_mut().clear_chat();
                 Task::none()
             }
@@ -250,8 +246,8 @@ impl App {
                     // agent 列表是 server 配置，走独立流（对齐 t3code）：
                     // 整份覆盖、无游标。新连接可能连的是重启过的 server（revision 从 1 起），
                     // 重置本地版本号，否则比旧版本小的那一份会被当成过期丢掉。
-                    self.sessions.agents_revision = 0;
-                    self.send_method(ClientMethod::SubscribeServerConfig);
+                    self.projection.reset_server_config();
+                    self.send_method(Subscription::ServerConfig.to_method());
                     if let Some(thread_id) = self.sessions.current.clone() {
                         self.subscribe_thread(thread_id);
                     }
@@ -307,26 +303,72 @@ impl App {
 
     /// 订阅壳：带本地游标续传，并要求 server 追平后补一条 `synchronized`。
     fn subscribe_shell(&self) {
-        self.send_method(ClientMethod::SubscribeShell {
-            after_sequence: self.connection.shell_sequence,
-            request_completion_marker: Some(true),
-        });
+        self.send_method(self.projection.shell_subscription().to_method());
     }
 
     /// 订阅一个线程：`after_sequence` 为本地游标；没有游标时 server 回快照。
     fn subscribe_thread(&self, thread_id: String) {
-        self.send_method(ClientMethod::SubscribeThread {
-            after_sequence: self.connection.thread_sequences.get(&thread_id).copied(),
-            thread_id,
-            request_completion_marker: Some(true),
-        });
+        self.send_method(self.projection.thread_subscription(&thread_id).to_method());
     }
 
-    /// 服务端帧入口：一元应答按类型落到状态，流项按壳 / 线程两条游标应用。
+    /// 服务端帧入口：一元应答按类型落到状态，流项交给投影。
     fn handle_server_frame(&mut self, frame: ServerFrame) -> Task<AppMessage> {
         match frame {
             ServerFrame::Response { result, .. } => self.handle_response(result),
-            ServerFrame::Stream { item, .. } => self.handle_stream_item(item),
+            ServerFrame::Stream { item, .. } => match self.projection.apply(item) {
+                Some(outcome) => self.apply_outcome(outcome),
+                // 重复 / 越序 / 无变化：投影已经判断过，UI 什么都不用做。
+                None => Task::none(),
+            },
+        }
+    }
+
+    /// 投影的结论 → UI 状态。
+    fn apply_outcome(&mut self, outcome: Outcome) -> Task<AppMessage> {
+        match outcome {
+            // 游标续不上或出现缺口：投影已经决定带上还是丢掉游标。
+            Outcome::Subscribe(subscription) => {
+                self.send_method(subscription.to_method());
+                Task::none()
+            }
+            Outcome::ShellSnapshot => {
+                self.sync_shell_ui();
+                Task::none()
+            }
+            Outcome::ShellProjectUpdated(project) => {
+                // 自己刚加的项目：切过去（v4 的应答只有 `Ack`，靠路径认领）。
+                if self.projects.adding.as_deref() == Some(project.path.as_str()) {
+                    self.projects.adding = None;
+                    self.projects.current = Some(project.id.clone());
+                }
+                self.upsert_project(project);
+                self.rebuild_thread_groups();
+                Task::none()
+            }
+            Outcome::ShellProjectRemoved(project_id) => {
+                self.remove_project(&project_id);
+                Task::none()
+            }
+            Outcome::ShellThreadUpdated(thread) => {
+                self.upsert_thread_shell(thread);
+                self.rebuild_thread_groups();
+                Task::none()
+            }
+            Outcome::ShellThreadRemoved(thread_id) => {
+                self.remove_thread(&thread_id);
+                Task::none()
+            }
+            // 追平标记：线程表已权威，但没有需要立刻做的事（订阅在选中 / 创建时发）。
+            Outcome::ShellSynchronized => Task::none(),
+            Outcome::ThreadSnapshot { thread_id, snapshot } => {
+                self.apply_thread_snapshot(thread_id, snapshot);
+                Task::none()
+            }
+            Outcome::ThreadEvent { thread_id, event } => self.apply_thread_event(thread_id, event),
+            Outcome::AgentsChanged => {
+                self.apply_agents();
+                Task::none()
+            }
         }
     }
 
@@ -372,190 +414,37 @@ impl App {
         }
     }
 
-    fn handle_stream_item(&mut self, item: StreamItem) -> Task<AppMessage> {
-        match item {
-            StreamItem::Shell(item) => self.handle_shell_item(item),
-            StreamItem::Thread { thread_id, item } => self.handle_thread_item(thread_id, item),
-            StreamItem::ServerConfig(item) => self.handle_server_config_item(item),
-        }
-    }
+    /// 壳快照：项目与线程表整体替换（内容从投影读）。
+    fn sync_shell_ui(&mut self) {
+        let projects: Vec<Project> = self.projection.shell().projects().to_vec();
+        let sessions: Vec<acp_types::ThreadSummary> =
+            self.projection.shell().threads().cloned().collect();
+        let current_project_exists = self
+            .projects
+            .current
+            .as_ref()
+            .is_some_and(|id| projects.iter().any(|project| &project.id == id));
+        let current_thread_exists = self
+            .sessions
+            .current
+            .as_ref()
+            .is_some_and(|id| sessions.iter().any(|thread| &thread.thread_id == id));
+        let dropped_thread = self.sessions.current.clone().filter(|_| !current_thread_exists);
+        let first_active = sessions
+            .iter()
+            .find(|thread| !thread.archived)
+            .map(|thread| thread.thread_id.clone());
 
-    /// server 配置流：整份覆盖，没有序号也不参与壳游标；只按 `revision` 丢旧版。
-    fn handle_server_config_item(&mut self, item: ServerConfigItem) -> Task<AppMessage> {
-        match item {
-            ServerConfigItem::Configured { agents } => self.apply_agents(agents),
-        }
-        Task::none()
-    }
-
-    /// 壳流项：项目、线程壳、agent。
-    fn handle_shell_item(&mut self, item: ShellStreamItem) -> Task<AppMessage> {
-        match item {
-            // 追平标记：快照 / 重放都发完了，之后的都是实时事件。
-            ShellStreamItem::Synchronized => Task::none(),
-            // 游标续不上（server 重启 / 日志已裁剪）：重新订阅但不带游标等快照。
-            // 本地游标先留着，快照到达时才覆盖。
-            ShellStreamItem::SnapshotRequired => {
-                self.send_method(ClientMethod::SubscribeShell {
-                    after_sequence: None,
-                    request_completion_marker: Some(true),
-                });
-                Task::none()
-            }
-            ShellStreamItem::Snapshot { snapshot } => {
-                self.apply_shell_snapshot(snapshot);
-                Task::none()
-            }
-            ShellStreamItem::ProjectUpdated { sequence, project } => {
-                if !self.accept_shell_sequence(sequence) {
-                    return Task::none();
-                }
-                // 自己刚加的项目：切过去（v4 的应答只有 `Ack`，靠路径认领）。
-                if self.projects.adding.as_deref() == Some(project.path.as_str()) {
-                    self.projects.adding = None;
-                    self.projects.current = Some(project.id.clone());
-                }
-                self.upsert_project(project);
-                self.rebuild_thread_groups();
-                Task::none()
-            }
-            ShellStreamItem::ProjectRemoved {
-                sequence,
-                project_id,
-            } => {
-                if !self.accept_shell_sequence(sequence) {
-                    return Task::none();
-                }
-                self.remove_project(&project_id);
-                Task::none()
-            }
-            ShellStreamItem::ThreadUpdated { sequence, thread, .. } => {
-                if !self.accept_shell_sequence(sequence) {
-                    return Task::none();
-                }
-                self.upsert_thread_shell(thread);
-                self.rebuild_thread_groups();
-                Task::none()
-            }
-            ShellStreamItem::ThreadRemoved {
-                sequence,
-                thread_id,
-                ..
-            } => {
-                if !self.accept_shell_sequence(sequence) {
-                    return Task::none();
-                }
-                self.remove_thread(&thread_id);
-                Task::none()
-            }
-        }
-    }
-
-    /// 线程流项：快照整体替换，事件按序号 +1 推进。
-    fn handle_thread_item(
-        &mut self,
-        thread_id: String,
-        item: ThreadStreamItem,
-    ) -> Task<AppMessage> {
-        match item {
-            ThreadStreamItem::Synchronized => Task::none(),
-            // 游标续不上：重订阅但不带游标，等 server 发快照。
-            ThreadStreamItem::SnapshotRequired => {
-                self.send_method(ClientMethod::SubscribeThread {
-                    thread_id,
-                    after_sequence: None,
-                    request_completion_marker: Some(true),
-                });
-                Task::none()
-            }
-            ThreadStreamItem::Snapshot { snapshot } => {
-                self.apply_thread_snapshot(thread_id, snapshot);
-                Task::none()
-            }
-            ThreadStreamItem::Event { sequence, event } => {
-                if !self.accept_thread_sequence(&thread_id, sequence) {
-                    return Task::none();
-                }
-                self.apply_thread_event(thread_id, event)
-            }
-        }
-    }
-
-    /// 壳流序号：重复 / 过期丢弃，正常 +1 应用；缺口用本地游标重订阅让 server 重放。
-    fn accept_shell_sequence(&mut self, sequence: u64) -> bool {
-        let Some(last) = self.connection.shell_sequence else {
-            return true;
-        };
-        if sequence <= last {
-            return false;
-        }
-        if sequence == last + 1 {
-            self.connection.shell_sequence = Some(sequence);
-            return true;
-        }
-        self.subscribe_shell();
-        false
-    }
-
-    /// 线程序号：重复 / 过期丢弃，正常 +1 应用，缺口重订阅（server 重放或回快照）。
-    ///
-    /// 还没收到过快照的线程不拦截：带状态的请求（权限 / elicitation）比条目更重要，
-    /// 丢掉就再也没人重发；条目随后会被快照整体覆盖。
-    fn accept_thread_sequence(&mut self, thread_id: &str, sequence: u64) -> bool {
-        let Some(last) = self.connection.thread_sequences.get(thread_id).copied() else {
-            return true;
-        };
-        if sequence <= last {
-            return false;
-        }
-        if sequence == last + 1 {
-            self.connection
-                .thread_sequences
-                .insert(thread_id.to_owned(), sequence);
-            return true;
-        }
-        // 缺口：这条事件之前的内容都会丢，用本地游标重订阅自愈。
-        self.send_method(ClientMethod::SubscribeThread {
-            thread_id: thread_id.to_owned(),
-            after_sequence: Some(last),
-            request_completion_marker: Some(true),
-        });
-        false
-    }
-
-    /// 壳快照：项目、线程壳、agent 整体替换，并把游标对齐到快照序号。
-    fn apply_shell_snapshot(&mut self, snapshot: ShellSnapshot) {
-        self.connection.shell_sequence = Some(snapshot.snapshot_sequence);
-        self.projects.list = snapshot.projects;
-        self.sessions.server_sessions = snapshot
-            .threads
-            .into_iter()
-            .chain(snapshot.archived_threads)
-            .collect();
+        self.projects.list = projects;
+        self.sessions.server_sessions = sessions;
         // 快照是权威内容：本地还指着、server 上已经没有的项目 / 会话要一起清掉，
         // 否则会留下点不开的幽灵条目。
-        let current_project = self.projects.current.clone();
-        if current_project.as_ref().is_some_and(|id| {
-            !self
-                .projects
-                .list
-                .iter()
-                .any(|project| &project.id == id)
-        }) {
+        if !current_project_exists {
             self.projects.current = None;
         }
-        let current_thread = self.sessions.current.clone();
-        if current_thread.as_ref().is_some_and(|id| {
-            !self
-                .sessions
-                .server_sessions
-                .iter()
-                .any(|thread| &thread.thread_id == id)
-        }) {
+        if let Some(thread_id) = dropped_thread {
             self.sessions.current = None;
-            if let Some(thread_id) = current_thread {
-                self.forget_thread(&thread_id);
-            }
+            self.forget_thread(&thread_id);
         }
         // agent 列表不在这里：它来自 server 配置流（`SubscribeServerConfig`）。
         self.rebuild_thread_groups();
@@ -566,23 +455,14 @@ impl App {
         );
         // 还没有打开任何会话时自动打开第一条活跃会话（t3code 的默认选中）。
         if self.sessions.current.is_none() {
-            let first = self
-                .sessions
-                .server_sessions
-                .iter()
-                .find(|thread| !thread.archived)
-                .map(|thread| thread.thread_id.clone());
-            if let Some(thread_id) = first {
+            if let Some(thread_id) = first_active {
                 self.activate_thread(thread_id);
             }
         }
     }
 
-    /// 线程快照：条目历史是权威内容，整体替换面板并把游标对齐到快照序号。
+    /// 线程快照：条目历史是权威内容，整体替换面板（游标由投影维护）。
     fn apply_thread_snapshot(&mut self, thread_id: String, snapshot: ThreadSnapshot) {
-        self.connection
-            .thread_sequences
-            .insert(thread_id.clone(), snapshot.snapshot_sequence);
         let panel = self
             .sessions
             .panels
@@ -699,36 +579,29 @@ impl App {
         }
     }
 
-    /// agent 列表整体替换（配置流每一份都是完整状态）。
-    ///
-    /// `revision` 单调递增：只接受比已收到的更新的版本，重复/更旧的一律丢弃。
-    fn apply_agents(&mut self, agents: AgentsSnapshot) {
-        if agents.revision <= self.sessions.agents_revision {
-            return;
-        }
-        self.sessions.agents_revision = agents.revision;
+    /// agent 列表换了新的一版：内容从投影读（`revision` 判断在投影里）。
+    fn apply_agents(&mut self) {
+        let agents = self.projection.server_config().agents().to_vec();
         // 用户当前选择的 agent 还在就保留；只有它消失了才回退。
         let keep_selection = self
             .sessions
             .selected_agent
             .as_deref()
-            .is_some_and(|name| agents.agents.iter().any(|agent| agent.name == name));
+            .is_some_and(|name| agents.iter().any(|agent| agent.name == name));
         if !keep_selection {
             // 优先选能启动的：配置里可能有 registry 没解析成功的条目。
             self.sessions.selected_agent = agents
-                .agents
                 .iter()
                 .find(|agent| agent.status == acp_types::AgentStatus::Ready)
-                .or_else(|| agents.agents.first())
+                .or_else(|| agents.first())
                 .map(|agent| agent.name.clone());
         }
         let ready_agents: Vec<String> = agents
-            .agents
             .iter()
             .filter(|agent| agent.status == acp_types::AgentStatus::Ready)
             .map(|agent| agent.name.clone())
             .collect();
-        self.sessions.agents = agents.agents;
+        self.sessions.agents = agents;
         // 拉一次能力/模型列表：server 侧有缓存，重复请求代价低。
         for agent in ready_agents {
             self.send_method(ClientMethod::Capabilities { agent });
@@ -899,6 +772,6 @@ impl App {
         self.sessions.statuses.remove(thread_id);
         self.sessions.since.remove(thread_id);
         self.sessions.config_options.remove(thread_id);
-        self.connection.thread_sequences.remove(thread_id);
+        self.projection.forget_thread(thread_id);
     }
 }
