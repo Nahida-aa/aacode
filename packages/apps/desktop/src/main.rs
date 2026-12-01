@@ -23,6 +23,7 @@ mod sidebar_header;
 mod theme;
 mod thread_status;
 mod toast;
+mod notifications;
 mod version;
 
 use app::{App, Message};

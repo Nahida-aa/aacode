@@ -17,6 +17,7 @@ use crate::right_sidebar::RightSidebar;
 use crate::threads::{self, Threads};
 use crate::settings::SettingsState;
 use crate::sidebar::ThreadSidebar;
+use crate::notifications::{self, NotificationState};
 use crate::theme::ThemeSettings;
 use crate::toast::{self, ToastState};
 use crate::{chrome, settings_ui};
@@ -43,6 +44,8 @@ pub struct App {
     /// UI 状态仍在自己手里（项目列表混有本地占位、会话面板是 acp_ui 的），这里只做协议。
     pub projection: aacode_client_state::ClientState,
     pub toast: ToastState,
+    /// 右下角错误/警告通知（Zed `Workspace::notifications`）。
+    pub notifications: NotificationState,
 }
 
 impl Drop for App {
@@ -63,6 +66,8 @@ pub enum Message {
     Threads(threads::Message),
     Connection(connection::Message),
     Toast(toast::Message),
+    /// 右下角通知（错误/警告，需手动关闭）。
+    Notification(notifications::Message),
     /// 左侧栏自己抛出的消息（带窗口 id，窗口按钮/拖拽要用）。
     LeftSidebar(window::Id, crate::sidebar::Message),
     /// 右侧栏自己抛出的消息。
@@ -280,6 +285,7 @@ impl App {
             },
             projection,
             toast: ToastState::default(),
+            notifications: NotificationState::default(),
         };
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
         let mut restore = Task::none();
@@ -317,6 +323,7 @@ impl App {
             Message::Threads(message) => self.update_sessions(message),
             Message::Connection(message) => self.update_connection(message),
             Message::Toast(message) => self.update_toast(message),
+            Message::Notification(message) => self.update_notification(message),
             Message::LeftSidebar(window_id, message) => {
                 self.update_left_sidebar(window_id, message)
             }
@@ -784,6 +791,14 @@ impl App {
             |hovered| Message::Toast(toast::Message::Hovered(hovered)),
             |text| Message::Toast(toast::Message::Copy(text)),
         ));
+        // 右下角错误/警告通知（Zed `render_notifications`）：与 toast 同区段、
+        // 但在 toast 之上；仍在缩放热区之下，保证边框可点击。
+        stack = stack.push(aa_ui_iced::notifications_overlay(
+            &self.theme_palette,
+            &self.notifications.items,
+            |id| Message::Notification(notifications::Message::Dismiss(id)),
+            |text| Message::Notification(notifications::Message::Copy(text)),
+        ));
         // 最上层：自绘窗口的边/角缩放热区，保证任何浮层都不会挡住边框。
         stack = stack.push(chrome::resize_handles(window_id));
         stack.into()
@@ -922,6 +937,29 @@ mod tests {
         ))));
         assert_eq!(app.settings.ui.clients.len(), 1);
         assert_eq!(app.settings.ui.clients[0].label, "my-laptop");
+    }
+
+    /// 已连接时选目录：登记走 server（`ProjectAdd`），右栏顺带打开项目面板。
+    #[test]
+    fn folder_picked_registers_project_through_server() {
+        let (mut app, mut rx) = connected_app();
+        while rx.try_recv().is_ok() {}
+
+        let _ = app.update(Message::Projects(crate::projects::Message::FolderPicked(Some(
+            std::path::PathBuf::from("/tmp/proj"),
+        ))));
+        assert_eq!(
+            app.projects.path.as_deref(),
+            Some(std::path::Path::new("/tmp/proj"))
+        );
+        assert_eq!(app.projects.adding.as_deref(), Some("/tmp/proj"));
+        assert!(app.workspace.is_open(workspace::SidebarSide::Right));
+        match rx.try_recv().expect("应发出 ProjectAdd") {
+            aacode_contracts::ClientMethod::ProjectAdd(
+                aacode_contracts::ProjectAddRequest { path, .. },
+            ) => assert_eq!(path, "/tmp/proj"),
+            other => panic!("应发出 ProjectAdd：{other:?}"),
+        }
     }
 
     /// Add Project 的「Recently Opened」：`ProjectList` 应答进 picker，

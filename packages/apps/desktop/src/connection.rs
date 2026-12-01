@@ -308,7 +308,9 @@ impl App {
                 }
                 server_client::Event::Warning(message) => {
                     eprintln!("[desktop] {message}");
-                    Task::none()
+                    // Zed 的 warning 走右下角 Notification（需手动关闭），
+                    // 不再只写日志；轻量反馈仍走底部 toast。
+                    self.show_warning_notification(message)
                 }
             },
         }
