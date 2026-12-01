@@ -86,6 +86,20 @@
 - 原则性注释：「A snapshot belongs to the live process, not to a session or a saved agent
   configuration」（写在该文件的 `auth_status` 上，同样适用于能力快照）。`connection.rs:210`
 
+**5. 没有任何「按时间回收」**
+
+- 会话关闭只有三类触发：`ConversationView::on_release` → `release_sessions` →
+  `close_all_sessions`（UI 释放该会话）；连接状态重建/换 agent 时同样 `release_sessions`；
+  连接条目被移除（agent 被删除、`restart_connection`）。
+  `conversation_view.rs:1035-1083, 1133-1141, 1200-1202`、`agent_connection_store.rs:170-184, 311-325`
+- 应用退出是 `AgentConnectionStore::shutdown_connections()` → `connection.shutdown()`，
+  **不发** `session/close`（测试断言 `take_close_session_calls().is_empty()`）。
+  `agent_connection_store.rs:115-125, 468-469`
+- 空闲不回收：store 条目持 `Rc<dyn AgentConnection>` 强引用，所以即使一个会话都没有，
+  连接（进程）也活着，直到条目被移除或 app 退出。
+- 代码里搜不到任何 idle/TTL 定时器（`agent_ui` / `acp_thread` / `agent_servers` 全无）。
+  「2/30 分钟回收」是 **t3code** 的做法，别混到 Zed 上。
+
 ## 二、拓扑差异带来的硬约束（client→agent vs client→server→agent）
 
 | 维度 | Zed（client → agent） | 我们（client → server → agent） | 结论 |
@@ -295,7 +309,9 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 2. **暂存上限**：Zed 有字节/条数上限，超限就放弃暂存并让创建失败；我们照做（防止 agent 刷爆内存）。
 3. **elicitation 无 session id**：只能按 request id；这是协议限制，在 compare 文档里记明。
 4. **改 env 不杀在跑会话**：新会话用新连接，旧连接最后会话结束后回收。
-5. **不做 idle 回收**：连接活到 server 退出 / 进程退出 / 条目回收；idle 回收是后续独立改动。
+5. **不做 idle 回收**：连接活到 server 退出 / 进程退出 / 条目回收。Zed 也没有时间回收
+   （§一.5：只有 UI 释放、连接重建、条目移除三种关闭时机），t3code 的 2/30 分钟回收是另一套做法；
+   我们要加也是后续独立改动，并各自定阈值。
 6. **共享进程隔离**：同 agent 的线程共用一个进程，取消 / 权限 / config 全按 session 路由；
    不同 cwd 也共用（Zed 语义），因为 cwd 是会话参数。
 7. 开发期无兼容负担：字段/结构/消息直接改，旧缓存靠版本号丢弃，禁止 `#[serde(alias)]`。
