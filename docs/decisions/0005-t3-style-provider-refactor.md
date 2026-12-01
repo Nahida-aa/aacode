@@ -145,13 +145,27 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
   `sessionCapabilities` 子字段，v2 读 `session` baseline + `delete`/`fork` 子能力
   （`packages/acp_client/src/agent_info.rs:214-...`）；
 - `packages/apps/server/src/capability_cache.rs`：TTL（10min）+ single-flight +
-  磁盘水合（`{home}/capabilities/<sig-hash>.json`）+ spec 签名失效
-  （command+args+env）；探测到变化时通过回调广播 `CapabilitiesResult`；
+  磁盘水合 + spec 签名失效（command+args+env）；探测到变化时通过回调广播
+  `CapabilitiesResult`。落盘文件在 `{home}/caches/`（可用 `AACODE_CACHES` 覆盖）：
+  - `<agent-id>.json`：主缓存，存 `CacheEntry { signature, result: AcpConfigurationProbeResult }`，
+    因此 `AcpProbeCapabilities`（协议能力位、`providers`、v2 `initialize_response` 原文）都在此文件；
+  - `acp-model-options-<hash>.json`：独立的每模型 options 缓存（`LearnedModelOptions`），
+    与模型列表分开失效。**不含** `AcpProbeCapabilities`。
 - server `Capabilities` 命令改走缓存（`main.rs:289-...`），不再每次现场 spawn；
 - CLI 显示完整能力字段（`remote.rs:234-...`）；
 - 单测：签名变化、文件名安全、磁盘水合（`capability_cache.rs::tests`）；
 - 端到端实测：fake-agent（`--fork`）返回 `protocol=v2 list=是 resume=是 close=是 fork=是`，
   首次探测广播一次、两次命令直发两次；缓存文件写入正确。
+
+补充（2026-12-01）：`AcpProbeCapabilities` 这个可序列化投影层的必要性来自
+**缓存需要序列化**，不是「统一展示」。Zed 同样要统一展示 v1/v2 agent，但它靠
+`Rc<dyn AgentConnection>` trait 接口 + 已有统一数据结构解决（`agent_connection_store.rs:27-29`、
+`connection.rs:495-503`），能力只作为运行时字段存于连接、无 serde derive，明确注释
+「A snapshot belongs to the live process, not to a session or a saved agent configuration」
+（`connection.rs:210`）。`dyn AgentConnection` 无法 serialize，而我们要把能力缓存到磁盘，
+因此必须有可序列化的统一结构。投影层兼做展示统一是合理副作用，不是必要性。
+因此当前设计是：`AcpProbeCapabilities`（可序列化投影，负责缓存）+ `initialize_response`/
+`providers`（协议原生字段，负责保真与协议升级）并存，不要因为「看起来重复」删掉任何一方。
 
 第 2 步（模型目录 + deferred session）仍未做，需要单独决策。
 
