@@ -2,7 +2,7 @@
 
 > 日期：2026-12-02
 > 状态：**待审核（第二轮）**——§2.1/§4.1 已按「run/attempt 有等价物」修正；
-> §7 是第一轮审核记录，结论需在第二轮确认
+> §4.5 是第二轮新增决策点（切换前的历史在 UI 上恢复不了）；§7 是第一轮审核记录
 > 对照：t3code `apps/server/src/orchestration-v2/ProviderSwitchService.ts` /
 > `ProviderSessionTransitionPolicy.ts` / `ContextHandoffDelivery.ts` /
 > `packages/provider-core/src/server/handoffBudget.ts`
@@ -168,6 +168,32 @@ A→B 的交接丢失——但 B 的历史本来就没产生（没发 prompt）�
 理由：我们的 `UsageInfo` 是客户端展示用的投影，不是 agent 侧权威 token 计数。
 后续可按需加配置项（`T3CODE_CONTEXT_HANDOFF_TOKEN_CAP` 同款）。
 
+### 4.5（第二轮新增）切换前后的历史在 UI 上怎么续接
+
+**核实过的事实**：
+
+- 线程条目只在 server 内存里（`ThreadStore.threads: HashMap<thread_id, AcpThread>`），
+  **从不落盘**（`thread_store.rs:105`）；线程元数据只存**一个** `agent` + **一个**
+  `agent_session_id`（`thread_store.rs:65-88`）。
+- 会话重放是「按当前 agent 的 session 重放」，所以线程重开 / server 重启后，UI 时间线
+  只有**当前 agent** 的会话内容。
+- 切换时清掉 `agent_session_id` 后，旧 agent 的会话在我们这边**失去引用**——即使 agent
+  进程里还留着那个 session，我们也 resume 不回来。
+
+**结论**：切回旧 agent、或重启后再打开线程，**切换前的条目恢复不了**。原 §5.3 写的
+「旧上下文只剩本地历史」不成立——本地历史本身也在内存里，重启即失。
+
+**三个选项**（成本递增）：
+
+| 选项 | 做法 | 能恢复什么 | 代价 |
+|---|---|---|---|
+| 1. 只做 handoff 文本（当前方案） | 切过去的第一条 prompt 带旧历史 | 旧内容以「一条大 user 消息」出现在新 agent 的会话里（取决于该 agent 是否重放 user 消息）；切回旧 agent 是全新会话 | 无 |
+| 2. 每 agent 留一个 session id | 元数据改 `agent_sessions: { agent → session_id }`，切回时 resume 旧 session | 切回旧 agent 时由 agent 自己重放回它的历史；不碰条目持久化 | 元数据结构改动；要求 agent 侧会话仍可 resume；时间线仍是「当前 agent 的会话」，跨 agent 不合并 |
+| 3. 自己持久化条目流 | 落盘 `ThreadEntry` 列表 | 完整的跨 agent 连续时间线 | 违背「条目归 agent 所有」的现有设计，与 agent 重放内容重复，最重 |
+
+**建议**：阶段 B 先按 1 落地；2 作为紧接着的增强（解决「切回去上下文没了」）；
+3 不做，除非出现「跨 agent 必须有连续时间线」的强需求。
+
 ---
 
 ## 5. 风险与边界
@@ -176,8 +202,9 @@ A→B 的交接丢失——但 B 的历史本来就没产生（没发 prompt）�
    可能与它自己的工具/推理状态不兼容（t3code 也承认 "native tool/reasoning state are not replayed"）。
 2. **工具调用历史不带**：交接里只有 UserText / Assistant 文本，工具结果丢失——
    这是有意的（对齐 t3code），但要让用户知道"新 agent 不记得工具做了什么"。
-3. **session id 清理**：切换后 `agent_session_id` 清掉，旧 agent 的 session 不再恢复；
-   用户切回旧 agent 时会开新 session（旧上下文只剩本地历史 + 可能的 handoff）。
+3. **session id 清理 = 旧历史不可见**：切换后 `agent_session_id` 清掉，旧 agent 的 session
+   在我们这边失去引用；切回旧 agent 会开新 session。再加上条目从不落盘，线程重开 / 重启后
+   UI 只剩当前 agent 的会话内容——详见 §4.5（当前方案不恢复切换前的条目）。
 4. **并发**：切换与 prompt 可能并发到达；需要在 `ThreadStore` 层用同一把锁保证顺序。
 5. **切换时必须处理「正在跑回合」**：`ThreadState::Running` 时先 `cancel` 并等会话回到
    Idle 再关旧 session，否则旧 agent 可能继续把条目录进正在被改投的记录里；
