@@ -4,7 +4,7 @@
 //! `view` 里由这些数据构造。组件只发「打开/关闭/选中」意图。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{PopoverAnchor, PopoverMenu};
+use aa_ui_iced::{Button, PopoverAnchor, PopoverMenu};
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
@@ -473,28 +473,18 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
     let rule = aa_ui_iced::Divider::horizontal()
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
+    // 复用 aa_ui_iced 的 Button 组件（Zed `ui::Button` 的 iced 投影）：
+    // 22px 高、左右 4px padding、4px 圆角、按下用 ghost_element_active ——
+    // 之前手写的 iced button 没有这些，样式与组件库不一致。
+    // Zed footer 按钮是左对齐 + 右侧快捷键，Button::full_width() 会居中，
+    // 所以这里不调 full_width，外层容器撑满并左对齐。
     let footer_button = |label: &'static str, message: AppMessage| {
-        button(
-            container(text(label).size(13.))
-                .width(Length::Fill)
-                .align_x(iced::alignment::Horizontal::Left),
+        container(
+            Button::new(label, Some(message))
+                .into_element(theme),
         )
-        .on_press(message)
         .width(Length::Fill)
-        // Zed footer 是 `p_1p5`（四边 6px），不是旧版的上下 5 / 左右 8。
-        .padding([6, 6])
-        .style(move |_theme, status| button::Style {
-            background: match status {
-                button::Status::Hovered | button::Status::Pressed => {
-                    Some(iced::Background::Color(colors.ghost_element_hover))
-                }
-                _ => None,
-            },
-            text_color: colors.text,
-            border: iced::Border::default(),
-            shadow: iced::Shadow::default(),
-            snap: false,
-        })
+        .align_x(iced::alignment::Horizontal::Left)
     };
     let buttons = column![
         footer_button(
