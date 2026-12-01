@@ -297,9 +297,15 @@ impl App {
             );
         }
 
+        // TitleBar 的 left 插槽没有元素间距：侧边栏关闭时 toggle 和标题会贴在一起。
+        // 在两者之间插入一个 Space（与右侧 IconButton 的 4px padding 同款）。
+        let left_gap: Option<Element<'_, AppMessage>> = left_toggle
+            .as_ref()
+            .map(|_| iced::widget::Space::new().width(4.0).into());
         let mut title_bar = aa_ui_iced::TitleBar::new(&self.theme_palette)
             .focused(self.chrome.main_focused)
             .left(maybe_element(left_toggle))
+            .left(maybe_element(left_gap))
             .left(self.view_title())
             .window_controls(true)
             .hide_left_controls(self.workspace.is_open(SidebarSide::Left))
