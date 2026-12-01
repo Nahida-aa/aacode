@@ -223,7 +223,7 @@ pub struct AgentModelInfo {
 /// agent 只上报当前模型的选项，所以要逐个切换读取；与模型列表分开存储，
 /// 因为两者可能独立成功/失败（对齐 t3code 的 inventory/modelOptions 拆分）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentCapabilitiesSummary {
+pub struct ProbedAgentCapabilities {
     pub protocol: String,
     pub load: bool,
     pub list: bool,
@@ -241,7 +241,7 @@ pub struct AgentCapabilitiesSummary {
     pub model_options: std::collections::BTreeMap<String, Vec<crate::ConfigOption>>,
 }
 
-impl Default for AgentCapabilitiesSummary {
+impl Default for ProbedAgentCapabilities {
     fn default() -> Self {
         Self {
             protocol: String::new(),

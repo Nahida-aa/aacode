@@ -213,12 +213,12 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         agents: Arc::clone(&agents),
         capabilities: Arc::new(CapabilityCache::load(Some({
             let tx = broadcast_tx.clone();
-            Arc::new(move |agent: &str, capabilities: &acp_types::AgentCapabilitiesSummary| {
+            Arc::new(move |agent: &str, capabilities: &acp_types::ProbedAgentCapabilities| {
                 let _ = tx.send(HostMessage::CapabilitiesResult {
                     agent: agent.to_owned(),
                     capabilities: capabilities.clone(),
                 });
-            }) as Arc<dyn Fn(&str, &acp_types::AgentCapabilitiesSummary) + Send + Sync>
+            }) as Arc<dyn Fn(&str, &acp_types::ProbedAgentCapabilities) + Send + Sync>
         })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
         broadcast_tx,
         cwd,

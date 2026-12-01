@@ -5,7 +5,7 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
 use acp_types::{
-    AgentCapabilitiesSummary, AgentModelInfo, ConfigOption,
+    ProbedAgentCapabilities, AgentModelInfo, ConfigOption,
     config_options_from_v1, config_options_from_v2,
 };
 
@@ -30,7 +30,7 @@ fn split_options(options: Vec<ConfigOption>) -> (Option<(String, Vec<acp_types::
 }
 
 /// 连上 agent 只做 initialize，读出它声明的能力后断开。
-pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
+pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, SessionError> {
     match probe_v2(spec).await {
         Ok(summary) => Ok(summary),
         Err(error) if is_v1_only(&error) => probe_v1(spec).await,
@@ -38,7 +38,7 @@ pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AgentCapabilities
     }
 }
 
-async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
+async fn probe_v2(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, SessionError> {
     use agent_client_protocol::v2::schema as acp_v2;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
@@ -50,13 +50,15 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
                 schema::ProtocolVersion::V2,
                 acp_v2::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
             )).block_task().await?;
-            let mut summary = AgentCapabilitiesSummary {
+            let mut summary = ProbedAgentCapabilities {
                 protocol: "v2".into(),
                 version: Some(init.info.version.clone()),
                 ..Default::default()
             };
             if let Some(session) = init.capabilities.session.as_ref() {
                 // v2 baseline: session/new, list, resume, close, prompt, cancel, update.
+                // session capability 存在即可 load（对齐 Zed 的 supports_load_session）。
+                summary.load = true;
                 summary.list = true;
                 summary.resume = true;
                 summary.close = true;
@@ -173,7 +175,7 @@ fn models_from_v1(
 
 /// v1 agent：initialize 后读顶层 loadSession 与 sessionCapabilities 子能力；
 /// 再开一个临时 session 读模型目录。
-async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, SessionError> {
+async fn probe_v1(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, SessionError> {
     use agent_client_protocol::v1::schema as acp_v1;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
@@ -184,7 +186,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AgentCapabilitiesSummary, Sessi
             let init = connection.send_request(acp_v1::InitializeRequest::new(
                 schema::ProtocolVersion::V1,
             )).block_task().await?;
-            let mut summary = AgentCapabilitiesSummary {
+            let mut summary = ProbedAgentCapabilities {
                 protocol: "v1".into(),
                 version: init.agent_info.as_ref().map(|info| info.version.clone()),
                 ..Default::default()

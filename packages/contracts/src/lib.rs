@@ -2,7 +2,7 @@
 //! 载荷直接复用 acp_types 领域类型；server / CLI / GUI 共用这一份，两端都依赖它。
 
 use acp_types::{
-    AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, ConfigOption,
+    ProbedAgentCapabilities, AgentDescriptor, AgentProviderInstance, ConfigOption,
     ConfigOptionValueChoice, DiscoveredAgentSession, ImportedThread, ImportSelection,
     ThreadSummary, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
     ThreadEntry,
@@ -268,7 +268,7 @@ pub enum HostMessage {
     /// `revision` 单调递增：客户端丢弃比已收到的更旧的结果（先旧后新）。
     Agents { agents: Vec<AgentDescriptor>, revision: u64 },
     /// agent 声明的能力。
-    CapabilitiesResult { agent: String, capabilities: AgentCapabilitiesSummary },
+    CapabilitiesResult { agent: String, capabilities: ProbedAgentCapabilities },
     /// 一个或多个 agent 设备上的会话列表。
     AgentSessions { sessions: Vec<DiscoveredAgentSession> },
     /// 批量导入结果。
@@ -459,7 +459,7 @@ impl AuthPolicy {
 /// 未认证的 server 描述（GET /environment）。
 ///
 /// 不声明「server 支持哪些能力」：fork / 导入 / steering 都由具体 agent 决定，
-/// 客户端按 `AgentCapabilitiesSummary` 逐 agent 降级。
+/// 客户端按 `ProbedAgentCapabilities` 逐 agent 降级。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerDescriptor {
     pub server_id: String,

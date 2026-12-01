@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use acp_runtime::{AcpAgentSpec, list_agent_sessions, probe_capabilities};
 use acp_types::{
-    AgentCapabilitiesSummary, AgentDescriptor, AgentProviderInstance, AgentStatus,
+    ProbedAgentCapabilities, AgentDescriptor, AgentProviderInstance, AgentStatus,
     DiscoveredAgentSession, ImportSelection,
 };
 use aacode_agents::{
@@ -180,7 +180,7 @@ impl AgentRegistry {
     }
 
     /// 查询能力：连上 agent 只做 initialize，不启动回合。
-    pub async fn capabilities(&self, name: &str) -> Result<AgentCapabilitiesSummary, String> {
+    pub async fn capabilities(&self, name: &str) -> Result<ProbedAgentCapabilities, String> {
         let spec = self.spec(name)?;
         probe_capabilities(&spec).await.map_err(|error| error.to_string())
     }

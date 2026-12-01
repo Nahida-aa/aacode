@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use acp_runtime::{AcpAgentSpec, probe_capabilities};
-use acp_types::AgentCapabilitiesSummary;
+use acp_types::ProbedAgentCapabilities;
 
 /// 缓存有效期。能力随 agent 版本变，但版本不会每分钟变；
 /// 10 分钟足够避免重复 spawn，又不会长期用旧能力。
@@ -25,7 +25,7 @@ const TTL: Duration = Duration::from_secs(600);
 struct Cached {
     /// 探测时的 spec 签名；变了就重新 probe。
     signature: String,
-    capabilities: AgentCapabilitiesSummary,
+    capabilities: ProbedAgentCapabilities,
 }
 
 /// 每模型 options 的独立缓存（对齐 t3code 的 acp-model-options-*.json）。
@@ -84,7 +84,7 @@ fn signature(spec: &AcpAgentSpec) -> String {
     parts.join("\n")
 }
 
-type Notify = Arc<dyn Fn(&str, &AgentCapabilitiesSummary) + Send + Sync>;
+type Notify = Arc<dyn Fn(&str, &ProbedAgentCapabilities) + Send + Sync>;
 
 pub struct CapabilityCache {
     entries: Mutex<HashMap<String, (Cached, Instant)>>,
@@ -112,7 +112,7 @@ impl CapabilityCache {
         &self,
         name: &str,
         spec: &AcpAgentSpec,
-    ) -> Result<AgentCapabilitiesSummary, String> {
+    ) -> Result<ProbedAgentCapabilities, String> {
         let sig = signature(spec);
         if let Some(hit) = self.cached(name, &sig) {
             return Ok(hit);
@@ -142,7 +142,7 @@ impl CapabilityCache {
     }
 
     /// 读主缓存 + 独立的每模型 options 缓存。
-    fn cached(&self, name: &str, sig: &str) -> Option<AgentCapabilitiesSummary> {
+    fn cached(&self, name: &str, sig: &str) -> Option<ProbedAgentCapabilities> {
         let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut capabilities = if let Some((cached, checked)) = entries.get(name) {
             if cached.signature != sig || checked.elapsed() >= TTL {
@@ -207,7 +207,7 @@ impl CapabilityCache {
     }
 
     /// 写两个文件：主缓存（能力+模型列表）和每模型 options（独立失效）。
-    fn put(&self, name: &str, sig: &str, capabilities: &AgentCapabilitiesSummary) {
+    fn put(&self, name: &str, sig: &str, capabilities: &ProbedAgentCapabilities) {
         // 主文件不重复存 model_options。
         let mut main_caps = capabilities.clone();
         main_caps.model_options.clear();
@@ -315,7 +315,7 @@ mod tests {
         let sig = signature(&spec);
         let cached = Cached {
             signature: sig.clone(),
-            capabilities: AgentCapabilitiesSummary {
+            capabilities: ProbedAgentCapabilities {
                 protocol: "v1".into(),
                 load: true,
                 list: true,
