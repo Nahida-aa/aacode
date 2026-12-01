@@ -118,6 +118,8 @@ pub enum Message {
     AddProject,
     /// 空侧边栏里的 Open Project（Zed `ProjectEmptyState`），直接弹目录选择框。
     OpenProject,
+    /// 空侧边栏里的 Clone Repository（尚无克隆能力，给明确反馈）。
+    CloneRepository,
     /// 打开某条线程。
     ActivateThread(String),
     /// 选中/折叠一个项目分组（会话归在对应项目下）。
@@ -196,11 +198,13 @@ pub fn view<'a, Message: Clone + 'a>(
 
     if state.groups.is_empty() {
         // Zed 线程侧栏与项目面板共用同一个 ProjectEmptyState 组件。
-        // Clone Repository 我们没实现，不传该回调，按钮与 "or" 分隔就不渲染。
+        // Clone Repository 尚无克隆能力，点击由宿主弹 toast 反馈。
         let open_project = Rc::clone(&on_message);
+        let clone_repo = Rc::clone(&on_message);
         list = list.push(
             aa_ui_iced::ProjectEmptyState::new("Threads Sidebar")
                 .on_open_project(open_project(self::Message::OpenProject))
+                .on_clone_repo(clone_repo(self::Message::CloneRepository))
                 .into_element(theme),
         );
     } else {

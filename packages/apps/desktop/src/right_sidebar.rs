@@ -179,6 +179,8 @@ pub enum Message {
     ProjectPanel,
     /// 空项目状态里的 Open Project（Zed `ProjectEmptyState`）。
     OpenProject,
+    /// 空项目状态里的 Clone Repository（尚无克隆能力，给明确反馈）。
+    CloneRepository,
     /// Changes Panel 图标按钮（用 Diff 的正负号图标）。
     ChangesPanel,
     /// 展开/收起文件树条目。
@@ -339,8 +341,10 @@ pub fn view<'a, Message: Clone + 'a>(
         if state.content == PanelContent::Project && state.root.is_none() {
             // Zed `ProjectPanel::render` 与线程侧栏共用 aa_ui_iced::ProjectEmptyState。
             let open_project = Rc::clone(&on_message);
+            let clone_repo = Rc::clone(&on_message);
             aa_ui_iced::ProjectEmptyState::new("Project Panel")
                 .on_open_project(open_project(self::Message::OpenProject))
+                .on_clone_repo(clone_repo(self::Message::CloneRepository))
                 .into_element(theme)
         } else if state.content == PanelContent::Project {
             // 根目录是一条普通树节点（可折叠），空目录也有这一行；Zed 同款。
