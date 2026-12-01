@@ -82,6 +82,8 @@ pub enum Message {
     TitleCancel,
     /// 全局 Esc 按键（仅编辑态才取消；由 events::on_event 转发）。
     TitleEscapePressed,
+    /// 标题单击的 no-op：只为让 button 进入可交互态（手型光标 + hover 高亮）。
+    TitleClickNoop,
 }
 
 impl App {
@@ -191,6 +193,7 @@ impl App {
                 }
                 Task::none()
             }
+            Message::TitleClickNoop => Task::none(),
         }
     }
 
@@ -237,14 +240,25 @@ impl App {
                 .into()
         } else {
             let title = self.current_title();
-            // hover 高亮走 button::Status（技术态不进 App 业务状态）；
-            // 无 on_press 让 button 吃掉按下事件，避免触发整条标题栏的拖拽。
-            let button =
-                iced::widget::button(iced::widget::text(title).size(13.).color(colors.text))
-                    // 与其他按钮同高（aa_ui_iced::BUTTON_HEIGHT = 22），
-                    // 否则 hover 区域只有文字高度，很难命中。
+            // hover 高亮走 button::Status（技术态不进 App 业务状态）。
+            // 必须给 on_press：iced 的 Button 只有在 on_press.is_some() 时才
+            // 处理鼠标事件（进入 Hovered 状态 + 手型光标），否则 hover 完全无反应。
+            // 单击走 no-op，双击由内容里的 mouse_area 捕获进入编辑。
+            // mouse_area 必须在 button 内部：button 有 on_press 时会捕获鼠标事件，
+            // 包在 button 外层的 mouse_area 收不到双击。
+            let text =
+                iced::widget::container(iced::widget::text(title).size(13.).color(colors.text))
+                    .height(iced::Length::Fill)
+                    .align_y(iced::alignment::Vertical::Center);
+            let content = iced::widget::mouse_area(text).on_double_click(AppMessage::Chrome(
+                Message::TitleBeginEdit(self.current_title()),
+            ));
+            iced::widget::container(
+                iced::widget::button(content)
+                    // 与其他按钮同高（aa_ui_iced::BUTTON_HEIGHT = 22）。
                     .height(iced::Length::Fixed(22.0))
                     .padding([0, 4])
+                    .on_press(AppMessage::Chrome(Message::TitleClickNoop))
                     .style(move |_, status| iced::widget::button::Style {
                         background: match status {
                             iced::widget::button::Status::Hovered => {
@@ -254,10 +268,8 @@ impl App {
                         },
                         text_color: colors.text,
                         ..iced::widget::button::Style::default()
-                    });
-            iced::widget::container(iced::widget::mouse_area(button).on_double_click(
-                AppMessage::Chrome(Message::TitleBeginEdit(self.current_title())),
-            ))
+                    }),
+            )
             .id(title_label_id())
             .into()
         }
@@ -664,6 +676,32 @@ mod tests {
                 AppMessage::Chrome(Message::WindowControl(_, WindowControl::Maximize))
             )),
             "双击标题不应同时触发窗口最大化"
+        );
+    }
+
+    #[test]
+    fn title_button_hover_changes_rendering() {
+        let (app, _) = App::boot();
+        let id = window::Id::unique();
+        let theme = iced::Theme::Dark;
+        let path = std::env::temp_dir().join("aacode-title-hover-baseline");
+        // matches_hash 会在文件不存在时写入当前 hash 并返回 true，存在时对比。
+        let _ = std::fs::remove_file(path.with_extension("sha256"));
+
+        // 鼠标不在标题上：普通渲染，写入基线。
+        let normal = iced_test::simulator(app.view_title_bar(id))
+            .snapshot(&theme)
+            .unwrap();
+        assert!(normal.matches_hash(&path).unwrap());
+
+        // 鼠标移到标题上：button 应进入 Hovered，渲染应与基线不同。
+        let mut ui = iced_test::simulator(app.view_title_bar(id));
+        let bounds = ui.find(iced_test::selector::id(title_label_id())).unwrap();
+        ui.point_at(bounds.bounds().center());
+        let hovered = ui.snapshot(&theme).unwrap();
+        assert!(
+            !hovered.matches_hash(&path).unwrap(),
+            "鼠标悬停在标题上应改变渲染（hover 高亮）"
         );
     }
 
