@@ -910,6 +910,27 @@ mod bounds_tests {
         );
     }
 
+    /// 打开思考档位菜单后渲染：展开态会画 ChevronUp，必须随 aa_icons 内嵌，
+    /// 否则 image_handle 在运行时 panic。
+    #[test]
+    fn thought_level_menu_open_renders_without_missing_icon() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        panel.set_models(vec![UiModel {
+            value: "m1".into(),
+            name: "Model 1".into(),
+            current: true,
+            thought_levels: vec!["low".into(), "high".into()],
+        }]);
+        let _ = panel.update(Message::ToggleThoughtLevelMenu);
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let mut simulator = iced_test::simulator(element);
+        assert!(
+            simulator.find(iced_test::selector::id("aacode-thought-level")).is_ok(),
+            "展开态的思考档位按钮应可渲染",
+        );
+    }
+
     /// 用 iced_test 打出编辑器各元素的实际布局边界，便于和 Zed 逐像素对齐。
     #[test]
     fn print_composer_bounds() {
