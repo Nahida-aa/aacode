@@ -4,7 +4,7 @@
 //! `view` 里由这些数据构造。组件只发「打开/关闭/选中」意图。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{Button, PopoverAnchor, PopoverMenu};
+use aa_ui_iced::{ButtonLike, KeybindingHint, PopoverAnchor, PopoverMenu};
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
@@ -473,30 +473,39 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
     let rule = aa_ui_iced::Divider::horizontal()
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
-    // 复用 aa_ui_iced 的 Button 组件（Zed `ui::Button` 的 iced 投影）：
-    // 22px 高、左右 4px padding、4px 圆角、按下用 ghost_element_active ——
-    // 之前手写的 iced button 没有这些，样式与组件库不一致。
-    // Zed footer 按钮是左对齐 + 右侧快捷键，Button::full_width() 会居中，
-    // 所以这里不调 full_width，外层容器撑满并左对齐。
-    let footer_button = |label: &'static str, message: AppMessage| {
-        container(
-            Button::new(label, Some(message))
-                .into_element(theme),
-        )
+    // Zed sidebar_recent_projects.rs:401：ButtonLike 本身不设宽度，内部
+    // `h_flex().w_full().justify_between()` 撑满并左文字右快捷键。
+    // iced 等价写法：row![文字, Space(Fill), KeybindingHint] + ButtonLike.width(Fill)，
+    // 这样整个按钮条都可点击，而不是只有文字区域。
+    // 快捷键目前是占位（aacode 暂无 keymap 数据源），集中在此便于后续替换。
+    let footer_button = |label: &'static str, hint: &'static str, message: AppMessage| {
+        let hint = KeybindingHint::new(hint).into_element::<AppMessage>(theme);
+        let content = iced::widget::row![
+            text(label).size(14.0),
+            iced::widget::Space::new().width(Length::Fill),
+            hint,
+        ]
         .width(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Left)
+        .align_y(Alignment::Center);
+        ButtonLike::new(content)
+            .on_press(message)
+            .width(Length::Fill)
+            .into_element(theme)
     };
     let buttons = column![
         footer_button(
             "Open Local Folders",
+            "⌘O",
             AppMessage::Projects(crate::projects::Message::OpenLocalFolder)
         ),
         footer_button(
             "Open Remote Folder",
+            "⌘⇧O",
             AppMessage::Overlays(Message::OpenConnectMenu)
         ),
         footer_button(
             "Import Threads",
+            "⌘I",
             AppMessage::Overlays(Message::ImportThreads)
         ),
     ]
