@@ -45,6 +45,7 @@ ADE 事实也记在这里。不要因为「Zed 是个 app」就把它的 wire/IR
 | [`acp-connection-state.md`](acp-connection-state.md) | 线程与 ACP 进程的连接状态三方对比：aacode 的 `ThreadSlot::{Live, Pending}`（每线程一进程）、t3code 的 provider session 池（idle 回收）、Zed 的 `AgentConnectionStore`（每 agent 一进程 + 每线程一 session，连接状态 UI 可见） |
 | [`plan/remote-access-staging.md`](../plan/remote-access-staging.md) | 远程功能分层：先「另一客户端连桌面端」，后「一客户端连多设备」 |
 | [`plan/remote-minimal-design.md`](../plan/remote-minimal-design.md) | 远程最小版设计：host 在桌面端、WebSocket + 配对码、复用 acp_client 领域类型 |
+| [`t3code-remote-access-and-routing.md`](t3code-remote-access-and-routing.md) | t3code 配对入口（Authorized clients → Create link）、`t3` CLI 独立安装、LAN/T3 Connect 路由优先级（LAN 优先、relay 兜底）与 aacode 最小版对照 |
 
 ## 待补（还没写的对比）
 
