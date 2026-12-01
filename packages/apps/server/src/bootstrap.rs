@@ -151,18 +151,15 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         ),
         _ => eprintln!("  其它设备: 未开启（只监听 loopback，改用 --bind=<ADDR> 重启）"),
     }
-    // 桌面端拉起的本机 server：浏览器同样要凭据（DesktopManagedLocal 不信任
-    // loopback），把当前配对码写进引导文件，GUI 才能打印「打开即配对」的链接。
-    let web_pairing_code = (policy == auth::AuthPolicy::DesktopManagedLocal)
-        .then(|| auth.pairing_code());
+    // 浏览器要凭据的两种策略：对外可达（RemoteReachable）与桌面端拉起的本机
+    // （DesktopManagedLocal 不信任 loopback）。把当前配对码写进引导文件，桌面端
+    // 才能打印「打开即配对」的链接；用户自己起、信任 loopback 的 server 不需要。
+    let web_pairing_code = Some(auth.pairing_code()).filter(|_| {
+        policy.pairing_required() || policy == auth::AuthPolicy::DesktopManagedLocal
+    });
     // Web 客户端：同一台 server 托管页面，浏览器拿到的是带配对码的 fragment 链接。
     let web_dir = web_dir.or_else(http::default_web_dir);
     match (&web_dir, reachable) {
-        (Some(_), Some(ip)) if policy.pairing_required() => eprintln!(
-            "  浏览器: http://{}#token={}",
-            host_port(ip, local_addr.port()),
-            auth.pairing_code()
-        ),
         (Some(_), Some(ip)) if web_pairing_code.is_some() => eprintln!(
             "  浏览器: http://{}#token={}",
             host_port(ip, local_addr.port()),

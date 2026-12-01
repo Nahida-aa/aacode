@@ -513,19 +513,31 @@ async fn shell_subscription_snapshot_increment_and_resume() {
     let _ = std::fs::remove_dir_all(&project_dir);
 }
 
-/// 桌面端拉起的本机 server：引导文件里带当前配对码，桌面端据此打印
-/// `http://host/#token=CODE`，浏览器打开即配对，不用手抄终端里的码。
+/// 桌面端拉起的 server（默认参数不指定 `--bind`，即 0.0.0.0 → 对外可达）：
+/// 引导文件里带当前配对码，桌面端据此打印 `http://host/#token=CODE`，
+/// 浏览器打开即配对，不用手抄终端里的码。
 #[tokio::test]
 async fn managed_local_bootstrap_carries_a_usable_pairing_code() {
-    let server = Server::spawn("127.0.0.1", true).await;
+    let server = Server::spawn("0.0.0.0", true).await;
     let text = std::fs::read_to_string(server.home.join("local_server.json")).expect("读引导文件");
     let bootstrap: aacode_contracts::LocalBootstrap =
         serde_json::from_str(&text).expect("引导文件可解析");
-    let code = bootstrap.pairing_code.clone().expect("本机 server 应写配对码");
+    let code = bootstrap.pairing_code.clone().expect("需要配对的 server 应写配对码");
     assert_eq!(code, server.code, "写的应是当前配对码");
 
     let mut client = Client::connect(server.port).await;
     let result = authenticate(&mut client, &code, "browser@127.0.0.1").await;
     assert!(result.ok, "引导文件里的配对码应能通过认证: {result:?}");
     assert!(result.client_id.is_some());
+}
+
+/// 用户自己起、只监听 loopback 的 server：loopback 地址即信任，浏览器免配对，
+/// 引导文件里不该出现配对码（桌面端也就打印普通地址）。
+#[tokio::test]
+async fn loopback_trusting_bootstrap_has_no_pairing_code() {
+    let server = Server::spawn("127.0.0.1", false).await;
+    let text = std::fs::read_to_string(server.home.join("local_server.json")).expect("读引导文件");
+    let bootstrap: aacode_contracts::LocalBootstrap =
+        serde_json::from_str(&text).expect("引导文件可解析");
+    assert!(bootstrap.pairing_code.is_none());
 }
