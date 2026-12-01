@@ -155,6 +155,22 @@ impl SpawnedAgent {
 /// Drop 时杀掉子进程；Unix 上按进程组杀，覆盖 wrapper 留下的真实 agent。
 struct ChildGuard(Child);
 
+impl<R> agent_client_protocol::ConnectTo<R> for SpawnedAgent
+where
+    R: agent_client_protocol::Role,
+{
+    /// 把「字节流 + 进程守卫」当成一个 transport：连接活多久，子进程活多久。
+    async fn connect_to(
+        self,
+        counterpart: impl agent_client_protocol::ConnectTo<R::Counterpart>,
+    ) -> Result<(), Error> {
+        let Self { transport, guard } = self;
+        let result = <_ as agent_client_protocol::ConnectTo<R>>::connect_to(transport, counterpart).await;
+        drop(guard);
+        result
+    }
+}
+
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         #[cfg(unix)]

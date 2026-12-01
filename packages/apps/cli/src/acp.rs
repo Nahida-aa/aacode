@@ -2,9 +2,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use acp_runtime::{AcpAgentSpec, SessionInput, elicitation_channels, permission_channels};
+use acp_runtime::{
+    AcpAgentSpec, AgentConnectionStore, ConnectionRequest, SessionCallbacks, SessionInput,
+    SessionRequest, elicitation_channels, permission_channels,
+};
 use acp_types::{
-    ElicitationDecision, ElicitationFieldKind, ElicitationMode, ElicitationPrompt,
+    AcpThread, ElicitationDecision, ElicitationFieldKind, ElicitationMode, ElicitationPrompt,
     PermissionDecision, PermissionPrompt, ThreadEntry, ThreadState, ToolStatus,
 };
 use std::path::PathBuf;
@@ -28,14 +31,44 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
     eprintln!("连接 ACP agent: {} {:?}", spec.command, spec.args);
     eprintln!("输入消息开始对话；/exit 退出；Ctrl-C 取消当前回合。");
 
-    let (input_tx, input_rx) = unbounded_channel();
-    let (line_tx, mut line_rx) = unbounded_channel::<String>();
-    let line_task = tokio::spawn(read_stdin_lines(line_tx));
+    // 连接身份 = agent（CLI 里就是启动命令）；cwd 是会话参数。
+    let store = AgentConnectionStore::new();
+    let request = ConnectionRequest { agent: spec.command.clone(), spec: spec.clone() };
+    let connected = store.connection_for(&request).await?;
+    eprintln!("已连接（ACP {}）", connected.protocol().label());
 
     let (permissions, permission_client) = permission_channels();
     let mut permission_channels = permissions;
     let (elicitation, elicitation_client) = elicitation_channels();
     let mut elicitation = elicitation;
+    let session = connected
+        .open_session(SessionRequest {
+            cwd: effective_cwd.to_path_buf(),
+            resume: resume_id,
+            fork_from: None,
+            permission: Some(permission_client),
+            elicitation: Some(elicitation_client),
+        })
+        .await?;
+
+    if let Some(name) = session_name {
+        let command = format!("{} {}", spec.command, spec.args.join(" "));
+        let record = crate::thread_file::ThreadRecord {
+            agent_command: command,
+            thread_id: session.handle.session_id.clone(),
+            cwd: crate::thread_file::cwd_string(effective_cwd),
+        };
+        if let Err(error) = crate::thread_file::save(name, &record) {
+            eprintln!("保存 session 记录失败: {error}");
+        } else {
+            eprintln!("会话已保存为 {name}");
+        }
+    }
+
+    let input_tx = session.handle.input_tx.clone();
+    let cancel_tx = session.handle.cancel_tx.clone();
+    let (line_tx, mut line_rx) = unbounded_channel::<String>();
+    let line_task = tokio::spawn(read_stdin_lines(line_tx));
     let route_task = tokio::spawn(async move {
         let mut pending_permission: Option<PermissionPrompt> = None;
         loop {
@@ -83,13 +116,10 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
             }
         }
     });
-
-    let (cancel_tx, cancel_rx) = unbounded_channel();
-    let ctrlc_tx = cancel_tx.clone();
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
             eprintln!("\n取消当前回合…");
-            let _ = ctrlc_tx.send(());
+            let _ = cancel_tx.send(());
         }
     });
 
@@ -97,55 +127,29 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
         std::collections::HashMap::<String, usize>::new(),
     ));
     let callback_printed = Arc::clone(&printed);
-
-    let (_config_dummy_tx, config_dummy_rx) = tokio::sync::mpsc::unbounded_channel();
     // CLI 只靠 on_entry 回调打印，不要快照；实体仍由这里持有（接口要求调用方持有）。
-    let thread = Arc::new(Mutex::new(acp_types::AcpThread::new()));
-    let result = acp_runtime::run_session_auto(
-        spec,
-        effective_cwd,
+    let thread = Arc::new(Mutex::new(AcpThread::new()));
+    let result = acp_runtime::run_session(
+        session,
         thread,
-        std::sync::Arc::new(tokio::sync::Mutex::new(input_rx)),
-        move |_sequence, entry| {
-            if let ThreadEntry::Assistant { message_id, text } = &entry {
-                let mut printed = callback_printed.lock().expect("printed 锁被污染");
-                let at = printed.entry(message_id.clone()).or_insert(0);
-                if *at < text.len() {
-                    print!("{}", &text[*at..]);
-                    use std::io::Write as _;
-                    let _ = std::io::stdout().flush();
-                    *at = text.len();
+        SessionCallbacks {
+            on_entry: Box::new(move |_sequence, entry| {
+                if let ThreadEntry::Assistant { message_id, text } = &entry {
+                    let mut printed = callback_printed.lock().expect("printed 锁被污染");
+                    let at = printed.entry(message_id.clone()).or_insert(0);
+                    if *at < text.len() {
+                        print!("{}", &text[*at..]);
+                        use std::io::Write as _;
+                        let _ = std::io::stdout().flush();
+                        *at = text.len();
+                    }
+                    return;
                 }
-                return;
-            }
-            println!("{}", render(entry));
+                println!("{}", render(entry));
+            }),
+            on_subagent: None,
+            on_config_options: None,
         },
-        Arc::new(tokio::sync::Mutex::new(cancel_rx)),
-        Some(Arc::new(permission_client)),
-        Some(Arc::new(elicitation_client)),
-        None,
-        None,
-        None,
-        Arc::new(tokio::sync::Mutex::new(config_dummy_rx)),
-        None,
-        resume_id,
-        session_name.map(|name| {
-            let name = name.to_owned();
-            let command = format!("{} {}", spec.command, spec.args.join(" "));
-            let cwd_string = crate::thread_file::cwd_string(effective_cwd);
-            Arc::new(move |thread_id: String| {
-                let record = crate::thread_file::ThreadRecord {
-                    agent_command: command.clone(),
-                    thread_id,
-                    cwd: cwd_string.clone(),
-                };
-                if let Err(error) = crate::thread_file::save(&name, &record) {
-                    eprintln!("保存 session 记录失败: {error}");
-                } else {
-                    eprintln!("会话已保存为 {name}");
-                }
-            }) as Arc<dyn Fn(String) + Send + Sync>
-        }),
     )
     .await;
 

@@ -641,7 +641,6 @@ impl ThreadStore {
                 Some(Arc::new(permission_client)),
                 Some(Arc::new(elicitation_client)),
                 Some(on_other),
-                None,
                 Some({
                     let registry = Arc::clone(&registry_for_options);
                     let id = id.clone();

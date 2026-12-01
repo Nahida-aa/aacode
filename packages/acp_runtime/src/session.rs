@@ -263,10 +263,14 @@ where
 }
 
 pub(crate) fn is_v1_only(error: &SessionError) -> bool {
-    let message = error.to_string().to_lowercase();
-    // v1-only agent 对 v2 initialize 的回复特征：
-    // "required ACP protocol version 2 but peer negotiated 1"
-    // 反过来 "requested 1, supported [2]" 是 v2-only agent，不能降级。
+    is_v1_only_message(&error.to_string())
+}
+
+/// v1-only agent 对 v2 initialize 的回复特征：
+/// "required ACP protocol version 2 but peer negotiated 1"；
+/// 反过来 "requested 1, supported [2]" 是 v2-only agent，不能降级。
+pub(crate) fn is_v1_only_message(message: &str) -> bool {
+    let message = message.to_lowercase();
     message.contains("peer negotiated 1") || message.contains("lower version")
 }
 

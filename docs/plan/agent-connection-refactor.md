@@ -4,7 +4,7 @@
 > `AgentConnectionEntry` / `AgentConnectionStatus` 建模 agent 连接，并把连接状态通过协议暴露给客户端。
 >
 > 关联：`docs/compare/acp-connection-state.md`（三方对比）。
-> 状态：**P1 已完成并提交**（`5431b98`，工作区干净）；**P2–P4 待办**。
+> 状态：**P1、P2 已完成并提交**（`5431b98`、P2 同批）；**P3–P4 待办**。
 >
 > 本版先读 Zed 源码再改设计。**拓扑不同是硬约束**：Zed 是 client → agent（连接在 UI 进程里），
 > 我们是 client → server → agent（连接在 server 进程里，多个客户端共享）。凡是依赖 gpui `Rc`/`Entity`、
@@ -23,6 +23,26 @@
 
 **唯一没实现的语义**：`Connecting` 从未真正产生（过渡映射只有两态），要等 P3 的
 `AgentConnectionStore` 才有来源。
+
+## 零·五、P2 现状（已完成）
+
+`packages/acp_runtime/src/connection.rs`（连接层）+ `session_loop.rs`（每会话 task）。
+
+| 项 | 实现 | 与计划的差异 |
+|---|---|---|
+| 连接表 | `AgentConnectionStore`：键 = agent id，`connection_for` 槽内 `tokio::Mutex` 排队；`Connected` 且 spec 一致就复用，spec 变了换新连接、旧连接不杀；`Error` 先置后删 | `AgentConnectionEntry` 多一个 `Connecting` 占位（P3 用来发状态） |
+| 能力 | `ConnectedAgent.initialize_response: AcpInitializeResponse` 唯一来源；`SessionHandle::capabilities()` 只转发 | — |
+| 会话 | `open_session(new / resume / fork)`；`Session { handle, events }`；`SessionDriver::{V1, V2}` 承载发送器 | **没有独立 idle 通道**：v2 的 idle 直接从 `StateUpdate::Idle` 得出，少一条通道 |
+| 暂存 | `PendingSessionUpdates`：只有「会话未注册且有创建在飞」才暂存，响应回来按 session id（含公告出的子会话）取回；1024 条 / 16 MiB 上限 | 用本地 generation 代替 Zed 的 request id（`start_session()` 不暴露请求 id） |
+| 路由 | ①会话表命中（含子会话公告，child → parent 转发）②创建在飞则暂存 ③未注册 = 记日志 + 关会话 | — |
+| v1 | `connect_v1`：`session/new` 可多次、`session/load` 做 resume，一连接多会话 | 协商仍是先 v2、`is_v1_only_message` 才回退 v1 |
+| elicitation | 连接上只有一个顶层会话时投给它，否则 Decline | 未做 request id 归属（协议没有 session id，见 §六.3） |
+| CLI | 直接走 store + `run_session`，连接身份 = 启动命令 | — |
+| server | 仍调 `run_session_auto`（薄封装：内部建一次性 store + 一个会话） | P3 接真 store 后删除 |
+
+单测（`connection.rs` / `connection_wire_tests.rs`，进程内 `Channel::duplex()` fake agent）：
+连接复用、spec 变化不杀旧会话、Error 可重连、响应前暂存顺序、按会话路由、
+per-session cancel 不串、未注册会话被关闭、v1 一连接两会话。
 
 ## 一、Zed 实际怎么做的（源码事实）
 
@@ -285,7 +305,7 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 | 阶段 | 内容 | 验证 |
 |---|---|---|
 | **P1 已完成** | 协议三态 + 展示 + 缓存 schema 2（`5431b98`） | 全绿 |
-| P2 runtime | `connection.rs`：条目 / 连接表 / `ConnectedAgent` / `SessionHandle` / 会话槽 / 响应前暂存；`run_session_auto` 改为薄封装；CLI 迁移 | 单测：身份与 spec 变化（新连接、旧连接不杀）、Error → 可重连、v1 多会话、**响应前暂存**、**路由四分支**、per-session cancel 不串、未注册会话报错；CLI 跑通 |
+| **P2 已完成** | `connection.rs`：条目 / 连接表 / `ConnectedAgent` / `SessionHandle` / 会话槽 / 响应前暂存；`run_session_auto` 改为薄封装；CLI 迁移 | 单测：身份与 spec 变化（新连接、旧连接不杀）、Error → 可重连、v1 多会话、**响应前暂存**、**路由四分支**、per-session cancel 不串、未注册会话报错；CLI 跑通 |
 | P3 server | store 接进 `thread_store`；删 `ThreadSlot`/`live`/`agent_session_ids`；状态回调发 `ThreadUpdated` | 单测：同 agent 两线程只 spawn 一次（cwd 不同也复用）；改 env 后新线程用新连接、旧会话不受影响；进程退出 → Disconnected → 可重连；fork 取 meta 的 `agent_session_id`；`replay_config_options` 仍工作；导入去重不破 |
 | P4 收尾 | 客户端三态一致性、`docs/compare/acp-connection-state.md` 与 `docs/plan/refactor-layering.md` 同步、`set_title` 接 UI | 全绿 + `cargo check -p aacode-web --target wasm32-unknown-unknown` |
 
