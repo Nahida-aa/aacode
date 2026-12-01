@@ -210,20 +210,14 @@ pub struct AgentModelInfo {
     pub current: bool,
 }
 
-/// agent 声明的能力摘要。只透传 initialize / session/new 的声明，不推断、不伪造。
+/// 一次 probe 的 ACP 协议能力位（initialize 声明；与模型/选项无关）。
+/// 对应 T3 sessionManagement 的扁平 booleans，外加 aacode 特有的 close/fork/protocol。
 ///
 /// v1/v2 字段名对齐 ACP schema：v1 的 `loadSession` 是顶层 bool，
 /// `list/delete/fork/resume/close` 是 `sessionCapabilities` 子字段；
 /// v2 的 `session` 整体存在即表示 baseline（含 list/resume/close），`delete` 是子能力。
-///
-/// `models` 来自一次探测 session 的 configOptions（category="model"），
-/// 为空表示 agent 没声明模型选择，不代表没有模型。
-///
-/// `model_options` 是每个模型各自的 config options（如 thought_level）：
-/// agent 只上报当前模型的选项，所以要逐个切换读取；与模型列表分开存储，
-/// 因为两者可能独立成功/失败（对齐 t3code 的 inventory/modelOptions 拆分）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProbedAgentCapabilities {
+pub struct AcpProbeCapabilities {
     pub protocol: String,
     pub load: bool,
     pub list: bool,
@@ -231,17 +225,9 @@ pub struct ProbedAgentCapabilities {
     pub close: bool,
     pub delete: bool,
     pub fork: bool,
-    /// agent 自报版本（initialize 的 agentInfo.version），用于模型 options 缓存失效。
-    #[serde(default)]
-    pub version: Option<String>,
-    #[serde(default)]
-    pub models: Vec<AgentModelInfo>,
-    /// model id → 该模型专属的 config options。
-    #[serde(default)]
-    pub model_options: std::collections::BTreeMap<String, Vec<crate::ConfigOption>>,
 }
 
-impl Default for ProbedAgentCapabilities {
+impl Default for AcpProbeCapabilities {
     fn default() -> Self {
         Self {
             protocol: String::new(),
@@ -251,8 +237,41 @@ impl Default for ProbedAgentCapabilities {
             close: false,
             delete: false,
             fork: false,
-            version: None,
+        }
+    }
+}
+
+/// 一次 probe 的配置/目录结果（对应 T3 AcpRegistryProbeResult 中有协议意义的部分）。
+///
+/// `models` 来自一次探测 session 的 configOptions（category="model"），
+/// 为空表示 agent 没声明模型选择，不代表没有模型。
+/// `models_from_model_select` 标记模型列表是否来自 configOptions 的 model select。
+/// `model_options` 是每个模型各自的 config options（如 thought_level）：
+/// agent 只上报当前模型的选项，所以要逐个切换读取；与模型列表分开存储，
+/// 因为两者可能独立成功/失败（对齐 t3code 的 inventory/modelOptions 拆分）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AcpConfigurationProbeResult {
+    pub capabilities: AcpProbeCapabilities,
+    /// agent 自报版本（initialize 的 agentInfo.version），用于模型 options 缓存失效。
+    #[serde(default)]
+    pub agent_version: Option<String>,
+    #[serde(default)]
+    pub models: Vec<AgentModelInfo>,
+    /// 模型列表是否来自 configOptions 的 model select。
+    #[serde(default)]
+    pub models_from_model_select: bool,
+    /// model id → 该模型专属的 config options。
+    #[serde(default)]
+    pub model_options: std::collections::BTreeMap<String, Vec<crate::ConfigOption>>,
+}
+
+impl Default for AcpConfigurationProbeResult {
+    fn default() -> Self {
+        Self {
+            capabilities: AcpProbeCapabilities::default(),
+            agent_version: None,
             models: Vec::new(),
+            models_from_model_select: false,
             model_options: std::collections::BTreeMap::new(),
         }
     }

@@ -74,7 +74,7 @@ aacode-server（独立进程，跑在家里那台电脑上，长期运行）
 明确报错。server 自身不知道其它 server 的存在。
 
 **不在这里声明能力**：一个 server 可连多个 agent，fork / 会话导入 / steering 由目标
-agent 决定，客户端按 `ProbedAgentCapabilities` 逐 agent 降级。
+agent 决定，客户端按 `AcpConfigurationProbeResult` 逐 agent 降级。
 
 ### 3.1.2 项目（命名后的工作目录）
 

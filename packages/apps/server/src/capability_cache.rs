@@ -15,17 +15,87 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use acp_runtime::{AcpAgentSpec, probe_capabilities};
-use acp_types::ProbedAgentCapabilities;
+use acp_types::AcpConfigurationProbeResult;
 
 /// 缓存有效期。能力随 agent 版本变，但版本不会每分钟变；
 /// 10 分钟足够避免重复 spawn，又不会长期用旧能力。
 const TTL: Duration = Duration::from_secs(600);
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct Cached {
+#[derive(Debug, Clone, serde::Serialize)]
+struct CacheEntry {
     /// 探测时的 spec 签名；变了就重新 probe。
     signature: String,
-    capabilities: ProbedAgentCapabilities,
+    /// probe 的配置/目录结果（能力位嵌套在 result.capabilities）。
+    result: AcpConfigurationProbeResult,
+}
+
+/// 旧版磁盘缓存：能力位与模型字段平铺在 `capabilities` 下。
+/// 为了不因类型拆分让已有缓存失效，读取时迁移到新结构。
+#[derive(serde::Deserialize)]
+struct LegacyCacheEntry {
+    signature: String,
+    capabilities: LegacyResult,
+}
+
+#[derive(serde::Deserialize)]
+struct LegacyResult {
+    #[serde(default)]
+    protocol: String,
+    #[serde(default)]
+    load: bool,
+    #[serde(default)]
+    list: bool,
+    #[serde(default)]
+    resume: bool,
+    #[serde(default)]
+    close: bool,
+    #[serde(default)]
+    delete: bool,
+    #[serde(default)]
+    fork: bool,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    models: Vec<acp_types::AgentModelInfo>,
+    #[serde(default)]
+    model_options: std::collections::BTreeMap<String, Vec<acp_types::ConfigOption>>,
+}
+
+#[derive(serde::Deserialize)]
+struct NewCacheEntry {
+    signature: String,
+    #[serde(alias = "capabilities")]
+    result: AcpConfigurationProbeResult,
+}
+
+impl<'de> serde::Deserialize<'de> for CacheEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // 先落到 Value，再分别尝试新格式和旧格式（旧格式能力位平铺在 capabilities 下）。
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(new) = serde_json::from_value::<NewCacheEntry>(value.clone()) {
+            return Ok(CacheEntry { signature: new.signature, result: new.result });
+        }
+        let legacy: LegacyCacheEntry = serde_json::from_value(value)
+            .map_err(serde::de::Error::custom)?;
+        Ok(CacheEntry {
+            signature: legacy.signature,
+            result: AcpConfigurationProbeResult {
+                capabilities: acp_types::AcpProbeCapabilities {
+                    protocol: legacy.capabilities.protocol,
+                    load: legacy.capabilities.load,
+                    list: legacy.capabilities.list,
+                    resume: legacy.capabilities.resume,
+                    close: legacy.capabilities.close,
+                    delete: legacy.capabilities.delete,
+                    fork: legacy.capabilities.fork,
+                },
+                agent_version: legacy.capabilities.version,
+                models: legacy.capabilities.models,
+                models_from_model_select: false,
+                model_options: legacy.capabilities.model_options,
+            },
+        })
+    }
 }
 
 /// 每模型 options 的独立缓存，对应 T3 Code 的 `AcpRegistryLearnedModelOptions`
@@ -51,7 +121,7 @@ fn dir() -> Result<PathBuf, String> {
 }
 
 /// 主缓存文件名：`<agent-id>.json`（对齐 t3code 的 acpRegistry_codebuddy_code.json）。
-/// 文件名只做显示；真正的失效校验靠 Cached.signature。
+/// 文件名只做显示；真正的失效校验靠 CacheEntry.signature。
 fn file_name(agent: &str) -> String {
     let safe: String = agent
         .chars()
@@ -86,10 +156,10 @@ fn signature(spec: &AcpAgentSpec) -> String {
     parts.join("\n")
 }
 
-type Notify = Arc<dyn Fn(&str, &ProbedAgentCapabilities) + Send + Sync>;
+type Notify = Arc<dyn Fn(&str, &AcpConfigurationProbeResult) + Send + Sync>;
 
-pub struct CapabilityCache {
-    entries: Mutex<HashMap<String, (Cached, Instant)>>,
+pub struct AcpEnrichmentCache {
+    entries: Mutex<HashMap<String, (CacheEntry, Instant)>>,
     /// 同一 agent 的并发请求合并成一次 probe。
     flight: tokio::sync::Mutex<()>,
     dir: PathBuf,
@@ -97,7 +167,7 @@ pub struct CapabilityCache {
     notify: Option<Notify>,
 }
 
-impl CapabilityCache {
+impl AcpEnrichmentCache {
     /// 启动加载：只建目录，不联网、不 probe。磁盘缓存在首次查询时按需读。
     pub fn load(notify: Option<Notify>) -> Result<Self, String> {
         let dir = dir()?;
@@ -114,7 +184,7 @@ impl CapabilityCache {
         &self,
         name: &str,
         spec: &AcpAgentSpec,
-    ) -> Result<ProbedAgentCapabilities, String> {
+    ) -> Result<AcpConfigurationProbeResult, String> {
         let sig = signature(spec);
         if let Some(hit) = self.cached(name, &sig) {
             return Ok(hit);
@@ -131,8 +201,8 @@ impl CapabilityCache {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(name)
-            .map(|(cached, _)| cached.capabilities.clone())
-            .or_else(|| self.read_main(name, &sig).map(|cached| cached.capabilities));
+            .map(|(cached, _)| cached.result.clone())
+            .or_else(|| self.read_main(name, &sig).map(|cached| cached.result));
         let changed = previous.as_ref() != Some(&fresh);
         self.put(name, &sig, &fresh);
         if changed {
@@ -144,32 +214,32 @@ impl CapabilityCache {
     }
 
     /// 读主缓存 + 独立的每模型 options 缓存。
-    fn cached(&self, name: &str, sig: &str) -> Option<ProbedAgentCapabilities> {
+    fn cached(&self, name: &str, sig: &str) -> Option<AcpConfigurationProbeResult> {
         let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut capabilities = if let Some((cached, checked)) = entries.get(name) {
             if cached.signature != sig || checked.elapsed() >= TTL {
                 return None;
             }
-            cached.capabilities.clone()
+            cached.result.clone()
         } else {
             let cached = self.read_main(name, sig)?;
-            let capabilities = cached.capabilities.clone();
+            let capabilities = cached.result.clone();
             entries.insert(name.to_owned(), (cached, Instant::now()));
             capabilities
         };
         // options 独立水合：binding/version 不匹配就留空，不拖累模型列表。
         if capabilities.model_options.is_empty() {
-            if let Some(options) = self.read_model_options(sig, capabilities.version.as_deref()) {
+            if let Some(options) = self.read_model_options(sig, capabilities.agent_version.as_deref()) {
                 capabilities.model_options = options;
             }
         }
         Some(capabilities)
     }
 
-    fn read_main(&self, name: &str, sig: &str) -> Option<Cached> {
+    fn read_main(&self, name: &str, sig: &str) -> Option<CacheEntry> {
         let path = self.dir.join(file_name(name));
         let text = std::fs::read_to_string(&path).ok()?;
-        let cached: Cached = serde_json::from_str(&text).ok()?;
+        let cached: CacheEntry = serde_json::from_str(&text).ok()?;
         (cached.signature == sig).then_some(cached)
     }
 
@@ -209,11 +279,11 @@ impl CapabilityCache {
     }
 
     /// 写两个文件：主缓存（能力+模型列表）和每模型 options（独立失效）。
-    fn put(&self, name: &str, sig: &str, capabilities: &ProbedAgentCapabilities) {
+    fn put(&self, name: &str, sig: &str, capabilities: &AcpConfigurationProbeResult) {
         // 主文件不重复存 model_options。
         let mut main_caps = capabilities.clone();
         main_caps.model_options.clear();
-        let main = Cached { signature: sig.to_owned(), capabilities: main_caps };
+        let main = CacheEntry { signature: sig.to_owned(), result: main_caps };
         if let Err(error) = self.write_json(&self.dir.join(file_name(name)), &main) {
             eprintln!("能力缓存写入失败: {error}");
         }
@@ -222,7 +292,7 @@ impl CapabilityCache {
         if !capabilities.model_options.is_empty() {
             let options = LearnedModelOptions {
                 binding: sig.to_owned(),
-                version: capabilities.version.clone(),
+                version: capabilities.agent_version.clone(),
                 models: capabilities.model_options.clone(),
             };
             if let Err(error) = self.write_json(
@@ -235,7 +305,7 @@ impl CapabilityCache {
 
         self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(
             name.to_owned(),
-            (Cached { signature: sig.to_owned(), capabilities: capabilities.clone() }, Instant::now()),
+            (CacheEntry { signature: sig.to_owned(), result: capabilities.clone() }, Instant::now()),
         );
     }
 }
@@ -295,7 +365,7 @@ mod tests {
             serde_json::to_string(&stored).unwrap(),
         )
         .unwrap();
-        let cache = CapabilityCache {
+        let cache = AcpEnrichmentCache {
             entries: Mutex::new(HashMap::new()),
             flight: tokio::sync::Mutex::new(()),
             dir: dir.clone(),
@@ -315,12 +385,15 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let spec = AcpAgentSpec::from_command("opencode");
         let sig = signature(&spec);
-        let cached = Cached {
+        let cached = CacheEntry {
             signature: sig.clone(),
-            capabilities: ProbedAgentCapabilities {
-                protocol: "v1".into(),
-                load: true,
-                list: true,
+            result: AcpConfigurationProbeResult {
+                capabilities: acp_types::AcpProbeCapabilities {
+                    protocol: "v1".into(),
+                    load: true,
+                    list: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         };
@@ -329,19 +402,45 @@ mod tests {
             serde_json::to_string(&cached).unwrap(),
         )
         .unwrap();
-        let cache = CapabilityCache {
+        let cache = AcpEnrichmentCache {
             entries: Mutex::new(HashMap::new()),
             flight: tokio::sync::Mutex::new(()),
             dir: dir.clone(),
             notify: None,
         };
         let hit = cache.cached("opencode", &sig).expect("应从磁盘水合");
-        assert_eq!(hit.protocol, "v1");
-        assert!(hit.list);
+        assert_eq!(hit.capabilities.protocol, "v1");
+        assert!(hit.capabilities.list);
         // 签名不同则不命中（防止旧能力被用到新命令上）。
         let mut other = spec.clone();
         other.args.push("acp".into());
         assert!(cache.cached("opencode", &signature(&other)).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_disk_cache_migrates_to_nested_result() {
+        // 旧格式：capabilities 平铺 protocol/load/version/models。
+        let legacy = r#"{
+            "signature": "sig-legacy",
+            "capabilities": {
+                "protocol": "v2",
+                "load": true,
+                "list": true,
+                "resume": false,
+                "close": true,
+                "delete": false,
+                "fork": false,
+                "version": "9.9.9",
+                "models": [],
+                "model_options": {}
+            }
+        }"#;
+        let entry: CacheEntry = serde_json::from_str(legacy).expect("旧缓存应能迁移");
+        assert_eq!(entry.signature, "sig-legacy");
+        assert_eq!(entry.result.capabilities.protocol, "v2");
+        assert!(entry.result.capabilities.load);
+        assert_eq!(entry.result.agent_version.as_deref(), Some("9.9.9"));
+        assert!(!entry.result.models_from_model_select);
     }
 }

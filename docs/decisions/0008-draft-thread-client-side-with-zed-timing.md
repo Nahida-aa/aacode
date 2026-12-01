@@ -126,7 +126,7 @@ aacode 的草稿**从一开始就没有任何 session / agent 进程 / RPC**，�
 另一点偏差（重要，且是**必须先补的前置能力**，不能当「不适用」跳过）：Zed 的
 `supports_load_session`（`acp_thread/src/connection.rs:128-131`）决定 retained 线程淘汰后能否
 恢复，LRU 只淘汰 `supports_load_session() && is_idle_for_retention()` 的 view
-（`agent_panel.rs:4418`）。aacode 对应的是 `ProbedAgentCapabilities.load`
+（`agent_panel.rs:4418`）。aacode 对应的是 `AcpConfigurationProbeResult.capabilities.load`
 （`acp_types/src/agent_info.rs:228`），但 **v2 probe 当前从不设置 load**
 （`acp_runtime/src/probe.rs:58-64` 只设 list/resume/close/delete/fork），与 Zed v2「session
 capability 存在即 capable」不一致——这是真实缺口，必须先修，否则 LRU 条件恒 false、retained
@@ -143,7 +143,7 @@ Zed 的 retained 线程也是已 detach 的 view（session 未必还在活动）
 1. **v2 probe 补 `load` 能力位**：`acp_runtime/src/probe.rs:58-64` 当前只设
    list/resume/close/delete/fork；Zed v2 的映射是 `initialize.capabilities.session` 存在即
    可 load（`agent_servers/src/acp/v2.rs:1526-1528`）。补上后
-   `ProbedAgentCapabilities.load`（`acp_types/src/agent_info.rs:228`）才不会恒 false。
+   `AcpConfigurationProbeResult.capabilities.load`（`acp_types/src/agent_info.rs:228`）才不会恒 false。
    这是真实 bug 修复，不依赖本决策也应做。
 2. **草稿项/idle 状态字段**：草稿 store 项加 `retained: bool`、`updated_at`、
    `has_saved_input: bool`、`pending_inputs: usize`。`is_idle_for_retention` 的最小形态

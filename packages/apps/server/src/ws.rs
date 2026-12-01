@@ -29,7 +29,7 @@ use futures::{SinkExt, StreamExt};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::auth::AuthAttempt;
-use crate::hub::Hub;
+use aacode_rpc::Hub;
 use crate::state::{ServerState, broadcast_agents, spawn_agent_refresh};
 
 pub(crate) async fn ws_upgrade(
@@ -270,7 +270,7 @@ async fn dispatch(
                 Ok(capabilities) => capabilities,
                 Err(message) => return Some(Error { message }),
             };
-            if !capabilities.fork {
+            if !capabilities.capabilities.fork {
                 return Some(Error {
                     message: format!("agent {agent} 不支持 session/fork"),
                 });

@@ -297,13 +297,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         let yes = |v: bool| if v { "是" } else { "否" };
                         eprintln!(
                             "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={} models={}",
-                            capabilities.protocol,
-                            yes(capabilities.load),
-                            yes(capabilities.list),
-                            yes(capabilities.resume),
-                            yes(capabilities.close),
-                            yes(capabilities.delete),
-                            yes(capabilities.fork),
+                            capabilities.capabilities.protocol,
+                            yes(capabilities.capabilities.load),
+                            yes(capabilities.capabilities.list),
+                            yes(capabilities.capabilities.resume),
+                            yes(capabilities.capabilities.close),
+                            yes(capabilities.capabilities.delete),
+                            yes(capabilities.capabilities.fork),
                             capabilities.models.len(),
                         );
                     }

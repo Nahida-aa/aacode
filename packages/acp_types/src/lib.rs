@@ -20,9 +20,9 @@ pub use agent_client_protocol_schema::v2::SessionUpdate as V2Update;
 pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2SessionNotification;
 
 pub use agent_info::{
-    ProbedAgentCapabilities, AgentDescriptor, AgentModelInfo, AgentProviderInstance, AgentSource,
-    AgentStatus, DiscoveredAgentSession, DistributionPreference, ImportedThread, ImportSelection,
-    ThreadSummary,
+    AcpConfigurationProbeResult, AcpProbeCapabilities, AgentDescriptor, AgentModelInfo,
+    AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
+    DistributionPreference, ImportedThread, ImportSelection, ThreadSummary,
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,

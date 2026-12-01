@@ -11,9 +11,9 @@ use axum::body::Bytes;
 
 use crate::agents::{AgentRegistry, AgentsSnapshot};
 use crate::auth::Auth;
-use crate::capability_cache::CapabilityCache;
+use crate::capability_cache::AcpEnrichmentCache;
 use crate::environment::ServerDescriptor;
-use crate::hub::Hub;
+use aacode_rpc::Hub;
 use crate::project_registry::ProjectRegistry;
 use crate::thread_store::ThreadStore;
 
@@ -25,7 +25,7 @@ pub(crate) struct ServerState {
     pub(crate) threads: Arc<ThreadStore>,
     pub(crate) agents: Arc<AgentRegistry>,
     /// 能力探测缓存：避免每次 Capabilities 都 spawn agent。
-    pub(crate) capabilities: Arc<CapabilityCache>,
+    pub(crate) capabilities: Arc<AcpEnrichmentCache>,
     pub(crate) hub: Arc<Hub>,
     pub(crate) cwd: PathBuf,
     /// 发给 Web 客户端的中文字体（见 [`crate::http::find_system_font`]）。

@@ -140,7 +140,7 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
 
 第 1 步已落地，未做整体重构：
 
-- `acp_client::ProbedAgentCapabilities` 扩展为完整能力字段
+- `acp_types::AcpConfigurationProbeResult` 扩展为完整能力字段
   （protocol/load/list/resume/close/delete/fork）；v1 读顶层 `loadSession` +
   `sessionCapabilities` 子字段，v2 读 `session` baseline + `delete`/`fork` 子能力
   （`packages/acp_client/src/agent_info.rs:214-...`）；
@@ -191,7 +191,7 @@ manifest 变化才刷新 + 单 session 内切模型分批发现 + 按 agent vers
 
 | 阶段 | 提交 | 内容 |
 |---|---|---|
-| 2a | `61262ac` | `ProbedAgentCapabilities.models`；v1/v2 probe 读 session/new 的 model configOptions（v2 还会 delete/close 探测 session）；端到端验证 glm 读到 4 个模型 |
+| 2a | `61262ac` | `AcpConfigurationProbeResult.models`；v1/v2 probe 读 session/new 的 model configOptions（v2 还会 delete/close 探测 session）；端到端验证 glm 读到 4 个模型 |
 | 2b | `f279301`（**已撤销**） | 曾复用 t3code manifest 做兜底——错误：manifest 只用于专用 driver，不用于 ACP agent；见下方撤销记录 |
 | 2c | `7ede619` | deferred session：New Thread 创建 PendingSession（不 spawn），首条消息经 `handle()` 提升为 Live；`ThreadNew.model` 传入，session/new 后应用 |
 | 2d | `263d0d4` | CLI `/new <agent> <project> [model]`；acp_ui 模型菜单从 capabilities 读（替换硬编码 3 项）；desktop 在 Agents 事件后请求 capabilities 并更新面板 |

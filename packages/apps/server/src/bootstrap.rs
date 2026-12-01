@@ -12,11 +12,11 @@ use tokio::net::TcpListener;
 
 use crate::agents::AgentRegistry;
 use crate::auth::{self, Auth};
-use crate::capability_cache::CapabilityCache;
+use crate::capability_cache::AcpEnrichmentCache;
 use crate::environment::{
     ServerDescriptor, descriptor, load_or_create_local_token, write_local_bootstrap,
 };
-use crate::hub::Hub;
+use aacode_rpc::Hub;
 use crate::http;
 use crate::lock::ServerLock;
 use crate::project_registry::ProjectRegistry;
@@ -211,14 +211,14 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
                 .map_err(|error| format!("加载线程元数据失败: {error}"))?,
         ),
         agents: Arc::clone(&agents),
-        capabilities: Arc::new(CapabilityCache::load(Some({
+        capabilities: Arc::new(AcpEnrichmentCache::load(Some({
             let hub = Arc::clone(&hub);
-            Arc::new(move |agent: &str, capabilities: &acp_types::ProbedAgentCapabilities| {
+            Arc::new(move |agent: &str, capabilities: &acp_types::AcpConfigurationProbeResult| {
                 hub.publish_shell(HostMessage::CapabilitiesResult {
                     agent: agent.to_owned(),
                     capabilities: capabilities.clone(),
                 });
-            }) as Arc<dyn Fn(&str, &acp_types::ProbedAgentCapabilities) + Send + Sync>
+            }) as Arc<dyn Fn(&str, &acp_types::AcpConfigurationProbeResult) + Send + Sync>
         })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
         hub,
         cwd,

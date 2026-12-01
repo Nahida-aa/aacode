@@ -5,7 +5,7 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
 use acp_types::{
-    ProbedAgentCapabilities, AgentModelInfo, ConfigOption,
+    AcpConfigurationProbeResult, AcpProbeCapabilities, AgentModelInfo, ConfigOption,
     config_options_from_v1, config_options_from_v2,
 };
 
@@ -30,15 +30,15 @@ fn split_options(options: Vec<ConfigOption>) -> (Option<(String, Vec<acp_types::
 }
 
 /// 连上 agent 只做 initialize，读出它声明的能力后断开。
-pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, SessionError> {
+pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, SessionError> {
     match probe_v2(spec).await {
-        Ok(summary) => Ok(summary),
+        Ok(result) => Ok(result),
         Err(error) if is_v1_only(&error) => probe_v1(spec).await,
         Err(error) => Err(error),
     }
 }
 
-async fn probe_v2(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, SessionError> {
+async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, SessionError> {
     use agent_client_protocol::v2::schema as acp_v2;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
@@ -50,20 +50,23 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                 schema::ProtocolVersion::V2,
                 acp_v2::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
             )).block_task().await?;
-            let mut summary = ProbedAgentCapabilities {
-                protocol: "v2".into(),
-                version: Some(init.info.version.clone()),
+            let mut result = AcpConfigurationProbeResult {
+                capabilities: AcpProbeCapabilities {
+                    protocol: "v2".into(),
+                    ..Default::default()
+                },
+                agent_version: Some(init.info.version.clone()),
                 ..Default::default()
             };
             if let Some(session) = init.capabilities.session.as_ref() {
                 // v2 baseline: session/new, list, resume, close, prompt, cancel, update.
                 // session capability 存在即可 load（对齐 Zed 的 supports_load_session）。
-                summary.load = true;
-                summary.list = true;
-                summary.resume = true;
-                summary.close = true;
-                summary.delete = session.delete.is_some();
-                summary.fork = session.fork.is_some();
+                result.capabilities.load = true;
+                result.capabilities.list = true;
+                result.capabilities.resume = true;
+                result.capabilities.close = true;
+                result.capabilities.delete = session.delete.is_some();
+                result.capabilities.fork = session.fork.is_some();
 
                 // 开一个临时 session 读模型目录：configOptions 里 category="model" 的 select。
                 // 这是模型列表的唯一协议来源（initialize 不声明模型）。
@@ -78,10 +81,11 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                                 value: item.value.clone(),
                                 name: item.name.clone(),
                             }).collect();
-                            summary.models = models.clone();
+                            result.models = models.clone();
+                            result.models_from_model_select = true;
                             // 初始 options 属于当前模型。
                             if let Some(current_id) = &current {
-                                summary.model_options.insert(current_id.clone(), other_options);
+                                result.model_options.insert(current_id.clone(), other_options);
                             }
                             // 逐模型切换读取专属 options（响应自带完整 options，无需通知）。
                             let sid = setup.session.session_id().clone();
@@ -104,7 +108,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                                             .into_iter()
                                             .filter(|option| option.category != "model")
                                             .collect();
-                                        summary.model_options.insert(model.value.clone(), other);
+                                        result.model_options.insert(model.value.clone(), other);
                                     }
                                 }
                                 // 恢复原模型。
@@ -119,7 +123,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                         }
                         // 清理探测 session：优先 delete（若声明），否则 close（只释放不删）。
                         let sid = setup.session.session_id().clone();
-                        if summary.delete {
+                        if result.capabilities.delete {
                             let _ = connection
                                 .send_request(acp_v2::DeleteSessionRequest::new(sid))
                                 .block_task().await;
@@ -131,7 +135,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                     }
                 }
             }
-            Ok(summary)
+            Ok(result)
         })
         .await
         .map_err(SessionError::from)
@@ -175,7 +179,7 @@ fn models_from_v1(
 
 /// v1 agent：initialize 后读顶层 loadSession 与 sessionCapabilities 子能力；
 /// 再开一个临时 session 读模型目录。
-async fn probe_v1(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, SessionError> {
+async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, SessionError> {
     use agent_client_protocol::v1::schema as acp_v1;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
@@ -186,18 +190,21 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
             let init = connection.send_request(acp_v1::InitializeRequest::new(
                 schema::ProtocolVersion::V1,
             )).block_task().await?;
-            let mut summary = ProbedAgentCapabilities {
-                protocol: "v1".into(),
-                version: init.agent_info.as_ref().map(|info| info.version.clone()),
+            let mut result = AcpConfigurationProbeResult {
+                capabilities: AcpProbeCapabilities {
+                    protocol: "v1".into(),
+                    ..Default::default()
+                },
+                agent_version: init.agent_info.as_ref().map(|info| info.version.clone()),
                 ..Default::default()
             };
-            summary.load = init.agent_capabilities.load_session;
+            result.capabilities.load = init.agent_capabilities.load_session;
             let session = &init.agent_capabilities.session_capabilities;
-            summary.list = session.list.is_some();
-            summary.delete = session.delete.is_some();
-            summary.fork = session.fork.is_some();
-            summary.resume = session.resume.is_some();
-            summary.close = session.close.is_some();
+            result.capabilities.list = session.list.is_some();
+            result.capabilities.delete = session.delete.is_some();
+            result.capabilities.fork = session.fork.is_some();
+            result.capabilities.resume = session.resume.is_some();
+            result.capabilities.close = session.close.is_some();
 
             // 临时 session 读模型目录（initialize 不声明模型）。
             if let Ok(cwd) = std::env::current_dir() {
@@ -218,7 +225,8 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                                 None
                             }
                         });
-                        summary.models = models.clone();
+                        result.models = models.clone();
+                        result.models_from_model_select = true;
                         // 初始 options 属于当前模型，归档供 picker 显示。
                         if let Some(current_id) = &current {
                             let projected = config_options_from_v1(raw_options);
@@ -226,7 +234,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                                 .into_iter()
                                 .filter(|option| option.category != "model")
                                 .collect();
-                            summary.model_options.insert(current_id.clone(), other);
+                            result.model_options.insert(current_id.clone(), other);
                         }
                         // 逐模型切换读取专属 options：v1 的 set_config_option 响应直接带完整 options，
                         // 不需要通知。单个失败忽略；最后恢复原模型。
@@ -249,7 +257,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                                         .into_iter()
                                         .filter(|option| option.category != "model")
                                         .collect();
-                                    summary.model_options.insert(model.value.clone(), other);
+                                    result.model_options.insert(model.value.clone(), other);
                                 }
                             }
                             // 恢复原模型，避免 probe 改掉 agent 的默认选择。
@@ -263,14 +271,14 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<ProbedAgentCapabilities, Sessio
                         }
                     }
                     let sid = sid;
-                    if summary.delete {
+                    if result.capabilities.delete {
                         let _ = connection
                             .send_request(acp_v1::DeleteSessionRequest::new(sid))
                             .block_task().await;
                     }
                 }
             }
-            Ok(summary)
+            Ok(result)
         })
         .await
         .map_err(SessionError::from)
