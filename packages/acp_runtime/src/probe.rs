@@ -54,6 +54,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                 capabilities: AcpProbeCapabilities {
                     protocol: "v2".into(),
                     providers: init.capabilities.providers.clone(),
+                    initialize_response: Some(init.clone()),
                     ..Default::default()
                 },
                 agent_version: Some(init.info.version.clone()),

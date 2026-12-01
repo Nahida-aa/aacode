@@ -89,6 +89,7 @@ impl<'de> serde::Deserialize<'de> for CacheEntry {
                     delete: legacy.capabilities.delete,
                     fork: legacy.capabilities.fork,
                     providers: None,
+                    initialize_response: None,
                 },
                 agent_version: legacy.capabilities.version,
                 models: legacy.capabilities.models,

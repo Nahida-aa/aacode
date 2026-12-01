@@ -229,6 +229,10 @@ pub struct AcpProbeCapabilities {
     /// 接口提前保留；当前无消费方。
     #[serde(default)]
     pub providers: Option<crate::V2ProvidersCapabilities>,
+    /// v2 initialize 响应原文（ACP 原生类型，保真；协议升级自动跟进）。
+    /// v1 探测为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initialize_response: Option<crate::V2InitializeResponse>,
 }
 
 impl Default for AcpProbeCapabilities {
@@ -242,6 +246,7 @@ impl Default for AcpProbeCapabilities {
             delete: false,
             fork: false,
             providers: None,
+            initialize_response: None,
         }
     }
 }
