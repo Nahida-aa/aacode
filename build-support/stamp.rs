@@ -7,9 +7,9 @@
 // 版本号只表示「这是哪一次构建」，**不表示协议兼容性**——那由 protocol_version 决定。
 
 fn main() {
-    // 改了这里要重新生成戳。
-    println!("cargo:rerun-if-changed=../../../build-support/stamp.rs");
-
+    // 故意**不**声明 `cargo:rerun-if-changed`：一旦声明，cargo 只在这几个文件变化时
+    // 才重跑本脚本，于是版本戳会停在第一次构建的时刻（出现过版本一直是 11.30 的情况）。
+    // 不声明则按 cargo 默认规则——本包任何源文件变化都重跑，版本戳才跟得上构建。
     let seconds = std::env::var("SOURCE_DATE_EPOCH")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())

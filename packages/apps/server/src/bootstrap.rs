@@ -126,6 +126,18 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     let auth = Arc::new(Auth::new(policy, local_token.clone(), clients));
     let projects = Arc::new(ProjectRegistry::load()?);
     eprintln!("aacode-server 已启动");
+    // 版本戳来自编译期（`build-support/stamp.rs`）：排查「这会儿跑的是哪一次构建」时
+    // 最直接的依据，所以启动就打印。它只表示构建时刻，不参与兼容性判断（那是协议版本）。
+    let channel = match descriptor.channel {
+        aacode_contracts::ServerChannel::Stable => "stable",
+        aacode_contracts::ServerChannel::Dev => "dev",
+    };
+    eprintln!(
+        "版本: {}（{channel}，协议 {}，pid {}）",
+        descriptor.version,
+        descriptor.protocol_version,
+        std::process::id()
+    );
     eprintln!("server_id: {}", descriptor.server_id);
     eprintln!("监听: {local_addr}（认证策略: {}）", policy.label());
     eprintln!(
