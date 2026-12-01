@@ -19,10 +19,20 @@
 结论：协议原生字段（如 `initialize_response`、`providers`）负责保真与协议升级；序列化表示与原生字段并存是合理设计，不要因为"看起来重复"就删掉任何一方。
 
 参考源码与文档：
-- ACP schema crate：`agent-client-protocol-schema`（本机 `~/.cargo/registry/src/` 下，当前 1.21.2），v1/v2 `agent.rs` 是能力/initialize 类型的权威定义。
+- ACP schema crate：`agent-client-protocol-schema`（本机 `~/.cargo/registry/src/` 下，当前 1.12.0），v1/v2 `agent.rs` 是能力/initialize 类型的权威定义。
 - ACP 官方文档：agentclientprotocol.com。
 - Zed 源码：`/home/aa/repos/ide_ls/learn_ls/zed`（`crates/acp_thread/src/connection.rs` 的 `AgentConnection` trait、`crates/agent_servers/src/acp/v2.rs` 直接消费 initialize 响应）。
 - T3 Code：`/home/aa/repos/ade_ls/learn_ls/t3code`（仅作对照，注意它的 `AcpRegistry*` 是 monorepo 包名前缀，字段含 UI 专属投影）。
+
+## 发布标准版前不做向后兼容
+
+当前是预览版，**没有任何存量用户数据需要兼容**。因此设计不受"向后兼容/数据迁移"约束：
+
+- 不要为了兼容旧缓存格式而加 `#[serde(alias)]`、自定义 `Deserialize` 迁移分支、字段双写等机制——**永远不要加入这种东西**；
+- 字段、结构、协议消息、文件名要改就改，放心做破坏性重构，以保证代码正确性和结构清晰为第一目标；
+- 只有进入标准版发布阶段，才重新评估兼容需求，并由用户明确决定。
+
+换句话说：在这个阶段，"旧数据读不了"不是问题；为了它引入的复杂度才是问题。
 
 ## 提交
 
