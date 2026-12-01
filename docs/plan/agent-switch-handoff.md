@@ -58,7 +58,7 @@
 
 ### 2.1 我们的实体模型（比 t3code 简单）
 
-- 线程 = `ThreadSummary`（meta，持久化）+ 本地 `ThreadEntry` 列表（append-only）
+- 线程 = `ThreadMetadata`（meta，持久化）+ 本地 `ThreadEntry` 列表（append-only）
 - **没有显式持久化的 run / attempt / providerThread 实体**，但有等价物：
   - 回合边界：`ThreadState::{Running, RequiresAction, Idle { stop_reason }}`，
     注释明确"回合结束"的条目也要在事件流里占位（entries.rs:96）
@@ -107,7 +107,7 @@ pub struct ParentThread {
 }
 ```
 
-- `ThreadSummary.parent: Option<ParentThread>`（wire）+ `StoredThread.parent`（落盘，serde default）。
+- `ThreadMetadata.parent: Option<ParentThread>`（wire）+ `StoredThread.parent`（落盘，serde default）。
 - `create_fork` 记 `Fork`；`create_continued` 记 `Handoff`。
 - 标题：fork 用 `{父标题} fork`（**现在实现错用了 agent 的 session id**，顺手修正）；
   handoff 用 `{父标题} → {agent}`。
@@ -171,7 +171,7 @@ pub struct ParentThread {
 2. `desktop`：同 agent → 现有 `ConfigOptionSet`；跨 agent → 发 `ThreadContinue`，
    收到 `ThreadCreated` 后订阅并切到新线程（原线程保持原位、仍在侧边栏）
 3. 测试：跨 agent 选择发出 `ThreadContinue`，新线程出现并成为当前
-4. 来源标记：按 `ThreadSummary.parent` 显示「fork of X」/「handoff from X」；
+4. 来源标记：按 `ThreadMetadata.parent` 显示「fork of X」/「handoff from X」；
    父线程不在列表里就不显示
 
 ---
@@ -274,7 +274,7 @@ project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
 - [x] 阶段 B：contracts `ThreadContinue` + `ParentThread` + `create_continued` + prompt 注入 + server 测试
 - [x] 阶段 B 附带：fork 记录 `parent` 并把标题从 agent session id 改成父标题
 - [x] 阶段 C：acp_ui 跨 agent 项可点并标明「新线程继续」+ desktop 接线 + 测试
-- [x] 来源标记：侧边栏按 `ThreadSummary.parent` 显示 fork / handoff
+- [x] 来源标记：侧边栏按 `ThreadMetadata.parent` 显示 fork / handoff
 - [x] 更新 `docs/compare/communication-architecture-and-default-model.md` 的对应段落
 - [ ] （可选）引入 handoff token cap 配置项
 

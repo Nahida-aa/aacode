@@ -200,7 +200,7 @@ pub struct ParentThread {
 /// 会话摘要：client 列会话/切换会话用的元信息。
 /// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ThreadSummary {
+pub struct ThreadMetadata {
     pub thread_id: String,
     /// 所属项目（命名后的工作目录）。
     pub project_id: Option<String>,

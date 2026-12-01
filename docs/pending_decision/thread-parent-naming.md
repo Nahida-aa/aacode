@@ -20,7 +20,7 @@ pub struct ParentThread {
 }
 ```
 
-字段名 `ThreadSummary.parent` / `StoredThread.parent`。理由：直接对齐 t3code 的
+字段名 `ThreadMetadata.parent` / `StoredThread.parent`。理由：直接对齐 t3code 的
 `parentThreadId` + `relationshipToParent`（`orchestrationV2.ts:233-240`），也接近
 Zed `DbThreadMetadata.parent_session_id`（`crates/agent/src/db.rs:32`），对照源码时不用二次翻译。
 

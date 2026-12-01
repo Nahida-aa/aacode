@@ -125,7 +125,7 @@ opencode 也不在 ACP 层过滤，只在 title 里带 `(@explore subagent)` 后
 
 ## 归档语义与会话切换
 
-导入的会话标 `archived: true`（对齐 Zed），`ThreadListed` 带 `ThreadSummary`
+导入的会话标 `archived: true`（对齐 Zed），`ThreadListed` 带 `ThreadMetadata`
 （id / agent / cwd / title / archived）。CLI 把活跃会话和归档会话分开列，
 连上时不自动选中归档会话；要聊导入的会话用 `/use <id>` 显式切换。
 `/sessions` 重新查询，`/archive` 只看归档。

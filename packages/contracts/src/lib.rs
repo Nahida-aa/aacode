@@ -5,7 +5,7 @@ use acp_types::{
     AcpConfigurationProbeResult, AgentDescriptor, AgentProviderInstance, ConfigOption,
     ConfigOptionChoice, DiscoveredAgentSession, ElicitationDecision, ElicitationPrompt,
     ImportedThread, ImportSelection, PermissionDecision, PermissionPrompt, ThreadEntry,
-    ThreadSummary,
+    ThreadMetadata,
 };
 use serde::{Deserialize, Serialize};
 
@@ -454,7 +454,7 @@ pub struct AuthResult {
 /// 某个 agent 的默认模型（用户设置，不是 ACP 协议事实）。
 ///
 /// 名字对齐 t3code 的 `ModelSelection.instanceId`，但我们叫 `agent`：
-/// 与 `ThreadSummary.agent` / `ConnectionRequest.agent` 保持一致，不引入
+/// 与 `ThreadMetadata.agent` / `ConnectionRequest.agent` 保持一致，不引入
 /// 「provider 实例」这个说法。
 ///
 /// 它**不参与协议协商**：只在 `session/new` 拿到 config options 之后作为会话
@@ -519,7 +519,7 @@ impl ThreadLocation {
 }
 
 /// 线程壳：列表 / 侧边栏需要的元数据。条目不属于壳，走线程流。
-pub type ThreadShell = ThreadSummary;
+pub type ThreadShell = ThreadMetadata;
 
 /// 壳快照：一次壳订阅的起点，`snapshot_sequence` 是它对应的序号。
 ///
@@ -900,7 +900,7 @@ impl ServerFrame {
 /// v6：server 配置增加用户设置子集（`ServerConfig.settings` / `settings_updated`），
 /// 用来下发按 agent 的默认模型。只加字段与一种事件，旧客户端解新 Snapshot 不受影响。
 /// v7：新增 `ThreadContinue`（跨 agent 用 handoff 新建线程）与
-/// `ThreadSummary.parent`（fork / handoff 的来源）。只加方法、字段与可选值。
+/// `ThreadMetadata.parent`（fork / handoff 的来源）。只加方法、字段与可选值。
 pub const PROTOCOL_VERSION: u32 = 7;
 
 /// 客户端支持的最低协议版本（含）。

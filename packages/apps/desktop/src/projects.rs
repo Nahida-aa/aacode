@@ -246,7 +246,7 @@ mod tests {
             opened: true,
         }];
         let thread = |id: &str, title: Option<&str>, parent: Option<acp_types::ParentThread>| {
-            acp_types::ThreadSummary {
+            acp_types::ThreadMetadata {
                 thread_id: id.into(),
                 project_id: Some("p1".into()),
                 agent_session_id: None,

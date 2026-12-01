@@ -104,7 +104,7 @@ agent 决定，客户端按 `AcpConfigurationProbeResult` 逐 agent 降级。
 
 ### 3.3 client↔host 协议（不用 ACP）
 
-会话元信息 `ThreadSummary { thread_id, agent, cwd, title, archived }` 随
+会话元信息 `ThreadMetadata { thread_id, agent, cwd, title, archived }` 随
 `ThreadListed` / `ThreadCreated` 下发。导入的会话 `archived = true`，CLI 分开列，
 用 `/use <id>` 切换当前会话（当前会话是客户端本地概念，server 不持有）。
 
@@ -242,7 +242,7 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 左栏按 server 的项目分组渲染（Zed 式）：项目标题行 + 缩进的会话行。
 本地 Add Project 选目录后立即登记到左栏（未连 server 时是本地占位），
 连上 server 后补报 `ProjectAdd`，由 server 项目快照接管；会话按
-`ThreadSummary.project_id` 归到对应项目。点项目标题可折叠/选中，
+`ThreadMetadata.project_id` 归到对应项目。点项目标题可折叠/选中，
 New Thread 用当前项目 + 当前 agent 发 `ThreadNew`。
 
 ### 壳 / 线程增量协议（协议 v4，对齐 t3code 的应用事件日志）

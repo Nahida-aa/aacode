@@ -863,7 +863,7 @@ mod tests {
     /// 测试用壳快照：项目 / 线程一次给全（agent 列表不在壳里）。
     fn shell_snapshot(
         projects: Vec<aacode_contracts::Project>,
-        threads: Vec<acp_types::ThreadSummary>,
+        threads: Vec<acp_types::ThreadMetadata>,
     ) -> crate::server_client::Event {
         shell_item(aacode_contracts::ShellStreamItem::Snapshot {
             snapshot: aacode_contracts::ShellSnapshot {
@@ -1197,7 +1197,7 @@ mod tests {
             repository: None,
             opened: true,
         };
-        let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadSummary {
+        let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadMetadata {
             thread_id: id.to_owned(),
             project_id: Some(project.to_owned()),
             agent_session_id: None,
@@ -1674,7 +1674,7 @@ mod tests {
     fn cross_agent_model_selection_continues_in_new_thread() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
-        app.sessions.server_sessions = vec![acp_types::ThreadSummary {
+        app.sessions.server_sessions = vec![acp_types::ThreadMetadata {
             thread_id: "s1".into(),
             project_id: Some("p1".into()),
             agent_session_id: Some("sess-1".into()),
@@ -1715,7 +1715,7 @@ mod tests {
     fn same_agent_model_selection_sets_config_option() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
-        app.sessions.server_sessions = vec![acp_types::ThreadSummary {
+        app.sessions.server_sessions = vec![acp_types::ThreadMetadata {
             thread_id: "s1".into(),
             project_id: None,
             agent_session_id: None,

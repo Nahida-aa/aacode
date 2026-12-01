@@ -199,7 +199,7 @@ ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cw
 ### P7 命名对齐（已完成）
 
 - 应用层对话实体统一叫 **Thread**（对齐 Zed 的 `Thread`、t3code 的 `Thread`）：
-  `ThreadSummary` / `ThreadStore` / `ThreadImport` / `ThreadsImported` / `ImportedThread`，
+  `ThreadMetadata` / `ThreadStore` / `ThreadImport` / `ThreadsImported` / `ImportedThread`，
   本机 id 字段统一为 `thread_id`；server 的 `SessionRegistry` 改为 `ThreadStore`，
   桌面端 `sessions` 模块改为 `threads`。
 - **`session` 只用于 ACP 协议事实**：`session/list`、`session/load`、`session/resume`、

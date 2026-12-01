@@ -556,7 +556,7 @@ impl App {
     /// 壳快照：项目与线程表整体替换（内容从投影读）。
     pub(crate) fn sync_shell_ui(&mut self) -> Task<AppMessage> {
         let projects: Vec<Project> = self.projection.shell().projects().to_vec();
-        let sessions: Vec<acp_types::ThreadSummary> =
+        let sessions: Vec<acp_types::ThreadMetadata> =
             self.projection.shell().threads().cloned().collect();
         let current_project_exists = self
             .projects
@@ -1065,7 +1065,7 @@ impl App {
     }
 
     /// 线程壳 upsert：同 id 覆盖（标题 / 归档状态会变），新的追加。
-    fn upsert_thread_shell(&mut self, thread: acp_types::ThreadSummary) {
+    fn upsert_thread_shell(&mut self, thread: acp_types::ThreadMetadata) {
         match self
             .sessions
             .server_sessions

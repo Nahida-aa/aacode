@@ -15,7 +15,7 @@
 | 层 | 事实 | 位置 |
 |---|---|---|
 | 协议 | `AgentConnectionStatus { Disconnected, Connecting, Connected }`（`Default` = Disconnected，snake_case） | [agent_info.rs](file:///home/aa/repos/ide_ls/aacode/packages/acp_types/src/agent_info.rs#L164-L178) |
-| 协议 | `ThreadSummary.agent_connection`（无 serde default） | [agent_info.rs](file:///home/aa/repos/ide_ls/aacode/packages/acp_types/src/agent_info.rs#L195-L196) |
+| 协议 | `ThreadMetadata.agent_connection`（无 serde default） | [agent_info.rs](file:///home/aa/repos/ide_ls/aacode/packages/acp_types/src/agent_info.rs#L195-L196) |
 | server | 过渡映射 `slots_status`：`Live` → Connected、`Pending`/无 → Disconnected（**P3 已删除**，改由连接池三态给出） | [thread_store.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs) |
 | server | `list()` / `summary()` 填状态；连上 / 退回 Pending 时 `publish_shell_update` | [thread_store.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs#L262-L347) |
 | 缓存 | `CACHE_SCHEMA_VERSION = 2`；`restore_shell` 把水合线程的状态归零为 Disconnected | [cache.rs](file:///home/aa/repos/ide_ls/aacode/packages/client_runtime/state/src/cache.rs#L24) |
@@ -52,7 +52,7 @@ per-session cancel 不串、未注册会话被关闭、v1 一连接两会话。
 | 项 | 实现 |
 |---|---|
 | 字段 | `connections: Arc<AgentConnectionStore>`、`sessions: HashMap<thread_id, ThreadSession { session, permission_tx, elicitation_tx }>`、`opening`（每线程一把打开锁）、`threads`（每线程的实体） |
-| 删除 | `ThreadSlot` / `PendingThread` / `live` 状态机 / `agent_session_ids` 独立 map（`agent_session_id` 并入 `ThreadSummary`，随元数据落盘） |
+| 删除 | `ThreadSlot` / `PendingThread` / `live` 状态机 / `agent_session_ids` 独立 map（`agent_session_id` 并入 `ThreadMetadata`，随元数据落盘） |
 | `handle(id)` | 已有会话直接返回；没有就在**该线程的打开锁**内二查后 `open()`——并发首次交互只开一个会话 |
 | `open(id)` | meta → `agents.spec` → 推一版 `Connecting` → `connection_for(agent)` → `open_session(new / resume / fork)` → 写回 `agent_session_id` → 建实体 → 起 `run_session` → 按 agent 广播 `Connected` |
 | 状态 | `summary()` / `list()` 直接读 `connections.status(agent)`（`try_lock` 不阻塞：连接在飞就是 `Connecting`，进程已退出就是 `Disconnected`） |
@@ -238,7 +238,7 @@ impl AgentConnectionEntry {
 
 ```rust
 pub struct SessionHandle {
-    /// agent 侧 session id（`ThreadSummary.agent_session_id` 的唯一来源）。
+    /// agent 侧 session id（`ThreadMetadata.agent_session_id` 的唯一来源）。
     pub session_id: String,
     /// 每会话独立通道（不再是连接级）。
     pub input_tx: UnboundedSender<Input>,
@@ -316,7 +316,7 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 
 | 保留项 | 归属 | 谁在用 |
 |---|---|---|
-| `agent_session_id` | 并入 `ThreadSummary`（meta 持久化），不再有独立 map | `ws.rs` fork 父 id、`persist()`、import、`on_session` |
+| `agent_session_id` | 并入 `ThreadMetadata`（meta 持久化），不再有独立 map | `ws.rs` fork 父 id、`persist()`、import、`on_session` |
 | `config_options: thread_id → Vec<ConfigOption>` | 留在 `ThreadStore`（客户端投影缓存） | `replay_config_options`、config 回调 |
 | `imported: agent/session_id → thread_id` | 留在 `ThreadStore`（落盘 `imported_key`） | `import()` 去重 |
 | `models` / `next_id` / 落盘 | 不动 | — |

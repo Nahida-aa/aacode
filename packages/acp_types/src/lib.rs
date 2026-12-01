@@ -33,7 +33,7 @@ pub use agent_info::{
     AcpSessionCapabilitiesView, AgentConnectionStatus, AgentDescriptor, AgentModelInfo,
     AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
     DistributionPreference, ImportedThread, ImportSelection, ParentThread, ThreadRelation,
-    ThreadSummary,
+    ThreadMetadata,
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,

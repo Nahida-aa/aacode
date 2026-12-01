@@ -149,7 +149,7 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 
 | 维度 | t3code | aacode | 差异性质 |
 |---|---|---|---|
-| 多 agent | provider instance（`driver: acpRegistry` + `agentId`） | agent id（`ConnectionRequest.agent` / `ThreadSummary.agent`） | 只是命名不同 |
+| 多 agent | provider instance（`driver: acpRegistry` + `agentId`） | agent id（`ConnectionRequest.agent` / `ThreadMetadata.agent`） | 只是命名不同 |
 | 默认值形状 | 单槽 `ModelSelection{instanceId, model, options?}` | 需要 `{agent, model, options}` | **把 `instanceId` 换名成 `agent`** |
 | 每 agent 兜底默认 | provider 模型上的 `model.isDefault` | **不需要额外字段**：ACP `SessionConfigOption.currentValue` 在 `session/new` 后就是 agent 自己的默认 | 实现方式不同，我们零代码 |
 | 项目级默认 | `projectDefaultSelection`（项目设置里有字段） | 没有项目设置层（`Project` 只有 id/path/title/repository） | 先不做 |
@@ -157,7 +157,7 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 
 **真正的差异只有两点**：
 1. **命名**：`instanceId` → `agent`。照抄 `instance_id` 会和
-   `ConnectionRequest.agent` / `ThreadSummary.agent` 命名脱节。
+   `ConnectionRequest.agent` / `ThreadMetadata.agent` 命名脱节。
 2. **兜底层实现**：t3code 靠 provider 的 `isDefault` 标记；ACP 没有该标记，
    但 `session/new` 返回的 `currentValue` 本身就是 agent 的默认——**什么都不做就是正确行为**。
 
@@ -178,7 +178,7 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
 - `options` 复用 `acp_types::ConfigOptionChoice`（模型选择本质是
   `session/set_config_option`），`AgentDefault` / `ServerSettings` 本身放
   `aacode_contracts`：它们是**设置**与 wire 形状，不是 ACP 协议事实。
-- **不照搬 `instanceId` 字段名**——用 `agent`（见差异 1），与 `ThreadSummary.agent` 一致。
+- **不照搬 `instanceId` 字段名**——用 `agent`（见差异 1），与 `ThreadMetadata.agent` 一致。
 - 不改 RPC 框架、不加 opt-in 开关（差异见 §1.3）；下发走现成
   `Hub::publish_server_config`。
 
@@ -227,7 +227,7 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
 
 - 设置目前只在 server 启动时读一次；运行时要改默认模型需加写接口或文件监听，
   并沿已建的 `SettingsUpdated` 通道下发；
-- 命名硬约束：`instanceId` → `agent`，与 `ThreadSummary.agent` 保持一致；
+- 命名硬约束：`instanceId` → `agent`，与 `ThreadMetadata.agent` 保持一致；
 - 时序风险见 §3.4——默认模型只能作为 thread 持久 model 字段的初值，
   不要在 `session/new` 前解析；
 - 默认模型已实现（提交 `6513b7b`，协议 v6）；跨 agent 交接（新线程 + handoff）已实现

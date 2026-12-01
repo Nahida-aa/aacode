@@ -20,7 +20,7 @@ use acp_runtime::{
 use acp_types::{
     AcpThread, AgentConnectionStatus, ConfigOption, ConfigOptionChoice, ConfigOptionKind,
     ConfigOptionValueChoice, ElicitationDecision, ParentThread, PermissionDecision, ThreadEntry,
-    ThreadRelation, ThreadSummary,
+    ThreadRelation, ThreadMetadata,
 };
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
@@ -110,7 +110,7 @@ pub struct ThreadStore {
     /// 线程实体（条目投影）：打开会话时建，会话结束时丢；条目从不落盘。
     threads: Mutex<HashMap<String, Arc<Mutex<AcpThread>>>>,
     /// 线程元信息（含归档标记与 agent 侧 session id）。
-    meta: Mutex<HashMap<String, ThreadSummary>>,
+    meta: Mutex<HashMap<String, ThreadMetadata>>,
     /// agent 上报的 config options，供新客户端连上后重放。
     config_options: Mutex<HashMap<String, Vec<ConfigOption>>>,
     /// 已导入的 agent 会话：`agent/thread_id` → 我们内部的 thread id。
@@ -205,7 +205,7 @@ impl ThreadStore {
             }
             meta.insert(
                 item.thread_id.clone(),
-                ThreadSummary {
+                ThreadMetadata {
                     thread_id: item.thread_id,
                     project_id: item.project_id,
                     agent_session_id: item.agent_session_id,
@@ -276,7 +276,7 @@ impl ThreadStore {
         }
     }
 
-    pub fn list(&self) -> Vec<ThreadSummary> {
+    pub fn list(&self) -> Vec<ThreadMetadata> {
         let mut summaries: Vec<_> = self
             .meta
             .lock()
@@ -340,14 +340,14 @@ impl ThreadStore {
         );
     }
 
-    pub fn summary(&self, id: &str) -> Option<ThreadSummary> {
+    pub fn summary(&self, id: &str) -> Option<ThreadMetadata> {
         let mut summary = self.meta.lock().expect("meta 锁被污染").get(id).cloned()?;
         summary.agent_connection = self.connections.status(&summary.agent);
         Some(summary)
     }
 
     /// 推一版线程壳（`ThreadUpdated` 是幂等 upsert）。
-    fn publish_shell_thread(&self, thread: ThreadSummary) {
+    fn publish_shell_thread(&self, thread: ThreadMetadata) {
         let event = ShellEvent::ThreadUpdated {
             location: ThreadLocation::of(&thread),
             thread,
@@ -365,7 +365,7 @@ impl ThreadStore {
     /// 同一 agent 的线程状态一起变（连接是共享的）：逐个推新版线程壳。
     fn publish_shell_update_for_agent(&self, agent: &str) {
         let status = self.connections.status(agent);
-        let threads: Vec<ThreadSummary> = {
+        let threads: Vec<ThreadMetadata> = {
             let meta = self.meta.lock().expect("meta 锁被污染");
             meta.values().filter(|summary| summary.agent == agent).cloned().collect()
         };
@@ -390,7 +390,7 @@ impl ThreadStore {
         // 立即校验 agent 可用：建一个永远连不上的线程没有意义。
         self.agents.spec(agent)?;
         let id = self.next_id();
-        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadSummary {
+        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: Some(project_id.to_owned()),
             agent_session_id: None,
@@ -414,7 +414,7 @@ impl ThreadStore {
     /// 标题沿用 t3code 的 `{父标题} fork`（不再用 agent 的 session id）；
     /// 并在元数据里记下父线程。
     pub async fn create_fork(
-        self: &Arc<Self>, agent: &str, parent: &ThreadSummary,
+        self: &Arc<Self>, agent: &str, parent: &ThreadMetadata,
     ) -> Result<String, String> {
         self.agents.spec(agent)?;
         let parent_session_id = parent
@@ -422,7 +422,7 @@ impl ThreadStore {
             .clone()
             .ok_or_else(|| format!("会话 {} 还没连上 agent，无法 fork", parent.thread_id))?;
         let id = self.next_id();
-        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadSummary {
+        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: parent.project_id.clone(),
             agent_session_id: None,
@@ -458,7 +458,7 @@ impl ThreadStore {
             .summary(parent_id)
             .ok_or_else(|| format!("父线程 {parent_id} 不存在"))?;
         let id = self.next_id();
-        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadSummary {
+        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: parent.project_id,
             agent_session_id: None,
@@ -520,7 +520,7 @@ impl ThreadStore {
         }
         let id = self.next_id();
         self.imported.lock().expect("imported 锁被污染").insert(key, id.clone());
-        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadSummary {
+        self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: Some(project_id.to_owned()),
             agent_session_id: Some(agent_session_id),

@@ -14,7 +14,7 @@
 | 连接状态存在哪 | server 内存：`AgentConnectionStore`（按 agent）+ `ThreadStore`（每线程会话句柄） | server 内存：`ProviderSessionManager` session 池 | 客户端进程内：`AgentConnectionStore`（按 Agent 缓存 `AgentConnection`） |
 | 连接粒度 | **每个 agent 一个进程**，进程内每线程一条 session | **一个 session 池**，session 可挂多条线程 | **每个 Agent 一个子进程**，进程内多条 session（每线程一条） |
 | 是否有显式连接状态 | 有：`AgentConnectionStatus` 三态（**agent 级，客户端可见**） | 没有单一字段；`activeProviderThreadId` 是历史指针 | 有：`AgentConnectionStatus::{Disconnected, Connecting, Connected}`（**per agent，UI 可见**） |
-| 客户端能否看到「线程是否已连 agent」 | 能：`ThreadSummary.agent_connection`（agent 级三态）+ `agent_session_id` | 不能（只有历史指针 `activeProviderThreadId`） | 线程级不能；**agent 级能**（连接中 / 已连 / 断开） |
+| 客户端能否看到「线程是否已连 agent」 | 能：`ThreadMetadata.agent_connection`（agent 级三态）+ `agent_session_id` | 不能（只有历史指针 `activeProviderThreadId`） | 线程级不能；**agent 级能**（连接中 / 已连 / 断开） |
 | 何时建立连接 | **打开线程即连**（`SubscribeThread` → `handle()`）；同一 agent 复用连接 | **run 开始时才连**（turn start 决策） | **打开/新建线程视图即连**（`wait_for_connection` + `new_session`/`load_session`） |
 | 何时断开 | agent 进程结束/崩溃（线程保留、状态回 Disconnected）；用户关线程（只关该 session，进程留池） | 空闲回收（2 分钟 / 不支持 resume 时 30 分钟、pin 上限 4 小时）、删线程、换 provider/model、崩溃、server 重启 | 线程视图释放 → `close_session`（支持时）；运行中的线程切换后保留；连接进程随 store 释放 / app 退出被杀 |
 | idle 回收 | **没有** | 有（session 池 + 定时 release） | **没有**（`idle` 只用于阻止系统休眠） |
@@ -159,7 +159,7 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
 
 ### 客户端可见字段
 
-`ThreadSummary`（= `ThreadShell`）带 `agent_connection: AgentConnectionStatus`（三态）、
+`ThreadMetadata`（= `ThreadShell`）带 `agent_connection: AgentConnectionStatus`（三态）、
 `agent_session_id`、`title`、`updated_at`、`archived`。`agent_connection` 是 **agent 级**
 连接状态（同一 agent 的所有线程同值），不是线程级 session 状态；`agent_session_id` 仍是
 历史指针（`Some` = 连过或导入）。连接错误原因随 `ThreadEnded { reason }` 下发。
@@ -215,7 +215,7 @@ aacode（相对仓库根）：
   `session_ended`、`remove`、`set_title`（0009 三态）
 - `packages/apps/server/src/ws.rs`：`ThreadNew` / `ThreadClose` / `ThreadSetTitle`、
   `subscribe_thread` 末尾 `handle()`
-- `packages/acp_types/src/agent_info.rs`：`AgentConnectionStatus`、`ThreadSummary.agent_connection`
+- `packages/acp_types/src/agent_info.rs`：`AgentConnectionStatus`、`ThreadMetadata.agent_connection`
 
 t3code（相对仓库根）：
 

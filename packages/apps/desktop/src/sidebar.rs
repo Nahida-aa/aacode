@@ -33,7 +33,7 @@ pub struct ThreadInfo {
     pub server_machine: Option<String>,
     /// 状态开始时间，用来算 working / waiting 的持续时间。
     pub since: SystemTime,
-    /// 与 agent 进程的连接状态（server 维护，来自 `ThreadSummary`）。
+    /// 与 agent 进程的连接状态（server 维护，来自 `ThreadMetadata`）。
     pub connection: acp_types::AgentConnectionStatus,
     /// 来源标记（如 `fork of 会话一` / `handoff from 会话一`）；
     /// 父线程不在当前列表时为 `None`。

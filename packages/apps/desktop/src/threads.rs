@@ -23,7 +23,7 @@ pub enum PendingRequest {
 /// 应用状态：会话与 agent。
 pub struct Threads {
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
-    pub server_sessions: Vec<acp_types::ThreadSummary>,
+    pub server_sessions: Vec<acp_types::ThreadMetadata>,
     /// 每个 session 的 config options（agent 上报，整体替换）。
     pub config_options: HashMap<String, Vec<acp_types::ConfigOption>>,
     pub agents: Vec<acp_types::AgentDescriptor>,
