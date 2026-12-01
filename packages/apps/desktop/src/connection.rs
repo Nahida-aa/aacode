@@ -791,6 +791,24 @@ impl App {
                 acp_types::ConfigOptionKind::Select { current_value, .. } => current_value.clone(),
                 _ => None,
             });
+        // Mode：ACP category=mode 的 select option（Zed mode_selector）。
+        let mode = options.iter().find(|option| option.category == "mode");
+        let modes = mode
+            .and_then(|option| match &option.kind {
+                acp_types::ConfigOptionKind::Select { options, .. } => Some(options),
+                _ => None,
+            })
+            .map(|options| {
+                options
+                    .iter()
+                    .map(|value| (value.value.clone(), value.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mode_current = mode.and_then(|option| match &option.kind {
+            acp_types::ConfigOptionKind::Select { current_value, .. } => current_value.clone(),
+            _ => None,
+        });
         // Fast Mode：ACP category=speed 的 boolean option（true = 更快）。
         let fast_mode = options
             .iter()
@@ -805,6 +823,7 @@ impl App {
                 panel.set_current_model(&id);
             }
             panel.set_fast_mode(fast_mode);
+            panel.set_modes(modes, mode_current);
         }
         self.sessions.config_options.insert(thread_id, options);
     }

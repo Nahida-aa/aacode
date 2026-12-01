@@ -54,6 +54,9 @@ pub enum Message {
     /// 打开/选择思考档位（Zed 消息编辑器左组 response control）。
     ToggleThoughtLevelMenu,
     SelectThoughtLevel(String),
+    /// 打开/选择 agent mode（ACP category=mode 的 select option，Zed mode_selector）。
+    ToggleModeMenu,
+    SelectMode(String),
     /// 切换 Fast Mode（ACP category=speed 的 boolean option）。
     ToggleFastMode,
     /// 停止当前回合（Zed Stop Generation）。
@@ -179,6 +182,10 @@ pub struct AgentPanel {
     /// 当前思考档位与菜单（Zed thought_level response control）。
     selected_thought_level: Option<String>,
     thought_level_menu: Option<ContextMenu<Message>>,
+    /// agent mode 候选 (value, name) + 当前选中 + 菜单（ACP category=mode）。
+    modes: Vec<(String, String)>,
+    selected_mode: Option<String>,
+    mode_menu: Option<ContextMenu<Message>>,
     /// Fast Mode（ACP category=speed 的 boolean option 当前值；None=agent 没声明）。
     fast_mode: Option<bool>,
     /// 当前回合是否在运行（Zed Send/Stop 切换依据）。
@@ -205,6 +212,9 @@ impl AgentPanel {
             model_menu: None,
             selected_thought_level: None,
             thought_level_menu: None,
+            modes: Vec::new(),
+            selected_mode: None,
+            mode_menu: None,
             fast_mode: None,
             working: false,
             activity: None,
@@ -226,6 +236,12 @@ impl AgentPanel {
     /// 更新当前思考档位（候选从当前模型的 UiModel.thought_levels 读）。
     pub fn set_thought_level(&mut self, current: Option<String>) {
         self.selected_thought_level = current;
+    }
+
+    /// 更新 agent mode（ACP category=mode 的 select option）。
+    pub fn set_modes(&mut self, modes: Vec<(String, String)>, current: Option<String>) {
+        self.modes = modes;
+        self.selected_mode = current;
     }
 
     /// 更新 Fast Mode 状态（agent 声明 category=speed 的 boolean option 时才有值）。
@@ -397,6 +413,26 @@ impl AgentPanel {
             Message::SelectThoughtLevel(level) => {
                 self.selected_thought_level = Some(level);
                 self.thought_level_menu = None;
+                None
+            }
+            Message::ToggleModeMenu => {
+                let mut menu = ContextMenu::new(iced::Point::new(400.0, 700.0));
+                for (value, name) in self.modes.clone() {
+                    menu = menu.entry(
+                        ContextMenuEntry::new(name)
+                            .selected(self.selected_mode.as_deref() == Some(value.as_str()))
+                            .on_press(Message::SelectMode(value)),
+                    );
+                }
+                if menu.is_empty() {
+                    menu = menu.entry(ContextMenuEntry::new("No modes reported"));
+                }
+                self.mode_menu = Some(menu);
+                None
+            }
+            Message::SelectMode(value) => {
+                self.selected_mode = Some(value);
+                self.mode_menu = None;
                 None
             }
             Message::ToggleFastMode => {
@@ -697,6 +733,38 @@ impl AgentPanel {
                 .id("aacode-thought-level"),
             );
         }
+        // Mode selector：agent 声明了 category=mode 的 select option 才渲染。
+        if !self.modes.is_empty() {
+            let label = self
+                .selected_mode
+                .as_ref()
+                .and_then(|value| {
+                    self.modes
+                        .iter()
+                        .find(|(v, _)| v == value)
+                        .map(|(_, name)| name.clone())
+                })
+                .unwrap_or_else(|| "Mode".to_owned());
+            let menu_open = self.mode_menu.is_some();
+            let chevron = if menu_open {
+                aa_icons::IconName::ChevronUp
+            } else {
+                aa_icons::IconName::ChevronDown
+            };
+            left_actions = left_actions.push(
+                iced::widget::container(
+                    Tooltip::new(
+                        Button::new(label, Some(Message::ToggleModeMenu))
+                            .end_icon(chevron)
+                            .selected(menu_open)
+                            .into_element(theme),
+                        "Change Mode",
+                    )
+                    .into_element(theme),
+                )
+                .id("aacode-mode"),
+            );
+        }
         let left_actions = left_actions.spacing(2);
         // 右组：activity status → model → send（Zed 顺序）。
         let mut right_actions = iced::widget::row![];
@@ -929,6 +997,45 @@ mod bounds_tests {
             simulator.find(iced_test::selector::id("aacode-thought-level")).is_ok(),
             "展开态的思考档位按钮应可渲染",
         );
+    }
+
+    #[test]
+    fn mode_selector_renders_only_when_agent_declares_mode_option() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        let absent = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(absent)
+                .find(iced_test::selector::id("aacode-mode"))
+                .is_err(),
+            "agent 没声明 mode option 时不应渲染 mode 按钮"
+        );
+        let mut panel = AgentPanel::new("test");
+        panel.set_modes(
+            vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
+            Some("agent".into()),
+        );
+        let present = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(present)
+                .find(iced_test::selector::id("aacode-mode"))
+                .is_ok(),
+            "agent 声明 mode option 后应渲染 mode 按钮"
+        );
+    }
+
+    #[test]
+    fn selecting_mode_updates_current_value() {
+        let mut panel = AgentPanel::new("test");
+        panel.set_modes(
+            vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
+            None,
+        );
+        let _ = panel.update(Message::ToggleModeMenu);
+        assert!(panel.mode_menu.is_some(), "菜单应打开");
+        let _ = panel.update(Message::SelectMode("ask".into()));
+        assert_eq!(panel.selected_mode.as_deref(), Some("ask"));
+        assert!(panel.mode_menu.is_none(), "选中后菜单应关闭");
     }
 
     /// 用 iced_test 打出编辑器各元素的实际布局边界，便于和 Zed 逐像素对齐。

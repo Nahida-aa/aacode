@@ -386,6 +386,9 @@ impl App {
             acp_ui::Message::ToggleThoughtLevelMenu => {
                 self.update_sessions(SessionsMessage::ToggleThoughtLevelMenu)
             }
+            acp_ui::Message::ToggleModeMenu => {
+                self.update_sessions(SessionsMessage::ToggleModeMenu)
+            }
             acp_ui::Message::SelectModel(name) => {
                 let task = self.update_sessions(SessionsMessage::SelectModel(name.clone()));
                 self.send_config_select("model", name);
@@ -394,6 +397,11 @@ impl App {
             acp_ui::Message::SelectThoughtLevel(level) => {
                 let task = self.update_sessions(SessionsMessage::SelectThoughtLevel(level.clone()));
                 self.send_config_select("thought_level", level);
+                task
+            }
+            acp_ui::Message::SelectMode(value) => {
+                let task = self.update_sessions(SessionsMessage::SelectMode(value.clone()));
+                self.send_config_select("mode", value);
                 task
             }
             acp_ui::Message::StopGeneration => {
