@@ -41,7 +41,15 @@ pub struct Project {
     /// 移除项目 = 关闭（`opened = false`），记录保留：它仍出现在 Add Project 的
     /// 「Recently Opened」里，可以再打开（对齐 Zed 的 open workspace 与 recent projects）。
     /// 壳快照只下发打开的项目；`ProjectList`（picker 用）返回全部。
+    ///
+    /// 缺省按「打开」：`projects.json` 是用户数据（不是可丢弃的缓存），升级后
+    /// 不能让已有项目的侧边栏突然空掉。
+    #[serde(default = "opened_by_default")]
     pub opened: bool,
+}
+
+fn opened_by_default() -> bool {
+    true
 }
 
 /// 目录条目（供远程 GUI 选路径）。
@@ -1189,5 +1197,18 @@ mod tests {
         let config: super::ServerConfig =
             serde_json::from_value(serde_json::json!({ "agents": [] })).unwrap();
         assert_eq!(config.settings, ServerSettings::default());
+    }
+
+    /// 旧 `projects.json` 没有 `opened`：按「打开」解析，不能让侧边栏空掉。
+    #[test]
+    fn project_without_opened_field_is_open() {
+        let project: super::Project = serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "path": "/tmp/p1",
+            "title": "p1",
+            "created_at": "0"
+        }))
+        .unwrap();
+        assert!(project.opened);
     }
 }
