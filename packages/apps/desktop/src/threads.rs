@@ -89,6 +89,9 @@ pub enum Message {
     ToggleModeMenu,
     DismissModeMenu,
     ToggleFastMode,
+    ToggleOverflowMenu,
+    DismissOverflowMenu,
+    BooleanToggled(String),
     StopGeneration,
     SelectModel(String),
     SelectThoughtLevel(String),
@@ -302,6 +305,22 @@ impl App {
             Message::ToggleFastMode => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::ToggleFastMode);
+                Task::none()
+            }
+            Message::ToggleOverflowMenu => {
+                self.set_menu_anchor_from_cursor();
+                self.active_panel_mut()
+                    .update(acp_ui::Message::ToggleOverflowMenu);
+                Task::none()
+            }
+            Message::DismissOverflowMenu => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::DismissOverflowMenu);
+                Task::none()
+            }
+            Message::BooleanToggled(config_id) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::BooleanToggled(config_id));
                 Task::none()
             }
             Message::StopGeneration => Task::none(), // 宿主处理：发 Cancel

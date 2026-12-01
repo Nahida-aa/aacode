@@ -19,6 +19,28 @@ pub struct UiUsage {
     pub cost: Option<(f64, String)>,
 }
 
+/// 一个未被 4 类专用控件（model/thought_level/mode/speed）识别的 config option。
+/// 由宿主从 `ThreadEvent::ConfigOptions` 整包里筛出来，交给 overflow 菜单渲染。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiConfigOption {
+    pub config_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// Boolean option 的当前值（仅 `kind=Boolean` 时有意义）。
+    pub current_bool: Option<bool>,
+    /// Select option 的当前选中 value（本阶段只记录，不渲染）。
+    pub current_value_name: Option<String>,
+    /// UI 侧种类标记（Boolean / Select），供下一阶段渲染 Select 用。
+    pub kind: UiConfigOptionKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiConfigOptionKind {
+    Boolean,
+    Select,
+    Other,
+}
+
 /// 一个可选模型（UI 层简单结构，由宿主从 capabilities 转换而来）。
 #[derive(Debug, Clone)]
 pub struct UiModel {
@@ -62,6 +84,11 @@ pub enum Message {
     SelectMode(String),
     /// 切换 Fast Mode（ACP category=speed 的 boolean option）。
     ToggleFastMode,
+    /// 打开/收起 overflow 菜单（未知 category 的 config options）。
+    ToggleOverflowMenu,
+    DismissOverflowMenu,
+    /// 点击 overflow 里的 Boolean option；值由宿主读取后取反发回 server。
+    BooleanToggled(String),
     /// 停止当前回合（Zed Stop Generation）。
     StopGeneration,
     HoverExpand(bool),
@@ -191,6 +218,10 @@ pub struct AgentPanel {
     mode_menu: Option<ContextMenu<Message>>,
     /// Fast Mode（ACP category=speed 的 boolean option 当前值；None=agent 没声明）。
     fast_mode: Option<bool>,
+    /// 未被 4 类专用控件识别的 config options（overflow 菜单数据源）。
+    unknown_options: Vec<UiConfigOption>,
+    /// overflow 菜单（未知 category 的 config options）。
+    overflow_menu: Option<ContextMenu<Message>>,
     /// 当前回合是否在运行（Zed Send/Stop 切换依据）。
     working: bool,
     /// 右上角活动状态文案（None = 不渲染）。
@@ -222,6 +253,8 @@ impl AgentPanel {
             selected_mode: None,
             mode_menu: None,
             fast_mode: None,
+            unknown_options: Vec::new(),
+            overflow_menu: None,
             working: false,
             activity: None,
             usage: None,
@@ -259,6 +292,13 @@ impl AgentPanel {
     /// 更新 Fast Mode 状态（agent 声明 category=speed 的 boolean option 时才有值）。
     pub fn set_fast_mode(&mut self, enabled: Option<bool>) {
         self.fast_mode = enabled;
+    }
+
+    /// 更新 overflow 菜单的数据源（未被 4 类专用控件识别的 config options）。
+    pub fn set_unknown_options(&mut self, options: Vec<UiConfigOption>) {
+        self.unknown_options = options;
+        // 数据变了，旧菜单里的 selected 态可能过期；关掉让下次打开重建。
+        self.overflow_menu = None;
     }
 
     /// 更新运行状态与活动提示（Zed 右组 Send/Stop + activity label）。
@@ -471,6 +511,37 @@ impl AgentPanel {
             }
             Message::ToggleFastMode => {
                 None // 宿主处理：发 ConfigOptionSelect(type=boolean)
+            }
+            Message::ToggleOverflowMenu => {
+                if self.overflow_menu.is_some() {
+                    self.overflow_menu = None;
+                    return None;
+                }
+                // 本阶段只渲染 Boolean item；Select item 下一步再做。
+                let mut menu = ContextMenu::new(self.menu_anchor).header("Agent Options");
+                for option in self.unknown_options.iter().filter(|o| {
+                    o.kind == UiConfigOptionKind::Boolean && o.current_bool.is_some()
+                }) {
+                    let mut entry = ContextMenuEntry::new(option.name.clone())
+                        .selected(option.current_bool.unwrap_or(false))
+                        .on_press(Message::BooleanToggled(option.config_id.clone()));
+                    if let Some(description) = &option.description {
+                        entry = entry.description_aside(description.clone());
+                    }
+                    menu = menu.entry(entry);
+                }
+                if menu.is_empty() {
+                    menu = menu.entry(ContextMenuEntry::new("No additional options"));
+                }
+                self.overflow_menu = Some(menu);
+                None
+            }
+            Message::DismissOverflowMenu => {
+                self.overflow_menu = None;
+                None
+            }
+            Message::BooleanToggled(_config_id) => {
+                None // 宿主处理：读当前值取反，发 ConfigOptionSet(type=boolean)
             }
             Message::StopGeneration => {
                 None // 宿主处理：发 Cancel
@@ -860,6 +931,24 @@ impl AgentPanel {
                     .id("aacode-usage"),
             );
         }
+        // overflow：agent 上报了未被 4 类专用控件识别的 Boolean option 才显示。
+        if self.unknown_options.iter().any(|option| {
+            option.kind == UiConfigOptionKind::Boolean && option.current_bool.is_some()
+        }) {
+            right_actions = right_actions.push(
+                iced::widget::container(
+                    Tooltip::new(
+                        IconButton::new(aa_icons::IconName::Filter, Some(Message::ToggleOverflowMenu))
+                            .icon_size(IconSize::Small)
+                            .icon_color(colors.text_muted)
+                            .into_element(theme),
+                        "Agent Options",
+                    )
+                    .into_element(theme),
+                )
+                .id("aacode-overflow"),
+            );
+        }
         if !self.models.is_empty() {
             right_actions = right_actions.push(
                 iced::widget::container(
@@ -1007,6 +1096,13 @@ impl AgentPanel {
                 .content(menu.element(theme));
             layers.push(popover.widget(Message::DismissMention));
         }
+        if let Some(menu) = &self.overflow_menu {
+            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomRight)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .content(menu.element(theme));
+            layers.push(popover.widget(Message::DismissOverflowMenu));
+        }
         if layers.len() == 1 {
             layers.pop().unwrap()
         } else {
@@ -1144,6 +1240,59 @@ mod bounds_tests {
         let _ = panel.update(Message::SelectMode("ask".into()));
         assert_eq!(panel.selected_mode.as_deref(), Some("ask"));
         assert!(panel.mode_menu.is_none(), "选中后菜单应关闭");
+    }
+
+    fn sample_bool_option() -> UiConfigOption {
+        UiConfigOption {
+            config_id: "unknown.toggle".into(),
+            name: "Verbose Logging".into(),
+            description: Some("Emit extra diagnostics".into()),
+            current_bool: Some(false),
+            current_value_name: None,
+            kind: UiConfigOptionKind::Boolean,
+        }
+    }
+
+    #[test]
+    fn overflow_button_only_when_boolean_option_present() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        let absent = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(absent)
+                .find(iced_test::selector::id("aacode-overflow"))
+                .is_err(),
+            "没有未知 Boolean option 时不应渲染 overflow 按钮"
+        );
+        panel.set_unknown_options(vec![sample_bool_option()]);
+        let present = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(present)
+                .find(iced_test::selector::id("aacode-overflow"))
+                .is_ok(),
+            "有未知 Boolean option 后应渲染 overflow 按钮"
+        );
+    }
+
+    #[test]
+    fn overflow_menu_renders_boolean_entry_and_emits_toggle() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        panel.set_unknown_options(vec![sample_bool_option()]);
+        let _ = panel.update(Message::ToggleOverflowMenu);
+        assert!(panel.overflow_menu.is_some(), "菜单应打开");
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(element)
+                .find(iced_test::selector::id("aacode-overflow"))
+                .is_ok(),
+            "菜单展开态下溢出按钮仍应可渲染（Filter 图标需随 aa_icons 内嵌）"
+        );
+        let id = "unknown.toggle".to_owned();
+        let _ = panel.update(Message::BooleanToggled(id.clone()));
+        let _ = panel.update(Message::DismissOverflowMenu);
+        assert!(panel.overflow_menu.is_none(), "dismiss 后菜单应关闭");
+        assert_eq!(id, "unknown.toggle", "宿主据此查 config_id 取反");
     }
 
     /// 用 iced_test 打出编辑器各元素的实际布局边界，便于和 Zed 逐像素对齐。

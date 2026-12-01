@@ -368,6 +368,20 @@ impl App {
         });
     }
 
+    /// 直接按 config_id 发一个 Boolean 选择（overflow 菜单用；值由调用方给出）。
+    fn send_config_bool(&self, config_id: &str, value: bool) {
+        let Some(thread_id) = self.sessions.current.clone() else {
+            return;
+        };
+        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
+            thread_id,
+            choice: acp_types::ConfigOptionChoice {
+                config_id: config_id.to_owned(),
+                value: acp_types::ConfigOptionValueChoice::Boolean { value },
+            },
+        });
+    }
+
     fn update_agent_panel(&mut self, message: acp_ui::Message) -> Task<Message> {
         use threads::Message as SessionsMessage;
         match message {
@@ -436,20 +450,38 @@ impl App {
                     if let Some(options) = self.sessions.config_options.get(&thread_id) {
                         if let Some(option) = options.iter().find(|o| o.category == "speed") {
                             if let acp_types::ConfigOptionKind::Boolean { current_value } = &option.kind {
-                                self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
-                                    thread_id,
-                                    choice: acp_types::ConfigOptionChoice {
-                                        config_id: option.config_id.clone(),
-                                        value: acp_types::ConfigOptionValueChoice::Boolean {
-                                            value: !current_value,
-                                        },
-                                    },
-                                });
+                                self.send_config_bool(&option.config_id, !current_value);
                             }
                         }
                     }
                 }
                 task
+            }
+            acp_ui::Message::ToggleOverflowMenu => {
+                self.update_sessions(SessionsMessage::ToggleOverflowMenu)
+            }
+            acp_ui::Message::DismissOverflowMenu => {
+                self.update_sessions(SessionsMessage::DismissOverflowMenu)
+            }
+            acp_ui::Message::BooleanToggled(config_id) => {
+                // 从当前会话的整包 options 里按 config_id 找当前值，取反后发回。
+                let mut next = None;
+                if let Some(thread_id) = self.sessions.current.clone() {
+                    if let Some(option) = self
+                        .sessions
+                        .config_options
+                        .get(&thread_id)
+                        .and_then(|options| options.iter().find(|o| o.config_id == config_id))
+                    {
+                        if let acp_types::ConfigOptionKind::Boolean { current_value } = &option.kind {
+                            next = Some(!current_value);
+                        }
+                    }
+                }
+                if let Some(value) = next {
+                    self.send_config_bool(&config_id, value);
+                }
+                self.update_sessions(SessionsMessage::BooleanToggled(config_id))
             }
             acp_ui::Message::HoverExpand(hovered) => {
                 self.update_sessions(SessionsMessage::HoverExpand(hovered))
@@ -1381,6 +1413,36 @@ mod tests {
             ),
         )));
         assert!(!app.sessions.panels.contains_key("s9"));
+    }
+
+    /// overflow 菜单里点一个未知 category 的 Boolean option：宿主按 config_id
+    /// 从整包 options 取当前值、取反后发 ConfigOptionSet（Boolean choice）。
+    #[test]
+    fn overflow_boolean_toggle_sends_negated_config_option_set() {
+        let (mut app, mut outgoing) = connect_test_server();
+        app.sessions.current = Some("s1".into());
+        app.sessions.config_options.insert(
+            "s1".into(),
+            vec![acp_types::ConfigOption {
+                config_id: "custom.verbose".into(),
+                name: "Verbose Logging".into(),
+                description: None,
+                category: "experimental".into(),
+                kind: acp_types::ConfigOptionKind::Boolean {
+                    current_value: false,
+                },
+            }],
+        );
+        let _ = app.update(Message::AgentPanel(acp_ui::Message::BooleanToggled(
+            "custom.verbose".into(),
+        )));
+        assert!(matches!(
+            outgoing.try_recv(),
+            Ok(aacode_contracts::ClientMethod::ConfigOptionSet { thread_id, choice })
+                if thread_id == "s1"
+                    && choice.config_id == "custom.verbose"
+                    && choice.value == acp_types::ConfigOptionValueChoice::Boolean { value: true }
+        ));
     }
 
     fn connect_test_server() -> (

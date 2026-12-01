@@ -819,6 +819,33 @@ impl App {
                 acp_types::ConfigOptionKind::Boolean { current_value } => Some(*current_value),
                 _ => None,
             });
+        // 其余 category 的 option 不被 4 类专用控件消费，收进 overflow 菜单。
+        let known = ["model", "thought_level", "mode", "speed"];
+        let unknown_options: Vec<acp_ui::UiConfigOption> = options
+            .iter()
+            .filter(|option| !known.contains(&option.category.as_str()))
+            .map(|option| {
+                let (current_bool, current_value_name, kind) = match &option.kind {
+                    acp_types::ConfigOptionKind::Boolean { current_value } => {
+                        (Some(*current_value), None, acp_ui::UiConfigOptionKind::Boolean)
+                    }
+                    acp_types::ConfigOptionKind::Select { current_value, .. } => {
+                        (None, current_value.clone(), acp_ui::UiConfigOptionKind::Select)
+                    }
+                    acp_types::ConfigOptionKind::Other => {
+                        (None, None, acp_ui::UiConfigOptionKind::Other)
+                    }
+                };
+                acp_ui::UiConfigOption {
+                    config_id: option.config_id.clone(),
+                    name: option.name.clone(),
+                    description: option.description.clone(),
+                    current_bool,
+                    current_value_name,
+                    kind,
+                }
+            })
+            .collect();
         if let Some(panel) = self.sessions.panels.get_mut(&thread_id) {
             panel.set_thought_level(thought_level);
             if let Some(id) = model_id {
@@ -826,6 +853,7 @@ impl App {
             }
             panel.set_fast_mode(fast_mode);
             panel.set_modes(modes, mode_current);
+            panel.set_unknown_options(unknown_options);
         }
         self.sessions.config_options.insert(thread_id, options);
     }
