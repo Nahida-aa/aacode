@@ -232,7 +232,46 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         web_font: web_font.map(|(_, font)| font),
     });
 
+    // dev 共享 server（桌面端拉起，允许多开）：按在线客户端数决定何时退出。
+    if std::env::var_os(EXIT_WITH_CLIENTS_ENV).is_some() {
+        watch_clients_and_exit(Arc::clone(&state.hub));
+    }
+
     http::serve(listener, state, web_dir).await
+}
+
+/// 多个桌面端共享一个本机 server 时，server 的寿命取所有客户端的并集。
+const EXIT_WITH_CLIENTS_ENV: &str = "AACODE_SERVER_EXIT_WITH_CLIENTS";
+
+/// 等第一个客户端连上之后，连续这么久一个客户端都没有就自己退出。
+const IDLE_EXIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// dev 共享 server 的生命周期：多开桌面端没问题，全部关掉也不留孤儿进程。
+///
+/// 不跟着某个桌面端进程走（那会让先启动的那个变成唯一「主人」），而是看在线客户端：
+/// 从没见过客户端时不退出（桌面端可能还在启动），见过之后等 [`IDLE_EXIT`] 仍为空就退。
+fn watch_clients_and_exit(hub: Arc<Hub>) {
+    tokio::spawn(async move {
+        let mut seen_client = false;
+        let mut empty_since: Option<std::time::Instant> = None;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if hub.connection_count() > 0 {
+                seen_client = true;
+                empty_since = None;
+                continue;
+            }
+            if !seen_client {
+                continue;
+            }
+            let since = *empty_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= IDLE_EXIT {
+                eprintln!("没有客户端了，退出（dev 共享 server）");
+                // 直接退：agent 子进程的 stdio 随之关闭，不必另走清理路径。
+                std::process::exit(0);
+            }
+        }
+    });
 }
 
 /// 本机对外地址：UDP `connect` 只让内核选出口网卡，不会真的发包。

@@ -93,6 +93,15 @@ impl Hub {
             .remove(&connection);
     }
 
+    /// 已认证在线的连接数（dev 共享 server 用于判断「还有没有客户端」）。
+    pub fn connection_count(&self) -> usize {
+        self.inner
+            .lock()
+            .expect("hub 锁被污染")
+            .connections
+            .len()
+    }
+
     /// 登记一条流并进入缓冲。同一连接对同一作用域只保留一条流：重订阅替换旧的
     /// （客户端重连后重新订阅同一个线程就是这个路径）。
     pub fn subscribe(&self, connection: u64, stream: u64, scope: StreamScope) -> bool {

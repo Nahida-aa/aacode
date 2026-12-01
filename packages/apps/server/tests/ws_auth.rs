@@ -42,6 +42,11 @@ impl Server {
 
     /// `bind` / `managed` 决定认证策略：桌面端拉起 + loopback = `DesktopManagedLocal`。
     async fn spawn(bind: &str, managed: bool) -> Self {
+        Self::spawn_with(bind, managed, &[]).await
+    }
+
+    /// 同上，额外带环境变量（例如 dev 共享 server 的自退出开关）。
+    async fn spawn_with(bind: &str, managed: bool, envs: &[(&str, &str)]) -> Self {
         let home = std::env::temp_dir().join(format!(
             "aacode-ws-test-{}-{}",
             std::process::id(),
@@ -62,6 +67,9 @@ impl Server {
         if managed {
             // 与桌面端 `local_server.rs` 拉起的子进程一致。
             command.env("AACODE_SERVER_MANAGED_BY", "desktop");
+        }
+        for (key, value) in envs {
+            command.env(key, value);
         }
         let mut child = command.spawn().expect("启动 aacode-server");
 
@@ -550,4 +558,38 @@ async fn loopback_trusting_bootstrap_has_no_pairing_code() {
     let server = Server::spawn("127.0.0.1", false).await;
     let bootstrap = bootstrap(&server).await;
     assert!(bootstrap.pairing_code.is_none());
+}
+
+/// dev 共享 server：多个客户端（多个桌面端）可以同时在线；只断开一个时它继续服务，
+/// 全部断开后自己退出，不留孤儿进程。
+#[tokio::test]
+async fn shared_server_serves_many_clients_and_quits_after_last_leaves() {
+    let mut server = Server::spawn_with(
+        "127.0.0.1",
+        true,
+        &[("AACODE_SERVER_EXIT_WITH_CLIENTS", "1")],
+    )
+    .await;
+    // 桌面端的凭据来自引导文件（同一 token → 同一个 client 记录），这里照抄。
+    let token = bootstrap(&server).await.token;
+
+    let mut first = Client::connect(server.port).await;
+    let mut second = Client::connect(server.port).await;
+    assert!(authenticate(&mut first, &token, "one@127.0.0.1").await.ok);
+    assert!(authenticate(&mut second, &token, "two@127.0.0.1").await.ok);
+
+    // 只断开一个：server 还有客户端，不该退出。
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        server.child.try_wait().expect("查询子进程").is_none(),
+        "还有客户端在线时 server 不该退出"
+    );
+
+    // 全部断开：等它自己退出。
+    drop(second);
+    assert!(
+        timeout(Duration::from_secs(15), server.child.wait()).await.is_ok(),
+        "最后一个客户端断开后 server 应自行退出"
+    );
 }

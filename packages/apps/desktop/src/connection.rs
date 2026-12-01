@@ -198,11 +198,22 @@ impl App {
                     // 版本不一致只在 stable 之间提示：dev 版本串带各自的编译时刻，永远不会相等。
                     // 兼容性不看版本号（那是 protocol_version 的活），这里只回答「谁更新」。
                     let client_version = crate::version::app_version();
+                    // dev 下版本串不同 = 正在跑的是别的构建（例如只重编了 server，而它还被
+                    // 某个桌面端复用着），提示一下比让人怀疑「改了没生效」好。
+                    let dev_stale = descriptor.channel == crate::version::channel()
+                        && descriptor.version != client_version;
                     let version_note =
                         if descriptor.channel == aacode_contracts::ServerChannel::Dev
                             || crate::version::channel() == aacode_contracts::ServerChannel::Dev
                         {
-                            format!(" · v{} · dev", descriptor.version)
+                            if dev_stale {
+                                format!(
+                                    " · v{} · dev（与客户端构建不同，重启 server 后生效）",
+                                    descriptor.version
+                                )
+                            } else {
+                                format!(" · v{} · dev", descriptor.version)
+                            }
                         } else {
                             match aacode_contracts::compare_versions(
                                 &descriptor.version,

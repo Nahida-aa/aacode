@@ -63,75 +63,34 @@ fn existing_server() -> Option<LocalBootstrap> {
     read_bootstrap(&bootstrap_path()).filter(|bootstrap| probe_reachable(&bootstrap.host))
 }
 
-/// 若本机 server 已在跑（引导文件有效），直接返回；否则拉起并等它写出引导文件。
+/// 若本机 server 已在跑（引导文件有效），直接复用；否则拉起并等它写出引导文件。
 ///
-/// dev 默认例外：自己起一份（随机端口），因为「已在跑的那个」可能不是这次构建的；
-/// 想连手动启动的 server 时用 `AACODE_ATTACH_LOCAL=1`（`just dev-attach`）。
+/// 本机 server 是**共享的**：dev 允许多个桌面端同时连同一个 server，所以已有就复用，
+/// 不按启动顺序抢「所有权」。dev server 自己在最后一个客户端断开后退出（见 server 的
+/// `AACODE_SERVER_EXIT_WITH_CLIENTS`），所以也不会留下孤儿进程。
+/// attach 模式（dev）要求 server 必须已经在跑。
 pub async fn ensure_local_server() -> Result<StartedServer, String> {
-    let existing = existing_server();
-    if !is_dev() || attach_requested() {
-        if let Some(bootstrap) = existing {
-            eprintln!(
-                "[desktop] 复用已有的本机 server: {} pid={:?}",
-                bootstrap.host, bootstrap.pid
-            );
-            log_web_url(&bootstrap);
-            return Ok(StartedServer {
-                bootstrap,
-                reused: true,
-            });
-        }
-        if is_dev() {
-            // 显式要求 attach 却找不到：报错，而不是悄悄起一个新的让你以为连上了。
-            return Err(
-                "AACODE_ATTACH_LOCAL=1 但没有可用的本机 server：先在另一个终端启动 aacode-server"
-                    .into(),
-            );
-        }
-        return spawn(false).await;
+    if let Some(bootstrap) = existing_server() {
+        eprintln!(
+            "[desktop] 复用已有的本机 server: {} pid={:?}",
+            bootstrap.host, bootstrap.pid
+        );
+        log_web_url(&bootstrap);
+        return Ok(StartedServer {
+            bootstrap,
+            reused: true,
+        });
     }
-
-    // dev 默认：自己起。同 home 还有上一轮的 server 就直接换掉——dev 下「复用它」
-    // 正是改完代码看不到效果的根源（见 justfile 顶部注释）：先按 pid 停掉，再起新的。
-    if let Some(bootstrap) = existing {
-        stop_stale_server(&bootstrap).await;
+    if is_dev() && attach_requested() {
+        // 显式要求 attach 却找不到：报错，而不是悄悄起一个新的让你以为连上了。
+        return Err(
+            "AACODE_ATTACH_LOCAL=1 但没有可用的本机 server：先在另一个终端启动 aacode-server"
+                .into(),
+        );
     }
-    // 引导文件可能是残留的（进程已死）：先删掉，避免下面 spawn 的等待循环读到旧内容。
+    // 引导文件可能是残留的（进程已死）：先删掉，避免 spawn 的等待循环读到旧内容。
     let _ = std::fs::remove_file(bootstrap_path());
-    spawn(true).await
-}
-
-/// 停掉同 home 上一轮留下的 server（dev 换新用）。
-///
-/// 不引 libc：和 `just stop` 一样走 `kill` 命令，先 TERM，等不到端口释放再 KILL。
-/// 等端口释放是必要的：新进程抢不到 home 锁会直接退出。
-async fn stop_stale_server(bootstrap: &LocalBootstrap) {
-    let Some(pid) = bootstrap.pid else {
-        return;
-    };
-    eprintln!(
-        "[desktop] 换掉上一轮的 server: pid={pid} host={}",
-        bootstrap.host
-    );
-    let terminated = std::process::Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
-    if !terminated {
-        return;
-    }
-    for _ in 0..25 {
-        if !probe_reachable(&bootstrap.host) {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
-    let _ = std::process::Command::new("kill")
-        .args(["-KILL", &pid.to_string()])
-        .status();
-    // 给它一点时间释放端口与 flock。
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    spawn(is_dev()).await
 }
 
 /// 拉起 server 并等它写出引导文件。
@@ -147,11 +106,16 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
     // 标记「由桌面端拉起」：配合 --bind=127.0.0.1 时认证策略升级为本机专用
     // （DesktopManagedLocal，变量名见 server 的 auth/policy.rs）。
     command.env("AACODE_SERVER_MANAGED_BY", "desktop");
+    if dev {
+        // dev 的 server 被多个桌面端共享：寿命交给它自己（最后一个客户端断开后退出）。
+        command.env("AACODE_SERVER_EXIT_WITH_CLIENTS", "1");
+    }
     let mut child = command
         // 不继承桌面端的 stdout/stderr：否则子进程会让测试/终端一直等管道 EOF。
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
+        // dev 不跟某个桌面端绑死：关掉一个桌面端不等于没人用了（其余客户端还在连）。
+        .kill_on_drop(!dev)
         .spawn()
         .map_err(|error| format!("启动 {} 失败: {error}", binary.display()))?;
 
@@ -207,7 +171,14 @@ fn web_dist_built() -> bool {
 }
 
 /// 应用退出时调用：杀掉我们拉起的 server（static 里的 Child 不会自动 Drop）。
-pub fn stop_local_server() {    if let Some(mut child) = CHILD.lock().expect("server child 锁被污染").take() {
+pub fn stop_local_server() {
+    // dev 的 server 是多个桌面端共享的：关掉一个桌面端不代表没人用了，
+    // 交给它自己在最后一个客户端断开后退出（server 的 EXIT_WITH_CLIENTS）。
+    if is_dev() {
+        *CHILD.lock().expect("server child 锁被污染") = None;
+        return;
+    }
+    if let Some(mut child) = CHILD.lock().expect("server child 锁被污染").take() {
         let _ = child.start_kill();
     }
     if std::mem::replace(&mut *SPAWNED.lock().expect("spawned 锁被污染"), false) {
