@@ -19,6 +19,13 @@ pub struct UiUsage {
     pub cost: Option<(f64, String)>,
 }
 
+/// Select option 的一个候选值：`value` 发给 server，`name` 用于显示。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiConfigOptionValue {
+    pub value: String,
+    pub name: String,
+}
+
 /// 一个未被 4 类专用控件（model/thought_level/mode/speed）识别的 config option。
 /// 由宿主从 `ThreadEvent::ConfigOptions` 整包里筛出来，交给 overflow 菜单渲染。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,9 +35,11 @@ pub struct UiConfigOption {
     pub description: Option<String>,
     /// Boolean option 的当前值（仅 `kind=Boolean` 时有意义）。
     pub current_bool: Option<bool>,
-    /// Select option 的当前选中 value（本阶段只记录，不渲染）。
+    /// Select option 的当前选中 value id（仅 `kind=Select` 时有意义）。
     pub current_value_name: Option<String>,
-    /// UI 侧种类标记（Boolean / Select），供下一阶段渲染 Select 用。
+    /// Select option 的候选值（仅 `kind=Select` 时有意义）。
+    pub select_values: Vec<UiConfigOptionValue>,
+    /// UI 侧种类标记（Boolean / Select），供 overflow 菜单选择渲染形态。
     pub kind: UiConfigOptionKind,
 }
 
@@ -89,6 +98,8 @@ pub enum Message {
     DismissOverflowMenu,
     /// 点击 overflow 里的 Boolean option；值由宿主读取后取反发回 server。
     BooleanToggled(String),
+    /// 点击 overflow 里 Select option 的某个候选值；value 是 ACP value id。
+    SelectOptionValue { config_id: String, value: String },
     /// 停止当前回合（Zed Stop Generation）。
     StopGeneration,
     HoverExpand(bool),
@@ -517,18 +528,60 @@ impl AgentPanel {
                     self.overflow_menu = None;
                     return None;
                 }
-                // 本阶段只渲染 Boolean item；Select item 下一步再做。
                 let mut menu = ContextMenu::new(self.menu_anchor).header("Agent Options");
-                for option in self.unknown_options.iter().filter(|o| {
-                    o.kind == UiConfigOptionKind::Boolean && o.current_bool.is_some()
-                }) {
-                    let mut entry = ContextMenuEntry::new(option.name.clone())
-                        .selected(option.current_bool.unwrap_or(false))
-                        .on_press(Message::BooleanToggled(option.config_id.clone()));
-                    if let Some(description) = &option.description {
-                        entry = entry.description_aside(description.clone());
+                for option in &self.unknown_options {
+                    let entry = match option.kind {
+                        UiConfigOptionKind::Boolean if option.current_bool.is_some() => {
+                            let mut entry = ContextMenuEntry::new(option.name.clone())
+                                .selected(option.current_bool.unwrap_or(false))
+                                .on_press(Message::BooleanToggled(option.config_id.clone()));
+                            if let Some(description) = &option.description {
+                                entry = entry.description_aside(description.clone());
+                            }
+                            Some(entry)
+                        }
+                        UiConfigOptionKind::Select if !option.select_values.is_empty() => {
+                            // Zed config_options.rs:391-396：父项 label = "name: 当前显示名"。
+                            let current_name = option.current_value_name.as_deref().and_then(
+                                |current| {
+                                    option
+                                        .select_values
+                                        .iter()
+                                        .find(|value| value.value == current)
+                                        .map(|value| value.name.clone())
+                                },
+                            );
+                            let label = current_name.map_or_else(
+                                || option.name.clone(),
+                                |name| format!("{}: {}", option.name, name),
+                            );
+                            // 本阶段平铺全部候选值（Zed 阈值 5 以下也不搜索）。
+                            let children = option
+                                .select_values
+                                .iter()
+                                .map(|value| {
+                                    ContextMenuEntry::new(value.name.clone())
+                                        .selected(
+                                            option.current_value_name.as_deref()
+                                                == Some(value.value.as_str()),
+                                        )
+                                        .on_press(Message::SelectOptionValue {
+                                            config_id: option.config_id.clone(),
+                                            value: value.value.clone(),
+                                        })
+                                })
+                                .collect();
+                            let mut entry = ContextMenuEntry::new(label).submenu(children);
+                            if let Some(description) = &option.description {
+                                entry = entry.description_aside(description.clone());
+                            }
+                            Some(entry)
+                        }
+                        _ => None,
+                    };
+                    if let Some(entry) = entry {
+                        menu = menu.entry(entry);
                     }
-                    menu = menu.entry(entry);
                 }
                 if menu.is_empty() {
                     menu = menu.entry(ContextMenuEntry::new("No additional options"));
@@ -542,6 +595,9 @@ impl AgentPanel {
             }
             Message::BooleanToggled(_config_id) => {
                 None // 宿主处理：读当前值取反，发 ConfigOptionSet(type=boolean)
+            }
+            Message::SelectOptionValue { .. } => {
+                None // 宿主处理：按 config_id + value 发 ConfigOptionSet(type=id)
             }
             Message::StopGeneration => {
                 None // 宿主处理：发 Cancel
@@ -931,9 +987,11 @@ impl AgentPanel {
                     .id("aacode-usage"),
             );
         }
-        // overflow：agent 上报了未被 4 类专用控件识别的 Boolean option 才显示。
+        // overflow：agent 上报了未被 4 类专用控件识别的 Boolean/Select option 才显示。
         if self.unknown_options.iter().any(|option| {
-            option.kind == UiConfigOptionKind::Boolean && option.current_bool.is_some()
+            (option.kind == UiConfigOptionKind::Boolean && option.current_bool.is_some())
+                || (option.kind == UiConfigOptionKind::Select
+                    && !option.select_values.is_empty())
         }) {
             right_actions = right_actions.push(
                 iced::widget::container(
@@ -1249,7 +1307,24 @@ mod bounds_tests {
             description: Some("Emit extra diagnostics".into()),
             current_bool: Some(false),
             current_value_name: None,
+            select_values: Vec::new(),
             kind: UiConfigOptionKind::Boolean,
+        }
+    }
+
+    fn sample_select_option() -> UiConfigOption {
+        UiConfigOption {
+            config_id: "unknown.select".into(),
+            name: "Permission Mode".into(),
+            description: Some("How tools are approved".into()),
+            current_bool: None,
+            current_value_name: Some("plan".into()),
+            select_values: vec![
+                UiConfigOptionValue { value: "default".into(), name: "Default".into() },
+                UiConfigOptionValue { value: "plan".into(), name: "Plan".into() },
+                UiConfigOptionValue { value: "bypass".into(), name: "Bypass".into() },
+            ],
+            kind: UiConfigOptionKind::Select,
         }
     }
 
@@ -1272,6 +1347,65 @@ mod bounds_tests {
                 .is_ok(),
             "有未知 Boolean option 后应渲染 overflow 按钮"
         );
+    }
+
+    #[test]
+    fn overflow_button_shows_for_select_option() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        panel.set_unknown_options(vec![sample_select_option()]);
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(element)
+                .find(iced_test::selector::id("aacode-overflow"))
+                .is_ok(),
+            "有未知 Select option 后应渲染 overflow 按钮"
+        );
+    }
+
+    #[test]
+    fn overflow_menu_builds_select_submenu_with_selected_child() {
+        let mut panel = AgentPanel::new("test");
+        panel.set_unknown_options(vec![sample_select_option()]);
+        let _ = panel.update(Message::ToggleOverflowMenu);
+        let menu = panel.overflow_menu.as_ref().expect("菜单应打开");
+
+        // Message 不含 PartialEq（编辑器 Action 无法比较），用 Debug 输出断言
+        // 父项 label、子项 selected 与点击携带的 Id choice。
+        let debug = format!("{menu:?}");
+        let expected_parent =
+            "label: \"Permission Mode: Plan\"".to_owned();
+        assert!(debug.contains(&expected_parent), "父项 label 应为 name: 当前显示名");
+        assert!(
+            debug.contains("description_aside: Some(\"How tools are approved\")"),
+            "父项应带 description_aside"
+        );
+        assert!(debug.contains("submenu: Some(["), "父项应展开为子菜单");
+        // 当前值 Plan 勾选；三个子项分别携带 config_id + value id。
+        for (name, value, selected) in [
+            ("Default", "default", false),
+            ("Plan", "plan", true),
+            ("Bypass", "bypass", false),
+        ] {
+            let child = format!(
+                "label: \"{name}\", message: Some(SelectOptionValue {{ config_id: \"unknown.select\", value: \"{value}\" }}), disabled: false, selected: {selected}"
+            );
+            assert!(debug.contains(&child), "子项 {name} 应勾选={selected} 且携带 Id choice，实际: {debug}");
+        }
+    }
+
+    #[test]
+    fn overflow_menu_closes_after_select_value_and_dismiss() {
+        let mut panel = AgentPanel::new("test");
+        panel.set_unknown_options(vec![sample_select_option()]);
+        let _ = panel.update(Message::ToggleOverflowMenu);
+        assert!(panel.overflow_menu.is_some(), "菜单应打开");
+        let _ = panel.update(Message::SelectOptionValue {
+            config_id: "unknown.select".into(),
+            value: "bypass".into(),
+        });
+        let _ = panel.update(Message::DismissOverflowMenu);
+        assert!(panel.overflow_menu.is_none(), "选中后菜单应关闭");
     }
 
     #[test]

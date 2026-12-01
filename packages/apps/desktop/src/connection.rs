@@ -825,15 +825,27 @@ impl App {
             .iter()
             .filter(|option| !known.contains(&option.category.as_str()))
             .map(|option| {
-                let (current_bool, current_value_name, kind) = match &option.kind {
+                let (current_bool, current_value_name, select_values, kind) = match &option.kind {
                     acp_types::ConfigOptionKind::Boolean { current_value } => {
-                        (Some(*current_value), None, acp_ui::UiConfigOptionKind::Boolean)
+                        (Some(*current_value), None, Vec::new(), acp_ui::UiConfigOptionKind::Boolean)
                     }
-                    acp_types::ConfigOptionKind::Select { current_value, .. } => {
-                        (None, current_value.clone(), acp_ui::UiConfigOptionKind::Select)
-                    }
+                    acp_types::ConfigOptionKind::Select {
+                        current_value,
+                        options,
+                    } => (
+                        None,
+                        current_value.clone(),
+                        options
+                            .iter()
+                            .map(|value| acp_ui::UiConfigOptionValue {
+                                value: value.value.clone(),
+                                name: value.name.clone(),
+                            })
+                            .collect(),
+                        acp_ui::UiConfigOptionKind::Select,
+                    ),
                     acp_types::ConfigOptionKind::Other => {
-                        (None, None, acp_ui::UiConfigOptionKind::Other)
+                        (None, None, Vec::new(), acp_ui::UiConfigOptionKind::Other)
                     }
                 };
                 acp_ui::UiConfigOption {
@@ -842,6 +854,7 @@ impl App {
                     description: option.description.clone(),
                     current_bool,
                     current_value_name,
+                    select_values,
                     kind,
                 }
             })

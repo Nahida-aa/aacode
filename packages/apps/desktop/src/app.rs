@@ -368,6 +368,20 @@ impl App {
         });
     }
 
+    /// 直接按 config_id 发一个 value id 选择（overflow 菜单里 Select option 用）。
+    fn send_config_id(&self, config_id: &str, value: String) {
+        let Some(thread_id) = self.sessions.current.clone() else {
+            return;
+        };
+        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
+            thread_id,
+            choice: acp_types::ConfigOptionChoice {
+                config_id: config_id.to_owned(),
+                value: acp_types::ConfigOptionValueChoice::Id { value },
+            },
+        });
+    }
+
     /// 直接按 config_id 发一个 Boolean 选择（overflow 菜单用；值由调用方给出）。
     fn send_config_bool(&self, config_id: &str, value: bool) {
         let Some(thread_id) = self.sessions.current.clone() else {
@@ -481,7 +495,16 @@ impl App {
                 if let Some(value) = next {
                     self.send_config_bool(&config_id, value);
                 }
-                self.update_sessions(SessionsMessage::BooleanToggled(config_id))
+                let task = self.update_sessions(SessionsMessage::BooleanToggled(config_id));
+                Task::batch([task, self.update_sessions(SessionsMessage::DismissOverflowMenu)])
+            }
+            acp_ui::Message::SelectOptionValue { config_id, value } => {
+                self.send_config_id(&config_id, value.clone());
+                let task = self.update_sessions(SessionsMessage::SelectOptionValue {
+                    config_id,
+                    value,
+                });
+                Task::batch([task, self.update_sessions(SessionsMessage::DismissOverflowMenu)])
             }
             acp_ui::Message::HoverExpand(hovered) => {
                 self.update_sessions(SessionsMessage::HoverExpand(hovered))
@@ -1443,6 +1466,30 @@ mod tests {
                     && choice.config_id == "custom.verbose"
                     && choice.value == acp_types::ConfigOptionValueChoice::Boolean { value: true }
         ));
+    }
+
+    /// overflow 菜单里点一个未知 category 的 Select option：宿主按 config_id + value
+    /// 发 ConfigOptionSet（Id choice）。
+    #[test]
+    fn overflow_select_value_sends_id_config_option_set() {
+        let (mut app, mut outgoing) = connect_test_server();
+        app.sessions.current = Some("s1".into());
+        let _ = app.update(Message::AgentPanel(acp_ui::Message::SelectOptionValue {
+            config_id: "custom.mode".into(),
+            value: "plan".into(),
+        }));
+        let sent = outgoing.try_recv().expect("应发出 ConfigOptionSet");
+        match sent {
+            aacode_contracts::ClientMethod::ConfigOptionSet { thread_id, choice } => {
+                assert_eq!(thread_id, "s1");
+                assert_eq!(choice.config_id, "custom.mode");
+                assert_eq!(
+                    choice.value,
+                    acp_types::ConfigOptionValueChoice::Id { value: "plan".into() }
+                );
+            }
+            other => panic!("期望 ConfigOptionSet，实际 {other:?}"),
+        }
     }
 
     fn connect_test_server() -> (

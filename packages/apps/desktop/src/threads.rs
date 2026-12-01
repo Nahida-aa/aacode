@@ -92,6 +92,7 @@ pub enum Message {
     ToggleOverflowMenu,
     DismissOverflowMenu,
     BooleanToggled(String),
+    SelectOptionValue { config_id: String, value: String },
     StopGeneration,
     SelectModel(String),
     SelectThoughtLevel(String),
@@ -321,6 +322,11 @@ impl App {
             Message::BooleanToggled(config_id) => {
                 self.active_panel_mut()
                     .update(acp_ui::Message::BooleanToggled(config_id));
+                Task::none()
+            }
+            Message::SelectOptionValue { config_id, value } => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::SelectOptionValue { config_id, value });
                 Task::none()
             }
             Message::StopGeneration => Task::none(), // 宿主处理：发 Cancel
