@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use aacode_transport::{CommandSender, ConnectError, Endpoint, RemoteConnection};
 use aacode_contracts::{
-    ClientFrame, ClientInfo, ClientKind, ClientMessage, HostFrame, HostMessage, ServerDescriptor,
+    ClientInfo, ClientKind, ClientMethod, ServerDescriptor, ServerFrame,
 };
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
@@ -188,8 +188,8 @@ pub enum ConnectionState {
 #[derive(Debug, Clone)]
 pub enum Event {
     StateChanged(ConnectionState),
-    /// 已认证连接上的服务端帧（请求应答 / 推送）。
-    Host(HostFrame),
+    /// 已认证连接上的服务端帧（一元应答 / 订阅流项）。
+    Host(ServerFrame),
     /// 不可重试的失败（凭据被拒 / 协议或身份不匹配）：supervisor 已退出，
     /// 需要用户重新配对或改地址。
     Failed { reason: String },
@@ -229,14 +229,14 @@ impl RetryPolicy {
 /// 调用方手里的命令句柄：连接没就绪时命令先进队列，就绪后按序下发。
 #[derive(Debug, Clone)]
 pub struct ConnectionHandle {
-    commands: mpsc::UnboundedSender<ClientMessage>,
+    commands: mpsc::UnboundedSender<ClientMethod>,
 }
 
 impl ConnectionHandle {
     /// 发命令；`Err` 表示 supervisor 已退出（连接不可恢复）。
-    pub fn send(&self, message: ClientMessage) -> Result<(), String> {
+    pub fn send(&self, method: ClientMethod) -> Result<(), String> {
         self.commands
-            .send(message)
+            .send(method)
             .map_err(|_| "连接已停止，命令未发送".to_owned())
     }
 }
@@ -263,7 +263,7 @@ pub struct ConnectionManager<C: Connector, S: Storage> {
     credentials: Credentials<S>,
     policy: RetryPolicy,
     events: mpsc::UnboundedSender<Event>,
-    commands: mpsc::UnboundedReceiver<ClientMessage>,
+    commands: mpsc::UnboundedReceiver<ClientMethod>,
 }
 
 impl<C: Connector, S: Storage> ConnectionManager<C, S> {
@@ -462,6 +462,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::MemoryStorage;
+    use aacode_contracts::{ClientRequest, ResponseResult};
 
     #[derive(Debug, Clone)]
     enum Step {
@@ -473,8 +474,8 @@ mod tests {
     /// server 端：往 `events` 推帧，从 `commands` 收客户端帧。
     struct Peer {
         /// `None` = 模拟掉线（发送端已丢弃）。
-        events: Option<mpsc::UnboundedSender<HostFrame>>,
-        commands: mpsc::UnboundedReceiver<ClientFrame>,
+        events: Option<mpsc::UnboundedSender<ServerFrame>>,
+        commands: mpsc::UnboundedReceiver<ClientRequest>,
     }
 
     #[derive(Clone, Default)]
@@ -503,22 +504,22 @@ mod tests {
             self.peers.lock().unwrap_or_else(PoisonError::into_inner)
         }
 
-        fn push_event(&self, index: usize, message: HostMessage) {
+        fn push_event(&self, index: usize, message: String) {
             let peers = self.peers_guard();
             let sender = peers
                 .get(index)
                 .and_then(|peer| peer.events.as_ref())
                 .expect("连接不存在或已断开");
             sender
-                .send(HostFrame::Event {
-                    scope: aacode_contracts::EventScope::Shell { sequence: 0 },
-                    event: message,
+                .send(ServerFrame::Response {
+                    request_id: 1,
+                    result: ResponseResult::Error { message },
                 })
                 .expect("server 端事件通道已关闭");
         }
 
         /// 等 server 端收到一条命令（manager 还没轮询命令通道时不要抢跑）。
-        async fn take_command(&self, index: usize) -> ClientFrame {
+        async fn take_command(&self, index: usize) -> ClientRequest {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
             loop {
                 {
@@ -608,7 +609,7 @@ mod tests {
                 return Err(error);
             }
             let (events_tx, events_rx) = mpsc::unbounded_channel();
-            let (commands_tx, commands_rx) = mpsc::unbounded_channel::<ClientFrame>();
+            let (commands_tx, commands_rx) = mpsc::unbounded_channel::<ClientRequest>();
             self.peers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -714,26 +715,22 @@ mod tests {
         }
 
         // server → client
-        connector.push_event(
-            0,
-            HostMessage::Error {
-                message: "boom".into(),
-            },
-        );
+        connector.push_event(0, "boom".to_owned());
         match next_event(&mut events).await {
-            Some(Event::Host(HostFrame::Event { event: HostMessage::Error { message }, .. })) => {
-                assert_eq!(message, "boom")
-            }
+            Some(Event::Host(ServerFrame::Response {
+                result: ResponseResult::Error { message },
+                ..
+            })) => assert_eq!(message, "boom"),
             other => panic!("期望 Host，实际 {other:?}"),
         }
 
         // client → server
         handle
-            .send(ClientMessage::ThreadList)
+            .send(ClientMethod::ThreadList)
             .expect("连接就绪后命令应能发出");
         assert!(matches!(
-            connector.take_command(0).await.message,
-            ClientMessage::ThreadList
+            connector.take_command(0).await.method,
+            ClientMethod::ThreadList
         ));
 
         // 目录与凭据都落盘了，并且是分开的 key。
@@ -847,7 +844,7 @@ mod tests {
         let (handle, mut events) = start(connector.clone(), MemoryStorage::default()).await;
 
         // 连接还没就绪就发命令：不该丢，也不该报错。
-        handle.send(ClientMessage::AgentList).unwrap();
+        handle.send(ClientMethod::AgentList).unwrap();
 
         loop {
             match next_event(&mut events).await {
@@ -857,7 +854,7 @@ mod tests {
             }
         }
         let command = connector.take_command(0).await;
-        assert!(matches!(command.message, ClientMessage::AgentList));
+        assert!(matches!(command.method, ClientMethod::AgentList));
     }
 
     #[tokio::test]

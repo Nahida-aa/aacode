@@ -97,10 +97,11 @@ fetchEnvironmentThreadHistoryPage({
 即：**没打开的线程不保留客户端状态，事件直接丢；打开（重新订阅）时用快照 + sequence
 追平。** 丢弃之所以安全，是因为服务端持有权威投影与事件序列（§5）。
 
-对 aacode 的落点：桌面端本来就是一个会话一个 `AgentPanel`（`sessions.panels`），
-所以实时条目按 `thread_id` 落到该会话自己的面板；没打开过的会话不建面板、条目丢弃，
-打开时由 `ThreadOpen` 返回的快照整段补齐（我们没做 cursor 分页，不需要 sequence 追平，
-快照即全量）。
+对 aacode 的落点：v4 已经照这个形状做了——订阅某个线程才收它的流项，客户端持有
+`last_sequence`，`snapshot` 带 `snapshot_sequence`，之后按 `sequence` 严格 +1 追平，
+缺口用 `after_sequence` 续传、重放不了就回 `snapshot-required`。差异只有两处：
+我们的事件日志只在内存、有界裁剪（条目归 agent 所有，进程重启后靠 agent 重放补齐），
+所以没有 t3code 那种基于 SQLite 投影的历史分页。
 
 ## 5. 持久化
 

@@ -1,0 +1,18 @@
+[package]
+name = "aacode_rpc"
+version = "0.1.0"
+edition = "2024"
+
+# 两端共用的 RPC 运行时：服务端 Hub（流注册表 / 背压）+ EventLog（可重放的应用事件）、
+# 客户端请求号与等待者。wire 类型在 aacode_contracts，这里不另立一套。
+# 刻意不带定时器：native 用 tokio、浏览器用 gloo-timers，超时由 transport 决定。
+
+[dependencies]
+aacode_contracts.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+acp_types.workspace = true
+tokio.workspace = true

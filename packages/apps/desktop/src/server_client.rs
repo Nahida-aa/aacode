@@ -6,7 +6,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use aacode_contracts::{ClientMessage, HostFrame, ServerDescriptor};
+use aacode_contracts::{ClientMethod, ServerDescriptor, ServerFrame};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
     ConnectionState, Credentials, Event as RuntimeEvent, RetryPolicy,
@@ -23,10 +23,10 @@ pub enum Event {
     /// 连接就绪：身份 + 命令通道（每次重连成功都会再发一次）。
     Connected {
         descriptor: ServerDescriptor,
-        client_id: String,
-        outgoing: mpsc::UnboundedSender<ClientMessage>,
+        outgoing: mpsc::UnboundedSender<ClientMethod>,
     },
-    Host(HostFrame),
+    /// 已认证连接上的一帧：一元方法的应答，或订阅流的项。
+    Frame(ServerFrame),
     /// 可重试的断开，manager 正在退避重连。
     Reconnecting { attempt: u32, reason: String },
     /// 不可重试的失败（凭据被拒 / 身份或协议不匹配），manager 已停止。
@@ -88,7 +88,7 @@ fn build(recipe: &Recipe) -> BoxStream<'static, Event> {
             );
             let handle = started.handle.clone();
             let mut events = started.events;
-            // UI 侧仍拿普通命令通道（App 里现有的 send 调用不变），这里转给 manager。
+            // UI 侧仍拿普通命令通道，这里转给 manager。
             // 自己留一份 sender：断线时 UI 会把句柄置空，通道不能因此关闭——
             // 关闭意味着「宿主不要这条连接了」，而断线时 manager 还要继续重连。
             let (commands_tx, mut commands_rx) = mpsc::unbounded_channel();
@@ -128,15 +128,15 @@ fn build(recipe: &Recipe) -> BoxStream<'static, Event> {
 async fn forward(
     output: &mut futures_mpsc::Sender<Event>,
     event: RuntimeEvent,
-    commands: &mpsc::UnboundedSender<ClientMessage>,
+    commands: &mpsc::UnboundedSender<ClientMethod>,
 ) -> bool {
     let event = match event {
+        // client_id 只用于 server 侧「谁连过」列表，桌面端不需要它做判断。
         RuntimeEvent::StateChanged(ConnectionState::Ready {
             descriptor,
-            client_id,
+            client_id: _,
         }) => Event::Connected {
             descriptor,
-            client_id,
             outgoing: commands.clone(),
         },
         RuntimeEvent::StateChanged(ConnectionState::Reconnecting { attempt, reason }) => {
@@ -148,7 +148,7 @@ async fn forward(
             | ConnectionState::Connecting
             | ConnectionState::Authenticating,
         ) => return true,
-        RuntimeEvent::Host(message) => Event::Host(message),
+        RuntimeEvent::Host(frame) => Event::Frame(frame),
         RuntimeEvent::Failed { reason } => Event::Failed(reason),
         RuntimeEvent::Warning(message) => Event::Warning(message),
     };

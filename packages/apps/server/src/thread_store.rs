@@ -18,10 +18,10 @@ use acp_types::{
 };
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
-use aacode_contracts::HostMessage;
+use aacode_contracts::{ThreadEvent, ThreadStreamItem};
+use aacode_rpc::{EventLog, Hub};
 
 use crate::agents::AgentRegistry;
-use crate::hub::Hub;
 
 /// 一个线程的所有入口。
 #[derive(Clone)]
@@ -77,6 +77,8 @@ struct StoredThread {
 pub struct ThreadStore {
     /// 连接注册表：线程事件只发给订阅了该线程的连接。
     hub: Arc<Hub>,
+    /// 应用事件日志：线程事件按序号落库，供订阅者续传。
+    log: Arc<EventLog>,
     /// 「agent 名 → 启动配置」的唯一来源：懒连接与重启恢复都走它。
     agents: Arc<AgentRegistry>,
     /// 元数据落盘路径；`None` = 不落盘。
@@ -140,6 +142,7 @@ impl ThreadStore {
     /// 启动加载：只读元数据。条目不在本地，所以这里完全不碰对话内容。
     pub fn load(
         hub: Arc<Hub>,
+        log: Arc<EventLog>,
         agents: Arc<AgentRegistry>,
     ) -> Result<Self, String> {
         let path = store_path()?;
@@ -186,6 +189,7 @@ impl ThreadStore {
         }
         Ok(Self {
             hub,
+            log,
             agents,
             path: Some(path),
             sessions: AsyncMutex::new(sessions),
@@ -256,11 +260,7 @@ impl ThreadStore {
         if options.is_empty() {
             return;
         }
-        let thread_id = id.to_owned();
-        self.publish_thread_event(id, || HostMessage::ThreadConfigOptions {
-            thread_id,
-            options,
-        });
+        self.publish_thread_event(id, || ThreadEvent::ConfigOptions { options });
     }
 
     /// 线程当前条目快照与它对应的修订号。没有实体（还没连过 agent）时为空、序号 0：
@@ -276,21 +276,26 @@ impl ThreadStore {
         }
     }
 
-    /// 发布一条线程级非条目事件：先占一个修订号，再**持线程锁**入队。
+    /// 发布一条线程事件：先占一个修订号，再**持线程锁**入队。
     ///
-    /// 持锁入队是为了让「序号分配 + 入队」成为一个原子步骤：条目也在同一把锁内
-    /// 分配序号并发布，否则两个并发发布者（条目回调 / 权限请求）可能把后一号
-    /// 先送出去，客户端就会把真正靠前的条目当成旧事件丢掉。
+    /// 持锁入队是为了让「序号分配 + 落日志 + 分发」成为一个原子步骤：条目也在同一把锁内
+    /// 分配序号，否则两个并发发布者（条目回调 / 权限请求）可能把后一号先送出去，
+    /// 客户端就会把真正靠前的条目当成旧事件丢掉。
     /// 线程已不在 live（agent 退出 / 已删）时不发——客户端重开时靠快照补齐。
     fn publish_thread_event<F>(&self, id: &str, event: F)
     where
-        F: FnOnce() -> HostMessage,
+        F: FnOnce() -> ThreadEvent,
     {
         let thread = self.live.lock().expect("live 锁被污染").get(id).cloned();
         let Some(thread) = thread else { return };
         let mut thread = thread.lock().expect("thread 锁被污染");
         let sequence = thread.next_revision();
-        self.hub.publish_thread(id, sequence, event());
+        let event = event();
+        self.log.append_thread(id, sequence, event.clone());
+        self.hub.publish_thread(
+            id,
+            ThreadStreamItem::Event { sequence, event },
+        );
     }
 
     pub async fn summary(&self, id: &str) -> Option<ThreadSummary> {
@@ -438,12 +443,18 @@ impl ThreadStore {
     /// 移除线程：pending 直接丢元数据；live 的 drop handle 让 pending
     /// permission/elicitation handler 收到 None 并以 cancelled/decline 结算。
     pub async fn remove(&self, id: &str) {
+        // 先发结束事件再丢实体：其它订阅者据此结算 pending 交互，
+        // 丢掉实体之后就没有序号可用了。
+        self.publish_thread_event(id, || ThreadEvent::ThreadEnded {
+            reason: Some("会话已关闭".to_owned()),
+        });
         self.sessions.lock().await.remove(id);
         self.live.lock().expect("live 锁被污染").remove(id);
         self.meta.lock().expect("meta 锁被污染").remove(id);
         self.agent_session_ids.lock().expect("agent session id 锁被污染").remove(id);
         self.models.lock().expect("model 锁被污染").remove(id);
         self.imported.lock().expect("imported 锁被污染").retain(|_, value| value != id);
+        self.log.forget_thread(id);
         self.persist_or_warn();
     }
 
@@ -469,7 +480,9 @@ impl ThreadStore {
             imported_key,
         }));
         // 实体随连接一起丢掉：下次打开重新连 agent 并重放，内容仍以 agent 为准。
+        // 序号也跟着作废：否则续传的客户端会拿到旧序号，而新实体又从 1 开始发。
         self.live.lock().expect("live 锁被污染").remove(id);
+        self.log.reset_thread(id);
     }
 
     /// 启动一个 agent 进程并接好全部通道。调用方负责把 handle 放进 sessions。
@@ -484,6 +497,8 @@ impl ThreadStore {
         model: Option<String>,
     ) -> ThreadHandle {
         // 条目实体先登记再起 task：客户端在这之后打开线程就能读到快照。
+        // 实体是新的，线程序号从 1 重新开始，旧日志必须作废（续传的客户端会回快照）。
+        self.log.reset_thread(&id);
         let thread = Arc::new(Mutex::new(AcpThread::new()));
         self.live.lock().expect("live 锁被污染").insert(id.clone(), Arc::clone(&thread));
 
@@ -498,9 +513,8 @@ impl ThreadStore {
         let mut permission_rx = permissions.prompt_rx;
         tokio::spawn(async move {
             while let Some(prompt) = permission_rx.recv().await {
-                let thread_id = id_for_handler.clone();
-                registry_for_permission.publish_thread_event(&thread_id, || {
-                    HostMessage::PermissionRequest { thread_id: thread_id.clone(), prompt }
+                registry_for_permission.publish_thread_event(&id_for_handler, || {
+                    ThreadEvent::PermissionRequested { prompt }
                 });
             }
         });
@@ -510,9 +524,8 @@ impl ThreadStore {
         let mut elicitation_rx = elicitations.prompt_rx;
         tokio::spawn(async move {
             while let Some(prompt) = elicitation_rx.recv().await {
-                let thread_id = id_for_handler.clone();
-                registry_for_elicitation.publish_thread_event(&thread_id, || {
-                    HostMessage::ElicitationRequest { thread_id: thread_id.clone(), prompt }
+                registry_for_elicitation.publish_thread_event(&id_for_handler, || {
+                    ThreadEvent::ElicitationRequested { prompt }
                 });
             }
         });
@@ -522,7 +535,8 @@ impl ThreadStore {
         let id_for_error = id.clone();
         let id_for_end = id.clone();
         let registry = Arc::clone(&registry_for_session);
-        let entry_hub = Arc::clone(&self.hub);
+        let hub_for_entry = Arc::clone(&self.hub);
+        let log_for_entry = Arc::clone(&self.log);
         let id_for_entry = id.clone();
         let id_for_subagent = id.clone();
         let registry_for_subagent = Arc::clone(&registry);
@@ -542,8 +556,7 @@ impl ThreadStore {
                 let thread_id = id_for_subagent.clone();
                 let child_thread_id = notification.session_id.to_string();
                 registry_for_subagent.publish_thread_event(&thread_id, || {
-                    HostMessage::SubagentUpdate {
-                        parent_thread_id: thread_id.clone(),
+                    ThreadEvent::SubagentUpdate {
                         child_thread_id,
                         title,
                         state,
@@ -560,10 +573,12 @@ impl ThreadStore {
                 thread,
                 Arc::new(AsyncMutex::new(input_rx)),
                 move |sequence: u64, entry: ThreadEntry| {
-                    entry_hub.publish_thread(
+                    // 序号由线程实体在锁内分配，日志与流项都用它，客户端才能严格 +1 推进。
+                    let event = ThreadEvent::Entries { entries: vec![entry] };
+                    log_for_entry.append_thread(&id_for_entry, sequence, event.clone());
+                    hub_for_entry.publish_thread(
                         &id_for_entry,
-                        sequence,
-                        HostMessage::Entry { thread_id: id_for_entry.clone(), entry },
+                        ThreadStreamItem::Event { sequence, event },
                     );
                 },
                 Arc::new(AsyncMutex::new(cancel_rx)),
@@ -593,9 +608,8 @@ impl ThreadStore {
                             .lock().expect("config options 锁被污染");
                         store.insert(id.clone(), options.clone());
                         drop(store);
-                        registry.publish_thread_event(&id, || HostMessage::ThreadConfigOptions {
-                            thread_id: id.clone(),
-                            options,
+                        registry.publish_thread_event(&id, || {
+                            ThreadEvent::ConfigOptions { options }
                         });
                     })
                 }),
@@ -617,10 +631,7 @@ impl ThreadStore {
             }
             // 先发结束事件再卸载：卸载后 live 里没有实体，就取不到序号了。
             let reason = result.err().map(|error| error.to_string());
-            registry.publish_thread_event(&id_for_end, || HostMessage::ThreadEnded {
-                thread_id: id_for_end.clone(),
-                reason,
-            });
+            registry.publish_thread_event(&id_for_end, || ThreadEvent::ThreadEnded { reason });
             registry.unload(&id_for_end).await;
         });
 

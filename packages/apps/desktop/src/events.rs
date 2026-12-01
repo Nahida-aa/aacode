@@ -1,7 +1,7 @@
 //! 全局 iced 事件映射与 ACP 条目的文本渲染。
 //!
 //! 键盘 Enter、鼠标、窗口事件都在这里翻译成 [`crate::app::Message`]；
-//! 服务端事件（`HostMessage`）的语义处理在 [`crate::connection`]。
+//! 服务端帧（应答 / 订阅流项）的语义处理在 [`crate::connection`]。
 
 use iced::window;
 

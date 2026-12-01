@@ -34,6 +34,7 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 | `acp_types`（`packages/acp_types`） | 纯 serde DTO、线程投影、permission/elicitation 提示结构 | 进程、stdio、tokio runtime |
 | `acp_runtime`（`packages/acp_runtime`） | spawn agent、session loop、`probe_capabilities`、`list_agent_sessions` | 被 client / protocol 依赖 |
 | `aacode_contracts`（`packages/contracts`） | wire 枚举与 DTO，只依赖 `acp_types` | 任何运行时依赖 |
+| `aacode_rpc`（`packages/rpc`） | 两端共用的连接层运行时：服务端 `Hub`（流注册表 / 订阅 / 背压）+ `EventLog`（可重放的应用事件、有界裁剪）、客户端 `ClientRpc`（请求号 + 等待者） | 定时器（native tokio / 浏览器 gloo 由 transport 决定）、业务字段 |
 | `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
 | `aacode_transport`（`packages/client_runtime/transport`） | `ConnectionTarget`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
 | `aacode_connection`（`packages/client_runtime/connection`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
@@ -41,6 +42,11 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
 目录上按层分组：`packages/client_runtime/{transport, connection}`（对齐 t3code `client-runtime` 的
 `rpc/` + `connection/`）；Cargo 不产生命名空间，crate 名是 `aacode_transport` / `aacode_connection`。
 `runtime` 一词只保留给 `acp_runtime`（agent 进程），客户端这层一律叫 connection。
+
+RPC 的运行时是**两端共有**的，所以不放在 `client_runtime` 下：`aacode_contracts` 是 schema
+（`ClientRequest` / `ClientMethod` / `ServerFrame` / `StreamItem`），`aacode_rpc` 是两端各自的机制
+（服务端 `Hub` 的流注册表 + `EventLog` 的事件日志、客户端 `ClientRpc`）；`aacode_transport` 只管
+一条连接的 wire 机制。对应 Zed 的 `crates/proto` + `crates/rpc`。
 
 ## 3. 关键接口
 
@@ -79,14 +85,14 @@ Disconnected → Connecting → Authenticating → Ready
                     └── Reconnecting{attempt, reason} ←┘
 ```
 
-对外只暴露 `Event::StateChanged` / `Event::Server(HostMessage)` 与 `send(ClientMessage)`；
+对外只暴露 `Event::StateChanged` / `Event::Host(ServerFrame)` 与 `send(ClientMethod)`；
 凭据失效（不可重试）与网络断开（可重试）必须分开（需求 R6）。
 
-### 3.4 认证协议改版
+### 3.4 认证协议
 
 ```text
-ClientMessage::Auth { credential, client: ClientInfo }   // label / kind / version
-HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
+ClientMethod::Auth { credential, client: ClientInfo }   // label / kind / version
+ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cwd })
 ```
 
 `client_token` 是**该客户端自己的**长期凭据，不再是 server 全局 token；server 侧新增
@@ -165,10 +171,12 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
 - `packages/apps/server/src` 的划分：
   - `main.rs`：只做 wiring（mod 声明 + 解析参数 → `bootstrap::run`），39 行。
   - `bootstrap.rs`：`up` 参数解析、启动打印、home 锁 / 监听 / 引导文件 / 运行态文件，最后交给 `http::serve`。
-  - `state.rs`：`ServerState` + `broadcast_agents` / `spawn_agent_refresh`。
+  - `state.rs`：`ServerState`（含 `Hub` + `EventLog`）+ `publish_shell` / `publish_project` /
+    `publish_thread_shell` / `broadcast_agents` / `spawn_agent_refresh`。
   - `http.rs`：HTTP 路由（`/healthz`、`/environment`、`/font`、`/ws` 升级入口）、
     `ServeDir` 静态托管、`default_web_dir`、`find_system_font`。
-  - `ws.rs`：`ws_upgrade` + `handle_client`（认证后的全部 `ClientMessage` 分发）+ `with_repository`。
+  - `ws.rs`：`ws_upgrade` + `handle_client`（认证后的全部 `ClientMethod` 分发）+ 订阅
+    （`SubscribeShell` / `SubscribeThread` 的快照、重放、`synchronized`、`snapshot-required`）。
   - `auth/`：策略、配对码、客户端登记表与撤销（不含命令分发）。
 - 删除 `server/src/protocol.rs`，全部引用直接用 `aacode_contracts`。
 - 验收：`main.rs` < 150 行（实际 39 行）；单文件不再同时持有认证与命令分发。
@@ -190,6 +198,29 @@ HostMessage::AuthResult { ok, reason, client_id, client_token, default_cwd }
   `RouteKind` 顺序 `Loopback < Lan < Tailnet < Public < Ssh < Relay`，
   自动选路（按顺序探测）仍是 `TODO(routes)`。
   `cargo check -p aacode-server --all-targets`、`cargo test -p aacode-server`（39 项）通过。
+
+### P8 事件日志 + 按游标订阅（已完成）
+
+对齐 t3code 的「应用事件日志 + 按游标订阅」，替换掉 v3 的「按 request_id 应答 +
+按 EventScope 推送」：
+
+- **帧**：`ClientRequest { request_id, method }` + `ServerFrame::{Response, Stream}`。
+  删除 `ClientFrame` / `HostFrame` / `HostMessage` / `EventScope`。
+- **流**：`SubscribeShell` / `SubscribeThread` / `SubscribeServerConfig` / `Unsubscribe`。
+  壳与线程是有游标、可重放的流：订阅是两段式的（`Hub::subscribe` 进缓冲 → 准备历史
+  （快照或重放）→ `Hub::flush` 一次放进队列），顺序永远是「快照 → 重放 → 实时」；
+  同一连接对同一作用域只保留一条流（重订阅替换）。`SubscribeServerConfig` 对齐
+  t3code 的 `subscribeServerConfig`：**整份覆盖**（订阅即推一份 `configured`，
+  变化再推一份），没有游标、不落事件日志，客户端按 `revision` 丢旧。
+- **事件日志**（`aacode_rpc::EventLog`）：壳与每线程两条游标命名空间。线程序号由
+  `AcpThread::revision` 在锁内分配（与条目同源），日志只按原样落库；线程实体重建
+  （spawn / unload）时作废该线程日志，续传的客户端因此回 `snapshot-required`。
+- **预算**：壳缺口 ≤ 1000 条且 ≤ 8MB；线程 ≤ 128 条且 ≤ 2MB；超出、游标超前或已被裁剪
+  都回 `snapshot-required`。日志只在内存、有界裁剪（有意偏离 t3code 的落盘）。
+- **放弃的字段**：壳事件不再带 `origin`（发起方语义由「应答只回请求方」表达），
+  `ThreadCreated` / `WorktreeCreated` 改为一元应答的 `ResponseValue`。
+- 验收：`cargo test --workspace` 全绿，含「订阅 → 快照 → 增量 → 续传 → snapshot-required」
+  的 WS 级集成测试。
 
 ## 5. 删除清单（不做兼容）
 

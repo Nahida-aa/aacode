@@ -12,8 +12,8 @@
 一个**通用 ACP 客户端**：
 
 - agent 是外部 ACP 进程（如 zed agent、opencode 等），由 server 按配置 spawn/discover。
-- server 只做命令路由、会话/项目注册表、ACP agent 的生命周期，以及按订阅推送 `HostFrame`。
-- desktop 是纯 GUI 客户端，只发 `ClientFrame`、消费 `HostFrame`（应答 + 推送）。
+- server 只做命令路由、会话/项目注册表、ACP agent 的生命周期，以及按订阅推送 `ServerFrame`。
+- desktop 是纯 GUI 客户端，只发 `ClientMethod`、消费 `ServerFrame`（应答 + 订阅流项）。
 
 ## 明确不做
 

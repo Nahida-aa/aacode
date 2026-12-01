@@ -30,18 +30,20 @@ compile_error!(
 );
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(feature = "native")]
 use std::time::Duration;
 
 use aacode_contracts::{
-    AuthFailure, ClientFrame, ClientInfo, ClientMessage, HostFrame, HostMessage,
-    PROTOCOL_VERSION, ResponseResult, SUPPORTED_PROTOCOL_MIN, ServerDescriptor,
-    protocol_compatible,
+    AuthFailure, ClientInfo, ClientMethod, ClientRequest, PROTOCOL_VERSION, ResponseResult,
+    ResponseValue, SUPPORTED_PROTOCOL_MIN, ServerDescriptor, ServerFrame, protocol_compatible,
 };
+use aacode_rpc::ClientRpc;
 use futures::{SinkExt, StreamExt};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
+
+/// 请求的应答类型由 `aacode_rpc` 定义：调用方不必再单独依赖它。
+pub use aacode_rpc::{Reply, RequestError};
 
 /// 已解析的直连地址（host:port）。凭据仍由调用方单独给。
 ///
@@ -101,36 +103,99 @@ pub struct RemoteConnection {
     /// server 给本次连接的身份，用于判断广播消息是不是自己发起的。
     pub client_id: String,
     pub outgoing: CommandSender,
-    /// 服务端帧：请求应答（带 `request_id`）与推送（带序号）分开。
-    pub incoming: mpsc::UnboundedReceiver<HostFrame>,
+    /// 服务端帧：一元方法的应答（带 `request_id`）与订阅流项（`request_id` = 流 id）。
+    pub incoming: mpsc::UnboundedReceiver<ServerFrame>,
 }
 
-/// 命令发送端：每帧自动补一个自增 `request_id`，调用方据此认领应答。
-#[derive(Clone)]
-pub struct CommandSender {
-    tx: mpsc::UnboundedSender<ClientFrame>,
-    next: Arc<AtomicU64>,
-}
+/// 请求应答超时：server 不回就明确失败，别让调用方一直挂着。
+#[cfg(feature = "native")]
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-impl CommandSender {
-    /// 包一条已建立的新通道（握手内部与测试替身都用它）。
-    pub fn new(tx: mpsc::UnboundedSender<ClientFrame>) -> Self {
-        Self {
-            tx,
-            next: Arc::new(AtomicU64::new(0)),
+#[cfg(feature = "browser")]
+const REQUEST_TIMEOUT_MS: u32 = 10_000;
+
+impl RemoteConnection {
+    /// 发一条请求并等它的应答。
+    ///
+    /// 与 [`CommandSender::send`] 的区别：这里认领 `request_id`，应答、拒绝、
+    /// 断开、超时都变成返回值。应答**仍会**出现在 `incoming` 里——状态驱动的
+    /// 客户端（桌面端 / Web）靠那条流更新界面。
+    #[cfg(feature = "native")]
+    pub async fn request(&self, method: ClientMethod) -> Result<Reply, RequestError> {
+        let mut rx = self.begin_request(method)?;
+        let result = tokio::time::timeout(REQUEST_TIMEOUT, &mut rx)
+            .await
+            .map_err(|_| RequestError::Timeout)?
+            .map_err(|_| RequestError::Closed)?;
+        Reply::from_result(result)
+    }
+
+    #[cfg(feature = "browser")]
+    pub async fn request(&self, method: ClientMethod) -> Result<Reply, RequestError> {
+        use futures::future::{Either, select};
+        use gloo_timers::future::TimeoutFuture;
+
+        // 浏览器没有 tokio 定时器，超时用 gloo-timers。
+        let rx = self.begin_request(method)?;
+        match select(rx, Box::pin(TimeoutFuture::new(REQUEST_TIMEOUT_MS))).await {
+            Either::Left((result, _)) => {
+                Reply::from_result(result.map_err(|_| RequestError::Closed)?)
+            }
+            Either::Right(_) => Err(RequestError::Timeout),
         }
     }
 
-    /// 发一条客户端消息，返回它的请求号。`Err` = 连接已关闭。
-    pub fn send(&self, message: ClientMessage) -> Result<u64, String> {
-        let request_id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.tx
-            .send(ClientFrame {
-                request_id,
-                message,
-            })
-            .map_err(|_| "连接已关闭，命令未发送".to_owned())?;
+    /// 先登记等待者再发送：两步用同一个请求号，应答不会错配。
+    fn begin_request(
+        &self,
+        method: ClientMethod,
+    ) -> Result<oneshot::Receiver<ResponseResult>, RequestError> {
+        let rpc = self.outgoing.rpc();
+        let request_id = rpc.next_request_id();
+        let rx = rpc.wait(request_id);
+        self.outgoing
+            .send_with(request_id, method)
+            .map_err(|_| RequestError::Closed)?;
+        Ok(rx)
+    }
+}
+
+/// 命令发送端：每帧自动补一个自增 `request_id`，调用方据此认领应答。
+///
+/// 请求号由 [`ClientRpc`] 分配并与等待者表共用：`send` 是 fire-and-forget，
+/// [`RemoteConnection::request`] 才登记等待者；订阅方法拿返回的号当流 id。
+#[derive(Clone)]
+pub struct CommandSender {
+    tx: mpsc::UnboundedSender<ClientRequest>,
+    rpc: Arc<ClientRpc>,
+}
+
+impl CommandSender {
+    /// 包一条已建立的新通道（测试替身也用它；自带一份请求号）。
+    pub fn new(tx: mpsc::UnboundedSender<ClientRequest>) -> Self {
+        Self::with_rpc(tx, Arc::new(ClientRpc::new()))
+    }
+
+    /// 与读循环共用同一份请求号/等待者表，应答才能归到发起方。
+    pub fn with_rpc(tx: mpsc::UnboundedSender<ClientRequest>, rpc: Arc<ClientRpc>) -> Self {
+        Self { tx, rpc }
+    }
+
+    pub fn rpc(&self) -> Arc<ClientRpc> {
+        Arc::clone(&self.rpc)
+    }
+
+    /// 发一条客户端方法，返回它的请求号。`Err` = 连接已关闭。
+    pub fn send(&self, method: ClientMethod) -> Result<u64, String> {
+        let request_id = self.rpc.next_request_id();
+        self.send_with(request_id, method)?;
         Ok(request_id)
+    }
+
+    fn send_with(&self, request_id: u64, method: ClientMethod) -> Result<(), String> {
+        self.tx
+            .send(ClientRequest { request_id, method })
+            .map_err(|_| "连接已关闭，命令未发送".to_owned())
     }
 }
 
@@ -263,8 +328,8 @@ pub async fn connect(
 }
 
 /// 认证消息里的客户端身份：协议版本以本 crate 的常量为准，不信任调用方填的值。
-fn auth_message(credential: &str, client: &ClientInfo) -> ClientMessage {
-    ClientMessage::Auth {
+fn auth_method(credential: &str, client: &ClientInfo) -> ClientMethod {
+    ClientMethod::Auth {
         credential: credential.to_owned(),
         client: ClientInfo {
             protocol_version: PROTOCOL_VERSION,
@@ -312,9 +377,9 @@ async fn handshake(
 
     writer
         .send(Message::Text(
-            ClientFrame {
+            ClientRequest {
                 request_id: 0,
-                message: auth_message(credential, client),
+                method: auth_method(credential, client),
             }
             .to_json()
             .into(),
@@ -333,7 +398,7 @@ async fn handshake(
         let Some(Ok(Message::Text(text))) = frame else {
             return Err(ConnectError::Unreachable("认证期间连接断开".into()));
         };
-        let Some(frame) = HostFrame::from_json(&text) else {
+        let Some(frame) = ServerFrame::from_json(&text) else {
             continue;
         };
         if let Some(result) = auth_result(&frame)? {
@@ -342,8 +407,9 @@ async fn handshake(
         pending.push(frame);
     };
 
-    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientFrame>();
-    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<HostFrame>();
+    let rpc = Arc::new(ClientRpc::new());
+    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientRequest>();
+    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<ServerFrame>();
 
     tokio::spawn(async move {
         while let Some(frame) = outgoing_rx.recv().await {
@@ -356,25 +422,31 @@ async fn handshake(
             }
         }
     });
+    let reader_rpc = Arc::clone(&rpc);
     tokio::spawn(async move {
         for frame in pending {
             let _ = incoming_tx.send(frame);
         }
         while let Some(Ok(Message::Text(text))) = reader.next().await {
-            let Some(frame) = HostFrame::from_json(&text) else {
+            let Some(frame) = ServerFrame::from_json(&text) else {
                 continue;
             };
+            if let ServerFrame::Response { request_id, result } = &frame {
+                reader_rpc.resolve(*request_id, result.clone());
+            }
             if incoming_tx.send(frame).is_err() {
                 break;
             }
         }
+        // 连接断了：还在等的请求立刻失败，而不是各自等到超时。
+        reader_rpc.close();
     });
 
     Ok(RemoteConnection {
         descriptor,
         credential,
         client_id,
-        outgoing: CommandSender::new(outgoing_tx),
+        outgoing: CommandSender::with_rpc(outgoing_tx, rpc),
         incoming: incoming_rx,
     })
 }
@@ -398,9 +470,9 @@ async fn handshake(
 
     socket
         .send(Message::Text(
-            ClientFrame {
+            ClientRequest {
                 request_id: 0,
-                message: auth_message(credential, client),
+                method: auth_method(credential, client),
             }
             .to_json(),
         ))
@@ -427,7 +499,7 @@ async fn handshake(
         let Some(Ok(Message::Text(text))) = frame else {
             return Err(ConnectError::Unreachable("认证期间连接断开".into()));
         };
-        let Some(frame) = HostFrame::from_json(&text) else {
+        let Some(frame) = ServerFrame::from_json(&text) else {
             continue;
         };
         if let Some(result) = auth_result(&frame)? {
@@ -436,8 +508,9 @@ async fn handshake(
         pending.push(frame);
     };
 
-    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientFrame>();
-    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<HostFrame>();
+    let rpc = Arc::new(ClientRpc::new());
+    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientRequest>();
+    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<ServerFrame>();
     let (mut writer, mut reader) = socket.split();
 
     wasm_bindgen_futures::spawn_local(async move {
@@ -447,65 +520,64 @@ async fn handshake(
             }
         }
     });
+    let reader_rpc = Arc::clone(&rpc);
     wasm_bindgen_futures::spawn_local(async move {
         for frame in pending {
             let _ = incoming_tx.send(frame);
         }
         while let Some(Ok(Message::Text(text))) = reader.next().await {
-            let Some(frame) = HostFrame::from_json(&text) else {
+            let Some(frame) = ServerFrame::from_json(&text) else {
                 continue;
             };
+            if let ServerFrame::Response { request_id, result } = &frame {
+                reader_rpc.resolve(*request_id, result.clone());
+            }
             if incoming_tx.send(frame).is_err() {
                 break;
             }
         }
+        // 连接断了：还在等的请求立刻失败，而不是各自等到超时。
+        reader_rpc.close();
     });
 
     Ok(RemoteConnection {
         descriptor,
         credential,
         client_id,
-        outgoing: CommandSender::new(outgoing_tx),
+        outgoing: CommandSender::with_rpc(outgoing_tx, rpc),
         incoming: incoming_rx,
     })
 }
 
-/// 认证应答：`Ok(None)` 表示「不是 AuthResult」，继续等。
+/// 认证应答：`Ok(None)` 表示「不是认证应答」，继续等。
 ///
 /// 失败时按 server 给的分类转成 [`ConnectError::Rejected`]（R6：可区分、不泄密）；
 /// 成功时返回 (client_id, client_token)——`client_token` 是该客户端自己的长期凭据。
-fn auth_result(frame: &HostFrame) -> Result<Option<(String, String)>, ConnectError> {
-    let message = match frame {
-        // 认证期间的推送（例如 server 刚启动时的 agent 列表）与认证结果无关。
-        HostFrame::Event { .. } => return Ok(None),
-        HostFrame::Response { result, .. } => match result {
-            ResponseResult::Ok { message } => message,
-            ResponseResult::Ack => return Ok(None),
-            ResponseResult::Error { message } => {
-                return Err(ConnectError::Rejected(message.clone()));
+fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectError> {
+    match frame {
+        // 认证期间不该有流项；真来了也说明还没到认证应答。
+        ServerFrame::Stream { .. } => Ok(None),
+        ServerFrame::Response { result, .. } => match result {
+            ResponseResult::Ok {
+                value: ResponseValue::Auth(result),
+            } => {
+                if !result.ok {
+                    return Err(ConnectError::Rejected(
+                        result
+                            .reason
+                            .clone()
+                            .unwrap_or(AuthFailure::InvalidPairingCode)
+                            .message(),
+                    ));
+                }
+                Ok(Some((
+                    result.client_id.clone().unwrap_or_default(),
+                    result.client_token.clone().unwrap_or_default(),
+                )))
             }
+            ResponseResult::Ok { .. } => Ok(None),
+            ResponseResult::Ack => Ok(None),
+            ResponseResult::Error { message } => Err(ConnectError::Rejected(message.clone())),
         },
-    };
-    let HostMessage::AuthResult {
-        ok,
-        reason,
-        client_id,
-        client_token,
-        ..
-    } = message
-    else {
-        return Ok(None);
-    };
-    if !*ok {
-        return Err(ConnectError::Rejected(
-            reason
-                .clone()
-                .unwrap_or(AuthFailure::InvalidPairingCode)
-                .message(),
-        ));
     }
-    Ok(Some((
-        client_id.clone().unwrap_or_default(),
-        client_token.clone().unwrap_or_default(),
-    )))
 }

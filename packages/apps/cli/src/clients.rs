@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use aacode_contracts::{
-    ClientKind, ClientMessage, ClientSummary, HostFrame, HostMessage, ResponseResult,
+    ClientKind, ClientMethod, ClientSummary, ResponseResult, ResponseValue, ServerFrame,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
@@ -86,10 +86,10 @@ pub async fn run(args: &[String]) -> Result<(), String> {
     };
     let target = resolve_target(&home, host, code, &catalog, &credentials)?;
     let command = match &revoke {
-        Some(client_id) => ClientMessage::ClientRevoke {
+        Some(client_id) => ClientMethod::ClientRevoke {
             client_id: client_id.clone(),
         },
-        None => ClientMessage::ClientList,
+        None => ClientMethod::ClientList,
     };
 
     let started = ConnectionManager::start(
@@ -163,7 +163,7 @@ fn resolve_target(
 async fn wait_for_list(
     started: Started<ClientConnector, FileStorage>,
     handle: ConnectionHandle,
-    command: ClientMessage,
+    command: ClientMethod,
 ) -> Result<Vec<ClientSummary>, String> {
     let mut events = started.events;
     let mut manager = Box::pin(started.manager.run());
@@ -190,17 +190,15 @@ async fn wait_for_list(
                         }
                     }
                     RuntimeEvent::Host(frame) => match frame {
-                        HostFrame::Event {
-                            event: HostMessage::ClientsListed { clients },
-                            ..
-                        }
-                        | HostFrame::Response {
-                            result: ResponseResult::Ok {
-                                message: HostMessage::ClientsListed { clients },
-                            },
+                        // v4 的一元方法应答只走 `Response`；客户端列表是 `Clients` 载荷。
+                        ServerFrame::Response {
+                            result:
+                                ResponseResult::Ok {
+                                    value: ResponseValue::Clients(clients),
+                                },
                             ..
                         } => return Ok(clients),
-                        HostFrame::Response {
+                        ServerFrame::Response {
                             result: ResponseResult::Error { message },
                             ..
                         } => return Err(message),

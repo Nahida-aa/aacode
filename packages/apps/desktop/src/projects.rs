@@ -16,10 +16,10 @@ use crate::sidebar::{ProjectGroupInfo, ThreadInfo};
 #[derive(Debug, Default)]
 pub struct Projects {
     pub list: Vec<aacode_contracts::Project>,
-    pub recent: Vec<String>,
-    /// 已应用的项目增量版本号；用于忽略过期广播和断线续传。
-    pub sequence: Option<u64>,
     pub current: Option<String>,
+    /// 刚发起 `ProjectAdd` 的路径。v4 的应答只有 `Ack`（没有 origin），
+    /// 所以用自己发起的路径认领壳流里随后的 `project.updated`。
+    pub adding: Option<String>,
     /// 当前打开项目目录（只在内存里，暂不持久化）。
     pub path: Option<PathBuf>,
 }
@@ -66,13 +66,13 @@ impl App {
                 };
                 self.projects.path = Some(path.clone());
                 // 本地目录也要登记到 server 的项目表，左栏才能按项目分组。
+                // 成功应答是 `Ack`，项目进列表走壳流的 `project.updated`。
                 if let Some(session) = &self.connection.server {
-                    let _ = session
-                        .outgoing
-                        .send(aacode_contracts::ClientMessage::ProjectAdd {
-                            path: path.to_string_lossy().into_owned(),
-                            title: None,
-                        });
+                    self.projects.adding = Some(path.to_string_lossy().into_owned());
+                    let _ = session.outgoing.send(aacode_contracts::ClientMethod::ProjectAdd {
+                        path: path.to_string_lossy().into_owned(),
+                        title: None,
+                    });
                 } else {
                     // 还没连 server：先在本地登记，左栏立刻有分组；连上后会被 server 项目覆盖。
                     let id = format!("local:{}", path.to_string_lossy());

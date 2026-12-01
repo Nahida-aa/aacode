@@ -21,8 +21,8 @@ aacode-cli remote   ─┼─ WebSocket + serde enum (aacode_contracts) ─→ a
                                                      (opencode acp / glm-acp-agent ...)
 ```
 
-- **职责边界**：server spawn/discover agent、持有会话/项目注册表、广播 `HostMessage`；
-  desktop / CLI remote 只发 `ClientMessage`、消费 `HostMessage`，不碰 ACP
+- **职责边界**：server spawn/discover agent、持有会话/项目注册表、按订阅推送 `ServerFrame`；
+  desktop / CLI remote 只发 `ClientMethod`、消费 `ServerFrame`（应答 + 订阅流项），不碰 ACP
   （`docs/architecture-boundaries.md:12-16`）。
 - **传输**：axum Router 承载 `GET /healthz`、`GET /environment`、`GET /ws`
   （`packages/apps/server/src/main.rs:120-127`）；不再有裸 `TcpStream`。

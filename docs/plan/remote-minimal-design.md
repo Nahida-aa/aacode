@@ -231,8 +231,8 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 - `aacode_transport`：`/environment` 探测与协议版本校验、WebSocket 握手与命令/事件通道
 - `aacode_connection`：连接目录（多 server，按 server_id 分键）、凭据库、唯一重连 supervisor
 - 桌面端 `server_client.rs` 把长连接变成 iced `Subscription<Event>`：
-  `Connected { descriptor, outgoing }` / `Host(HostFrame)` / `Disconnected`
-- App 在 update 里用 `outgoing.send(ClientMessage)` 发命令；server 事件驱动侧边栏
+  `Connected { descriptor, outgoing }` / `Host(ServerFrame)` / `Disconnected`
+- App 在 update 里用 `outgoing.send(ClientMethod)` 发方法；订阅流驱动侧边栏
   线程列表、主区状态与聊天行。Add Project 浮层的 "Open Remote Folder" 现在打开
   host + 配对码输入浮层
 - 单 server 时无需选 server；多 server 的连接目录为后续扩展留好形状
@@ -245,29 +245,35 @@ node:child_process spawn /electron /server/bin.mjs --bootstrap-fd 3
 `ThreadSummary.project_id` 归到对应项目。点项目标题可折叠/选中，
 New Thread 用当前项目 + 当前 agent 发 `ThreadNew`。
 
-### 线程增量协议（协议 v3）
+### 壳 / 线程增量协议（协议 v4，对齐 t3code 的应用事件日志）
 
-- 连接层分两帧：客户端 `ClientFrame { request_id, message }`，服务端
-  `HostFrame::Response { request_id, result }` / `HostFrame::Event { scope, event }`。
-  请求的应答（含错误）只回发起方；错误不再混进全局推送。
-- 订阅：`ThreadOpen` 之前收不到该线程的任何事件；打开后只收该线程的事件，
-  shell 事件（线程列表 / 项目 / agent / 客户端）发给所有已认证连接。
-- 序号：线程事件序号 = `AcpThread.revision`（每个条目 +1，严格连续），快照
-  `ThreadEntries.sequence` 同源；客户端发现缺口就重发 `ThreadOpen` 重同步。
+- 只有两种帧：客户端 `ClientRequest { request_id, method }`；服务端
+  `ServerFrame::Response { request_id, result }` 与 `ServerFrame::Stream { request_id, item }`。
+  订阅方法的 `request_id` 就是那条流的 id。请求的应答（含错误）只回发起方，
+  错误不再混进全局推送。
+- 订阅：`SubscribeShell { after_sequence, request_completion_marker }` 收项目与线程壳；
+  `SubscribeThread { thread_id, after_sequence, ... }` 收该线程的条目与回合事件。
+  首帧是 `snapshot`（`ShellSnapshot` / `ThreadSnapshot` 带 `snapshot_sequence`），之后是带
+  序号的增量；带 `request_completion_marker` 时以 `synchronized` 收尾。
+- server 配置另开一条流：`SubscribeServerConfig` → `configured { agents }`，
+  对齐 t3code 的 `subscribeServerConfig` / `providerStatuses`。它是**整份覆盖**，
+  没有游标、没有快照/重放，客户端用 `AgentsSnapshot.revision` 丢旧版。
+  agent 列表因此不进出壳流，也不落事件日志。
+- 游标：壳一条命名空间（`EventLog::append_shell` 分配），每线程一条（`AcpThread::revision`
+  分配，与条目同源，所以两类事件不会错序）。客户端持有 `shell_sequence` 与每线程
+  `last_sequence`：`≤ last` 丢弃、`== last+1` 应用、`> last+1` 视为缺口 →
+  带 `after_sequence: Some(last)` 重订阅。
+- 重放预算：壳缺口 ≤ 1000 条且载荷 ≤ 8MB；线程 ≤ 128 条且 ≤ 2MB。超出预算、游标超前
+  （换进程后日志从 0 开始）或已被裁剪，一律回 `snapshot-required`，客户端重发不带游标的
+  订阅拿快照。日志只在内存、按条数/字节有界裁剪：条目归 agent 所有，进程重启后必然回快照，
+  不必落盘。
 - 背压：每连接一条有界队列（1024），发不进去说明客户端跟不上，直接摘除连接，
-  由重连 + 快照自愈，不再静默丢消息。
-- 修改类请求（`ThreadNew` / `ProjectAdd` 等）只回 `Ack`，UI 仍靠事件广播更新；
-  列表 / 快照类请求必须走 `Response`。
-
-### 项目增量协议（对齐 t3code 的 subscribeShell）
-
-- 项目存储带 `sequence`（原子落盘，兼容旧 `Vec<Project>` 格式）；
-  `ProjectAdd` / `ProjectUpdate` / `ProjectRemove` 都递增并广播，
-  `Projects` 快照也带 sequence
-- `ProjectList { after_sequence }`：客户端已有同等或更新版本时 server 不发快照，
-  靠增量续传；客户端用 `sequence` 丢弃过期广播
-- 客户端的追加语义：空项目也要显示（不再被 `rebuild_thread_groups` 过滤掉），
-  本地占位项目被同 path 的 server 项目替换
+  由重连 + 订阅快照自愈，不再静默丢消息。
+- 订阅是两段式的：server 先登记流（实时事件进缓冲），再准备历史（快照或重放）并在同一把锁内
+  一次 flush，客户端看到的顺序永远是「快照 → 重放 → 实时」。
+- 修改类方法只回 `Ack`，状态变化走壳流；`ThreadNew` / `ThreadFork` 回
+  `ResponseValue::ThreadCreated`、`WorktreeCreate` 回 `WorktreeCreated`——只发给发起方，
+  「origin」不再作为字段存在。
 
 ## 5. 启动自动连接（对齐 t3code）
 

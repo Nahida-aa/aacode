@@ -1,17 +1,19 @@
-//! server 的 WS 级集成测试：真实起进程、走 WebSocket 验认证边界。
+//! server 的 WS 级集成测试：真实起进程、走 WebSocket 验认证边界与订阅语义。
 //!
 //! 用 `--bind=0.0.0.0 --port=0` 起 server，再从 127.0.0.1 连过去：
 //! `RemoteReachable` 策略下 loopback 对端不算可信，等同于「远端首次连接」（R2）。
 //! 覆盖：未认证被拒（R2）、配对码错误可区分且不泄漏（R6）、配对成功拿客户端凭据、
-//! 凭据重启内复用（R5）、撤销后连接断开（R4）。
+//! 凭据重启内复用（R5）、撤销后连接断开（R4），以及协议 v4 的
+//! 「订阅 → 快照 → 增量 → 按游标续传 → snapshot-required」。
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aacode_contracts::{
-    AuthFailure, ClientFrame, ClientInfo, ClientKind, ClientMessage, HostFrame, HostMessage,
-    PROTOCOL_VERSION, ResponseResult,
+    AuthFailure, AuthResult, ClientInfo, ClientKind, ClientMethod, ClientRequest, PROTOCOL_VERSION,
+    ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellStreamItem, StreamItem,
+    ThreadStreamItem,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -99,65 +101,117 @@ impl Drop for Server {
     }
 }
 
-async fn connect(port: u16) -> Socket {
-    let (socket, response) = connect_async(format!("ws://127.0.0.1:{port}/ws"))
-        .await
-        .expect("连上 /ws");
-    assert_eq!(response.status().as_u16(), 101, "应升级成 WebSocket");
-    socket
+/// 测试客户端：按请求号认领应答，途中到达的流项先进本地队列
+/// （server 可能在应答之前就推增量，测试按到达顺序断言）。
+struct Client {
+    socket: Socket,
+    buffered: VecDeque<StreamItem>,
+    next_request: u64,
 }
 
-async fn send(socket: &mut Socket, message: ClientMessage) {
-    // 请求号只用于归属应答，测试里递增即可。
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    let frame = ClientFrame {
-        request_id: NEXT.fetch_add(1, Ordering::Relaxed),
-        message,
-    };
-    socket
-        .send(Message::Text(frame.to_json().into()))
-        .await
-        .expect("发送 ClientFrame");
-}
+impl Client {
+    async fn connect(port: u16) -> Self {
+        let (socket, response) = connect_async(format!("ws://127.0.0.1:{port}/ws"))
+            .await
+            .expect("连上 /ws");
+        assert_eq!(response.status().as_u16(), 101, "应升级成 WebSocket");
+        Self {
+            socket,
+            buffered: VecDeque::new(),
+            next_request: 1,
+        }
+    }
 
-/// 取下一条载荷：应答取 `Ok` 里的消息，应答错误折成 `HostMessage::Error`，
-/// 推送原样返回（顺序由 server 保证，测试按到达顺序断言）。
-async fn next_host(socket: &mut Socket) -> HostMessage {
-    loop {
-        match timeout(Duration::from_secs(10), socket.next()).await {
-            Ok(Some(Ok(Message::Text(text)))) => {
-                let frame = HostFrame::from_json(&text).expect("server 帧可解析");
-                match frame {
-                    HostFrame::Event { event, .. } => return event,
-                    HostFrame::Response { result, .. } => match result {
-                        ResponseResult::Ok { message } => return message,
-                        ResponseResult::Ack => continue,
-                        ResponseResult::Error { message } => return HostMessage::Error { message },
-                    },
+    /// 发一条方法，返回它的请求号（订阅方法拿它当流 id）。
+    async fn send(&mut self, method: ClientMethod) -> u64 {
+        let request_id = self.next_request;
+        self.next_request += 1;
+        self.socket
+            .send(Message::Text(
+                ClientRequest { request_id, method }.to_json().into(),
+            ))
+            .await
+            .expect("发送 ClientRequest");
+        request_id
+    }
+
+    async fn next_frame(&mut self) -> ServerFrame {
+        loop {
+            match timeout(Duration::from_secs(10), self.socket.next()).await {
+                Ok(Some(Ok(Message::Text(text)))) => {
+                    return ServerFrame::from_json(&text).expect("server 帧可解析");
+                }
+                Ok(Some(Ok(Message::Close(_))) | None) => panic!("server 提前关闭连接"),
+                Ok(Some(Ok(_))) => continue,
+                Ok(Some(Err(error))) => panic!("WebSocket 出错: {error}"),
+                Err(_) => panic!("等 server 消息超时"),
+            }
+        }
+    }
+
+    /// 发一条一元方法并等它的应答；途中的流项收进队列，不丢。
+    async fn request(&mut self, method: ClientMethod) -> ResponseResult {
+        let request_id = self.send(method).await;
+        loop {
+            match self.next_frame().await {
+                ServerFrame::Response {
+                    request_id: id,
+                    result,
+                } if id == request_id => return result,
+                ServerFrame::Response { .. } => continue,
+                ServerFrame::Stream { item, .. } => self.buffered.push_back(item),
+            }
+        }
+    }
+
+    async fn next_stream(&mut self) -> StreamItem {
+        if let Some(item) = self.buffered.pop_front() {
+            return item;
+        }
+        loop {
+            match self.next_frame().await {
+                ServerFrame::Stream { item, .. } => return item,
+                ServerFrame::Response { .. } => continue,
+            }
+        }
+    }
+
+    async fn next_shell(&mut self) -> ShellStreamItem {
+        match self.next_stream().await {
+            StreamItem::Shell(item) => item,
+            other => panic!("期望壳流项，实际 {other:?}"),
+        }
+    }
+
+    async fn next_thread(&mut self) -> (String, ThreadStreamItem) {
+        match self.next_stream().await {
+            StreamItem::Thread { thread_id, item } => (thread_id, item),
+            other => panic!("期望线程流项，实际 {other:?}"),
+        }
+    }
+
+    async fn next_server_config(&mut self) -> ServerConfigItem {
+        match self.next_stream().await {
+            StreamItem::ServerConfig(item) => item,
+            other => panic!("期望 server 配置流项，实际 {other:?}"),
+        }
+    }
+
+    /// 等连接被 server 关掉（撤销后该客户端的所有连接都该断）。
+    async fn wait_closed(&mut self) {
+        let closed = timeout(Duration::from_secs(10), async {
+            loop {
+                match self.socket.next().await {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+                    Some(Ok(_)) => continue,
                 }
             }
-            Ok(Some(Ok(Message::Close(_))) | None) => panic!("server 提前关闭连接"),
-            Ok(Some(Ok(_))) => continue,
-            Ok(Some(Err(error))) => panic!("WebSocket 出错: {error}"),
-            Err(_) => panic!("等 server 消息超时"),
-        }
+        });
+        assert!(closed.await.is_ok(), "撤销后连接应被断开");
     }
 }
 
-/// 等连接被 server 关掉（撤销后两条连接都该断）。
-async fn wait_closed(socket: &mut Socket) {
-    let closed = timeout(Duration::from_secs(10), async {
-        loop {
-            match socket.next().await {
-                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
-                Some(Ok(_)) => continue,
-            }
-        }
-    });
-    assert!(closed.await.is_ok(), "撤销后连接应被断开");
-}
-
-fn client(label: &str) -> ClientInfo {
+fn client_info(label: &str) -> ClientInfo {
     ClientInfo {
         label: label.to_owned(),
         kind: ClientKind::Cli,
@@ -166,118 +220,160 @@ fn client(label: &str) -> ClientInfo {
     }
 }
 
-fn auth(credential: &str, label: &str) -> ClientMessage {
-    ClientMessage::Auth {
+fn auth(credential: &str, label: &str) -> ClientMethod {
+    ClientMethod::Auth {
         credential: credential.to_owned(),
-        client: client(label),
+        client: client_info(label),
         cwd: None,
     }
+}
+
+async fn authenticate(client: &mut Client, credential: &str, label: &str) -> AuthResult {
+    match client.request(auth(credential, label)).await {
+        ResponseResult::Ok {
+            value: ResponseValue::Auth(result),
+        } => result,
+        other => panic!("认证应答形状不对: {other:?}"),
+    }
+}
+
+/// 建一个临时目录当项目路径（server 会校验它在自己设备上真实存在）。
+fn temp_project_dir() -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "aacode-ws-project-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("系统时间")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&path).expect("创建临时项目目录");
+    path
+}
+
+/// server 配置流：订阅即推一份完整 agent 列表，之后每次变化整份覆盖（无游标、无重放）。
+#[tokio::test]
+async fn server_config_stream_pushes_agent_list() {
+    let server = Server::start().await;
+    let mut client = Client::connect(server.port).await;
+    assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
+
+    client
+        .send(ClientMethod::SubscribeServerConfig)
+        .await;
+    match client.next_server_config().await {
+        ServerConfigItem::Configured { agents } => {
+            // 临时 home 里没有配置，列表通常是空的；要验的是「整份状态」这个形状：
+            // 每个条目都必须带名字（不是增量、不是 id 列表）。
+            assert!(
+                agents.agents.iter().all(|agent| !agent.name.is_empty()),
+                "配置流给的是完整 agent 描述"
+            );
+        }
+    }
+
+    // 与壳流互不影响：配置流订阅后，壳订阅仍按自己的快照/序号走。
+    client
+        .send(ClientMethod::SubscribeShell {
+            after_sequence: None,
+            request_completion_marker: None,
+        })
+        .await;
+    assert!(matches!(
+        client.next_shell().await,
+        ShellStreamItem::Snapshot { .. }
+    ));
 }
 
 /// R2 + R6：未认证的连接拿不到任何数据；错误配对码只回分类失败，不泄漏凭据。
 #[tokio::test]
 async fn unauthenticated_connection_gets_no_data() {
     let server = Server::start().await;
-    let mut socket = connect(server.port).await;
+    let mut client = Client::connect(server.port).await;
 
-    send(&mut socket, ClientMessage::ThreadList).await;
-    match next_host(&mut socket).await {
-        HostMessage::Error { message } => assert_eq!(message, "未认证"),
+    match client.request(ClientMethod::ThreadList).await {
+        ResponseResult::Error { message } => assert_eq!(message, "未认证"),
         other => panic!("未认证的连接不该拿到数据: {other:?}"),
     }
 
     // 形如配对码但不是当前值的输入：走配对码分支，回可区分的失败分类。
     let wrong = format!("A{}", &server.code[1..]);
-    send(&mut socket, auth(&wrong, "intruder")).await;
-    match next_host(&mut socket).await {
-        HostMessage::AuthResult {
-            ok: false,
-            reason: Some(AuthFailure::InvalidPairingCode),
-            client_id: None,
-            client_token: None,
-            ..
-        } => {}
-        other => panic!("错误配对码应回 InvalidPairingCode: {other:?}"),
-    }
+    let result = authenticate(&mut client, &wrong, "intruder").await;
+    assert!(!result.ok);
+    assert_eq!(result.reason, Some(AuthFailure::InvalidPairingCode));
+    assert!(result.client_id.is_none());
+    assert!(result.client_token.is_none());
 }
 
 /// R3 + R5 + R4：配对拿每客户端凭据 → 复用它重连 → 撤销后连接断开。
 #[tokio::test]
 async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
     let server = Server::start().await;
-    let mut first = connect(server.port).await;
-    send(&mut first, auth(&server.code, "laptop")).await;
+    let mut first = Client::connect(server.port).await;
 
-    let (client_id, client_token) = match next_host(&mut first).await {
-        HostMessage::AuthResult {
-            ok: true,
-            client_id: Some(client_id),
-            client_token: Some(client_token),
-            default_cwd,
-            ..
-        } => {
-            assert!(!default_cwd.is_empty(), "认证结果要给出默认 cwd");
-            (client_id, client_token)
-        }
-        other => panic!("正确配对码应认证成功: {other:?}"),
-    };
+    let result = authenticate(&mut first, &server.code, "laptop").await;
+    assert!(result.ok, "正确配对码应认证成功");
+    let client_id = result.client_id.expect("认证应给 client_id");
+    let client_token = result.client_token.expect("认证应给 client_token");
+    assert!(!result.default_cwd.is_empty(), "认证结果要给出默认 cwd");
     // client_token 是客户端自己的凭据，不是配对码。
     assert_ne!(client_token, server.code, "不该回显全局/配对凭据");
 
     // 认证后命令可用。
-    send(&mut first, ClientMessage::ThreadList).await;
-    match next_host(&mut first).await {
-        HostMessage::ThreadListed { threads } => assert!(threads.is_empty()),
+    match first.request(ClientMethod::ThreadList).await {
+        ResponseResult::Ok {
+            value: ResponseValue::Threads(threads),
+        } => assert!(threads.is_empty()),
         other => panic!("认证后应能列会话: {other:?}"),
     }
 
-    // 打开线程走请求/应答：回快照 + 修订号（未知线程为空、序号 0）。
-    send(
-        &mut first,
-        ClientMessage::ThreadOpen {
+    // 订阅一个还没连 agent 的线程：先快照（空条目、序号 0），再 Synchronized。
+    first
+        .send(ClientMethod::SubscribeThread {
             thread_id: "s1".to_owned(),
-        },
-    )
-    .await;
-    match next_host(&mut first).await {
-        HostMessage::ThreadEntries {
-            thread_id,
-            entries,
-            sequence,
-        } => {
-            assert_eq!(thread_id, "s1");
-            assert!(entries.is_empty());
-            assert_eq!(sequence, 0);
+            after_sequence: None,
+            request_completion_marker: Some(true),
+        })
+        .await;
+    let (thread_id, item) = first.next_thread().await;
+    assert_eq!(thread_id, "s1");
+    match item {
+        ThreadStreamItem::Snapshot { snapshot } => {
+            assert!(snapshot.entries.is_empty());
+            assert_eq!(snapshot.snapshot_sequence, 0);
         }
-        other => panic!("ThreadOpen 应回条目快照: {other:?}"),
+        other => panic!("订阅线程应先回快照: {other:?}"),
     }
+    assert!(matches!(
+        first.next_thread().await.1,
+        ThreadStreamItem::Synchronized
+    ));
 
     // 凭据复用：第二次连接直接用 client_token，不再消耗配对码，且是同一条记录（R5）。
-    let mut second = connect(server.port).await;
-    send(&mut second, auth(&client_token, "laptop")).await;
-    match next_host(&mut second).await {
-        HostMessage::AuthResult {
-            ok: true,
-            client_id: Some(again),
-            client_token: Some(reused),
-            ..
-        } => {
-            assert_eq!(again, client_id, "复用凭据应命中同一条记录");
-            assert_eq!(reused, client_token, "已登记的凭据不再换新");
-        }
-        other => panic!("客户端凭据应可直接认证: {other:?}"),
-    }
+    let mut second = Client::connect(server.port).await;
+    let again = authenticate(&mut second, &client_token, "laptop").await;
+    assert!(again.ok);
+    assert_eq!(
+        again.client_id.as_deref(),
+        Some(client_id.as_str()),
+        "复用凭据应命中同一条记录"
+    );
+    assert_eq!(
+        again.client_token.as_deref(),
+        Some(client_token.as_str()),
+        "已登记的凭据不再换新"
+    );
 
     // 撤销：登记表置撤销时间，并断开该客户端的所有连接（R4）。
-    send(
-        &mut first,
-        ClientMessage::ClientRevoke {
+    match first
+        .request(ClientMethod::ClientRevoke {
             client_id: client_id.clone(),
-        },
-    )
-    .await;
-    match next_host(&mut first).await {
-        HostMessage::ClientsListed { clients } => {
+        })
+        .await
+    {
+        ResponseResult::Ok {
+            value: ResponseValue::Clients(clients),
+        } => {
             let revoked = clients
                 .iter()
                 .find(|entry| entry.client_id == client_id)
@@ -286,18 +382,122 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
         }
         other => panic!("撤销应回最新客户端列表: {other:?}"),
     }
-    wait_closed(&mut first).await;
-    wait_closed(&mut second).await;
+    first.wait_closed().await;
+    second.wait_closed().await;
 
     // 撤销后的凭据不能再用：分类为 RevokedCredential，提示需要重新配对。
-    let mut third = connect(server.port).await;
-    send(&mut third, auth(&client_token, "laptop")).await;
-    match next_host(&mut third).await {
-        HostMessage::AuthResult {
-            ok: false,
-            reason: Some(AuthFailure::RevokedCredential),
-            ..
-        } => {}
-        other => panic!("已撤销的凭据应被拒绝: {other:?}"),
+    let mut third = Client::connect(server.port).await;
+    let result = authenticate(&mut third, &client_token, "laptop").await;
+    assert!(!result.ok);
+    assert_eq!(result.reason, Some(AuthFailure::RevokedCredential));
+}
+
+/// v4 主链路：订阅壳拿快照 → 增量 → 记下游标续传 → 游标超前回 snapshot-required。
+#[tokio::test]
+async fn shell_subscription_snapshot_increment_and_resume() {
+    let server = Server::start().await;
+    let mut client = Client::connect(server.port).await;
+    assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
+
+    // 1) 首次订阅：快照 + Synchronized，快照序号就是起点。
+    let shell_stream = client
+        .send(ClientMethod::SubscribeShell {
+            after_sequence: None,
+            request_completion_marker: Some(true),
+        })
+        .await;
+    let snapshot_sequence = match client.next_shell().await {
+        ShellStreamItem::Snapshot { snapshot } => {
+            assert!(snapshot.projects.is_empty());
+            assert!(snapshot.threads.is_empty());
+            snapshot.snapshot_sequence
+        }
+        other => panic!("首次订阅应先回快照: {other:?}"),
+    };
+    assert!(matches!(
+        client.next_shell().await,
+        ShellStreamItem::Synchronized
+    ));
+
+    // 2) 加项目：状态变化从壳流来（应答只有 Ack）。
+    let project_dir = temp_project_dir();
+    match client
+        .request(ClientMethod::ProjectAdd {
+            path: project_dir.to_string_lossy().into_owned(),
+            title: Some("ws 测试".to_owned()),
+        })
+        .await
+    {
+        ResponseResult::Ack => {}
+        other => panic!("ProjectAdd 应回 Ack: {other:?}"),
     }
+    let (first_sequence, project_id) = match client.next_shell().await {
+        ShellStreamItem::ProjectUpdated { sequence, project } => {
+            assert!(sequence > snapshot_sequence, "增量序号要接在快照之后");
+            assert_eq!(project.title, "ws 测试");
+            (sequence, project.id)
+        }
+        other => panic!("ProjectAdd 应推 project.updated: {other:?}"),
+    };
+
+    // 3) 带着游标续传：已经追平，所以不会重发旧增量；之后的事件接着来。
+    client
+        .send(ClientMethod::SubscribeShell {
+            after_sequence: Some(first_sequence),
+            request_completion_marker: None,
+        })
+        .await;
+    match client
+        .request(ClientMethod::ProjectRemove {
+            id: project_id,
+        })
+        .await
+    {
+        ResponseResult::Ack => {}
+        other => panic!("ProjectRemove 应回 Ack: {other:?}"),
+    }
+    match client.next_shell().await {
+        ShellStreamItem::ProjectRemoved { sequence, .. } => {
+            assert!(sequence > first_sequence, "续传后的增量序号继续递增")
+        }
+        other => panic!("ProjectRemove 应推 project.removed（新流上）: {other:?}"),
+    }
+
+    // 4) 游标超前（例如客户端来自另一个进程）：重放不了，回 snapshot-required。
+    client
+        .send(ClientMethod::SubscribeShell {
+            after_sequence: Some(9_999),
+            request_completion_marker: None,
+        })
+        .await;
+    assert!(matches!(
+        client.next_shell().await,
+        ShellStreamItem::SnapshotRequired
+    ));
+
+    // 5) 线程流同理：未知线程 + 超前游标 → snapshot-required。
+    client
+        .send(ClientMethod::SubscribeThread {
+            thread_id: "s1".to_owned(),
+            after_sequence: Some(42),
+            request_completion_marker: None,
+        })
+        .await;
+    let (thread_id, item) = client.next_thread().await;
+    assert_eq!(thread_id, "s1");
+    assert!(matches!(item, ThreadStreamItem::SnapshotRequired));
+
+    // 6) 退订是幂等的，退订后一元命令照常可用。
+    client
+        .send(ClientMethod::Unsubscribe {
+            stream: shell_stream,
+        })
+        .await;
+    assert!(matches!(
+        client.request(ClientMethod::ClientList).await,
+        ResponseResult::Ok {
+            value: ResponseValue::Clients(_)
+        }
+    ));
+    let _ = std::fs::remove_dir_all(&project_dir);
 }

@@ -3,9 +3,9 @@
 
 use acp_types::{
     AcpConfigurationProbeResult, AgentDescriptor, AgentProviderInstance, ConfigOption,
-    ConfigOptionValueChoice, DiscoveredAgentSession, ImportedThread, ImportSelection,
-    ThreadSummary, ElicitationDecision, ElicitationPrompt, PermissionDecision, PermissionPrompt,
-    ThreadEntry,
+    ConfigOptionChoice, DiscoveredAgentSession, ElicitationDecision, ElicitationPrompt,
+    ImportedThread, ImportSelection, PermissionDecision, PermissionPrompt, ThreadEntry,
+    ThreadSummary,
 };
 use serde::{Deserialize, Serialize};
 
@@ -161,9 +161,37 @@ pub struct ClientSummary {
     pub revoked_at: Option<String>,
 }
 
+/// 客户端方法。三条流（订阅）在前，其余都是一元命令。
+///
+/// 命名对齐 t3code 的 `subscribeShell` / `subscribeThread`：客户端**先订阅再收状态**，
+/// 游标（`after_sequence`）由客户端自己持有，server 只回答「能不能接着走」。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ClientMessage {
+#[serde(tag = "method", rename_all = "snake_case")]
+pub enum ClientMethod {
+    /// 订阅壳：项目、线程壳、agent 列表。
+    ///
+    /// - `after_sequence = None`：先回 `Snapshot`，之后是增量。
+    /// - `Some(after)`：server 能重放就只发 `after` 之后的增量；重放不了
+    ///   （缺口太大 / 已被裁剪 / 游标超前）回 `SnapshotRequired`，客户端再发一次不带游标的订阅。
+    /// - `request_completion_marker`：快照/重放发完后补一条 `Synchronized`，
+    ///   客户端据此知道「已经追平，剩下的都是实时事件」。
+    SubscribeShell {
+        after_sequence: Option<u64>,
+        request_completion_marker: Option<bool>,
+    },
+    /// 订阅一个线程：快照 + 条目/回合事件。游标是该线程自己的序号。
+    SubscribeThread {
+        thread_id: String,
+        after_sequence: Option<u64>,
+        request_completion_marker: Option<bool>,
+    },
+    /// 订阅 server 配置（当前只有 agent 列表）。
+    ///
+    /// 对齐 t3code 的 `subscribeServerConfig`：这是一条**整份覆盖**的流，没有游标、
+    /// 没有重放——订阅时推一份当前状态，之后每次变化再推一份，客户端按 `revision` 丢旧。
+    SubscribeServerConfig,
+    /// 退订：`stream` = 发起订阅时的 `request_id`。
+    Unsubscribe { stream: u64 },
     /// 认证：凭据（配对码 / 本机引导令牌 / 之前下发的客户端凭据）+ 客户端身份
     /// + 工作目录（同设备时用它作默认 cwd；server 校验后才采纳）。
     Auth {
@@ -178,9 +206,6 @@ pub enum ClientMessage {
     ClientRevoke { client_id: String },
     /// 列出会话。
     ThreadList,
-    /// 打开会话：请求 server 回一份当前条目快照（只回请求方）。
-    /// 线程还没连 agent 时会先触发连接，agent 重放的历史随后仍走 `Entry` 广播。
-    ThreadOpen { thread_id: String },
     /// 列出 server 配置的 agent。
     AgentList,
     /// 运行时添加一个未注册的 ACP agent（command + args）。
@@ -201,8 +226,8 @@ pub enum ClientMessage {
     ThreadImport { selections: Vec<ImportSelection> },
     /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
     ThreadNew { agent: String, project_id: String, model: Option<String> },
-    /// 列出项目；after_sequence 表示客户端已有的版本号（断线续传用）。
-    ProjectList { after_sequence: Option<u64> },
+    /// 列出项目（一次性快照；增量与续传都走 `SubscribeShell`）。
+    ProjectList,
     /// 添加项目（path 在 server 所在设备上校验）。
     ProjectAdd { path: String, title: Option<String> },
     /// 改项目标题。
@@ -221,20 +246,19 @@ pub enum ClientMessage {
     /// 发一条 prompt（默认 steer：插入当前回合）。
     Prompt { thread_id: String, text: String, steer: bool },
     /// 权限选择。
-    PermissionDecision {
+    PermissionDecide {
         thread_id: String,
         decision: PermissionDecision,
     },
     /// elicitation 回答。
-    ElicitationDecision {
+    ElicitationDecide {
         thread_id: String,
         decision: ElicitationDecision,
     },
     /// 选择 session config option（模型 / 思考等级等）。
-    ConfigOptionSelect {
+    ConfigOptionSet {
         thread_id: String,
-        config_id: String,
-        value: ConfigOptionValueChoice,
+        choice: ConfigOptionChoice,
     },
     /// 取消当前回合。
     Cancel { thread_id: String },
@@ -242,145 +266,264 @@ pub enum ClientMessage {
     ThreadClose { thread_id: String },
 }
 
+/// 认证结果。`client_token` 是**本客户端自己的**长效凭据（server 只保存摘要），
+/// 不再是 server 全局令牌；失败时 `reason` 给出可区分的分类（R6）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthResult {
+    pub ok: bool,
+    pub reason: Option<AuthFailure>,
+    pub client_id: Option<String>,
+    pub client_token: Option<String>,
+    pub default_cwd: String,
+}
+
+/// server 的 agent 列表。`revision` 单调递增：客户端丢弃比已收到的更旧的一版。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentsSnapshot {
+    pub agents: Vec<AgentDescriptor>,
+    pub revision: u64,
+}
+
+/// 线程归属：活跃列表还是归档列表（serde: `active` / `archive`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadLocation {
+    Active,
+    Archive,
+}
+
+impl ThreadLocation {
+    pub fn of(thread: &ThreadShell) -> Self {
+        if thread.archived { Self::Archive } else { Self::Active }
+    }
+}
+
+/// 线程壳：列表 / 侧边栏需要的元数据。条目不属于壳，走线程流。
+pub type ThreadShell = ThreadSummary;
+
+/// 壳快照：一次壳订阅的起点，`snapshot_sequence` 是它对应的序号。
+///
+/// 不含 agent 列表：那是 server 配置，走独立的 `SubscribeServerConfig`（对齐 t3code）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellSnapshot {
+    pub snapshot_sequence: u64,
+    pub projects: Vec<Project>,
+    pub threads: Vec<ThreadShell>,
+    pub archived_threads: Vec<ThreadShell>,
+}
+
+/// 线程快照：条目历史 + 它对应的线程序号。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadSnapshot {
+    pub snapshot_sequence: u64,
+    pub entries: Vec<ThreadEntry>,
+}
+
+/// 线程级事件：条目增量 + 权限/elicitation/config + 结束。
+///
+/// 回合边界不进这里：它已经由 `ThreadEntry::State` 表达，没有独立的 turn id。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum HostMessage {
-    /// 配对结果。`client_token` 是**本客户端自己的**长效凭据（server 只保存摘要），
-    /// 不再是 server 全局令牌；失败时 `reason` 给出可区分的分类（R6）。
-    AuthResult {
-        ok: bool,
-        reason: Option<AuthFailure>,
-        client_id: Option<String>,
-        client_token: Option<String>,
-        default_cwd: String,
-    },
-    /// 已登记的客户端列表（含已撤销的，便于看出「谁曾经连过」）。
-    ClientsListed { clients: Vec<ClientSummary> },
-    /// 会话列表。
-    ThreadListed { threads: Vec<ThreadSummary> },
-    /// 会话条目快照（`ThreadOpen` 的应答，只发给请求方）。
-    /// `sequence` 是快照对应的线程修订号：之后只应用 `sequence` 更大的线程事件，
-    /// 客户端先清空本地列表再重放，重连/重开后不重复。
-    ThreadEntries {
-        thread_id: String,
-        entries: Vec<ThreadEntry>,
-        sequence: u64,
-    },
-    /// server 的 agent 列表（配置变更 / 后台探测完成后整体广播一次）。
-    /// `revision` 单调递增：客户端丢弃比已收到的更旧的结果（先旧后新）。
-    Agents { agents: Vec<AgentDescriptor>, revision: u64 },
-    /// agent 声明的能力。
-    CapabilitiesResult { agent: String, capabilities: AcpConfigurationProbeResult },
-    /// 一个或多个 agent 设备上的会话列表。
-    AgentSessions { sessions: Vec<DiscoveredAgentSession> },
-    /// 批量导入结果。
-    ThreadsImported { threads: Vec<ImportedThread> },
-    /// 项目快照；sequence 与增量共用，用于判断新旧。
-    Projects { projects: Vec<Project>, recent: Vec<String>, sequence: u64 },
-    /// 项目新增/更新（按 id upsert）。origin 只有发起方切当前项目。
-    ProjectAdded { project: Project, origin: Option<String>, sequence: u64 },
-    /// worktree 已创建并登记成项目；只发给发起方，用来切过去并新建会话。
-    WorktreeCreated { project: Project, sequence: u64 },
-    /// 项目删除。
-    ProjectRemoved { project_id: String, origin: Option<String>, sequence: u64 },
-    /// 目录浏览结果。
-    ProjectEntries { entries: Vec<ProjectEntry>, truncated: bool },
-    /// 新会话已创建。
-    ThreadCreated { thread_id: String, origin: Option<String>, summary: ThreadSummary },
-    /// 会话结束（正常/错误/取消），所有 pending 交互已结算。
-    ThreadEnded { thread_id: String, reason: Option<String> },
-    /// 新条目（流式渲染）。
-    Entry { thread_id: String, entry: ThreadEntry },
-    /// 权限请求。
-    PermissionRequest {
-        thread_id: String,
-        prompt: PermissionPrompt,
-    },
-    /// elicitation 请求。
-    ElicitationRequest {
-        thread_id: String,
-        prompt: ElicitationPrompt,
-    },
-    /// session 的 config options（agent 上报的模型/选项列表，整体替换）。
-    ThreadConfigOptions { thread_id: String, options: Vec<ConfigOption> },
-    /// 回合结束。
-    TurnEnd { thread_id: String, stop_reason: Option<String> },
-    /// 子 agent 的会话更新（按 child session id 路由，不混进父会话条目）。
+pub enum ThreadEvent {
+    /// 条目增量（合并成批，agent 一次上报多条时只发一条事件）。
+    Entries { entries: Vec<ThreadEntry> },
+    PermissionRequested { prompt: PermissionPrompt },
+    ElicitationRequested { prompt: ElicitationPrompt },
+    /// agent 上报的 config options，整体替换。
+    ConfigOptions { options: Vec<ConfigOption> },
+    /// 子 agent 的更新（按 child session id 区分，不混进父线程条目）。
     SubagentUpdate {
-        parent_thread_id: String,
         child_thread_id: String,
         title: Option<String>,
         state: Option<String>,
     },
-    /// 错误。
-    Error { message: String },
+    /// agent 会话结束（正常 / 错误 / 取消），所有 pending 交互已结算。
+    ThreadEnded { reason: Option<String> },
 }
 
-impl HostMessage {
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("协议消息可序列化")
-    }
-
-    pub fn from_json(text: &str) -> Option<Self> {
-        serde_json::from_str(text).ok()
-    }
-}
-
-impl ClientMessage {
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("协议消息可序列化")
-    }
-
-    pub fn from_json(text: &str) -> Option<Self> {
-        serde_json::from_str(text).ok()
-    }
-}
-
-/// 客户端 → 服务端的一帧：请求 + 客户端自增的 `request_id`。
-///
-/// `request_id` 只用于把应答/错误归到具体请求（并发请求不会错配），
-/// 不代表顺序，也不参与重放。
+/// 壳事件：写进事件日志的那一份，序号由 `aacode_rpc::EventLog` 分配。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ClientFrame {
-    pub request_id: u64,
-    pub message: ClientMessage,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ShellEvent {
+    ProjectUpdated { project: Project },
+    ProjectRemoved { project_id: String },
+    ThreadUpdated { location: ThreadLocation, thread: ThreadShell },
+    ThreadRemoved { location: ThreadLocation, thread_id: String },
 }
 
-/// 服务端 → 客户端的一帧。
+/// 壳流项。`kind` 取值与 t3code 一致（`project.updated` / `synchronized` …）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum HostFrame {
-    /// 对某条请求的应答。错误归这条请求，不再混进全局 `Error` 推送。
-    Response {
-        request_id: u64,
-        result: ResponseResult,
+#[serde(tag = "kind")]
+pub enum ShellStreamItem {
+    #[serde(rename = "synchronized")]
+    Synchronized,
+    #[serde(rename = "snapshot-required")]
+    SnapshotRequired,
+    #[serde(rename = "snapshot")]
+    Snapshot { snapshot: ShellSnapshot },
+    #[serde(rename = "project.updated")]
+    ProjectUpdated { sequence: u64, project: Project },
+    #[serde(rename = "project.removed")]
+    ProjectRemoved { sequence: u64, project_id: String },
+    #[serde(rename = "thread.updated")]
+    ThreadUpdated {
+        sequence: u64,
+        location: ThreadLocation,
+        thread: ThreadShell,
     },
-    /// 推送：全局状态或某个线程的增量。
-    Event { scope: EventScope, event: HostMessage },
+    #[serde(rename = "thread.removed")]
+    ThreadRemoved {
+        sequence: u64,
+        location: ThreadLocation,
+        thread_id: String,
+    },
 }
 
-/// 应答结果。`ok` 必须带一条消息（哪怕是空列表），`ack` 用于无载荷的成功应答。
+impl ShellStreamItem {
+    /// 日志项 → 流项。重放与实时发布共用这一处翻译，两边不会长得不一样。
+    pub fn from_event(sequence: u64, event: ShellEvent) -> Self {
+        match event {
+            ShellEvent::ProjectUpdated { project } => Self::ProjectUpdated { sequence, project },
+            ShellEvent::ProjectRemoved { project_id } => {
+                Self::ProjectRemoved { sequence, project_id }
+            }
+            ShellEvent::ThreadUpdated { location, thread } => {
+                Self::ThreadUpdated { sequence, location, thread }
+            }
+            ShellEvent::ThreadRemoved { location, thread_id } => {
+                Self::ThreadRemoved { sequence, location, thread_id }
+            }
+        }
+    }
+}
+
+/// 线程流项。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum ThreadStreamItem {
+    #[serde(rename = "synchronized")]
+    Synchronized,
+    #[serde(rename = "snapshot-required")]
+    SnapshotRequired,
+    #[serde(rename = "snapshot")]
+    Snapshot { snapshot: ThreadSnapshot },
+    #[serde(rename = "event")]
+    Event { sequence: u64, event: ThreadEvent },
+}
+
+/// server 配置流项：每次都是一份**完整状态**，没有序号、没有重放。
+///
+/// 对齐 t3code `subscribeServerConfig` 的 `providerStatuses`：整份覆盖，
+/// 客户端用 `AgentsSnapshot.revision` 丢掉比已收到的更旧的一版。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum ServerConfigItem {
+    #[serde(rename = "configured")]
+    Configured { agents: AgentsSnapshot },
+}
+
+/// 一条流上的项：壳与线程各一条游标命名空间，server 配置流是整份覆盖。
+///
+/// 线程项带 `thread_id`：客户端只收一条帧流，靠它把项路由到对应线程
+/// （订阅时的 `request_id` 是流 id，但客户端不必记住它）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "stream", content = "item", rename_all = "snake_case")]
+pub enum StreamItem {
+    Shell(ShellStreamItem),
+    Thread {
+        thread_id: String,
+        item: ThreadStreamItem,
+    },
+    ServerConfig(ServerConfigItem),
+}
+
+impl StreamItem {
+    /// 携带的序号；`snapshot` / `snapshot-required` / `synchronized` 与配置流没有序号。
+    pub fn sequence(&self) -> Option<u64> {
+        match self {
+            Self::Shell(item) => match item {
+                ShellStreamItem::ProjectUpdated { sequence, .. }
+                | ShellStreamItem::ProjectRemoved { sequence, .. }
+                | ShellStreamItem::ThreadUpdated { sequence, .. }
+                | ShellStreamItem::ThreadRemoved { sequence, .. } => Some(*sequence),
+                ShellStreamItem::Snapshot { .. }
+                | ShellStreamItem::Synchronized
+                | ShellStreamItem::SnapshotRequired => None,
+            },
+            Self::Thread { item, .. } => match item {
+                ThreadStreamItem::Event { sequence, .. } => Some(*sequence),
+                ThreadStreamItem::Snapshot { .. }
+                | ThreadStreamItem::Synchronized
+                | ThreadStreamItem::SnapshotRequired => None,
+            },
+            Self::ServerConfig(_) => None,
+        }
+    }
+}
+
+/// 客户端 → 服务端的一帧。
+///
+/// `request_id` 只用于把应答/流项归到具体请求（并发请求不会错配），不代表顺序；
+/// 订阅方法的 `request_id` 就是那条流的 id。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientRequest {
+    pub request_id: u64,
+    pub method: ClientMethod,
+}
+
+/// 服务端 → 客户端的一帧：一元方法的应答，或订阅方法之后的流项。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "frame", rename_all = "snake_case")]
+pub enum ServerFrame {
+    Response { request_id: u64, result: ResponseResult },
+    /// `request_id` = 发起订阅时的请求号。
+    Stream { request_id: u64, item: StreamItem },
+}
+
+/// 应答结果。`Ok` 带一元方法的返回值，`Ack` 用于无载荷的成功应答。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ResponseResult {
-    Ok { message: HostMessage },
+    Ok { value: ResponseValue },
     Ack,
     Error { message: String },
 }
 
-/// 事件所属的域与序号。客户端按它检测缺口并决定重同步范围。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "scope", rename_all = "snake_case")]
-pub enum EventScope {
-    /// 全局：线程列表变化、项目、agent、客户端列表。
-    /// `sequence` 在整条连接生命周期内单调递增。
-    Shell { sequence: u64 },
-    /// 线程内：条目、回合、权限/elicitation 请求、config options。
-    /// `sequence` 是该线程实体的修订号：与快照同一个计数，严格 +1 连续。
-    Thread { thread_id: String, sequence: u64 },
+/// 一元方法的返回值联合（每种方法只产生其一）。
+///
+/// 用相邻标记（`type` + `value`）而不是内部标记：返回值里有列表与结构体两种形状，
+/// 内部标记只对 map 形状成立。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum ResponseValue {
+    Auth(AuthResult),
+    /// 已登记的客户端（含已撤销的，便于看出「谁曾经连过」）。
+    Clients(Vec<ClientSummary>),
+    Agents(AgentsSnapshot),
+    Capabilities {
+        agent: String,
+        capabilities: AcpConfigurationProbeResult,
+    },
+    AgentSessions(Vec<DiscoveredAgentSession>),
+    Threads(Vec<ThreadShell>),
+    /// 新建 / 分叉出来的线程。只有发起方收到，用来切过去并订阅。
+    ThreadCreated {
+        thread_id: String,
+        thread: ThreadShell,
+    },
+    Imported(Vec<ImportedThread>),
+    Projects(Vec<Project>),
+    ProjectEntries {
+        entries: Vec<ProjectEntry>,
+        truncated: bool,
+    },
+    /// worktree 已创建并登记成项目（只发给发起方）。
+    WorktreeCreated {
+        project: Project,
+    },
 }
 
-impl ClientFrame {
+impl ClientRequest {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("协议消息可序列化")
     }
@@ -390,7 +533,7 @@ impl ClientFrame {
     }
 }
 
-impl HostFrame {
+impl ServerFrame {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("协议消息可序列化")
     }
@@ -404,16 +547,18 @@ impl HostFrame {
 ///
 /// v2：认证改版（`Auth.credential` + `ClientInfo`、`AuthResult.client_token`、
 /// `/environment` 带认证策略、客户端列表/撤销）。
-/// v3：连接层改版（`ClientFrame` / `HostFrame`、请求/应答与事件分离、
-/// 线程订阅、每线程修订号、每连接有界发送队列）。
-pub const PROTOCOL_VERSION: u32 = 3;
+/// v3：连接层改版（请求/应答与事件分离、线程订阅、每连接有界发送队列）。
+/// v4：对齐 t3code 的「应用事件日志 + 按游标订阅」——`ClientMethod::SubscribeShell` /
+/// `SubscribeThread` 取代 `ThreadOpen` 与全局事件广播，流项带序号与快照，
+/// 客户端用 `after_sequence` 续传，server 重放不了就回 `snapshot-required`。
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// 客户端支持的最低协议版本（含）。
 ///
 /// 用区间而不是等值判断：只要协议改动是向后兼容的（加字段、加可选消息），
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
-/// 认证与连接层改版都是破坏性的，所以下限跟着抬到 v3。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 3;
+/// v4 换了帧格式与订阅模型，下限跟着抬到 v4。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 4;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {

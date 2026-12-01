@@ -230,11 +230,11 @@ impl App {
                     active: auto,
                     connected_host,
                     server: None,
-                    my_client_id: None,
                     server_label: None,
                     server_machine: None,
                     server_version: None,
                     server_channel: None,
+                    shell_sequence: None,
                     thread_sequences: std::collections::HashMap::new(),
                     local_server_pid: None,
                     local_server_reused: false,
@@ -311,13 +311,13 @@ impl App {
         else {
             return;
         };
-        if let Some(server) = &self.connection.server {
-            let _ = server.outgoing.send(aacode_contracts::ClientMessage::ConfigOptionSelect {
-                thread_id,
+        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
+            thread_id,
+            choice: acp_types::ConfigOptionChoice {
                 config_id,
                 value: acp_types::ConfigOptionValueChoice::Id { value },
-            });
-        }
+            },
+        });
     }
 
     fn update_agent_panel(&mut self, message: acp_ui::Message) -> Task<Message> {
@@ -360,12 +360,8 @@ impl App {
                 task
             }
             acp_ui::Message::StopGeneration => {
-                if let (Some(thread_id), Some(server)) =
-                    (self.sessions.current.clone(), &self.connection.server)
-                {
-                    let _ = server.outgoing.send(aacode_contracts::ClientMessage::Cancel {
-                        thread_id,
-                    });
+                if let Some(thread_id) = self.sessions.current.clone() {
+                    self.send_method(aacode_contracts::ClientMethod::Cancel { thread_id });
                 }
                 Task::none()
             }
@@ -375,17 +371,15 @@ impl App {
                     if let Some(options) = self.sessions.config_options.get(&thread_id) {
                         if let Some(option) = options.iter().find(|o| o.category == "speed") {
                             if let acp_types::ConfigOptionKind::Boolean { current_value } = &option.kind {
-                                if let Some(server) = &self.connection.server {
-                                    let _ = server.outgoing.send(
-                                        aacode_contracts::ClientMessage::ConfigOptionSelect {
-                                            thread_id,
-                                            config_id: option.config_id.clone(),
-                                            value: acp_types::ConfigOptionValueChoice::Boolean {
-                                                value: !current_value,
-                                            },
+                                self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
+                                    thread_id,
+                                    choice: acp_types::ConfigOptionChoice {
+                                        config_id: option.config_id.clone(),
+                                        value: acp_types::ConfigOptionValueChoice::Boolean {
+                                            value: !current_value,
                                         },
-                                    );
-                                }
+                                    },
+                                });
                             }
                         }
                     }
@@ -655,31 +649,68 @@ impl App {
 mod tests {
     use super::*;
 
-    /// 测试用线程事件帧：带修订号，走缺口语义。
-    fn thread_event(
-        thread_id: &str,
-        sequence: u64,
-        event: aacode_contracts::HostMessage,
-    ) -> crate::server_client::Event {
-        crate::server_client::Event::Host(aacode_contracts::HostFrame::Event {
-            scope: aacode_contracts::EventScope::Thread {
-                thread_id: thread_id.to_owned(),
-                sequence,
-            },
-            event,
+    /// 测试用壳流项帧。
+    fn shell_item(item: aacode_contracts::ShellStreamItem) -> crate::server_client::Event {
+        crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
+            request_id: 1,
+            item: aacode_contracts::StreamItem::Shell(item),
         })
     }
 
-    /// 测试用推送帧：全局作用域（测试不关心序号）。
-    fn host_event(message: aacode_contracts::HostMessage) -> crate::server_client::Event {
-        crate::server_client::Event::Host(aacode_contracts::HostFrame::Event {
-            scope: aacode_contracts::EventScope::Shell { sequence: 0 },
-            event: message,
+    /// 测试用线程流项帧：线程项自带 thread_id，客户端不必记流 id。
+    fn thread_item(
+        thread_id: &str,
+        item: aacode_contracts::ThreadStreamItem,
+    ) -> crate::server_client::Event {
+        crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
+            request_id: 2,
+            item: aacode_contracts::StreamItem::Thread {
+                thread_id: thread_id.to_owned(),
+                item,
+            },
+        })
+    }
+
+    /// 测试用一元应答帧（`ThreadCreated` / `WorktreeCreated` 只回给发起方）。
+    fn response(value: aacode_contracts::ResponseValue) -> crate::server_client::Event {
+        crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Response {
+            request_id: 3,
+            result: aacode_contracts::ResponseResult::Ok { value },
+        })
+    }
+
+    /// 测试用壳快照：项目 / 线程一次给全（agent 列表不在壳里）。
+    fn shell_snapshot(
+        projects: Vec<aacode_contracts::Project>,
+        threads: Vec<acp_types::ThreadSummary>,
+    ) -> crate::server_client::Event {
+        shell_item(aacode_contracts::ShellStreamItem::Snapshot {
+            snapshot: aacode_contracts::ShellSnapshot {
+                snapshot_sequence: 1,
+                projects,
+                threads,
+                archived_threads: Vec::new(),
+            },
+        })
+    }
+
+    /// 测试用 server 配置流项：整份覆盖，无序号。
+    fn server_config(
+        agents: Vec<acp_types::AgentDescriptor>,
+        revision: u64,
+    ) -> crate::server_client::Event {
+        crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
+            request_id: 4,
+            item: aacode_contracts::StreamItem::ServerConfig(
+                aacode_contracts::ServerConfigItem::Configured {
+                    agents: aacode_contracts::AgentsSnapshot { agents, revision },
+                },
+            ),
         })
     }
 
     /// 已连上 server、且 server 配了一个 agent 的 app（握手最小版）。
-    fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMessage>)
+    fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMethod>)
     {
         use aacode_contracts::ServerDescriptor;
         use acp_types::AgentDescriptor;
@@ -693,41 +724,61 @@ mod tests {
             machine: None,
             version: "0.1.0".into(),
             channel: aacode_contracts::ServerChannel::Stable,
-            protocol_version: 1,
+            protocol_version: aacode_contracts::PROTOCOL_VERSION,
             auth: aacode_contracts::AuthPolicy::RemoteReachable,
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {
                 descriptor,
-                client_id: "c1".into(),
                 outgoing,
             },
         )));
         let agent = AgentDescriptor::local("fake", "aacode-fake-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(aacode_contracts::HostMessage::Agents {
-                agents: vec![agent],
-                revision: 1,
-            }),
+            shell_snapshot(Vec::new(), Vec::new()),
+        )));
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            server_config(vec![agent], 1),
         )));
         (app, rx)
     }
 
+    /// agent 列表来自 server 配置流：整份覆盖，旧 revision 丢弃。
+    #[test]
+    fn server_config_stream_is_whole_replacement_and_drops_older_revision() {
+        use acp_types::AgentDescriptor;
+
+        let (mut app, _) = connected_app();
+        assert_eq!(app.sessions.agents.len(), 1);
+        assert_eq!(app.sessions.selected_agent.as_deref(), Some("fake"));
+
+        // revision 更大：整份替换。
+        let newer = AgentDescriptor::local("other", "aacode-other-agent", vec![]);
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            server_config(vec![newer], 2),
+        )));
+        assert_eq!(app.sessions.agents.len(), 1);
+        assert_eq!(app.sessions.agents[0].name, "other");
+        assert_eq!(app.sessions.selected_agent.as_deref(), Some("other"));
+
+        // revision 更旧：直接丢，界面不能被刷回去。
+        let stale = AgentDescriptor::local("stale", "aacode-stale-agent", vec![]);
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            server_config(vec![stale], 1),
+        )));
+        assert_eq!(app.sessions.agents.len(), 1);
+        assert_eq!(app.sessions.agents[0].name, "other");
+    }
+
     #[test]
     fn gui_renders_server_projects_and_new_thread_uses_current_agent() {
-        use aacode_contracts::HostMessage;
-
         let (mut app, mut rx) = connected_app();
         let project = crate::overlays::test_project("p1", "tmp-project", Some("main"));
         let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(HostMessage::Projects {
-                projects: vec![project],
-                recent: vec![],
-                sequence: 1,
+            shell_item(aacode_contracts::ShellStreamItem::ProjectUpdated {
+                sequence: 2,
+                project,
             }),
-        )));
-        let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(HostMessage::ThreadListed { threads: vec![] }),
         )));
 
         // 真正的 GUI 视图里能看到项目标题和空态文案。
@@ -764,7 +815,7 @@ mod tests {
         assert!(app.overlays.new_thread_menu.is_none(), "选择后菜单应关闭");
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMessage::ThreadNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMethod::ThreadNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p1");
                 found = true;
@@ -774,16 +825,13 @@ mod tests {
         assert!(found, "应发出 ThreadNew");
     }
 
-    /// server 建好 worktree 后：切到新项目，并在当前 agent 下起一条新会话。
+    /// server 建好 worktree 后（应答只回发起方）：切到新项目，并在当前 agent 下起一条新会话。
     #[test]
     fn worktree_created_switches_project_and_starts_thread() {
-        use aacode_contracts::HostMessage;
-
         let (mut app, mut rx) = connected_app();
         let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(HostMessage::WorktreeCreated {
+            response(aacode_contracts::ResponseValue::WorktreeCreated {
                 project: crate::overlays::test_project("p2", "nimble-sky", Some("nimble-sky")),
-                sequence: 2,
             }),
         )));
 
@@ -800,7 +848,7 @@ mod tests {
 
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMessage::ThreadNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMethod::ThreadNew { agent, project_id, .. } = message {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p2");
                 found = true;
@@ -882,7 +930,6 @@ mod tests {
     /// 权限请求不再被自动批准：状态停在 Approval，用户点按钮后才回传决策。
     #[test]
     fn permission_request_waits_for_user_decision() {
-        use aacode_contracts::HostMessage;
         use acp_types::{PermissionOptionInfo, PermissionPrompt};
 
         let (mut app, mut outgoing) = connect_test_server();
@@ -896,10 +943,13 @@ mod tests {
             }],
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(HostMessage::PermissionRequest {
-                thread_id: "s1".into(),
-                prompt,
-            }),
+            thread_item(
+                "s1",
+                aacode_contracts::ThreadStreamItem::Event {
+                    sequence: 1,
+                    event: aacode_contracts::ThreadEvent::PermissionRequested { prompt },
+                },
+            ),
         )));
         assert!(matches!(
             app.sessions.pending.get("s1"),
@@ -925,70 +975,85 @@ mod tests {
         );
         assert!(matches!(
             outgoing.try_recv(),
-            Ok(aacode_contracts::ClientMessage::PermissionDecision { .. })
+            Ok(aacode_contracts::ClientMethod::PermissionDecide { .. })
         ));
     }
 
-    /// ACP 的 state update / TurnEnd 驱动侧边栏状态。
+    /// ACP 的 state update 驱动侧边栏状态。
     #[test]
     fn acp_state_updates_thread_status() {
-        use aacode_contracts::HostMessage;
         use acp_types::{ThreadEntry, ThreadState};
 
         let (mut app, _) = connect_test_server();
-        let send = |app: &mut App, entry: ThreadEntry| {
+        let send = |app: &mut App, sequence: u64, entry: ThreadEntry| {
             let _ = app.update(Message::Connection(connection::Message::Event(
-                host_event(HostMessage::Entry {
-                    thread_id: "s1".into(),
-                    entry,
-                }),
+                thread_item(
+                    "s1",
+                    aacode_contracts::ThreadStreamItem::Event {
+                        sequence,
+                        event: aacode_contracts::ThreadEvent::Entries {
+                            entries: vec![entry],
+                        },
+                    },
+                ),
             )));
         };
-        send(&mut app, ThreadEntry::State(ThreadState::Running));
+        send(&mut app, 1, ThreadEntry::State(ThreadState::Running));
         assert_eq!(
             app.sessions.statuses.get("s1"),
             Some(&crate::thread_status::ThreadStatus::Working)
         );
-        let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(HostMessage::TurnEnd {
-                thread_id: "s1".into(),
-                stop_reason: None,
-            }),
-        )));
+        // 回合结束由 `ThreadState::Idle` 表达（v4 没有独立的回合结束事件）。
+        send(
+            &mut app,
+            2,
+            ThreadEntry::State(ThreadState::Idle { stop_reason: None }),
+        );
         assert_eq!(
             app.sessions.statuses.get("s1"),
             Some(&crate::thread_status::ThreadStatus::Waiting)
         );
     }
 
-    /// 序号缺口：丢掉这条事件并重发 ThreadOpen，靠快照重新对齐。
+    /// 序号缺口：丢掉这条事件并按本地游标重订阅，让 server 重放（追不上再给快照）。
     #[test]
-    fn thread_sequence_gap_reopens_thread() {
-        use aacode_contracts::{ClientMessage, HostMessage};
-
+    fn thread_sequence_gap_resubscribes_with_cursor() {
         let (mut app, mut outgoing) = connected_app();
-        // 快照把序号对齐到 3。
-        let _ = app.update(Message::Connection(connection::Message::Event(host_event(
-            HostMessage::ThreadEntries {
-                thread_id: "s1".into(),
-                entries: Vec::new(),
-                sequence: 3,
-            },
-        ))));
+        // 快照把游标对齐到 3。
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            thread_item(
+                "s1",
+                aacode_contracts::ThreadStreamItem::Snapshot {
+                    snapshot: aacode_contracts::ThreadSnapshot {
+                        snapshot_sequence: 3,
+                        entries: Vec::new(),
+                    },
+                },
+            ),
+        )));
         while outgoing.try_recv().is_ok() {}
 
         // 序号 5：缺了 4，不能直接应用。
-        let _ = app.update(Message::Connection(connection::Message::Event(thread_event(
-            "s1",
-            5,
-            HostMessage::TurnEnd {
-                thread_id: "s1".into(),
-                stop_reason: None,
-            },
-        ))));
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            thread_item(
+                "s1",
+                aacode_contracts::ThreadStreamItem::Event {
+                    sequence: 5,
+                    event: aacode_contracts::ThreadEvent::Entries {
+                        entries: vec![acp_types::ThreadEntry::State(
+                            acp_types::ThreadState::Running,
+                        )],
+                    },
+                },
+            ),
+        )));
         assert!(matches!(
             outgoing.try_recv(),
-            Ok(ClientMessage::ThreadOpen { thread_id }) if thread_id == "s1"
+            Ok(aacode_contracts::ClientMethod::SubscribeThread {
+                thread_id,
+                after_sequence: Some(3),
+                ..
+            }) if thread_id == "s1"
         ));
         assert_eq!(
             app.sessions.statuses.get("s1"),
@@ -1000,7 +1065,6 @@ mod tests {
     /// 条目按 thread_id 落到各自面板：后台会话在跑时不能串进当前会话。
     #[test]
     fn entries_land_in_their_own_thread_panel() {
-        use aacode_contracts::HostMessage;
         use acp_types::ThreadEntry;
 
         let (mut app, _) = connect_test_server();
@@ -1013,13 +1077,18 @@ mod tests {
             .insert("s2".into(), acp_ui::AgentPanel::new("s2"));
 
         let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(HostMessage::Entry {
-                thread_id: "s2".into(),
-                entry: ThreadEntry::Assistant {
-                    message_id: "m1".into(),
-                    text: "后台会话".into(),
+            thread_item(
+                "s2",
+                aacode_contracts::ThreadStreamItem::Event {
+                    sequence: 1,
+                    event: aacode_contracts::ThreadEvent::Entries {
+                        entries: vec![ThreadEntry::Assistant {
+                            message_id: "m1".into(),
+                            text: "后台会话".into(),
+                        }],
+                    },
                 },
-            }),
+            ),
         )));
 
         assert!(
@@ -1029,29 +1098,33 @@ mod tests {
         assert_eq!(app.sessions.panels["s2"].entries.len(), 1);
     }
 
-    /// 没打开过的会话不替它建面板：条目丢弃，打开时由 ThreadOpen 快照补齐
-    /// （对齐 t3code：没有该线程的状态就不建，重新订阅时用快照 + sequence 追平）。
+    /// 没订阅过的会话不替它建面板：条目丢弃，订阅时由快照补齐
+    /// （对齐 t3code：没有该线程的状态就不建，重新订阅时用快照 + 序号追平）。
     #[test]
     fn entries_for_unopened_thread_are_dropped() {
-        use aacode_contracts::HostMessage;
         use acp_types::ThreadEntry;
 
         let (mut app, _) = connect_test_server();
         let _ = app.update(Message::Connection(connection::Message::Event(
-            host_event(HostMessage::Entry {
-                thread_id: "s9".into(),
-                entry: ThreadEntry::Assistant {
-                    message_id: "m1".into(),
-                    text: "还没人打开".into(),
+            thread_item(
+                "s9",
+                aacode_contracts::ThreadStreamItem::Event {
+                    sequence: 1,
+                    event: aacode_contracts::ThreadEvent::Entries {
+                        entries: vec![ThreadEntry::Assistant {
+                            message_id: "m1".into(),
+                            text: "还没人打开".into(),
+                        }],
+                    },
                 },
-            }),
+            ),
         )));
         assert!(!app.sessions.panels.contains_key("s9"));
     }
 
     fn connect_test_server() -> (
         App,
-        tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMessage>,
+        tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMethod>,
     ) {
         use aacode_contracts::ServerDescriptor;
 
@@ -1064,17 +1137,16 @@ mod tests {
             machine: None,
             version: "0.1".into(),
             channel: aacode_contracts::ServerChannel::Stable,
-            protocol_version: 1,
+            protocol_version: aacode_contracts::PROTOCOL_VERSION,
             auth: aacode_contracts::AuthPolicy::RemoteReachable,
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {
                 descriptor,
-                client_id: "c".into(),
                 outgoing,
             },
         )));
-        // 用第二个通道接决策消息，替换掉握手时建的那个。
+        // 用第二个通道接命令，替换掉握手时建的那个。
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         app.connection.server.as_mut().unwrap().outgoing = tx;
         (app, rx)

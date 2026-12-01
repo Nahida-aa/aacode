@@ -1,22 +1,25 @@
-//! WebSocket 连接：升级、认证、请求分发、按订阅推送（协议 v3）。
+//! WebSocket 连接：升级、认证、方法分发、按流订阅推送（协议 v4）。
 //!
-//! 一条连接的生命周期都在 [`handle_client`] 里：认证前只放行 `Auth`，
-//! 认证成功后把发送端交给 [`Hub`] 登记；之后每条请求都回一帧
-//! [`HostFrame::Response`]（按 `request_id` 归属），推送走 [`HostFrame::Event`]。
+//! 一条连接的生命周期都在 [`handle_client`] 里：认证前只放行 `Auth`，认证成功后把
+//! 发送端交给 [`Hub`] 登记；之后一元方法回 [`ServerFrame::Response`]（按 `request_id`
+//! 归属），订阅方法回 [`ServerFrame::Stream`]（`request_id` 就是流 id）。
 //!
-//! 线程事件只发给 `ThreadOpen` 订阅过该线程的连接；shell 事件（线程列表 / 项目 /
-//! agent / 客户端）发给所有已认证连接。发送队列有界，慢连接直接被摘除，
-//! 由客户端重连 + 快照自愈，不再静默丢消息。
+//! 订阅是两段式的：`hub.subscribe` 先进缓冲（此时实时事件积压），再准备历史
+//! （快照或按游标重放）并 `hub.flush` 一次放进队列——客户端看到的顺序永远是
+//! 「快照 → 重放 → 实时」。发送队列有界，慢连接直接被摘除，由客户端重连 +
+//! 新订阅的快照自愈，不再静默丢消息。
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acp_runtime::SessionInput;
-use acp_types::ConfigOptionChoice;
 use aacode_contracts::{
-    ClientFrame, ClientMessage, HostFrame, HostMessage, Project, ResponseResult,
+    ClientMethod, ClientRequest, Project, ResponseResult, ResponseValue, ServerConfigItem,
+    ServerFrame, ShellEvent, ShellSnapshot, ShellStreamItem, StreamItem, ThreadLocation,
+    ThreadSnapshot, ThreadStreamItem,
 };
+use aacode_rpc::{Hub, StreamScope, can_resume_shell, can_resume_thread};
 use aacode_worktree::{create_linked_worktree, repository_summary};
 use axum::{
     extract::{
@@ -29,8 +32,10 @@ use futures::{SinkExt, StreamExt};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::auth::AuthAttempt;
-use aacode_rpc::Hub;
-use crate::state::{ServerState, broadcast_agents, spawn_agent_refresh};
+use crate::state::{
+    ServerState, publish_agents, publish_project, publish_shell, publish_thread_shell,
+    spawn_agent_refresh,
+};
 
 pub(crate) async fn ws_upgrade(
     ws: WebSocketUpgrade,
@@ -41,15 +46,11 @@ pub(crate) async fn ws_upgrade(
 }
 
 /// 未认证连接的自有发送端：登记进 hub 之前靠它回认证结果 / 未认证错误。
-type LocalSender = mpsc::Sender<HostFrame>;
+type LocalSender = mpsc::Sender<ServerFrame>;
 
-async fn handle_client(
-    websocket: WebSocket,
-    state: Arc<ServerState>,
-    peer: SocketAddr,
-) {
+async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: SocketAddr) {
     let (mut writer, mut reader) = websocket.split();
-    // 认证后的客户端身份（广播的 origin、撤销断连都认它）；None = 还没认证。
+    // 认证后的客户端身份（撤销断连认它）；None = 还没认证。
     let mut client_id: Option<String> = None;
     // 认证后由 hub 接管发送端；None 时用 local 自己发。
     let mut connection: Option<u64> = None;
@@ -86,66 +87,93 @@ async fn handle_client(
             },
             incoming = reader.next() => {
                 let Some(Ok(WsMessage::Text(text))) = incoming else { break };
-                let Some(ClientFrame { request_id, message }) = ClientFrame::from_json(&text)
+                let Some(ClientRequest { request_id, method }) = ClientRequest::from_json(&text)
                     else { continue };
-                match message {
+                match method {
                     // 一条连接只认证一次：重复认证不会刷新凭据，也不该再消耗配对码。
-                    ClientMessage::Auth { .. } if connection.is_some() => {
+                    ClientMethod::Auth { .. } if connection.is_some() => {
                         respond(&state, connection, &local, request_id, ResponseResult::Ack);
                     }
-                    ClientMessage::Auth { credential, client, cwd } => {
+                    ClientMethod::Auth { credential, client, cwd } => {
                         // 三条入口：本机引导凭据 → 已登记凭据 → 一次性配对码。
                         let AuthAttempt { outcome, renewed_code } =
                             state.auth.authenticate(&credential, &client, peer);
-                        match outcome {
+                        let (value, registered) = match outcome {
                             Ok(session) => {
                                 preferred_cwd = cwd
                                     .map(PathBuf::from)
                                     .filter(|path| path.is_absolute() && path.is_dir())
                                     .unwrap_or_else(|| state.cwd.clone());
                                 client_id = Some(session.client_id.clone());
-                                // 认证成功才登记：未认证连接收不到任何推送。
-                                let id = state.hub.register(local.take().expect("认证前应持有本地发送端"));
-                                connection = Some(id);
-                                respond(&state, connection, &local, request_id, ResponseResult::Ok {
-                                    message: HostMessage::AuthResult {
+                                (
+                                    aacode_contracts::AuthResult {
                                         ok: true,
                                         reason: None,
                                         client_id: Some(session.client_id),
                                         client_token: Some(session.client_token),
                                         default_cwd: preferred_cwd.to_string_lossy().into_owned(),
                                     },
-                                });
+                                    true,
+                                )
                             }
-                            Err(reason) => {
-                                respond(&state, connection, &local, request_id, ResponseResult::Ok {
-                                    message: HostMessage::AuthResult {
-                                        ok: false,
-                                        reason: Some(reason),
-                                        client_id: None,
-                                        client_token: None,
-                                        default_cwd: preferred_cwd.to_string_lossy().into_owned(),
-                                    },
-                                });
-                            }
+                            Err(reason) => (
+                                aacode_contracts::AuthResult {
+                                    ok: false,
+                                    reason: Some(reason),
+                                    client_id: None,
+                                    client_token: None,
+                                    default_cwd: preferred_cwd.to_string_lossy().into_owned(),
+                                },
+                                false,
+                            ),
+                        };
+                        if registered {
+                            // 认证成功才登记：未认证连接订阅不到任何流。
+                            let id = state
+                                .hub
+                                .register(local.take().expect("认证前应持有本地发送端"));
+                            connection = Some(id);
+                            respond(
+                                &state,
+                                connection,
+                                &local,
+                                request_id,
+                                ResponseResult::Ok {
+                                    value: ResponseValue::Auth(value),
+                                },
+                            );
+                        } else {
+                            respond(
+                                &state,
+                                connection,
+                                &local,
+                                request_id,
+                                ResponseResult::Ok {
+                                    value: ResponseValue::Auth(value),
+                                },
+                            );
                         }
                         if let Some(code) = renewed_code {
                             // 配对码用掉/失效即换新：新码只出现在终端里。
                             eprintln!("新配对码: {code}（一次性，10 分钟内有效）");
                         }
                     }
-                    _message if connection.is_none() => {
+                    _method if connection.is_none() => {
                         respond(&state, connection, &local, request_id, ResponseResult::Error {
                             message: "未认证".into(),
                         });
                     }
-                    message => {
+                    method => {
                         let id = connection.expect("已认证连接必须有 hub 登记号");
-                        // `None` = 分支已经自己发过应答（ThreadOpen 要「先快照后重放」的顺序）。
-                        if let Some(result) =
-                            dispatch(&state, id, client_id.as_deref(), request_id, message).await
-                        {
-                            let _ = state.hub.send(id, HostFrame::Response { request_id, result });
+                        // `None` = 订阅分支自己发了流项（先缓冲，再 flush 历史）。
+                        if let Some(result) = dispatch(&state, id, request_id, method).await {
+                            let _ = state.hub.send(
+                                id,
+                                ServerFrame::Response {
+                                    request_id,
+                                    result,
+                                },
+                            );
                         }
                     }
                 }
@@ -155,7 +183,7 @@ async fn handle_client(
                     // hub 丢掉了这个连接（慢 / server 退出），写不出去了。
                     break;
                 };
-                // 写失败 = 对端已断开，按关闭处理（照常走下面的退订）。
+                // 写失败 = 对端已断开，按关闭处理（照常走下面的 unregister）。
                 if writer.send(WsMessage::Text(frame.to_json().into())).await.is_err() {
                     break;
                 }
@@ -175,7 +203,10 @@ fn respond(
     request_id: u64,
     result: ResponseResult,
 ) {
-    let frame = HostFrame::Response { request_id, result };
+    let frame = ServerFrame::Response {
+        request_id,
+        result,
+    };
     match connection {
         Some(id) => {
             let _ = state.hub.send(id, frame);
@@ -188,62 +219,108 @@ fn respond(
     }
 }
 
-/// 分发一条已认证请求。返回 `None` 表示分支自己发了应答。
+/// 分发一条已认证方法。返回 `None` 表示订阅分支自己发了流项。
 async fn dispatch(
     state: &Arc<ServerState>,
     connection: u64,
-    client_id: Option<&str>,
     request_id: u64,
-    message: ClientMessage,
+    method: ClientMethod,
 ) -> Option<ResponseResult> {
     use ResponseResult::{Ack, Error, Ok as OkResponse};
 
     let error = |message: String| Some(Error { message });
 
-    Some(match message {
+    Some(match method {
         // Auth 在上面已经处理过；这里不可能出现。
-        ClientMessage::Auth { .. } => Ack,
-        ClientMessage::ClientList => OkResponse {
-            message: HostMessage::ClientsListed {
-                clients: state.auth.clients(),
-            },
+        ClientMethod::Auth { .. } => Ack,
+
+        // —— 流 ——
+        ClientMethod::SubscribeShell {
+            after_sequence,
+            request_completion_marker,
+        } => {
+            subscribe_shell(
+                state,
+                connection,
+                request_id,
+                after_sequence,
+                request_completion_marker.unwrap_or(false),
+            )
+            .await;
+            return None;
+        }
+        ClientMethod::SubscribeThread {
+            thread_id,
+            after_sequence,
+            request_completion_marker,
+        } => {
+            subscribe_thread(
+                state,
+                connection,
+                request_id,
+                &thread_id,
+                after_sequence,
+                request_completion_marker.unwrap_or(false),
+            )
+            .await;
+            return None;
+        }
+        ClientMethod::SubscribeServerConfig => {
+            // 整份覆盖：先推当前配置，之后每次变化再推一份（无游标、无重放）。
+            let item = ServerConfigItem::Configured {
+                agents: state.agents.snapshot(),
+            };
+            if state
+                .hub
+                .subscribe(connection, request_id, StreamScope::ServerConfig)
+            {
+                state
+                    .hub
+                    .flush(connection, request_id, 0, vec![StreamItem::ServerConfig(item)]);
+            }
+            return None;
+        }
+        ClientMethod::Unsubscribe { stream } => {
+            state.hub.unsubscribe(connection, stream);
+            Ack
+        }
+
+        ClientMethod::ClientList => OkResponse {
+            value: ResponseValue::Clients(state.auth.clients()),
         },
-        ClientMessage::ClientRevoke { client_id: target } => {
+        ClientMethod::ClientRevoke { client_id: target } => {
             // 撤销会通知该客户端的现有连接断开；其它客户端不受影响（R4）。
             match state.auth.revoke(&target) {
                 Ok(clients) => OkResponse {
-                    message: HostMessage::ClientsListed { clients },
+                    value: ResponseValue::Clients(clients),
                 },
                 Err(message) => Error { message },
             }
         }
-        ClientMessage::AgentList => {
+        ClientMethod::AgentList => {
             // 先回当前快照（可能是启动时探测的旧结果），再后台刷新；
-            // 探测有变化时会广播一个 revision 更大的列表。
+            // 探测有变化时会沿壳流推一版 revision 更大的列表。
             let snapshot = state.agents.snapshot();
             spawn_agent_refresh(state);
             OkResponse {
-                message: HostMessage::Agents {
-                    agents: snapshot.agents,
-                    revision: snapshot.revision,
-                },
+                value: ResponseValue::Agents(snapshot),
             }
         }
-        ClientMessage::AgentAdd { command, args, name } => {
+        ClientMethod::AgentAdd { command, args, name } => {
             match state.agents.add_local(command, args, name) {
                 Ok(changed) => {
-                    broadcast_agents(state, changed);
+                    publish_agents(state, changed);
                     spawn_agent_refresh(state);
                     Ack
                 }
                 Err(message) => Error { message },
             }
         }
-        ClientMessage::AgentProviderInstancesSet { instances } => {
+        ClientMethod::AgentProviderInstancesSet { instances } => {
             // 全量替换：校验 + 写回 settings.jsonc，然后整体广播。
             match state.agents.set(instances) {
                 Ok(changed) => {
-                    broadcast_agents(state, changed);
+                    publish_agents(state, changed);
                     // registry 索引可能还没拉过：后台补齐后可能新增可启动条目。
                     spawn_agent_refresh(state);
                     Ack
@@ -251,7 +328,7 @@ async fn dispatch(
                 Err(message) => Error { message },
             }
         }
-        ClientMessage::Capabilities { agent } => {
+        ClientMethod::Capabilities { agent } => {
             // 走缓存：命中（签名一致 + TTL 内）直接回，否则 probe 并写回。
             // 模型列表只来自 agent 自己的 configOptions（严格 ACP），不用 manifest 兜底。
             let result = match state.agents.spec(&agent) {
@@ -260,12 +337,18 @@ async fn dispatch(
             };
             match result {
                 Ok(capabilities) => OkResponse {
-                    message: HostMessage::CapabilitiesResult { agent, capabilities },
+                    value: ResponseValue::Capabilities {
+                        agent,
+                        capabilities,
+                    },
                 },
                 Err(message) => Error { message },
             }
         }
-        ClientMessage::ThreadFork { agent, parent_thread_id } => {
+        ClientMethod::ThreadFork {
+            agent,
+            parent_thread_id,
+        } => {
             let capabilities = match state.agents.capabilities(&agent).await {
                 Ok(capabilities) => capabilities,
                 Err(message) => return Some(Error { message }),
@@ -295,46 +378,48 @@ async fn dispatch(
             // fork 继承父会话的工作目录。
             let id = match state
                 .threads
-                .create_fork(&agent, parent_agent_id, parent.project_id.clone(), PathBuf::from(&parent.cwd))
+                .create_fork(
+                    &agent,
+                    parent_agent_id,
+                    parent.project_id.clone(),
+                    PathBuf::from(&parent.cwd),
+                )
                 .await
             {
                 Ok(id) => id,
                 Err(message) => return Some(Error { message }),
             };
-            let summary = match state.threads.summary(&id).await {
-                Some(summary) => summary,
+            let thread = match state.threads.summary(&id).await {
+                Some(thread) => thread,
                 None => return Some(Error { message: "缺失会话元信息".into() }),
             };
-            state.hub.publish_shell(HostMessage::ThreadCreated {
-                thread_id: id,
-                origin: client_id.map(str::to_owned),
-                summary,
-            });
-            Ack
+            publish_thread_shell(state, thread.clone());
+            OkResponse {
+                value: ResponseValue::ThreadCreated {
+                    thread_id: id,
+                    thread,
+                },
+            }
         }
-        ClientMessage::AgentListSessions { agents } => match state.agents.list_sessions(&agents).await {
+        ClientMethod::AgentListSessions { agents } => match state.agents.list_sessions(&agents).await {
             Ok(sessions) => OkResponse {
-                message: HostMessage::AgentSessions { sessions },
+                value: ResponseValue::AgentSessions(sessions),
             },
             Err(message) => Error { message },
         },
-        ClientMessage::ThreadImport { selections } => {
+        ClientMethod::ThreadImport { selections } => {
             let resolved = match state.agents.resolve_import(&selections).await {
                 Ok(resolved) => resolved,
                 Err(message) => return Some(Error { message }),
             };
             let mut imported = Vec::new();
             for item in resolved {
-                let (project, created, sequence) = match state.projects.ensure(&item.session.cwd) {
+                let (project, created) = match state.projects.ensure(&item.session.cwd) {
                     Ok(result) => result,
                     Err(message) => return Some(Error { message }),
                 };
                 if created {
-                    state.hub.publish_shell(HostMessage::ProjectAdded {
-                        project: with_repository(project.clone()).await,
-                        origin: client_id.map(str::to_owned),
-                        sequence,
-                    });
+                    publish_project(state, project.clone()).await;
                 }
                 let id = state
                     .threads
@@ -347,15 +432,11 @@ async fn dispatch(
                         &project.id,
                     )
                     .await;
-                let summary = match state.threads.summary(&id).await {
-                    Some(summary) => summary,
+                let thread = match state.threads.summary(&id).await {
+                    Some(thread) => thread,
                     None => return Some(Error { message: "缺失会话元信息".into() }),
                 };
-                state.hub.publish_shell(HostMessage::ThreadCreated {
-                    thread_id: id.clone(),
-                    origin: client_id.map(str::to_owned),
-                    summary,
-                });
+                publish_thread_shell(state, thread);
                 imported.push(acp_types::ImportedThread {
                     agent: item.agent,
                     agent_session_id: item.session.id,
@@ -365,92 +446,34 @@ async fn dispatch(
                 });
             }
             OkResponse {
-                message: HostMessage::ThreadsImported { threads: imported },
+                value: ResponseValue::Imported(imported),
             }
         }
-        ClientMessage::ThreadList => OkResponse {
-            message: HostMessage::ThreadListed {
-                threads: state.threads.list().await,
-            },
+        ClientMethod::ThreadList => OkResponse {
+            value: ResponseValue::Threads(state.threads.list().await),
         },
-        ClientMessage::ThreadOpen { thread_id } => {
-            // 顺序固定：先订阅（不漏后续事件）→ 取快照 → 回快照 → 再连 agent。
-            // 连 agent 之后重放的条目序号都大于快照序号，客户端按序追平即可。
-            state.hub.subscribe(connection, &thread_id);
-            let (entries, sequence) = state.threads.snapshot(&thread_id);
-            let _ = state.hub.send(connection, HostFrame::Response {
-                request_id,
-                result: OkResponse {
-                    message: HostMessage::ThreadEntries {
-                        thread_id: thread_id.clone(),
-                        entries,
-                        sequence,
-                    },
-                },
-            });
-            let _ = state.threads.handle(&thread_id).await;
-            state.threads.replay_config_options(&thread_id);
-            return None;
-        }
-        ClientMessage::ProjectList { after_sequence } => {
-            let sequence = state.projects.sequence();
-            // 客户端已有同等或更新的版本 → 不发快照，靠增量续传。
-            if after_sequence.is_some_and(|known| known >= sequence) {
-                Ack
-            } else {
-                // 仓库摘要每次下发前重算（分支/worktree 会变，不落盘）。
-                let mut projects = state.projects.list();
-                for project in projects.iter_mut() {
-                    project.repository = repository_summary(Path::new(&project.path)).await;
-                }
-                let threads = state.threads.list().await;
-                let mut recent: Vec<(u64, String)> = Vec::new();
-                for thread in threads {
-                    if let (Some(id), Ok(activity)) = (
-                        thread.project_id.clone(),
-                        thread.thread_id.trim_start_matches('s').parse::<u64>(),
-                    ) {
-                        recent.push((activity, id));
-                    }
-                }
-                recent.sort_by(|a, b| b.0.cmp(&a.0));
-                let mut seen = std::collections::HashSet::new();
-                let recent: Vec<String> = recent
-                    .into_iter()
-                    .filter_map(|(_, id)| seen.insert(id.clone()).then_some(id))
-                    .collect();
-                OkResponse {
-                    message: HostMessage::Projects {
-                        projects,
-                        recent,
-                        sequence,
-                    },
-                }
-            }
-        }
-        ClientMessage::ProjectAdd { path, title } => match state.projects.add(&path, title) {
-            Ok((project, sequence)) => {
-                state.hub.publish_shell(HostMessage::ProjectAdded {
-                    project: with_repository(project).await,
-                    origin: client_id.map(str::to_owned),
-                    sequence,
-                });
+        ClientMethod::ProjectList => OkResponse {
+            value: ResponseValue::Projects(projects_with_repositories(state).await),
+        },
+        ClientMethod::ProjectAdd { path, title } => match state.projects.add(&path, title) {
+            Ok(project) => {
+                publish_project(state, project).await;
                 Ack
             }
             Err(message) => Error { message },
         },
-        ClientMessage::ProjectUpdate { id, title } => match state.projects.update(&id, title) {
-            Ok((project, sequence)) => {
-                state.hub.publish_shell(HostMessage::ProjectAdded {
-                    project: with_repository(project).await,
-                    origin: client_id.map(str::to_owned),
-                    sequence,
-                });
+        ClientMethod::ProjectUpdate { id, title } => match state.projects.update(&id, title) {
+            Ok(project) => {
+                publish_project(state, project).await;
                 Ack
             }
             Err(message) => Error { message },
         },
-        ClientMessage::WorktreeCreate { project_id, name, base_branch } => {
+        ClientMethod::WorktreeCreate {
+            project_id,
+            name,
+            base_branch,
+        } => {
             let Some(source) = state.projects.get(&project_id) else {
                 return error(format!("未知项目: {project_id}"));
             };
@@ -460,40 +483,35 @@ async fn dispatch(
             };
             let title = name.trim().to_owned();
             match state.projects.add(&worktree.to_string_lossy(), Some(title)) {
-                Ok((project, sequence)) => {
-                    let project = with_repository(project).await;
-                    // 其他客户端靠 ProjectAdded 更新项目表；发起方另收
-                    // WorktreeCreated 切过去并新建会话（同连接顺序确定）。
-                    state.hub.publish_shell(HostMessage::ProjectAdded {
-                        project: project.clone(),
-                        origin: client_id.map(str::to_owned),
-                        sequence,
-                    });
+                Ok(project) => {
+                    // 其它客户端靠壳流里的 project.updated 更新项目表；发起方拿应答
+                    // 切过去并新建会话（应答只发给它，天然就是 origin）。
+                    publish_project(state, project.clone()).await;
                     OkResponse {
-                        message: HostMessage::WorktreeCreated { project, sequence },
+                        value: ResponseValue::WorktreeCreated { project },
                     }
                 }
                 Err(message) => Error { message },
             }
         }
-        ClientMessage::ProjectRemove { id } => match state.projects.remove(&id) {
-            Ok(sequence) => {
-                state.hub.publish_shell(HostMessage::ProjectRemoved {
-                    project_id: id,
-                    origin: client_id.map(str::to_owned),
-                    sequence,
-                });
+        ClientMethod::ProjectRemove { id } => match state.projects.remove(&id) {
+            Ok(()) => {
+                publish_shell(state, ShellEvent::ProjectRemoved { project_id: id });
                 Ack
             }
             Err(message) => Error { message },
         },
-        ClientMessage::ProjectBrowse { path } => match state.projects.browse(&path) {
+        ClientMethod::ProjectBrowse { path } => match state.projects.browse(&path) {
             Ok((entries, truncated)) => OkResponse {
-                message: HostMessage::ProjectEntries { entries, truncated },
+                value: ResponseValue::ProjectEntries { entries, truncated },
             },
             Err(message) => Error { message },
         },
-        ClientMessage::ThreadNew { agent, project_id, model } => {
+        ClientMethod::ThreadNew {
+            agent,
+            project_id,
+            model,
+        } => {
             // cwd 从项目取，客户端不给裸路径。
             let Some(project) = state.projects.get(&project_id) else {
                 return error(format!("未知项目: {project_id}"));
@@ -503,18 +521,23 @@ async fn dispatch(
                 Ok(id) => id,
                 Err(message) => return Some(Error { message }),
             };
-            let summary = match state.threads.summary(&id).await {
-                Some(summary) => summary,
+            let thread = match state.threads.summary(&id).await {
+                Some(thread) => thread,
                 None => return Some(Error { message: "缺失会话元信息".into() }),
             };
-            state.hub.publish_shell(HostMessage::ThreadCreated {
-                thread_id: id,
-                origin: client_id.map(str::to_owned),
-                summary,
-            });
-            Ack
+            publish_thread_shell(state, thread.clone());
+            OkResponse {
+                value: ResponseValue::ThreadCreated {
+                    thread_id: id,
+                    thread,
+                },
+            }
         }
-        ClientMessage::Prompt { thread_id, text, steer } => {
+        ClientMethod::Prompt {
+            thread_id,
+            text,
+            steer,
+        } => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let input = if steer {
                     SessionInput::steer(text)
@@ -525,32 +548,48 @@ async fn dispatch(
             }
             Ack
         }
-        ClientMessage::ThreadClose { thread_id } => {
+        ClientMethod::ThreadClose { thread_id } => {
+            // 先取元信息：删除后列表里就没有它了，壳流要用它标 location。
+            let summary = state.threads.summary(&thread_id).await;
             // drop handle（关闭 input_tx/decision_tx）→ session loop 退出 →
             // terminal settlement 在 session task 里完成。
             state.threads.remove(&thread_id).await;
-            state.hub.unsubscribe(connection, &thread_id);
-            Ack
-        }
-        ClientMessage::ConfigOptionSelect { thread_id, config_id, value } => {
-            if let Some(handle) = state.threads.handle(&thread_id).await {
-                let _ = handle.config_tx.send(ConfigOptionChoice { config_id, value });
+            if let Some(thread) = summary {
+                publish_shell(
+                    state,
+                    ShellEvent::ThreadRemoved {
+                        location: ThreadLocation::of(&thread),
+                        thread_id,
+                    },
+                );
             }
             Ack
         }
-        ClientMessage::Cancel { thread_id } => {
+        ClientMethod::ConfigOptionSet { thread_id, choice } => {
+            if let Some(handle) = state.threads.handle(&thread_id).await {
+                let _ = handle.config_tx.send(choice);
+            }
+            Ack
+        }
+        ClientMethod::Cancel { thread_id } => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.cancel_tx.send(());
             }
             Ack
         }
-        ClientMessage::PermissionDecision { thread_id, decision } => {
+        ClientMethod::PermissionDecide {
+            thread_id,
+            decision,
+        } => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.permission_tx.send(decision);
             }
             Ack
         }
-        ClientMessage::ElicitationDecision { thread_id, decision } => {
+        ClientMethod::ElicitationDecide {
+            thread_id,
+            decision,
+        } => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.elicitation_tx.send(decision);
             }
@@ -559,9 +598,163 @@ async fn dispatch(
     })
 }
 
-/// 探测项目所在仓库并补上摘要（下发前调用；不在 git 仓库内则为 None）。
-async fn with_repository(project: Project) -> Project {
-    let mut project = project;
-    project.repository = repository_summary(Path::new(&project.path)).await;
-    project
+/// 壳快照：项目（含仓库摘要）、活跃/归档线程、agent 列表。
+///
+/// 先读序号再读状态：中间追加的事件只可能让快照「更新一点」，绝不会缺席
+/// （我们的壳事件都是幂等的 upsert/remove，重复应用无害）。
+async fn shell_snapshot(state: &Arc<ServerState>) -> ShellSnapshot {
+    let snapshot_sequence = state.log.latest_shell_sequence();
+    let projects = projects_with_repositories(state).await;
+    let (threads, archived_threads) = split_threads(state.threads.list().await);
+    ShellSnapshot {
+        snapshot_sequence,
+        projects,
+        threads,
+        archived_threads,
+    }
+}
+
+async fn projects_with_repositories(state: &Arc<ServerState>) -> Vec<Project> {
+    let mut projects = state.projects.list();
+    for project in projects.iter_mut() {
+        project.repository = repository_summary(Path::new(&project.path)).await;
+    }
+    projects
+}
+
+fn split_threads(
+    threads: Vec<aacode_contracts::ThreadShell>,
+) -> (Vec<aacode_contracts::ThreadShell>, Vec<aacode_contracts::ThreadShell>) {
+    let mut active = Vec::new();
+    let mut archived = Vec::new();
+    for thread in threads {
+        if thread.archived {
+            archived.push(thread);
+        } else {
+            active.push(thread);
+        }
+    }
+    (active, archived)
+}
+
+/// 订阅壳：先进缓冲 → 快照或按游标重放 → 一次 flush。
+async fn subscribe_shell(
+    state: &Arc<ServerState>,
+    connection: u64,
+    stream: u64,
+    after: Option<u64>,
+    request_completion_marker: bool,
+) {
+    if !state.hub.subscribe(connection, stream, StreamScope::Shell) {
+        return;
+    }
+    let (mut history, through) = match after {
+        None => {
+            let snapshot = shell_snapshot(state).await;
+            let sequence = snapshot.snapshot_sequence;
+            (
+                vec![StreamItem::Shell(ShellStreamItem::Snapshot { snapshot })],
+                sequence,
+            )
+        }
+        Some(after) => {
+            let replay = state.log.read_shell_after(after);
+            if !can_resume_shell(&replay, after) {
+                // 重放不了（缺口 / 已裁剪 / 游标超前）：让客户端重发一次不带游标的订阅。
+                state.hub.flush(
+                    connection,
+                    stream,
+                    0,
+                    vec![StreamItem::Shell(ShellStreamItem::SnapshotRequired)],
+                );
+                return;
+            }
+            (
+                replay
+                    .items
+                    .into_iter()
+                    .map(|(sequence, event)| {
+                        StreamItem::Shell(ShellStreamItem::from_event(sequence, event))
+                    })
+                    .collect(),
+                replay.head,
+            )
+        }
+    };
+    if request_completion_marker {
+        history.push(StreamItem::Shell(ShellStreamItem::Synchronized));
+    }
+    state.hub.flush(connection, stream, through, history);
+}
+
+/// 订阅线程：同壳，快照来自线程实体；订阅完再连 agent。
+///
+/// agent 重放的历史随后以 `event` 到达，序号都大于快照序号，客户端按序追平即可。
+async fn subscribe_thread(
+    state: &Arc<ServerState>,
+    connection: u64,
+    stream: u64,
+    thread_id: &str,
+    after: Option<u64>,
+    request_completion_marker: bool,
+) {
+    if !state
+        .hub
+        .subscribe(connection, stream, StreamScope::Thread(thread_id.to_owned()))
+    {
+        return;
+    }
+    let (mut history, through) = match after {
+        None => {
+            let (entries, sequence) = state.threads.snapshot(thread_id);
+            (
+                vec![StreamItem::Thread {
+                    thread_id: thread_id.to_owned(),
+                    item: ThreadStreamItem::Snapshot {
+                        snapshot: ThreadSnapshot {
+                            snapshot_sequence: sequence,
+                            entries,
+                        },
+                    },
+                }],
+                sequence,
+            )
+        }
+        Some(after) => {
+            let replay = state.log.read_thread_after(thread_id, after);
+            if !can_resume_thread(&replay, after) {
+                state.hub.flush(
+                    connection,
+                    stream,
+                    0,
+                    vec![StreamItem::Thread {
+                        thread_id: thread_id.to_owned(),
+                        item: ThreadStreamItem::SnapshotRequired,
+                    }],
+                );
+                return;
+            }
+            (
+                replay
+                    .items
+                    .into_iter()
+                    .map(|(sequence, event)| StreamItem::Thread {
+                        thread_id: thread_id.to_owned(),
+                        item: ThreadStreamItem::Event { sequence, event },
+                    })
+                    .collect(),
+                replay.head,
+            )
+        }
+    };
+    if request_completion_marker {
+        history.push(StreamItem::Thread {
+            thread_id: thread_id.to_owned(),
+            item: ThreadStreamItem::Synchronized,
+        });
+    }
+    state.hub.flush(connection, stream, through, history);
+
+    let _ = state.threads.handle(thread_id).await;
+    state.threads.replay_config_options(thread_id);
 }

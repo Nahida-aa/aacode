@@ -132,13 +132,11 @@ impl App {
             self.active_panel_mut().push_user(text.clone());
             let session = self.connection.server.as_ref().unwrap();
             let id = self.sessions.current.clone().unwrap();
-            let _ = session
-                .outgoing
-                .send(aacode_contracts::ClientMessage::Prompt {
-                    thread_id: id,
-                    text,
-                    steer: true,
-                });
+            let _ = session.outgoing.send(aacode_contracts::ClientMethod::Prompt {
+                thread_id: id,
+                text,
+                steer: true,
+            });
         } else {
             self.connection.status = "没有当前会话：先在左侧选择一个会话".to_owned();
         }
@@ -153,9 +151,13 @@ impl App {
             &self.connection.server,
         ) {
             (Some(agent), Some(session)) => {
-                let _ = session
-                    .outgoing
-                    .send(aacode_contracts::ClientMessage::ThreadNew { agent, project_id, model: None });
+                // 会话建好后 server 只把 `ThreadCreated` 回给发起方，切过去并订阅在
+                // `connection` 里做；这里只负责发起。
+                let _ = session.outgoing.send(aacode_contracts::ClientMethod::ThreadNew {
+                    agent,
+                    project_id,
+                    model: None,
+                });
             }
             _ => {
                 self.connection.status = "需要先连接 server 才能新建会话".to_owned();
@@ -167,23 +169,10 @@ impl App {
     pub(crate) fn update_sessions(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::ActivateThread(id) => {
-                // 左栏高亮和右侧面板必须一起切：以前只改了左栏，点别的会话
-                // 面板内容不变（一直停在 ThreadListed 选中的第一个会话）。
-                if let Some(left) = self.workspace.left_mut() {
-                    left.activate(id.clone());
-                }
-                self.sessions.current = Some(id.clone());
-                // 先建面板再要快照：快照到达前到达的条目也有归属。
-                self.sessions
-                    .panels
-                    .entry(id.clone())
-                    .or_insert_with(|| acp_ui::AgentPanel::new(&id));
-                // 打开即向 server 要快照：本地面板可能没收到过该会话的历史条目。
-                if let Some(server) = &self.connection.server {
-                    let _ = server.outgoing.send(
-                        aacode_contracts::ClientMessage::ThreadOpen { thread_id: id },
-                    );
-                }
+                // 左栏高亮、右侧面板与订阅必须一起切：以前只改了左栏，点别的会话
+                // 面板内容不变（一直停在快照里选中的第一个会话）。
+                // 打开 = 发 `SubscribeThread`（没有本地游标时 server 回快照）。
+                self.activate_thread(id);
                 Task::none()
             }
             Message::NewThreadInProject(project_id) => {
@@ -313,13 +302,12 @@ impl App {
                 self.sessions.pending.remove(&thread_id);
                 self.set_thread_status(thread_id.clone(), ThreadStatus::Working);
                 if let Some(server) = &self.connection.server {
-                    let _ =
-                        server
-                            .outgoing
-                            .send(aacode_contracts::ClientMessage::PermissionDecision {
-                                thread_id,
-                                decision: acp_types::PermissionDecision { option_id },
-                            });
+                    let _ = server
+                        .outgoing
+                        .send(aacode_contracts::ClientMethod::PermissionDecide {
+                            thread_id,
+                            decision: acp_types::PermissionDecision { option_id },
+                        });
                 }
                 Task::none()
             }
@@ -332,13 +320,12 @@ impl App {
                     acp_types::ElicitationDecision::Decline
                 };
                 if let Some(server) = &self.connection.server {
-                    let _ =
-                        server
-                            .outgoing
-                            .send(aacode_contracts::ClientMessage::ElicitationDecision {
-                                thread_id,
-                                decision,
-                            });
+                    let _ = server
+                        .outgoing
+                        .send(aacode_contracts::ClientMethod::ElicitationDecide {
+                            thread_id,
+                            decision,
+                        });
                 }
                 Task::none()
             }

@@ -30,11 +30,7 @@ const PROBE_TTL: Duration = Duration::from_secs(10);
 const INDEX_TTL: Duration = Duration::from_secs(600);
 
 /// 发给客户端的一版 agent 列表；`revision` 单调递增，客户端丢弃旧版本。
-#[derive(Debug, Clone)]
-pub struct AgentsSnapshot {
-    pub agents: Vec<AgentDescriptor>,
-    pub revision: u64,
-}
+pub use aacode_contracts::AgentsSnapshot;
 
 struct Current {
     agents: Vec<AgentDescriptor>,

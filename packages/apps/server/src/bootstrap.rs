@@ -7,7 +7,6 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use aacode_contracts::HostMessage;
 use tokio::net::TcpListener;
 
 use crate::agents::AgentRegistry;
@@ -193,6 +192,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     write_server_runtime(&home, &descriptor, local_addr.port())?;
 
     let hub = Arc::new(Hub::new());
+    let log = Arc::new(aacode_rpc::EventLog::new());
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     // Web 客户端在 wasm 里没有系统字体：把宿主机的某个中文字体原样发给它，
     // 否则页面上的中文全是方块。找不到就照常启动（只是缺字）。
@@ -207,20 +207,16 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         descriptor,
         projects,
         threads: Arc::new(
-            ThreadStore::load(Arc::clone(&hub), Arc::clone(&agents))
+            ThreadStore::load(Arc::clone(&hub), Arc::clone(&log), Arc::clone(&agents))
                 .map_err(|error| format!("加载线程元数据失败: {error}"))?,
         ),
         agents: Arc::clone(&agents),
-        capabilities: Arc::new(AcpEnrichmentCache::load(Some({
-            let hub = Arc::clone(&hub);
-            Arc::new(move |agent: &str, capabilities: &acp_types::AcpConfigurationProbeResult| {
-                hub.publish_shell(HostMessage::CapabilitiesResult {
-                    agent: agent.to_owned(),
-                    capabilities: capabilities.clone(),
-                });
-            }) as Arc<dyn Fn(&str, &acp_types::AcpConfigurationProbeResult) + Send + Sync>
-        })).map_err(|error| format!("加载能力缓存失败: {error}"))?),
+        // 能力只走一元应答：请求方自己就拿得到，其它客户端在 AgentList 之后会各自再问。
+        capabilities: Arc::new(
+            AcpEnrichmentCache::load(None).map_err(|error| format!("加载能力缓存失败: {error}"))?,
+        ),
         hub,
+        log,
         cwd,
         web_font: web_font.map(|(_, font)| font),
     });

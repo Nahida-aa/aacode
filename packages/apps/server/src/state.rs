@@ -1,19 +1,23 @@
-//! 进程内共享状态：认证、项目 / 会话登记、agent 列表、能力缓存与广播通道。
+//! 进程内共享状态：认证、项目 / 线程登记、agent 列表、能力缓存、事件日志与连接表。
 //!
 //! 只在启动时构造一次（见 [`crate::bootstrap`]），之后按 `Arc` 分发给 HTTP 与
 //! WebSocket 处理；这里不持有运行逻辑，避免再次变成"什么都干"的入口文件。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use aacode_contracts::HostMessage;
+use aacode_contracts::{
+    AgentsSnapshot, Project, ServerConfigItem, ShellEvent, ShellStreamItem, ThreadLocation,
+    ThreadShell,
+};
+use aacode_rpc::{EventLog, Hub};
+use aacode_worktree::repository_summary;
 use axum::body::Bytes;
 
-use crate::agents::{AgentRegistry, AgentsSnapshot};
+use crate::agents::AgentRegistry;
 use crate::auth::Auth;
 use crate::capability_cache::AcpEnrichmentCache;
 use crate::environment::ServerDescriptor;
-use aacode_rpc::Hub;
 use crate::project_registry::ProjectRegistry;
 use crate::thread_store::ThreadStore;
 
@@ -26,34 +30,59 @@ pub(crate) struct ServerState {
     pub(crate) agents: Arc<AgentRegistry>,
     /// 能力探测缓存：避免每次 Capabilities 都 spawn agent。
     pub(crate) capabilities: Arc<AcpEnrichmentCache>,
+    /// 连接与流的注册表：事件只发给订阅了对应作用域的连接。
     pub(crate) hub: Arc<Hub>,
+    /// 应用事件日志：壳与线程两条游标命名空间，负责重放与续传。
+    pub(crate) log: Arc<EventLog>,
     pub(crate) cwd: PathBuf,
     /// 发给 Web 客户端的中文字体（见 [`crate::http::find_system_font`]）。
     pub(crate) web_font: Option<Bytes>,
 }
 
-/// 广播一版 agent 列表；内容没变（`None`）就不发。
-pub(crate) fn broadcast_agents(state: &ServerState, changed: Option<AgentsSnapshot>) {
-    if let Some(snapshot) = changed {
-        state.hub.publish_shell(HostMessage::Agents {
-            agents: snapshot.agents,
-            revision: snapshot.revision,
-        });
+/// 发布一条壳事件：序号由日志分配，日志项与流项是同一份内容。
+pub(crate) fn publish_shell(state: &ServerState, event: ShellEvent) {
+    let sequence = state.log.append_shell(event.clone());
+    state
+        .hub
+        .publish_shell(ShellStreamItem::from_event(sequence, event));
+}
+
+/// 项目变更：下发前补上仓库摘要（分支 / worktree 会变，不落盘），再按壳流发布。
+pub(crate) async fn publish_project(state: &ServerState, project: Project) {
+    let mut project = project;
+    project.repository = repository_summary(Path::new(&project.path)).await;
+    publish_shell(state, ShellEvent::ProjectUpdated { project });
+}
+
+/// 线程壳变更（新建 / 导入 / 元信息改动）。
+pub(crate) fn publish_thread_shell(state: &ServerState, thread: ThreadShell) {
+    publish_shell(
+        state,
+        ShellEvent::ThreadUpdated {
+            location: ThreadLocation::of(&thread),
+            thread,
+        },
+    );
+}
+
+/// 推一版 agent 列表（server 配置流，整份覆盖）；内容没变（`None`）就不发。
+pub(crate) fn publish_agents(state: &ServerState, changed: Option<AgentsSnapshot>) {
+    if let Some(agents) = changed {
+        state
+            .hub
+            .publish_server_config(ServerConfigItem::Configured { agents });
     }
 }
 
-/// 后台刷新 agents：PATH 探测 + registry 索引，有变化时广播新一版。
+/// 后台刷新 agents：PATH 探测 + registry 索引，有变化时推新一版。
 ///
-/// 不阻塞当前请求：客户端先拿到旧快照，刷新完成后再收到 revision 更大的列表。
+/// 不阻塞当前请求：客户端先拿到旧配置，刷新完成后再收到 revision 更大的整份状态。
 pub(crate) fn spawn_agent_refresh(state: &Arc<ServerState>) {
     let agents = Arc::clone(&state.agents);
     let hub = Arc::clone(&state.hub);
     tokio::spawn(async move {
-        if let Some(snapshot) = agents.refresh().await {
-            hub.publish_shell(HostMessage::Agents {
-                agents: snapshot.agents,
-                revision: snapshot.revision,
-            });
+        if let Some(agents) = agents.refresh().await {
+            hub.publish_server_config(ServerConfigItem::Configured { agents });
         }
     });
 }

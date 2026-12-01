@@ -8,10 +8,11 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use acp_types::ThreadSummary;
+use acp_types::{ThreadEntry, ThreadState, ThreadSummary};
 use aacode_contracts::{
-    ClientInfo, ClientKind, ClientMessage, HostFrame, HostMessage, Project, ResponseResult,
-    ServerDescriptor,
+    AgentsSnapshot, ClientInfo, ClientKind, ClientMethod, Project, ResponseResult, ResponseValue,
+    ServerConfigItem, ServerDescriptor, ServerFrame, ShellSnapshot, ShellStreamItem, StreamItem,
+    ThreadEvent, ThreadStreamItem,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
@@ -27,6 +28,63 @@ use crate::pairing;
 use crate::thread::{self, Line};
 
 type Store = IndexedDbStorage;
+
+/// 一条流（壳一条、每个线程各一条）的序号推进结论。
+enum Step {
+    /// 序号连续，可以应用。
+    Apply,
+    /// 重复或重放期间的越序项：丢弃。
+    Drop,
+    /// 缺口：调用方应带游标重订阅。
+    Gap,
+}
+
+/// 订阅流的游标。
+///
+/// v4 的顺序保证是「快照 → 重放 → 实时」，所以只接受 `last + 1`：重复项直接丢弃
+/// （同一线程重复订阅、重放与实时重叠时会出现），缺口则重订阅让 server 从
+/// `last` 之后补齐——桌面端是同一套规则，Web 只是少了几个面板。
+#[derive(Debug, Default)]
+struct Cursor {
+    last: Option<u64>,
+    /// 已因缺口重订阅：等重放期间的非连续项都丢掉，免得越序应用。
+    awaiting_replay: bool,
+}
+
+impl Cursor {
+    fn accept(&mut self, sequence: u64) -> Step {
+        match self.last {
+            Some(last) if sequence <= last => Step::Drop,
+            Some(last) if sequence == last + 1 => {
+                self.last = Some(sequence);
+                self.awaiting_replay = false;
+                Step::Apply
+            }
+            Some(_) if self.awaiting_replay => Step::Drop,
+            Some(_) => {
+                self.awaiting_replay = true;
+                Step::Gap
+            }
+            // 还没有快照作起点：server 保证订阅先发快照，这里直接接受。
+            None => {
+                self.last = Some(sequence);
+                Step::Apply
+            }
+        }
+    }
+
+    /// 收到快照：整体替换本地状态，游标对齐到快照序号。
+    fn reset(&mut self, sequence: u64) {
+        self.last = Some(sequence);
+        self.awaiting_replay = false;
+    }
+
+    /// 收到 `snapshot-required`：游标作废，下次订阅不带游标。
+    fn invalidate(&mut self) {
+        self.last = None;
+        self.awaiting_replay = false;
+    }
+}
 
 /// supervisor → UI 的事件桥。
 ///
@@ -86,9 +144,15 @@ pub struct App {
     connection: ConnectionState,
     server: Option<ServerDescriptor>,
     agents: Vec<String>,
+    /// agent 列表版本：比已收到的更旧的一版直接丢弃（server 的 `revision` 单调递增）。
+    agents_revision: u64,
     projects: Vec<Project>,
     sessions: Vec<ThreadSummary>,
     selected: Option<String>,
+    /// 壳流的游标：重连后带它续传，server 重放不了才回 `snapshot-required`。
+    shell: Cursor,
+    /// 每个线程一条游标：切走再切回来、重连都靠它续传。
+    thread_cursors: HashMap<String, Cursor>,
     /// 每个会话的行：本地投影（协议条目是快照，见 [`crate::thread`]）。
     lines: HashMap<String, Vec<Line>>,
     draft: String,
@@ -147,9 +211,12 @@ impl App {
             connection: ConnectionState::Disconnected,
             server: None,
             agents: Vec::new(),
+            agents_revision: 0,
             projects: Vec::new(),
             sessions: Vec::new(),
             selected: None,
+            shell: Cursor::default(),
+            thread_cursors: HashMap::new(),
             lines: HashMap::new(),
             draft: String::new(),
             error: None,
@@ -206,8 +273,12 @@ impl App {
             }
             Message::SelectThread(thread_id) => {
                 self.selected = Some(thread_id.clone());
-                // 向 server 要条目快照：Web 端不保留本地历史，刷新/重连后靠它重建。
-                self.send(ClientMessage::ThreadOpen { thread_id })
+                // 条目只从线程流来：切换会话 = 换订阅，游标带这个线程上次追平的位置。
+                let after = self
+                    .thread_cursors
+                    .get(&thread_id)
+                    .and_then(|cursor| cursor.last);
+                self.resubscribe_thread(&thread_id, after)
             }
             Message::NewSession => self.new_session(),
             Message::DraftChanged(draft) => {
@@ -232,6 +303,10 @@ impl App {
         self.sessions.clear();
         self.lines.clear();
         self.selected = None;
+        // 重新配对可能换了一台 server：游标不能跨 server 复用。
+        self.shell = Cursor::default();
+        self.thread_cursors.clear();
+        self.agents_revision = 0;
         self.error = None;
         self.notice = None;
         if let Some(request) = &request {
@@ -255,16 +330,33 @@ impl App {
         }
     }
 
-    fn send(&mut self, message: ClientMessage) -> Task<Message> {
+    fn send(&mut self, method: ClientMethod) -> Task<Message> {
         match &self.handle {
             Some(handle) => {
-                if let Err(error) = handle.send(message) {
+                if let Err(error) = handle.send(method) {
                     self.notice = Some(error);
                 }
             }
             None => self.notice = Some("还没有连上 server，命令没有发出".to_owned()),
         }
         Task::none()
+    }
+
+    /// 重发壳订阅：`after` 为 `None` = 重新拿快照（首次连接或 `snapshot-required`）。
+    fn resubscribe_shell(&mut self, after: Option<u64>) -> Task<Message> {
+        self.send(ClientMethod::SubscribeShell {
+            after_sequence: after,
+            request_completion_marker: Some(true),
+        })
+    }
+
+    /// 订阅/续传一个线程的流。
+    fn resubscribe_thread(&mut self, thread_id: &str, after: Option<u64>) -> Task<Message> {
+        self.send(ClientMethod::SubscribeThread {
+            thread_id: thread_id.to_owned(),
+            after_sequence: after,
+            request_completion_marker: Some(true),
+        })
     }
 
     fn on_runtime(&mut self, event: RuntimeEvent) -> Task<Message> {
@@ -277,15 +369,18 @@ impl App {
                 self.connection = state;
                 if ready {
                     self.error = None;
-                    return Task::batch(vec![
-                        self.send(ClientMessage::ThreadList),
-                        self.send(ClientMessage::AgentList),
-                        self.send(ClientMessage::ProjectList { after_sequence: None }),
-                    ]);
+                    // v4：状态只有订阅才有。带游标订阅壳，断线期间漏的增量由 server 重放；
+                    // agent 列表是 server 配置，另走一条整份覆盖的流。
+                    let after = self.shell.last;
+                    Task::batch(vec![
+                        self.resubscribe_shell(after),
+                        self.send(ClientMethod::SubscribeServerConfig),
+                    ])
+                } else {
+                    Task::none()
                 }
-                Task::none()
             }
-            RuntimeEvent::Host(frame) => self.on_host_frame(frame),
+            RuntimeEvent::Host(frame) => self.on_frame(frame),
             RuntimeEvent::Failed { reason } => {
                 // 不可重试：supervisor 已退出，等用户重新配对或改地址。
                 self.error = Some(reason);
@@ -300,85 +395,226 @@ impl App {
         }
     }
 
-    /// 应答与推送走同一套处理；Web 首版不做缺口检测（重连后靠 ThreadOpen 快照）。
-    fn on_host_frame(&mut self, frame: HostFrame) -> Task<Message> {
-        let message = match frame {
-            HostFrame::Event { event, .. } => event,
-            HostFrame::Response { result, .. } => match result {
-                ResponseResult::Ok { message } => message,
-                ResponseResult::Ack => return Task::none(),
-                ResponseResult::Error { message } => HostMessage::Error { message },
+    /// 应答与流项分开处理：v4 的应答只带一元方法的返回值，状态变化一律从流来。
+    fn on_frame(&mut self, frame: ServerFrame) -> Task<Message> {
+        match frame {
+            ServerFrame::Response { result, .. } => match result {
+                ResponseResult::Ack => Task::none(),
+                ResponseResult::Error { message } => {
+                    self.notice = Some(message);
+                    Task::none()
+                }
+                ResponseResult::Ok { value } => self.on_value(value),
             },
-        };
-        self.on_host(message)
+            ServerFrame::Stream { item, .. } => self.on_stream(item),
+        }
     }
 
-    fn on_host(&mut self, message: HostMessage) -> Task<Message> {
-        match message {
-            HostMessage::ThreadListed { threads } => self.sessions = sessions,
-            HostMessage::Agents { agents, .. } => {
-                self.agents = agents.into_iter().map(|agent| agent.name).collect();
-            }
-            HostMessage::Projects { projects, .. } => self.projects = projects,
-            HostMessage::ThreadCreated {
-                thread_id,
-                summary,
-                ..
-            } => {
-                if !self
-                    .sessions
-                    .iter()
-                    .any(|session| session.thread_id == thread_id)
-                {
-                    self.sessions.push(summary);
-                }
+    fn on_value(&mut self, value: ResponseValue) -> Task<Message> {
+        match value {
+            ResponseValue::Threads(threads) => self.sessions = threads,
+            // `/agents` 类查询的应答仍可用（同样按 revision 更新）。
+            ResponseValue::Agents(configured) => self.merge_agents(configured),
+            ResponseValue::Projects(projects) => self.projects = projects,
+            ResponseValue::ThreadCreated { thread_id, thread } => {
+                self.upsert_session(thread);
                 self.selected = Some(thread_id.clone());
                 self.draft.clear();
                 self.notice = None;
-                // 协议 v3：条目只推给打开过该线程的连接，新建后先订阅。
-                return self.send(ClientMessage::ThreadOpen { thread_id });
+                // 新建后立刻订阅它的线程流：条目只从流来。
+                let after = self
+                    .thread_cursors
+                    .get(&thread_id)
+                    .and_then(|cursor| cursor.last);
+                return self.resubscribe_thread(&thread_id, after);
             }
-            HostMessage::Entry { thread_id, entry } => {
-                let lines = self.lines.entry(thread_id).or_default();
-                thread::upsert(lines, &entry);
+            // 模型选择、导入、worktree、客户端管理等桌面端能力 Web 首版不展示。
+            _ => {}
+        }
+        Task::none()
+    }
+
+    fn on_stream(&mut self, item: StreamItem) -> Task<Message> {
+        match item {
+            StreamItem::Shell(item) => self.on_shell(item),
+            // 线程项自带 thread_id：不用记订阅时的流 id。
+            StreamItem::Thread { thread_id, item } => self.on_thread(thread_id, item),
+            // server 配置：整份覆盖、无序号，不进壳游标。
+            StreamItem::ServerConfig(ServerConfigItem::Configured { agents }) => {
+                self.merge_agents(agents);
+                Task::none()
             }
-            HostMessage::ThreadEntries {
-                thread_id, entries, ..
-            } => {
+        }
+    }
+
+    fn on_shell(&mut self, item: ShellStreamItem) -> Task<Message> {
+        // 有号项统一先过游标：重复的丢、缺口的重订阅，别把越序状态画到界面上。
+        let sequence = match &item {
+            ShellStreamItem::ProjectUpdated { sequence, .. }
+            | ShellStreamItem::ProjectRemoved { sequence, .. }
+            | ShellStreamItem::ThreadUpdated { sequence, .. }
+            | ShellStreamItem::ThreadRemoved { sequence, .. } => Some(*sequence),
+            ShellStreamItem::Synchronized
+            | ShellStreamItem::SnapshotRequired
+            | ShellStreamItem::Snapshot { .. } => None,
+        };
+        if let Some(sequence) = sequence {
+            match self.shell.accept(sequence) {
+                Step::Apply => {}
+                Step::Drop => return Task::none(),
+                Step::Gap => {
+                    let after = self.shell.last;
+                    return self.resubscribe_shell(after);
+                }
+            }
+        }
+        match item {
+            ShellStreamItem::Synchronized => {}
+            ShellStreamItem::SnapshotRequired => {
+                // 重放不了（缺口太大 / 已被裁剪）：丢掉游标重新拿快照。
+                self.shell.invalidate();
+                return self.resubscribe_shell(None);
+            }
+            ShellStreamItem::Snapshot { snapshot } => {
+                let ShellSnapshot {
+                    snapshot_sequence,
+                    projects,
+                    threads,
+                    archived_threads,
+                } = snapshot;
+                self.shell.reset(snapshot_sequence);
+                self.projects = projects;
+                self.sessions = threads;
+                self.sessions.extend(archived_threads);
+            }
+            ShellStreamItem::ProjectUpdated { project, .. } => {
+                match self
+                    .projects
+                    .iter_mut()
+                    .find(|existing| existing.id == project.id)
+                {
+                    Some(existing) => *existing = project,
+                    None => self.projects.push(project),
+                }
+            }
+            ShellStreamItem::ProjectRemoved { project_id, .. } => {
+                self.projects.retain(|project| project.id != project_id);
+            }
+            ShellStreamItem::ThreadUpdated { thread, .. } => self.upsert_session(thread),
+            ShellStreamItem::ThreadRemoved { thread_id, .. } => {
+                self.sessions
+                    .retain(|session| session.thread_id != thread_id);
+                self.lines.remove(&thread_id);
+                self.thread_cursors.remove(&thread_id);
+                if self.selected.as_deref() == Some(thread_id.as_str()) {
+                    self.selected = None;
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn on_thread(&mut self, thread_id: String, item: ThreadStreamItem) -> Task<Message> {
+        match item {
+            ThreadStreamItem::Synchronized => Task::none(),
+            ThreadStreamItem::SnapshotRequired => {
+                if let Some(cursor) = self.thread_cursors.get_mut(&thread_id) {
+                    cursor.invalidate();
+                }
+                self.resubscribe_thread(&thread_id, None)
+            }
+            ThreadStreamItem::Snapshot { snapshot } => {
                 // 快照是权威内容：先清空再按序重放，避免重连后重复堆叠。
-                let lines = self.lines.entry(thread_id).or_default();
+                let lines = self.lines.entry(thread_id.clone()).or_default();
                 lines.clear();
+                for entry in &snapshot.entries {
+                    thread::upsert(lines, entry);
+                }
+                self.thread_cursors
+                    .entry(thread_id)
+                    .or_default()
+                    .reset(snapshot.snapshot_sequence);
+                Task::none()
+            }
+            ThreadStreamItem::Event { sequence, event } => {
+                let step = self
+                    .thread_cursors
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .accept(sequence);
+                match step {
+                    Step::Apply => self.on_thread_event(&thread_id, event),
+                    Step::Drop => Task::none(),
+                    Step::Gap => {
+                        let after = self
+                            .thread_cursors
+                            .get(&thread_id)
+                            .and_then(|cursor| cursor.last);
+                        self.resubscribe_thread(&thread_id, after)
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_thread_event(&mut self, thread_id: &str, event: ThreadEvent) -> Task<Message> {
+        match event {
+            ThreadEvent::Entries { entries } => {
+                let lines = self.lines.entry(thread_id.to_owned()).or_default();
                 for entry in &entries {
+                    // 回合结束由 `State` 条目表达：顺手清掉「等待权限」之类的提示。
+                    if matches!(entry, ThreadEntry::State(ThreadState::Idle { .. })) {
+                        self.notice = None;
+                    }
                     thread::upsert(lines, entry);
                 }
             }
-            HostMessage::TurnEnd { .. } => self.notice = None,
-            HostMessage::PermissionRequest { thread_id, .. } => {
+            ThreadEvent::PermissionRequested { .. } => {
                 // TODO(web)：权限弹层还没接（acp_ui 的确认组件是桌面端路径）。
                 // 先明确告知用户去桌面端处理，避免会话看起来「卡住」。
                 self.notice =
                     Some(format!("会话 {thread_id} 在等待权限确认：Web 端暂不支持，请用桌面端处理"));
             }
-            HostMessage::ElicitationRequest { thread_id, .. } => {
+            ThreadEvent::ElicitationRequested { .. } => {
                 // TODO(web)：elicitation 弹层同上。
                 self.notice = Some(format!(
                     "会话 {thread_id} 在等待补充信息：Web 端暂不支持，请用桌面端处理"
                 ));
             }
-            HostMessage::ThreadEnded {
-                thread_id,
-                reason,
-            } => {
+            ThreadEvent::ThreadEnded { reason } => {
                 self.notice = Some(match reason {
                     Some(reason) => format!("会话 {thread_id} 已结束：{reason}"),
                     None => format!("会话 {thread_id} 已结束"),
                 });
             }
-            HostMessage::Error { message } => self.notice = Some(message),
-            // 模型选择、导入、worktree 等桌面端能力 Web 首版不展示。
-            _ => {}
+            // 配置选项与子 agent 状态 Web 首版不展示。
+            ThreadEvent::ConfigOptions { .. } | ThreadEvent::SubagentUpdate { .. } => {}
         }
         Task::none()
+    }
+
+    fn upsert_session(&mut self, session: ThreadSummary) {
+        match self
+            .sessions
+            .iter_mut()
+            .find(|existing| existing.thread_id == session.thread_id)
+        {
+            Some(existing) => *existing = session,
+            None => self.sessions.push(session),
+        }
+    }
+
+    /// agent 配置是整份覆盖：只按 `revision` 丢掉比已收到的更旧的一版。
+    fn merge_agents(&mut self, configured: AgentsSnapshot) {
+        if configured.revision < self.agents_revision {
+            return;
+        }
+        self.agents_revision = configured.revision;
+        self.agents = configured
+            .agents
+            .into_iter()
+            .map(|agent| agent.name)
+            .collect();
     }
 
     fn new_session(&mut self) -> Task<Message> {
@@ -390,7 +626,7 @@ impl App {
             self.notice = Some("server 上还没有项目：先在桌面端添加".into());
             return Task::none();
         };
-        self.send(ClientMessage::ThreadNew {
+        self.send(ClientMethod::ThreadNew {
             agent,
             project_id: project.id,
             model: None,
@@ -405,7 +641,7 @@ impl App {
         if text.is_empty() {
             return Task::none();
         }
-        let task = self.send(ClientMessage::Prompt {
+        let task = self.send(ClientMethod::Prompt {
             thread_id: thread_id.clone(),
             text: text.clone(),
             steer: false,
@@ -639,11 +875,17 @@ fn resolve_target(
         return Some((request.host, request.code));
     }
     if let Some((host, credential)) = catalog.entries().into_iter().rev().find_map(|entry| {
+        // 目录按「环境 → 路由」存：这里只用有直连地址的那条路由。
+        let host = entry.direct_hosts().next()?;
         // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
-        let key = entry.connection_id.unwrap_or(entry.server_id);
+        let key = entry
+            .route_for_host(host)
+            .and_then(|route| route.target.connection_id())
+            .map(str::to_owned)
+            .unwrap_or_else(|| entry.server_id.clone());
         credentials
             .token(&key)
-            .map(|credential| (entry.host, credential))
+            .map(|credential| (host.to_owned(), credential))
     }) {
         return Some((host, credential));
     }

@@ -1,9 +1,9 @@
-//! 验证 aacode_connection：读同机引导 / 给定地址 → 连接 → 打印事件。
+//! 验证 aacode_connection：读同机引导 / 给定地址 → 连接 → 订阅壳 → 打印前几条流项。
 //! cargo run -p aacode_connection --example connect -- [host code]
 //!
 //! 不给参数时用同机 server 写的引导文件（桌面端启动走的就是这条）。
 
-use aacode_contracts::ClientMessage;
+use aacode_contracts::{ClientMethod, ServerFrame};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
     ConnectionState, ConnectionTarget, Credentials, Event, RetryPolicy,
@@ -65,24 +65,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::StateChanged(state) => {
                 eprintln!("{state:?}");
                 if matches!(state, ConnectionState::Ready { .. }) {
-                    for message in [
-                        ClientMessage::AgentList,
-                        ClientMessage::ProjectList {
-                            after_sequence: None,
-                        },
-                        ClientMessage::ThreadList,
-                    ] {
-                        handle.send(message)?;
-                    }
+                    // v4：状态只有订阅才有，先订壳（快照 + 之后的增量同一条流）。
+                    handle.send(ClientMethod::SubscribeShell {
+                        after_sequence: None,
+                        request_completion_marker: Some(true),
+                    })?;
                 }
             }
-            Event::Host(message) => {
-                eprintln!("{message:?}");
+            // 一元方法的应答没有要展示的内容，示例只看流项。
+            Event::Host(ServerFrame::Stream { item, .. }) => {
+                println!("{item:?}");
                 received += 1;
                 if received >= 3 {
                     break;
                 }
             }
+            Event::Host(_) => {}
             Event::Failed { reason } => {
                 eprintln!("连接失败: {reason}");
                 break;

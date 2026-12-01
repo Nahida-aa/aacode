@@ -163,7 +163,7 @@ impl App {
                 };
                 let _ = session
                     .outgoing
-                    .send(aacode_contracts::ClientMessage::WorktreeCreate {
+                    .send(aacode_contracts::ClientMethod::WorktreeCreate {
                         project_id: dialog.project_id.clone(),
                         name: name.clone(),
                         base_branch: dialog.base_branch.clone(),
