@@ -57,7 +57,11 @@
 
 ### 1.3 明确的不同做法（不强行照搬 t3code）
 
-1. **RPC 框架不同**：t3code 用 Effect RPC（Schema 校验 + `Rpc.make`），
+1. **RPC 框架不同**：t3code 用 Effect RPC。注意 **Schema 校验本身与我们的 serde derive 差不多**
+   （都是 wire 类型的声明 + 运行时校验，Effect Schema 的 `optionalKey`/`withDecodingDefault`
+   对应 serde 的 `Option`/`#[serde(default)]`）；真正的差别是 `Rpc.make` 把方法名、
+   payload、成功/错误类型、是否流绑成声明式 RPC 方法，由框架生成路由，
+   而我们是 `ClientMethod` tagged enum + 手写 match 分发。
    aacode 是 `aacode_contracts`（serde wire 类型）+ `aacode_rpc`（Hub/EventLog/ClientRpc 运行时）
    的分层，与 Zed `proto` + `rpc` 同构。**保留现状**：引入默认模型不需要换 RPC 框架，
    只需在 `ServerConfig` / `ServerConfigItem` 加字段/变体（运行时已有
@@ -66,9 +70,12 @@
    开关（兼容老客户端）。aacode 是开发版、无存量用户（AGENTS.md 明确不做向后兼容），
    **不加这组开关**；新增字段直接进 Snapshot。
 3. **配置流事件粒度**：t3code 有多种 `ServerConfigStreamEvent`（providerStatuses /
-   workspaceSnapshots 等）；aacode 目前只有 `AgentProviderStatuses`。
-   默认模型属于"用户设置"，可**复用 Snapshot 全量下发**；若将来要支持运行时改默认模型，
-   再加一个 `DefaultModelChanged` 变体，而不是照搬 t3code 的全部事件种类。
+   workspaceSnapshots / settingsUpdated 等）；aacode 目前只有 `AgentProviderStatuses`。
+   默认模型属于"用户设置"，可**复用 Snapshot 全量下发**；若将来要支持运行时修改设置，
+   加一个**通用的 `SettingsUpdated { settings }`** 整份覆盖事件（对齐 t3code 的
+   `settingsUpdated`，[server.ts:911](/home/aa/repos/ade_ls/learn_ls/t3code/packages/contracts/src/server.ts:911)），
+   而不是为默认模型单设一个事件——t3code **没有** `DefaultModelChanged` 这种专用事件，
+   也不照搬它的全部事件种类。
 
 ---
 
@@ -97,7 +104,7 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 
 ### 2.2 解析优先级（命名与逻辑尽量对齐）
 
-`resolveNewTaskModelSelection`（`modelOptions.ts:310`）：
+`resolveNewTaskModelSelection`（`modelOptions.ts:296`）：
 
 ```
 草稿选择 → 项目默认 → sticky → 第一个 isDefault 且可用 → 第一个可用 → null
@@ -151,8 +158,9 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
   `compaction` / `title_bar` / `agent` / `theme`（[settings.rs:88](/home/aa/repos/ide_ls/aacode/packages/settings/src/lib.rs:88)），
   `agent_provider_instances` 由 `aacode_agents` 读同一份文件，**没有 default model 字段**；
   新增配置 section 存按 agent 的默认；
-- 在 `subscribeServerConfig` 的 Snapshot 里下发；若将来支持运行时修改，再加
-  `ServerConfigItem::DefaultModelChanged`。
+- 在 `subscribeServerConfig` 的 Snapshot 里下发；若将来支持运行时修改设置，加通用的
+  `ServerConfigItem::SettingsUpdated { settings }`（整份设置覆盖，对齐 t3code 的
+  `settingsUpdated`；不是为默认模型单设 `DefaultModelChanged`，t3code 没有这种专用事件）。
 
 ### 3.4 解析链与时机
 
@@ -182,3 +190,46 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 - 时序风险见 §3.4——默认模型只能作为 thread 持久 model 字段的初值，
   不要在 `session/new` 前解析；
 - 本文只记录事实与方案；实现由后续任务完成。
+
+---
+
+## 五、t3code 的 `workspaceSnapshots` 是什么（aacode_rpc 改进参考）
+
+### 5.1 它是什么
+
+`ServerProviderWorkspaceSnapshot`（`server.ts:139-150`）是 **provider × cwd（工作目录）的能力快照**：
+
+```ts
+{
+  cwd, checkedAt,
+  slashCommands, skills, optionDescriptors,
+  models?,              // 可选；缺省表示沿用 provider 的机器级 models
+  slashCommandsPending?, modelsPending?
+}
+```
+
+- 同一个 provider 在**不同项目目录**下可能暴露不同的 slash 命令、skills、模型列表，
+  所以按 cwd 缓存；`checkedAt` + TTL 5 分钟（`PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS`，
+  `server.ts:151`），过期后 client 重新拉（pending 标记表示"边扫边用，稍后重扫"）。
+
+### 5.2 on-demand 下发（不是每次都全量塞进 config）
+
+- 老 server：`ServerConfig` 里带**所有 cwd 的** `workspaceSnapshots`（可能很大）；
+- 新 client/server：`subscribeServerConfig` 的 payload 带 `workspaceSnapshotsOnDemand: true`
+  （`rpc.ts:2405`、`session.ts:208`），server 就不在 config 里下发快照，client 按当前 cwd
+  通过 `server.refreshProviders` 自己 fetch，最多缓存 32 份
+  （`MAX_FETCHED_WORKSPACE_SNAPSHOTS`，`client-runtime/state/server.ts:920`）；
+- `workspaceRescannedAt`（`server.ts:326`）：server 在会话启动后重扫了某 cwd 且能力变化时，
+  通知 client 把已 fetch 的快照失效重拉。
+
+### 5.3 对 aacode 的对照
+
+aacode **没有直接对应物**：`ServerConfig` 只有 `agents`，能力探测走
+`ClientMethod::Capabilities { agent }` + server 端 `capability_cache.rs`（TTL 缓存），
+模型列表来自 `session/new`——没有"按 cwd 隔离 + 客户端 fetch"这套机制。
+
+改进 `aacode_rpc` 时可参考的**模式**（不是照搬事件名）：
+- 能力数据按作用域（agent / cwd）隔离，而不是全塞一份 Snapshot；
+- on-demand 拉取避免 Snapshot 膨胀（t3code 用 opt-in 开关；我们开发版无兼容负担，
+  可直接设计成按需拉取，见 §1.3 差异 2）；
+- TTL + `rescannedAt` 式的失效通知。
