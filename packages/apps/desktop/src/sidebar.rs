@@ -35,6 +35,9 @@ pub struct ThreadInfo {
     pub since: SystemTime,
     /// 与 agent 进程的连接状态（server 维护，来自 `ThreadSummary`）。
     pub connection: acp_types::AgentConnectionStatus,
+    /// 来源标记（如 `fork of 会话一` / `handoff from 会话一`）；
+    /// 父线程不在当前列表时为 `None`。
+    pub parent_label: Option<String>,
 }
 
 impl ThreadInfo {
@@ -48,6 +51,7 @@ impl ThreadInfo {
             server_machine: None,
             since: SystemTime::now(),
             connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent_label: None,
         }
     }
 }
@@ -92,6 +96,11 @@ impl ThreadSidebar {
     /// 用「项目 → 会话」替换列表（Zed 式层级）。
     pub fn set_groups(&mut self, groups: Vec<ProjectGroupInfo>) {
         self.groups = groups;
+    }
+
+    /// 当前渲染用的分组（只读）。
+    pub fn groups(&self) -> &[ProjectGroupInfo] {
+        &self.groups
     }
 
     pub fn toggle_project(&mut self, id: String) {
@@ -295,6 +304,11 @@ pub fn view<'a, Message: Clone + 'a>(
                             .color(colors.text_accent),
                     ),
                 };
+                // 来源标记：父线程也在列表里才显示（父线程已移除就不显示）。
+                if let Some(label) = &thread.parent_label {
+                    meta = meta.push(Space::new().width(4.0));
+                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted));
+                }
                 meta = meta.push(Space::new().width(Length::Fill));
                 // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
                 let (connection_glyph, connection_color) = match thread.connection {

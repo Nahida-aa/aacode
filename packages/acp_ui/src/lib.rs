@@ -90,7 +90,9 @@ pub enum Message {
     ToggleFollow,
     ToggleModelMenu,
     DismissModelMenu,
-    SelectModel(String),
+    /// 选中一个模型。`agent` = 所属 agent（`None` = 当前 agent）；
+    /// 与当前 agent 不同时由宿主新开线程交接（acp_ui 只负责发消息）。
+    SelectModel { agent: Option<String>, model: String },
     /// 打开/选择思考档位（Zed 消息编辑器左组 response control）。
     ToggleThoughtLevelMenu,
     DismissThoughtLevelMenu,
@@ -465,8 +467,8 @@ impl AgentPanel {
                     menu = menu.entry(ContextMenuEntry::new("No models reported"));
                 } else if !self.model_groups.is_empty() {
                     // 按 agent 分组展示所有 provider 的模型（对齐 t3code groupByProvider）。
-                    // 只有当前 agent 的模型可点：跨 agent 切换需要重建 session（阶段 2），
-                    // 当前阶段禁用，避免「选了但没生效」的误导。
+                    // 当前 agent 的模型直接切换；其它 agent 的模型也可点，语义是
+                    // 「用 handoff 新建线程继续」（由宿主区分，acp_ui 只发带 agent 的选择）。
                     for group in &self.model_groups {
                         let is_current = self.agent_name.as_deref() == Some(group.agent.as_str());
                         let mut entries = Vec::new();
@@ -485,15 +487,18 @@ impl AgentPanel {
                                     format!("默认 · {hint}")
                                 };
                             }
-                            let mut entry = ContextMenuEntry::new(model.name.clone())
-                                .selected(model.current)
-                                .end_slot(hint);
-                            if is_current {
-                                entry = entry.on_press(Message::SelectModel(model.value.clone()));
-                            } else {
-                                entry = entry.disabled();
+                            if !is_current {
+                                hint = "新线程继续".to_owned();
                             }
-                            entries.push(entry);
+                            entries.push(
+                                ContextMenuEntry::new(model.name.clone())
+                                    .selected(model.current)
+                                    .end_slot(hint)
+                                    .on_press(Message::SelectModel {
+                                        agent: Some(group.agent.clone()),
+                                        model: model.value.clone(),
+                                    }),
+                            );
                         }
                         let parent = ContextMenuEntry::new(group.agent.clone())
                             .submenu(entries);
@@ -516,7 +521,10 @@ impl AgentPanel {
                             ContextMenuEntry::new(model.name.clone())
                                 .selected(model.current)
                                 .end_slot(hint)
-                                .on_press(Message::SelectModel(model.value.clone())),
+                                .on_press(Message::SelectModel {
+                                    agent: None,
+                                    model: model.value.clone(),
+                                }),
                         );
                     }
                 }
@@ -527,25 +535,32 @@ impl AgentPanel {
                 self.model_menu = None;
                 None
             }
-            Message::SelectModel(model_id) => {
-                // 从当前 agent 的模型列表查显示名，避免把 id 当显示名。
-                // 分组菜单里只有当前 agent 的模型可点，所以只查当前组。
-                let found = self
-                    .models
-                    .iter()
-                    .find(|m| m.value == model_id)
-                    .or_else(|| {
-                        self.model_groups
-                            .iter()
-                            .filter(|group| self.agent_name.as_deref() == Some(group.agent.as_str()))
-                            .flat_map(|group| group.models.iter())
-                            .find(|m| m.value == model_id)
-                    });
-                if let Some(model) = found {
-                    self.model = model.name.clone();
-                    self.selected_model_id = Some(model_id.clone());
-                    // 切换模型后思考档位候选会变，清掉旧档位。
-                    self.selected_thought_level = None;
+            Message::SelectModel { agent, model } => {
+                // 跨 agent 的选择不改本面板的模型：宿主会用 handoff 新建线程。
+                let is_current = agent
+                    .as_deref()
+                    .map_or(true, |agent| self.agent_name.as_deref() == Some(agent));
+                if is_current {
+                    // 从当前 agent 的模型列表查显示名，避免把 id 当显示名。
+                    let found = self
+                        .models
+                        .iter()
+                        .find(|m| m.value == model)
+                        .or_else(|| {
+                            self.model_groups
+                                .iter()
+                                .filter(|group| {
+                                    self.agent_name.as_deref() == Some(group.agent.as_str())
+                                })
+                                .flat_map(|group| group.models.iter())
+                                .find(|m| m.value == model)
+                        });
+                    if let Some(found) = found {
+                        self.model = found.name.clone();
+                        self.selected_model_id = Some(found.value.clone());
+                        // 切换模型后思考档位候选会变，清掉旧档位。
+                        self.selected_thought_level = None;
+                    }
                 }
                 self.model_menu = None;
                 None
@@ -1442,9 +1457,22 @@ mod bounds_tests {
         ]);
         let _ = panel.update(Message::ToggleModelMenu);
         assert!(panel.model_menu.is_some(), "分组菜单应能构建");
-        // 当前 agent 的模型可选（菜单项带 on_press）。
-        let _ = panel.update(Message::SelectModel("opencode-model".to_owned()));
+        // 当前 agent 的模型可选：直接切换本面板的模型。
+        let _ = panel.update(Message::SelectModel {
+            agent: Some("opencode".to_owned()),
+            model: "opencode-model".to_owned(),
+        });
         assert_eq!(panel.selected_model_id.as_deref(), Some("opencode-model"));
+        // 跨 agent 的模型也可选，但不改本面板的模型（宿主新开线程交接）。
+        let _ = panel.update(Message::SelectModel {
+            agent: Some("codex".to_owned()),
+            model: "codex-model".to_owned(),
+        });
+        assert_eq!(
+            panel.selected_model_id.as_deref(),
+            Some("opencode-model"),
+            "跨 agent 选择不应改写当前面板的模型"
+        );
     }
 
     #[test]

@@ -172,6 +172,27 @@ impl App {
                         info.connection = session.agent_connection;
                         info.server_label = self.connection.server_label.clone();
                         info.server_machine = self.connection.server_machine.clone();
+                        // 来源标记：父线程也在当前列表里才有标题可显示。
+                        info.parent_label = session.parent.as_ref().and_then(|parent| {
+                            self.sessions
+                                .server_sessions
+                                .iter()
+                                .find(|candidate| candidate.thread_id == parent.thread_id)
+                                .map(|candidate| {
+                                    let title = candidate
+                                        .title
+                                        .clone()
+                                        .unwrap_or_else(|| "New Thread".to_owned());
+                                    match parent.relation {
+                                        acp_types::ThreadRelation::Fork => {
+                                            format!("fork of {title}")
+                                        }
+                                        acp_types::ThreadRelation::Handoff => {
+                                            format!("handoff from {title}")
+                                        }
+                                    }
+                                })
+                        });
                         // 待处理的 ACP 请求优先于普通状态（对齐 t3code 的派生顺序）。
                         info.status = match self.sessions.pending.get(id) {
                             Some(crate::threads::PendingRequest::Approval(_)) => {
@@ -211,6 +232,70 @@ impl App {
 mod tests {
     use super::Message;
     use crate::app::{App, Message as AppMessage};
+
+    /// 来源标记：fork / handoff 显示父线程标题，父线程不在列表里就不显示。
+    #[test]
+    fn sidebar_marks_thread_sources_from_parent() {
+        let (mut app, _) = App::boot();
+        app.projects.list = vec![aacode_contracts::Project {
+            id: "p1".into(),
+            path: "/tmp/p1".into(),
+            title: "P1".into(),
+            created_at: "0".into(),
+            repository: None,
+            opened: true,
+        }];
+        let thread = |id: &str, title: Option<&str>, parent: Option<acp_types::ParentThread>| {
+            acp_types::ThreadSummary {
+                thread_id: id.into(),
+                project_id: Some("p1".into()),
+                agent_session_id: None,
+                agent: "fake".into(),
+                cwd: "/tmp/p1".into(),
+                title: title.map(str::to_owned),
+                updated_at: None,
+                archived: false,
+                agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+                parent,
+            }
+        };
+        app.sessions.server_sessions = vec![
+            thread("s1", Some("父会话"), None),
+            thread(
+                "s2",
+                Some("分支"),
+                Some(acp_types::ParentThread {
+                    thread_id: "s1".into(),
+                    relation: acp_types::ThreadRelation::Fork,
+                }),
+            ),
+            thread(
+                "s3",
+                Some("接手"),
+                Some(acp_types::ParentThread {
+                    thread_id: "s1".into(),
+                    relation: acp_types::ThreadRelation::Handoff,
+                }),
+            ),
+            thread(
+                "s4",
+                Some("孤儿"),
+                Some(acp_types::ParentThread {
+                    thread_id: "gone".into(),
+                    relation: acp_types::ThreadRelation::Fork,
+                }),
+            ),
+        ];
+        app.rebuild_thread_groups();
+        let threads = &app.workspace.left().expect("左栏存在").groups()[0].threads;
+        let labels: Vec<Option<&str>> =
+            threads.iter().map(|thread| thread.parent_label.as_deref()).collect();
+        assert_eq!(
+            labels,
+            vec![None, Some("fork of 父会话"), Some("handoff from 父会话"), None],
+            "父线程不在列表里时不显示来源标记"
+        );
+    }
 
     /// 未连接 server：不打开目录框、不在本地登记项目（项目表归 server 管）。
     /// 对齐 t3code：environment 未 connected 时不允许加项目。

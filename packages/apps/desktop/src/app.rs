@@ -450,9 +450,30 @@ impl App {
             acp_ui::Message::DismissModeMenu => {
                 self.update_sessions(SessionsMessage::DismissModeMenu)
             }
-            acp_ui::Message::SelectModel(name) => {
-                let task = self.update_sessions(SessionsMessage::SelectModel(name.clone()));
-                self.send_config_select("model", name);
+            acp_ui::Message::SelectModel { agent, model } => {
+                // 跨 agent：用 handoff 新建线程并切过去，原线程原样保留。
+                let current_agent = self
+                    .sessions
+                    .current
+                    .as_ref()
+                    .and_then(|id| {
+                        self.sessions
+                            .server_sessions
+                            .iter()
+                            .find(|thread| &thread.thread_id == id)
+                    })
+                    .map(|thread| thread.agent.clone());
+                if let (Some(target), Some(current)) =
+                    (agent.as_deref(), current_agent.as_deref())
+                    && target != current
+                {
+                    return self.continue_thread_in_agent(target, model);
+                }
+                let task = self.update_sessions(SessionsMessage::SelectModel {
+                    agent,
+                    model: model.clone(),
+                });
+                self.send_config_select("model", model);
                 task
             }
             acp_ui::Message::SelectThoughtLevel(level) => {
@@ -1641,6 +1662,97 @@ mod tests {
                 assert_eq!(
                     choice.value,
                     acp_types::ConfigOptionValueChoice::Id { value: "plan".into() }
+                );
+            }
+            other => panic!("期望 ConfigOptionSet，实际 {other:?}"),
+        }
+    }
+
+    /// 跨 agent 选模型：不发 ConfigOptionSet，改发 ThreadContinue（父线程 = 当前线程），
+    /// 由 server 用 handoff 新建线程，原线程不动。
+    #[test]
+    fn cross_agent_model_selection_continues_in_new_thread() {
+        let (mut app, mut outgoing) = connect_test_server();
+        app.sessions.current = Some("s1".into());
+        app.sessions.server_sessions = vec![acp_types::ThreadSummary {
+            thread_id: "s1".into(),
+            project_id: Some("p1".into()),
+            agent_session_id: Some("sess-1".into()),
+            agent: "fake".into(),
+            cwd: "/tmp/project".into(),
+            title: None,
+            updated_at: None,
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
+        }];
+        let _ = app.update(Message::AgentPanel(acp_ui::Message::SelectModel {
+            agent: Some("other".into()),
+            model: "other-model".into(),
+        }));
+        match outgoing.try_recv().expect("应发出 ThreadContinue") {
+            aacode_contracts::ClientMethod::ThreadContinue(
+                aacode_contracts::ThreadContinueRequest {
+                    parent_thread_id,
+                    agent,
+                    model,
+                },
+            ) => {
+                assert_eq!(parent_thread_id, "s1");
+                assert_eq!(agent, "other");
+                assert_eq!(model.as_deref(), Some("other-model"));
+            }
+            other => panic!("期望 ThreadContinue，实际 {other:?}"),
+        }
+        assert!(
+            outgoing.try_recv().is_err(),
+            "跨 agent 不应再发 ConfigOptionSet"
+        );
+    }
+
+    /// 同 agent 选模型：保持旧行为，发 ConfigOptionSet 切模型，不新建线程。
+    #[test]
+    fn same_agent_model_selection_sets_config_option() {
+        let (mut app, mut outgoing) = connect_test_server();
+        app.sessions.current = Some("s1".into());
+        app.sessions.server_sessions = vec![acp_types::ThreadSummary {
+            thread_id: "s1".into(),
+            project_id: None,
+            agent_session_id: None,
+            agent: "fake".into(),
+            cwd: "/tmp/project".into(),
+            title: None,
+            updated_at: None,
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
+        }];
+        app.sessions.config_options.insert(
+            "s1".into(),
+            vec![acp_types::ConfigOption {
+                config_id: "model".into(),
+                name: "Model".into(),
+                description: None,
+                category: "model".into(),
+                kind: acp_types::ConfigOptionKind::Select {
+                    current_value: None,
+                    options: Vec::new(),
+                },
+            }],
+        );
+        let _ = app.update(Message::AgentPanel(acp_ui::Message::SelectModel {
+            agent: Some("fake".into()),
+            model: "fake-model".into(),
+        }));
+        match outgoing.try_recv().expect("应发出 ConfigOptionSet") {
+            aacode_contracts::ClientMethod::ConfigOptionSet(
+                aacode_contracts::ConfigOptionSetRequest { thread_id, choice },
+            ) => {
+                assert_eq!(thread_id, "s1");
+                assert_eq!(choice.config_id, "model");
+                assert_eq!(
+                    choice.value,
+                    acp_types::ConfigOptionValueChoice::Id { value: "fake-model".into() }
                 );
             }
             other => panic!("期望 ConfigOptionSet，实际 {other:?}"),

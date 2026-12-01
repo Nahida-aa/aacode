@@ -94,7 +94,8 @@ pub enum Message {
     BooleanToggled(String),
     SelectOptionValue { config_id: String, value: String },
     StopGeneration,
-    SelectModel(String),
+    /// 选中模型；`agent` 与当前线程不同时改为「新线程继续」。
+    SelectModel { agent: Option<String>, model: String },
     SelectThoughtLevel(String),
     SelectMode(String),
     HoverExpand(bool),
@@ -159,6 +160,32 @@ impl App {
                 ));
         } else {
             self.connection.status = "没有当前会话：先在左侧选择一个会话".to_owned();
+        }
+        Task::none()
+    }
+
+    /// 跨 agent 继续：用当前线程的历史，在目标 agent 下新建线程（server 做 handoff）。
+    /// 原线程不动；新线程的 `ThreadCreated` 应答会在 `connection` 里切过去。
+    pub(crate) fn continue_thread_in_agent(
+        &mut self,
+        agent: &str,
+        model: String,
+    ) -> Task<AppMessage> {
+        match (self.sessions.current.clone(), &self.connection.server) {
+            (Some(parent_thread_id), Some(session)) => {
+                let _ = session
+                    .outgoing
+                    .send(aacode_contracts::ClientMethod::ThreadContinue(
+                        aacode_contracts::ThreadContinueRequest {
+                            parent_thread_id,
+                            agent: agent.to_owned(),
+                            model: Some(model),
+                        },
+                    ));
+            }
+            _ => {
+                self.connection.status = "需要先连接 server 才能切换 agent".to_owned();
+            }
         }
         Task::none()
     }
@@ -338,9 +365,9 @@ impl App {
                 Task::none()
             }
             Message::StopGeneration => Task::none(), // 宿主处理：发 Cancel
-            Message::SelectModel(name) => {
+            Message::SelectModel { agent, model } => {
                 self.active_panel_mut()
-                    .update(acp_ui::Message::SelectModel(name));
+                    .update(acp_ui::Message::SelectModel { agent, model });
                 Task::none()
             }
             Message::SelectThoughtLevel(level) => {

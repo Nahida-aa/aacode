@@ -163,7 +163,7 @@ pub struct ParentThread {
    fork 记 `parent = Fork` 且标题用父标题（`continue_records…` / `fork_records…` /
    `pending_context_is_consumed_once…`）
 
-### 阶段 C：客户端接线
+### 阶段 C：客户端接线——**已实现**
 
 1. `acp_ui`：跨 agent 的模型项不再 disabled，改为可点并标明「在新线程中继续」；
    `SelectModel` 携带 agent（或新增 `SelectModelInAgent { agent, value }`），
@@ -273,8 +273,9 @@ project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
 - [x] 阶段 A 补充：`build_handoff` 拆成 `build_context`（历史与用户文本分离）+ `compose_prompt`
 - [x] 阶段 B：contracts `ThreadContinue` + `ParentThread` + `create_continued` + prompt 注入 + server 测试
 - [x] 阶段 B 附带：fork 记录 `parent` 并把标题从 agent session id 改成父标题
-- [ ] 阶段 C：acp_ui 跨 agent 项可点并标明「新线程继续」+ desktop 接线 + 测试
-- [ ] 更新 `docs/compare/communication-architecture-and-default-model.md` 的对应段落
+- [x] 阶段 C：acp_ui 跨 agent 项可点并标明「新线程继续」+ desktop 接线 + 测试
+- [x] 来源标记：侧边栏按 `ThreadSummary.parent` 显示 fork / handoff
+- [x] 更新 `docs/compare/communication-architecture-and-default-model.md` 的对应段落
 - [ ] （可选）引入 handoff token cap 配置项
 
 ---
