@@ -19,7 +19,7 @@
 结论：协议原生字段（如 `initialize_response`、`providers`）负责保真与协议升级；序列化表示与原生字段并存是合理设计，不要因为"看起来重复"就删掉任何一方。
 
 参考源码与文档：
-- ACP schema crate：`agent-client-protocol-schema`（本机 `~/.cargo/registry/src/` 下，当前 1.12.0），v1/v2 `agent.rs` 是能力/initialize 类型的权威定义。
+- ACP schema crate：`agent-client-protocol-schema`（本机 `~/.cargo/registry/src/` 下，当前 1.21.2，见 `Cargo.lock`），v1/v2 `agent.rs` 是能力/initialize 类型的权威定义。
 - ACP 官方文档：agentclientprotocol.com。
 - Zed 源码：`/home/aa/repos/ide_ls/learn_ls/zed`（`crates/acp_thread/src/connection.rs` 的 `AgentConnection` trait、`crates/agent_servers/src/acp/v2.rs` 直接消费 initialize 响应）。
 - T3 Code：`/home/aa/repos/ade_ls/learn_ls/t3code`（仅作对照，注意它的 `AcpRegistry*` 是 monorepo 包名前缀，字段含 UI 专属投影）。
