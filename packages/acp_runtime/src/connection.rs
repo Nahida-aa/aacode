@@ -119,12 +119,14 @@ pub enum AgentConnectionEntry {
 }
 
 impl AgentConnectionEntry {
-    /// `Error` 映射成 Disconnected：状态栏只有三态（Zed 同款）。
+    /// `Error` 与「进程已退出」都映射成 Disconnected：状态栏只有三态（Zed 同款）。
     pub fn status(&self) -> AgentConnectionStatus {
         match self {
             Self::Connecting => AgentConnectionStatus::Connecting,
-            Self::Connected(_) => AgentConnectionStatus::Connected,
-            Self::Error { .. } => AgentConnectionStatus::Disconnected,
+            Self::Connected(connected) if !connected.is_closed() => {
+                AgentConnectionStatus::Connected
+            }
+            Self::Connected(_) | Self::Error { .. } => AgentConnectionStatus::Disconnected,
         }
     }
 }
@@ -209,13 +211,17 @@ impl AgentConnectionStore {
     }
 
     /// 连接当前状态；没有条目 = Disconnected。
-    pub async fn status(&self, agent: &str) -> AgentConnectionStatus {
-        let slot = {
-            self.entries.lock().expect("连接表锁被污染").get(agent).cloned()
+    ///
+    /// 不等连接锁：`connection_for` 在持锁期间 spawn + initialize，锁被占着就说明
+    /// 正在连接，直接报 `Connecting`——否则列表面板会被初始化卡住。
+    pub fn status(&self, agent: &str) -> AgentConnectionStatus {
+        let slot = { self.entries.lock().expect("连接表锁被污染").get(agent).cloned() };
+        let Some(slot) = slot else {
+            return AgentConnectionStatus::Disconnected;
         };
-        match slot {
-            Some(slot) => slot.entry.lock().await.status(),
-            None => AgentConnectionStatus::Disconnected,
+        match slot.entry.try_lock() {
+            Ok(entry) => entry.status(),
+            Err(_) => AgentConnectionStatus::Connecting,
         }
     }
 
@@ -285,6 +291,20 @@ impl ConnectedAgent {
 
     pub fn shutdown(&self) {
         let _ = self.shutdown.send(());
+    }
+
+    /// 连接断开（进程退出 / transport 断开 / 主动 shutdown）时完成。
+    ///
+    /// 会话循环靠它退出：连接对象可能还被连接表强持有，不能只等通道关闭。
+    pub async fn wait_closed(&self) {
+        match &self.connection {
+            ConnectionHandle::V1(connection) => {
+                connection.terminated().await;
+            }
+            ConnectionHandle::V2(connection) => {
+                connection.terminated().await;
+            }
+        }
     }
 
     /// 当前登记的会话 id（含子会话）。
@@ -381,7 +401,35 @@ impl ConnectedAgent {
         sessions.get(session_id)?.permission.clone()
     }
 
-    /// elicitation 没有 session id：连接上只有一个会话时投给它，否则只能丢弃。
+    /// 按 session id 取 elicitation 交互句柄（会话作用域的请求走这里）。
+    fn elicitation_client_for_session(&self, session_id: &str) -> Option<ElicitationClient> {
+        let sessions = self.sessions.lock().ok()?;
+        sessions.get(session_id)?.elicitation.clone()
+    }
+
+    /// v2 elicitation：协议带 scope，会话作用域按 session id 路由；
+    /// request 作用域（agent 发起的、不在任何会话里）没有会话可查。
+    fn elicitation_client_v2(&self, scope: &v2::ElicitationScope) -> Option<ElicitationClient> {
+        match scope {
+            v2::ElicitationScope::Session(scope) => {
+                self.elicitation_client_for_session(&scope.session_id.to_string())
+            }
+            _ => self.sole_elicitation_client(),
+        }
+    }
+
+    /// v1 elicitation：scope 形状与 v2 相同。
+    fn elicitation_client_v1(&self, scope: &v1::ElicitationScope) -> Option<ElicitationClient> {
+        match scope {
+            v1::ElicitationScope::Session(scope) => {
+                self.elicitation_client_for_session(&scope.session_id.to_string())
+            }
+            _ => self.sole_elicitation_client(),
+        }
+    }
+
+    /// request 作用域的兜底（本地策略，Zed 没有这一步）：连接上只有一个会话时投给它，
+    /// 多会话时无法判断归属，只能放弃（responder 回 Decline）。
     fn sole_elicitation_client(&self) -> Option<ElicitationClient> {
         let sessions = self.sessions.lock().ok()?;
         let mut clients = sessions.values().filter(|slot| slot.parent.is_none());
@@ -665,7 +713,7 @@ impl ConnectedAgent {
                                 responder: agent_client_protocol::v2::Responder<v2::CreateElicitationResponse>,
                                 _connection: V2Connection<Agent>| {
                         let client = agent_from(&cell_elicitation)
-                            .and_then(|agent| agent.sole_elicitation_client());
+                            .and_then(|agent| agent.elicitation_client_v2(request.scope()));
                         if let Some(client) = client {
                             let prompt = acp_types::ElicitationPrompt::from_v2(&request);
                             if client.prompt_tx.send(prompt).is_ok() {
@@ -807,7 +855,7 @@ impl ConnectedAgent {
                                 responder: agent_client_protocol::v1::Responder<v1::CreateElicitationResponse>,
                                 _connection: V1Connection<Agent>| {
                         let client = agent_from(&cell_elicitation)
-                            .and_then(|agent| agent.sole_elicitation_client());
+                            .and_then(|agent| agent.elicitation_client_v1(request.scope()));
                         if let Some(client) = client {
                             let prompt = acp_types::ElicitationPrompt::from_v1(&request);
                             if client.prompt_tx.send(prompt).is_ok() {
@@ -942,6 +990,9 @@ pub struct SessionRequest {
 }
 
 /// 会话句柄：发消息用。能力/协议版本一律从连接读（不复制快照）。
+///
+/// 可 Clone：登记表存一份给客户端发消息，会话循环拿另一份跑。
+#[derive(Clone)]
 pub struct SessionHandle {
     pub session_id: String,
     pub input_tx: UnboundedSender<Input>,

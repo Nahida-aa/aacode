@@ -358,7 +358,7 @@ async fn dispatch(
                 });
             }
             // 客户端传的是我们内部 thread id；ACP fork 要的是 agent 的 id。
-            let parent = match state.threads.summary(&parent_thread_id).await {
+            let parent = match state.threads.summary(&parent_thread_id) {
                 Some(summary) => summary,
                 None => {
                     return Some(Error {
@@ -388,7 +388,7 @@ async fn dispatch(
                 Ok(id) => id,
                 Err(message) => return Some(Error { message }),
             };
-            let thread = match state.threads.summary(&id).await {
+            let thread = match state.threads.summary(&id) {
                 Some(thread) => thread,
                 None => return Some(Error { message: "缺失会话元信息".into() }),
             };
@@ -431,7 +431,7 @@ async fn dispatch(
                         &project.id,
                     )
                     .await;
-                let thread = match state.threads.summary(&id).await {
+                let thread = match state.threads.summary(&id) {
                     Some(thread) => thread,
                     None => return Some(Error { message: "缺失会话元信息".into() }),
                 };
@@ -449,7 +449,7 @@ async fn dispatch(
             }
         }
         ClientMethod::ThreadList => OkResponse {
-            value: ResponseValue::Threads(state.threads.list().await),
+            value: ResponseValue::Threads(state.threads.list()),
         },
         ClientMethod::ProjectList => OkResponse {
             value: ResponseValue::Projects(projects_with_repositories(state).await),
@@ -520,7 +520,7 @@ async fn dispatch(
                 Ok(id) => id,
                 Err(message) => return Some(Error { message }),
             };
-            let thread = match state.threads.summary(&id).await {
+            let thread = match state.threads.summary(&id) {
                 Some(thread) => thread,
                 None => return Some(Error { message: "缺失会话元信息".into() }),
             };
@@ -552,7 +552,7 @@ async fn dispatch(
         ClientMethod::ThreadSetTitle { .. } => Ack,
         ClientMethod::ThreadClose { thread_id } => {
             // 先取元信息：删除后列表里就没有它了，壳流要用它标 location。
-            let summary = state.threads.summary(&thread_id).await;
+            let summary = state.threads.summary(&thread_id);
             // drop handle（关闭 input_tx/decision_tx）→ session loop 退出 →
             // terminal settlement 在 session task 里完成。
             state.threads.remove(&thread_id).await;
@@ -607,7 +607,7 @@ async fn dispatch(
 async fn shell_snapshot(state: &Arc<ServerState>) -> ShellSnapshot {
     let snapshot_sequence = state.log.latest_shell_sequence();
     let projects = projects_with_repositories(state).await;
-    let (threads, archived_threads) = split_threads(state.threads.list().await);
+    let (threads, archived_threads) = split_threads(state.threads.list());
     ShellSnapshot {
         snapshot_sequence,
         projects,

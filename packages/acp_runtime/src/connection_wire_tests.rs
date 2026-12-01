@@ -232,7 +232,7 @@ async fn store_reuses_connection_for_the_same_agent() {
     let second = store.connection_for(&request()).await.expect("连接成功");
     assert!(Arc::ptr_eq(&first, &second), "同一 agent 必须复用连接");
     assert_eq!(opened.load(Ordering::SeqCst), 1);
-    assert_eq!(store.status("fake").await, AgentConnectionStatus::Connected);
+    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
 }
 
 #[tokio::test]
@@ -268,9 +268,60 @@ async fn store_error_is_removed_so_next_request_reconnects() {
     }));
     assert!(store.connection_for(&request()).await.is_err());
     // 错误不占键：状态回到 Disconnected，下一次请求可以重连。
-    assert_eq!(store.status("fake").await, AgentConnectionStatus::Disconnected);
+    assert_eq!(store.status("fake"), AgentConnectionStatus::Disconnected);
     assert!(store.connection_for(&request()).await.is_ok());
-    assert_eq!(store.status("fake").await, AgentConnectionStatus::Connected);
+    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
+}
+
+#[tokio::test]
+async fn closed_connection_reports_disconnected_and_reconnects() {
+    let opened = Arc::new(AtomicUsize::new(0));
+    let store = in_memory_store(Arc::clone(&opened));
+    let first = store.connection_for(&request()).await.expect("连接成功");
+    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
+
+    // 模拟 agent 进程退出：连接驱动结束，状态必须回到 Disconnected。
+    first.shutdown();
+    let mut disconnected = false;
+    for _ in 0..100 {
+        if store.status("fake") == AgentConnectionStatus::Disconnected {
+            disconnected = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(disconnected, "连接断开后状态应回到 Disconnected");
+
+    // 下次请求重新建连接：断掉的连接不能再被复用。
+    let second = store.connection_for(&request()).await.expect("重新连接成功");
+    assert!(!Arc::ptr_eq(&first, &second));
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
+    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
+}
+
+/// 连接断开时正在跑的会话要自己退出：连接对象可能还被连接表强持有，
+/// 更新通道不会因此关闭，只能靠 `wait_closed`。
+#[tokio::test]
+async fn session_loop_exits_when_the_connection_dies() {
+    let store = in_memory_store(Arc::new(AtomicUsize::new(0)));
+    let connected = store.connection_for(&request()).await.expect("连接成功");
+    let session = connected.open_session(session_request()).await.expect("开会话");
+    let thread = Arc::new(Mutex::new(acp_types::AcpThread::new()));
+    let task = tokio::spawn(crate::session_loop::run_session(
+        session,
+        thread,
+        crate::session_loop::SessionCallbacks {
+            on_entry: Box::new(|_, _| {}),
+            on_subagent: None,
+            on_config_options: None,
+        },
+    ));
+    connected.shutdown();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("连接断开后会话循环必须退出")
+        .expect("任务不应 panic");
+    assert!(result.is_ok(), "连接断开是正常结束：{result:?}");
 }
 
 #[tokio::test]

@@ -26,6 +26,6 @@ pub use elicitation::{ElicitationChannels, ElicitationClient, elicitation_channe
 pub use permission::{PermissionChannels, PermissionClient, permission_channels};
 pub use probe::probe_capabilities;
 pub use session::{PromptOutcome, SessionError, run_prompt, run_prompt_auto, spawn_prompt_command};
-pub use session_loop::{SessionCallbacks, run_session, run_session_auto};
+pub use session_loop::{SessionCallbacks, run_session};
 pub use set_title::set_session_title;
 pub use spawn::{AcpAgentSpec, SpawnedAgent};

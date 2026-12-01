@@ -188,6 +188,7 @@ dependencies = [
  "aacode_worktree",
  "acp_runtime",
  "acp_types",
+ "agent-client-protocol",
  "axum",
  "futures",
  "libc",

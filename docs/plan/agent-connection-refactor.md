@@ -4,7 +4,7 @@
 > `AgentConnectionEntry` / `AgentConnectionStatus` 建模 agent 连接，并把连接状态通过协议暴露给客户端。
 >
 > 关联：`docs/compare/acp-connection-state.md`（三方对比）。
-> 状态：**P1、P2 已完成并提交**（`5431b98`、P2 同批）；**P3–P4 待办**。
+> 状态：**P1、P2、P3 已完成并提交**（`5431b98`、P2 同批、P3 同批）；**P4 待办**。
 >
 > 本版先读 Zed 源码再改设计。**拓扑不同是硬约束**：Zed 是 client → agent（连接在 UI 进程里），
 > 我们是 client → server → agent（连接在 server 进程里，多个客户端共享）。凡是依赖 gpui `Rc`/`Entity`、
@@ -16,13 +16,13 @@
 |---|---|---|
 | 协议 | `AgentConnectionStatus { Disconnected, Connecting, Connected }`（`Default` = Disconnected，snake_case） | [agent_info.rs](file:///home/aa/repos/ide_ls/aacode/packages/acp_types/src/agent_info.rs#L164-L178) |
 | 协议 | `ThreadSummary.agent_connection`（无 serde default） | [agent_info.rs](file:///home/aa/repos/ide_ls/aacode/packages/acp_types/src/agent_info.rs#L195-L196) |
-| server | 过渡映射 `slots_status`：`Live` → Connected、`Pending`/无 → Disconnected | [thread_store.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs#L111-L119) |
+| server | 过渡映射 `slots_status`：`Live` → Connected、`Pending`/无 → Disconnected（**P3 已删除**，改由连接池三态给出） | [thread_store.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs) |
 | server | `list()` / `summary()` 填状态；连上 / 退回 Pending 时 `publish_shell_update` | [thread_store.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs#L262-L347) |
 | 缓存 | `CACHE_SCHEMA_VERSION = 2`；`restore_shell` 把水合线程的状态归零为 Disconnected | [cache.rs](file:///home/aa/repos/ide_ls/aacode/packages/client_runtime/state/src/cache.rs#L24) |
 | 展示 | 桌面圆点、Web `connection_label`、CLI `[已连/连接中/未连]` | [projects.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/desktop/src/projects.rs#L167)、[app.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/web/src/app.rs#L661)、[remote.rs](file:///home/aa/repos/ide_ls/aacode/packages/apps/cli/src/remote.rs#L826) |
 
-**唯一没实现的语义**：`Connecting` 从未真正产生（过渡映射只有两态），要等 P3 的
-`AgentConnectionStore` 才有来源。
+**唯一没实现的语义**：`Connecting` 从未真正产生（过渡映射只有两态）。P3 起由
+`AgentConnectionStore` 产生：`status()` 在连接锁被占（spawn + initialize 在飞）时返回 `Connecting`。
 
 ## 零·五、P2 现状（已完成）
 
@@ -36,13 +36,33 @@
 | 暂存 | `PendingSessionUpdates`：只有「会话未注册且有创建在飞」才暂存，响应回来按 session id（含公告出的子会话）取回；1024 条 / 16 MiB 上限 | 用本地 generation 代替 Zed 的 request id（`start_session()` 不暴露请求 id） |
 | 路由 | ①会话表命中（含子会话公告，child → parent 转发）②创建在飞则暂存 ③未注册 = 记日志 + 关会话 | — |
 | v1 | `connect_v1`：`session/new` 可多次、`session/load` 做 resume，一连接多会话 | 协商仍是先 v2、`is_v1_only_message` 才回退 v1 |
-| elicitation | 连接上只有一个顶层会话时投给它，否则 Decline | 未做 request id 归属（协议没有 session id，见 §六.3） |
+| elicitation | 按 `CreateElicitationRequest::scope()` 路由：`Session` 查会话表，`Request` 退化为「单会话才投」 | `Request` 分支的退化是本地方案（Zed 用 `ElicitationStore`，见 §六.3） |
 | CLI | 直接走 store + `run_session`，连接身份 = 启动命令 | — |
-| server | 仍调 `run_session_auto`（薄封装：内部建一次性 store + 一个会话） | P3 接真 store 后删除 |
+| server | P3 起直接用连接池 + `open_session`（`run_session_auto` 已删除） | 见 §零·六 |
 
 单测（`connection.rs` / `connection_wire_tests.rs`，进程内 `Channel::duplex()` fake agent）：
-连接复用、spec 变化不杀旧会话、Error 可重连、响应前暂存顺序、按会话路由、
+连接复用、spec 变化不杀旧会话、Error 可重连、连接断开 → Disconnected → 可重连、
+连接断开时在跑的会话循环退出、响应前暂存顺序、按会话路由、
 per-session cancel 不串、未注册会话被关闭、v1 一连接两会话。
+
+## 零·六、P3 现状（已完成）
+
+`packages/apps/server/src/thread_store.rs` 直接建在连接池上。
+
+| 项 | 实现 |
+|---|---|
+| 字段 | `connections: Arc<AgentConnectionStore>`、`sessions: HashMap<thread_id, ThreadSession { session, permission_tx, elicitation_tx }>`、`opening`（每线程一把打开锁）、`threads`（每线程的实体） |
+| 删除 | `ThreadSlot` / `PendingThread` / `live` 状态机 / `agent_session_ids` 独立 map（`agent_session_id` 并入 `ThreadSummary`，随元数据落盘） |
+| `handle(id)` | 已有会话直接返回；没有就在**该线程的打开锁**内二查后 `open()`——并发首次交互只开一个会话 |
+| `open(id)` | meta → `agents.spec` → 推一版 `Connecting` → `connection_for(agent)` → `open_session(new / resume / fork)` → 写回 `agent_session_id` → 建实体 → 起 `run_session` → 按 agent 广播 `Connected` |
+| 状态 | `summary()` / `list()` 直接读 `connections.status(agent)`（`try_lock` 不阻塞：连接在飞就是 `Connecting`，进程已退出就是 `Disconnected`） |
+| `remove(id)` | `close_session` + 丢句柄 → 会话循环收尾；process 留池，别的线程继续用 |
+| 会话结束 | 发 `ThreadEnded` → 丢实体 → `reset_thread` → 删会话 → 状态回 `Disconnected`；线程与 `agent_session_id` 保留，下次打开重连 |
+| 实体表保留 | 计划里「删 `live`」指删「live / pending 两态状态机」；`threads`（`Arc<Mutex<AcpThread>>`）仍按线程强持有——快照与序号分配都要它 |
+
+单测（`thread_store.rs`，进程内 fake agent + `AgentRegistry::for_tests`）：
+同 agent 两线程只 spawn 一次（cwd 不同也复用）、删线程不动共享进程、导入按
+`agent/session_id` 去重、`replay_config_options` 仍能重放缓存的 options。
 
 ## 一、Zed 实际怎么做的（源码事实）
 
@@ -89,9 +109,12 @@ per-session cancel 不串、未注册会话被关闭、v1 一连接两会话。
 - 连接已关：发请求前 `is_connection_closed` 判定（`is_incoming_closed() || termination().is_some()`）。
   `acp/v2.rs:41-43, 939, 999, 1022, 1592`
 - 进程退出：`watch_process` 只打日志；会话/线程由连接关闭的错误自行收敛。`acp/runtime.rs:176-190`
-- elicitation：协议里**没有 session id**，只有 `ElicitationRequestScope`（request id）；
-  Zed 用连接级 `ElicitationStore` + `active_request_scopes` 按请求 id 注册/清理，不按会话投递。
-  `acp/v2.rs:47-73`
+- elicitation：协议**带 scope**——`ElicitationScope::{ Session(ElicitationSessionScope), Request(ElicitationRequestScope) }`
+  （v1/v2 同构），`CreateElicitationRequest::scope()` 返回它。`Session` 分支自带 `sessionId`
+  （可选 `toolCallId`），可以按会话表路由；`Request` 分支才是「不在任何会话里」（auth / 建会话前）。
+  Zed 用连接级 `ElicitationStore` + `active_request_scopes` 追踪 **request 作用域**那一类；
+  不能据此推出「协议没有 session id」。
+  `agent-client-protocol-schema-1.21.2/src/v{1,2}/elicitation.rs:1493/1456, 1621/1642`、`acp/v2.rs:47-73`
 
 **4. 能力快照放在连接上，不放进会话**
 
@@ -173,9 +196,11 @@ impl ConnectedAgent {
 `AgentCapabilities`，都在连接上）；`SessionHandle` 只持 `Arc<ConnectedAgent>`，不复制一份。
 `ConnectionHandle` 留在连接层（`set_title` 等由会话转调连接）。
 
-**不需要「OpenSession 命令循环」**：SDK 5.5.1 的 `ActiveSession` 是 Clone 的命令句柄，
-`session/new|resume|fork` 是普通请求，任意任务都能
-`connection.build_session(cwd).start_session().block_task().await`
+**不需要「OpenSession 命令循环」**：SDK 5.5.1 里有两层同名类型——runner 的 `ActiveSession`
+（不是 Clone，会话循环持有）和命令句柄 `ActiveSession<Link>`（Clone，用来发 prompt / 改配置）。
+v2 的会话用 `build_session` / `fork_session` / `resume_session_from`（`.start_session()`）；
+v1 没有这些命令，走原始 `send_request(NewSessionRequest / LoadSessionRequest)`。
+`session/new|resume|fork` 都是普通请求，任意任务都能发起
 （`block_task` 只禁止在 incoming handler 内 await）。连接闭包只做三件事：
 initialize → 交出 `ConnectedAgent` → 挂住连接（`select!(shutdown, terminated)`），闭包返回即关连接。
 
@@ -197,10 +222,12 @@ impl AgentConnectionEntry {
 - 键 = **agent id**（对齐 Zed）；cwd 不进身份——`AcpAgentSpec::from_descriptor` 不设
   `spec.cwd`，会话 cwd 走 `session/new`，所以一个进程可以服务不同项目的会话。
 - **配置变更**：`AgentRegistry::set` 可在线改 `agent_provider_instances`（env/args），
-  server 长驻，若继续复用旧进程就会用旧凭据。做法照 Zed 的 `restart_connection`：
-  新请求解析出的 spec 与 `ConnectedAgent.spec` 不一致 → 换一个新连接放进条目，
-  **旧连接不杀**，继续服务已开会话，最后一个会话关闭后回收。不做「身份含 env」——
-  那会把「同一 agent」拆成多把键，状态语义变复杂。
+  server 长驻，若继续复用旧进程就会用旧凭据。借用 Zed `restart_connection` 的**语义**
+  （换新连接、旧连接不杀），但**触发条件是本地的**：Zed 由 UI 动作触发
+  （`acp_tools.rs:256`、`conversation_view.rs:1271`），我们按「新请求解析出的 spec 与
+  `ConnectedAgent.spec` 不一致」自动触发。旧连接继续服务已开会话，最后一个会话关闭后由
+  引用消失回收——**这条回收策略是本地新增的**，Zed 不做（§一.5：零会话也不回收）。
+  不做「身份含 env」——那会把「同一 agent」拆成多把键，状态语义变复杂。
 - **错误**：先置 `Error`（把原因交给发起线程 → `ThreadEnded{reason}`），随后移除条目
   （Zed 同款），客户端看到的状态就是 Disconnected；下次请求重新 Connecting。
   不存在的「Error 永久占键」问题。
@@ -263,10 +290,16 @@ impl SessionHandle {
 | `config_option_update` | `session_id` 查会话表 | 协议字段 |
 | cancel | per-session 通道 | `SessionHandle::cancel` 只影响自己 |
 | idle / follow-up | per-session 队列 | 保持现在 `idle_seen` 语义 |
-| elicitation | **协议没有 session id**，只有 `ElicitationRequestScope`（request id） | 见下 |
+| elicitation | `request.scope()` 双分支：`Session` 查会话表；`Request` 走本地兜底 | 协议字段（v1/v2 同构） |
 
-elicitation：按 **request id → 会话** 归属（发 prompt / 建会话时登记 request id）；
-登记不到时：连接上只有一个会话就投给它，否则记日志丢弃。不编「最近活跃会话」这种假精度。
+elicitation 路由：
+
+- `ElicitationScope::Session(scope)` → `sessions.get(scope.session_id)`，**这就是协议给的
+  session id**（可带 `toolCallId`，我们暂时不用它细分到工具调用）。
+- `ElicitationScope::Request(_)` → 不在任何会话里（auth / 建会话之前）。Zed 用
+  `active_request_scopes` 按 request id 追这类请求；我们还没有「请求 id → 会话」的登记链，
+  兜底策略（**本地策略**）：连接上只有一个顶层会话就投给它，否则不投（responder 回 Decline），
+  不编「最近活跃会话」这种假精度。以后要做精确归属，再按 request id 登记。
 
 ### 3.5 v1（修正上一版的错误）
 
@@ -305,8 +338,8 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 | 阶段 | 内容 | 验证 |
 |---|---|---|
 | **P1 已完成** | 协议三态 + 展示 + 缓存 schema 2（`5431b98`） | 全绿 |
-| **P2 已完成** | `connection.rs`：条目 / 连接表 / `ConnectedAgent` / `SessionHandle` / 会话槽 / 响应前暂存；`run_session_auto` 改为薄封装；CLI 迁移 | 单测：身份与 spec 变化（新连接、旧连接不杀）、Error → 可重连、v1 多会话、**响应前暂存**、**路由四分支**、per-session cancel 不串、未注册会话报错；CLI 跑通 |
-| P3 server | store 接进 `thread_store`；删 `ThreadSlot`/`live`/`agent_session_ids`；状态回调发 `ThreadUpdated` | 单测：同 agent 两线程只 spawn 一次（cwd 不同也复用）；改 env 后新线程用新连接、旧会话不受影响；进程退出 → Disconnected → 可重连；fork 取 meta 的 `agent_session_id`；`replay_config_options` 仍工作；导入去重不破 |
+| **P2 已完成** | `connection.rs`：条目 / 连接表 / `ConnectedAgent` / `SessionHandle` / 会话槽 / 响应前暂存；`run_session_auto` 改为薄封装；CLI 迁移；elicitation 按 `scope()` 路由（`Session` 查会话表） | 单测：身份与 spec 变化（新连接、旧连接不杀）、Error → 可重连、**连接断开 → Disconnected → 可重连**、连接断开时会话循环退出、v1 多会话、**响应前暂存**、**路由四分支**、per-session cancel 不串、未注册会话报错；CLI 跑通 |
+| P3 server | store 接进 `thread_store`；删 `ThreadSlot`/`live`/`agent_session_ids`；状态回调发 `ThreadUpdated`；旧连接最后一个会话结束后随 `Arc` 释放（本地回收策略的唯一实现点） | 单测：同 agent 两线程只 spawn 一次（cwd 不同也复用）；改 env 后新线程用新连接、旧会话不受影响；进程退出 → Disconnected → 可重连；fork 取 meta 的 `agent_session_id`；`replay_config_options` 仍工作；导入去重不破 |
 | P4 收尾 | 客户端三态一致性、`docs/compare/acp-connection-state.md` 与 `docs/plan/refactor-layering.md` 同步、`set_title` 接 UI | 全绿 + `cargo check -p aacode-web --target wasm32-unknown-unknown` |
 
 ## 五、与上一版计划 / review 意见的差异
@@ -317,8 +350,8 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 | review「路由」 | 串行开启 + 把未知 id 归给 pending | **响应前暂存**，响应后按 session id 投递（Zed `PendingSessionUpdates`） |
 | review「Error 占键」 | Error 可被下次覆盖 | Error 先置后删（Zed 同款），客户端只看到 Disconnected |
 | 上一版「v1 独占」 | v1 一连接一会话 | **错，已修正**：v1 也支持多会话，Zed v1 就是这么用的 |
-| 上一版「elicitation 投最近活跃」 | 最近活跃会话 | 按 `ElicitationRequestScope`(request id) 归属，登记不到才退化为单会话/丢弃 |
-| 上一版「OpenSession 命令循环」 | 连接闭包内命令循环 | 不需要：`ActiveSession` 可 Clone，建会话是普通请求；闭包只 initialize + 挂住 |
+| 上一版「elicitation 投最近活跃」 | 最近活跃会话 | 按 `scope()` 双分支：`Session` 查会话表；`Request` 只做单会话兜底（本地策略） |
+| 上一版「OpenSession 命令循环」 | 连接闭包内命令循环 | 不需要：`session/new|resume|fork` 是普通请求；v2 用 `ActiveSession<Link>` 命令句柄，v1 走原始 `send_request`；闭包只 initialize + 挂住 |
 | 上一版「`SessionHandle.initialize_response`」 | 每个句柄复制一份能力 | **改成连接层唯一来源**：`ConnectedAgent.initialize_response`，句柄只持 `Arc<ConnectedAgent>` 转发（Zed 同款；顺带解决 `set_title` 句柄） |
 | review「P3 悬空引用」 | 已补 | 保留项表见 3.6（无变化，继续有效） |
 | review「set_title」 | 已补 | 3.3（无变化） |
@@ -327,8 +360,11 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 
 1. **路由**：响应前暂存 + 四分支判定都要有专门单测（含「A 会话的通知进不了 B 线程」）。
 2. **暂存上限**：Zed 有字节/条数上限，超限就放弃暂存并让创建失败；我们照做（防止 agent 刷爆内存）。
-3. **elicitation 无 session id**：只能按 request id；这是协议限制，在 compare 文档里记明。
-4. **改 env 不杀在跑会话**：新会话用新连接，旧连接最后会话结束后回收。
+3. **elicitation 的 `Request` 作用域**：协议带 scope，`Session` 分支能按会话表精确路由；
+   `Request` 分支（auth / 建会话前）我们没有 request id 登记链，只能单会话兜底。这是本地
+   策略，不是协议限制；要精确归属得按 request id 登记。
+4. **改 env 不杀在跑会话**：新会话用新连接，旧连接最后会话结束后回收（**本地回收策略**，
+   Zed 不做：零会话也不回收）。回收时机归 P3（`sessions` 表清空 + 条目被替换时释放）。
 5. **不做 idle 回收**：连接活到 server 退出 / 进程退出 / 条目回收。Zed 也没有时间回收
    （§一.5：只有 UI 释放、连接重建、条目移除三种关闭时机），t3code 的 2/30 分钟回收是另一套做法；
    我们要加也是后续独立改动，并各自定阈值。

@@ -4,7 +4,6 @@
 //! 不再有「连接级 input_rx」——input / cancel / config 全是会话自己的。
 //! 与 `session.rs` 的 one-shot 不同，这里不每轮重启进程，模型上下文才连续。
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::{ConnectionTo as V1Connection, schema as v1};
@@ -18,14 +17,11 @@ use acp_types::{
 };
 
 use crate::connection::{
-    AgentConnectionStore, ConnectionRequest, Input, PromptMode, Protocol, Session,
-    SessionDriver, SessionEvents, SessionHandle, SessionRequest, SessionUpdate,
+    Input, PromptMode, Protocol, Session, SessionDriver, SessionEvents, SessionHandle,
+    SessionUpdate,
 };
-use crate::elicitation::ElicitationClient;
-use crate::permission::PermissionClient;
 use crate::session::SessionError;
 use crate::session_v1::apply_v1;
-use crate::spawn::AcpAgentSpec;
 
 /// 从一个会话通道取一条消息：`Arc<Mutex<Receiver>>` 在 select 里必须先拿成 owned 值。
 async fn recv<T>(receiver: &Arc<AsyncMutex<UnboundedReceiver<T>>>) -> Option<T> {
@@ -78,6 +74,10 @@ async fn run_v2_session(
         }
     };
     let own_session_id = handle.session_id.clone();
+    // 连接断开时退出：连接对象可能还被连接表强持有，通道不会自己关掉。
+    let agent = handle.agent().clone();
+    let closed = agent.wait_closed();
+    tokio::pin!(closed);
     let mut follow_ups: Vec<String> = Vec::new();
     // 只有「本回合已经动过」之后的 idle 才算回合终态（启动期的 idle 不算）。
     let mut active = false;
@@ -93,6 +93,7 @@ async fn run_v2_session(
             continue;
         }
         tokio::select! {
+            _ = &mut closed => break,
             update = recv(&events.updates) => {
                 let Some(update) = update else { break };
                 let SessionUpdate::V2(notification) = update else { continue };
@@ -185,6 +186,10 @@ async fn run_v1_session(
         }
     };
     let mut follow_ups: Vec<String> = Vec::new();
+    // 连接断开时退出（同 v2）。
+    let agent = handle.agent().clone();
+    let closed = agent.wait_closed();
+    tokio::pin!(closed);
     let mut turns: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
 
     loop {
@@ -194,6 +199,7 @@ async fn run_v1_session(
             spawn_v1_prompt(&mut turns, &connection, &session_id, text, &events.cancel);
         }
         tokio::select! {
+            _ = &mut closed => break,
             joined = turns.join_next(), if !turns.is_empty() => {
                 if let Some(Err(error)) = joined {
                     eprintln!("prompt task 错误: {error}");
@@ -272,65 +278,4 @@ fn spawn_v1_prompt(
             Err(error) => eprintln!("prompt 错误: {error}"),
         }
     });
-}
-
-/// 过渡封装：一条线程一条连接、一个会话（server 侧 P3 之前的行为）。
-///
-/// 新代码请直接用 [`AgentConnectionStore`] + [`Session::open_session`]；
-/// P3 把 store 接进 `thread_store` 后这个函数随之删除。
-#[allow(clippy::too_many_arguments)]
-pub async fn run_session_auto<F>(
-    spec: &AcpAgentSpec,
-    cwd: &Path,
-    thread: Arc<Mutex<AcpThread>>,
-    input_rx: Arc<AsyncMutex<UnboundedReceiver<Input>>>,
-    on_entry: F,
-    cancel_rx: Arc<AsyncMutex<UnboundedReceiver<()>>>,
-    permission_client: Option<Arc<PermissionClient>>,
-    elicitation_client: Option<Arc<ElicitationClient>>,
-    on_other_session: Option<Arc<dyn Fn(v2::UpdateSessionNotification) + Send + Sync>>,
-    on_config_options: Option<Arc<dyn Fn(Vec<ConfigOption>) + Send + Sync>>,
-    config_rx: Arc<AsyncMutex<UnboundedReceiver<ConfigOptionChoice>>>,
-    fork_from: Option<String>,
-    resume_id: Option<String>,
-    on_session: Option<Arc<dyn Fn(String) + Send + Sync>>,
-) -> Result<(), SessionError>
-where
-    F: FnMut(u64, ThreadEntry) + Send + 'static,
-{
-    let store = AgentConnectionStore::new();
-    // 单次调用的连接表：身份用启动配置（P3 起换成真正的 agent id）。
-    let agent = format!("{} {}", spec.command, spec.args.join(" "));
-    let request = ConnectionRequest { agent: agent.trim().to_owned(), spec: spec.clone() };
-    let connected = store
-        .connection_for(&request)
-        .await
-        .map_err(SessionError::Protocol)?;
-    let mut session = connected
-        .open_session(SessionRequest {
-            cwd: cwd.to_path_buf(),
-            resume: resume_id,
-            fork_from,
-            permission: permission_client.map(|client| (*client).clone()),
-            elicitation: elicitation_client.map(|client| (*client).clone()),
-        })
-        .await
-        .map_err(SessionError::Protocol)?;
-    if let Some(callback) = &on_session {
-        callback(session.handle.session_id.clone());
-    }
-    // 调用方自带这三条通道的接收端：直接接管（句柄里的发送端不再有人使用）。
-    session.events.input = input_rx;
-    session.events.cancel = cancel_rx;
-    session.events.config = config_rx;
-    run_session(
-        session,
-        thread,
-        SessionCallbacks {
-            on_entry: Box::new(on_entry),
-            on_subagent: on_other_session,
-            on_config_options,
-        },
-    )
-    .await
 }

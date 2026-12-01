@@ -284,6 +284,25 @@ impl AgentRegistry {
     }
 }
 
+#[cfg(test)]
+impl AgentRegistry {
+    /// 测试用：只装一个本地 agent，不读设置、不扫 PATH。
+    pub(crate) fn for_tests(name: &str, command: &str) -> Self {
+        let instances = vec![AgentProviderInstance::local(name, command, Vec::new())];
+        let agents = merge(&instances, &[], None);
+        Self {
+            configured: Mutex::new(instances),
+            discovered: Mutex::new(Vec::new()),
+            index: Mutex::new(None),
+            current: Mutex::new(Current { agents }),
+            last_probe: Mutex::new(None),
+            last_index: Mutex::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
+            settings_path: PathBuf::new(),
+        }
+    }
+}
+
 fn ttl_expired(last: &Mutex<Option<Instant>>, ttl: Duration) -> bool {
     match *last.lock().expect("时间锁被污染") {
         None => true,
