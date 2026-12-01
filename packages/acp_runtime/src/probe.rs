@@ -7,7 +7,7 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
 use acp_types::{
-    AcpConfigurationProbeResult, AcpInitializeResponse, AcpProbeCapabilities, AgentModelInfo,
+    AcpConfigurationProbeResult, AcpInitializeResponse, AgentModelInfo,
     ConfigOption, config_options_from_v1, config_options_from_v2,
 };
 
@@ -68,24 +68,14 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                 acp_v2::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
             )).block_task().await?;
             let mut result = AcpConfigurationProbeResult {
-                capabilities: AcpProbeCapabilities {
-                    providers: init.capabilities.providers.clone(),
-                    initialize_response: Some(AcpInitializeResponse::V2(init.clone())),
-                    ..Default::default()
-                },
+                initialize_response: Some(AcpInitializeResponse::V2(init.clone())),
                 protocol_version: init.protocol_version,
                 agent_version: Some(init.info.version.clone()),
                 ..Default::default()
             };
-            if let Some(session) = init.capabilities.session.as_ref() {
+            if init.capabilities.session.is_some() {
                 // v2 baseline: session/new, list, resume, close, prompt, cancel, update.
-                // session capability 存在即可 load（对齐 Zed 的 supports_load_session）。
-                result.capabilities.load = true;
-                result.capabilities.list = true;
-                result.capabilities.resume = true;
-                result.capabilities.close = true;
-                result.capabilities.delete = session.delete.is_some();
-                result.capabilities.fork = session.fork.is_some();
+                // 能力位统一由 initialize_response 上的 helper 读取，不再维护布尔投影。
 
                 // 开一个临时 session 读模型目录：configOptions 里 category="model" 的 select。
                 // 这是模型列表的唯一协议来源（initialize 不声明模型）。
@@ -142,7 +132,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                         }
                         // 清理探测 session：优先 delete（若声明），否则 close（只释放不删）。
                         let sid = setup.session.session_id().clone();
-                        if result.capabilities.delete {
+                        if result.initialize_response.as_ref().is_some_and(|r| r.delete()) {
                             let _ = connection
                                 .send_request(acp_v2::DeleteSessionRequest::new(sid))
                                 .block_task().await;
@@ -213,22 +203,12 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                 schema::ProtocolVersion::V1,
             )).block_task().await?;
             let mut result = AcpConfigurationProbeResult {
-                capabilities: AcpProbeCapabilities {
-                    initialize_response: Some(AcpInitializeResponse::V1(init.clone())),
-                    ..Default::default()
-                },
+                initialize_response: Some(AcpInitializeResponse::V1(init.clone())),
                 // v1/v2 的 InitializeResponse.protocol_version 是同一 schema 原生类型。
                 protocol_version: init.protocol_version,
                 agent_version: init.agent_info.as_ref().map(|info| info.version.clone()),
                 ..Default::default()
             };
-            result.capabilities.load = init.agent_capabilities.load_session;
-            let session = &init.agent_capabilities.session_capabilities;
-            result.capabilities.list = session.list.is_some();
-            result.capabilities.delete = session.delete.is_some();
-            result.capabilities.fork = session.fork.is_some();
-            result.capabilities.resume = session.resume.is_some();
-            result.capabilities.close = session.close.is_some();
 
             // 临时 session 读模型目录（initialize 不声明模型）。
             if let Ok(cwd) = std::env::current_dir() {
@@ -295,7 +275,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                         }
                     }
                     let sid = sid;
-                    if result.capabilities.delete {
+                    if result.initialize_response.as_ref().is_some_and(|r| r.delete()) {
                         let _ = connection
                             .send_request(acp_v1::DeleteSessionRequest::new(sid))
                             .block_task().await;

@@ -353,7 +353,7 @@ async fn dispatch(
                 Ok(capabilities) => capabilities,
                 Err(message) => return Some(Error { message }),
             };
-            if !capabilities.capabilities.fork {
+            if !capabilities.initialize_response.as_ref().is_some_and(|r| r.fork()) {
                 return Some(Error {
                     message: format!("agent {agent} 不支持 session/fork"),
                 });

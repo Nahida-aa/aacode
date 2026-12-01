@@ -89,7 +89,7 @@ server 当场 create + spawn。**
    - 开新 thread：空草稿直接复用；有内容草稿 park 到 retained 列表；agent 变化的空草稿丢弃；
      同 agent 且用户正在看 parked 草稿时只聚焦、不新建；
    - retained 采用事件驱动 LRU（view idle / 插入移除 / 设置变更时触发），条件
-     `capabilities.load && is_idle_for_retention`（对应 Zed 的
+     `initialize_response.load() && is_idle_for_retention`（对应 Zed 的
      `supports_load_session && is_idle_for_retention`；注意 aacode 需先补齐这两个前置能力，
      见「前置能力补齐」一节），按 `updated_at` 保留最近 5 个；
      不做定时孤儿 GC；
@@ -101,7 +101,7 @@ server 当场 create + spawn。**
 |---|---|
 | ① `remove_thread_internal` 只删元数据 | 客户端从 draft store 移除，无 RPC |
 | ② `activate_new_thread` 的 park/复用/聚焦 | 客户端 New Thread 决策树（空复用、有内容 park、切 agent 丢弃、同 agent 聚焦） |
-| ③ `cleanup_retained_threads` LRU 5 | 客户端 retained 列表事件驱动淘汰，保留最近 5 个；条件为 `capabilities.load && is_idle_for_retention`（需先补齐能力位与 idle 判定） |
+| ③ `cleanup_retained_threads` LRU 5 | 客户端 retained 列表事件驱动淘汰，保留最近 5 个；条件为 `initialize_response.load() && is_idle_for_retention`（需先补齐能力位与 idle 判定） |
 | ④ `push_entry` → `is_draft = false` | 首条 prompt 成功后移除 draft 记录 |
 | ⑤ `try_make_empty_draft_ephemeral` | 输入清空 → ephemeral 草稿 |
 | ⑥ 无定时 GC | 同样不设定时器 |
@@ -126,11 +126,9 @@ aacode 的草稿**从一开始就没有任何 session / agent 进程 / RPC**，�
 另一点偏差（重要，且是**必须先补的前置能力**，不能当「不适用」跳过）：Zed 的
 `supports_load_session`（`acp_thread/src/connection.rs:128-131`）决定 retained 线程淘汰后能否
 恢复，LRU 只淘汰 `supports_load_session() && is_idle_for_retention()` 的 view
-（`agent_panel.rs:4418`）。aacode 对应的是 `AcpConfigurationProbeResult.capabilities.load`
-（`acp_types/src/agent_info.rs:228`），但 **v2 probe 当前从不设置 load**
-（`acp_runtime/src/probe.rs:58-64` 只设 list/resume/close/delete/fork），与 Zed v2「session
-capability 存在即 capable」不一致——这是真实缺口，必须先修，否则 LRU 条件恒 false、retained
-永不淘汰。`is_idle_for_retention` 在 Zed 是纯状态判断（Idle、无 unsettled/recoverable
+（`agent_panel.rs:4418`）。aacode 对应的是 `AcpConfigurationProbeResult.initialize_response` 上的 `load()` helper
+（`acp_types/src/agent_info.rs`），v2 语义为 `capabilities.session` 存在即 capable，与 Zed
+一致。`is_idle_for_retention` 在 Zed 是纯状态判断（Idle、无 unsettled/recoverable
 submissions、无 permission/elicitation，`acp_thread.rs:4733-4748`），aacode 目前只有部分概念
 （桌面 ThreadStatus 无 Idle、pending 仅权限请求、无 saved-input），也需补齐。详见下节。
 
@@ -140,11 +138,9 @@ Zed 的 retained LRU 依赖两个能力位，aacode 不能把「草稿无 sessio
 Zed 的 retained 线程也是已 detach 的 view（session 未必还在活动），它照样要求 `load` 能力
 才允许淘汰，因为淘汰意味着「以后还能按 id 恢复」。aacode 要照搬这条语义，必须先补齐：
 
-1. **v2 probe 补 `load` 能力位**：`acp_runtime/src/probe.rs:58-64` 当前只设
-   list/resume/close/delete/fork；Zed v2 的映射是 `initialize.capabilities.session` 存在即
-   可 load（`agent_servers/src/acp/v2.rs:1526-1528`）。补上后
-   `AcpConfigurationProbeResult.capabilities.load`（`acp_types/src/agent_info.rs:228`）才不会恒 false。
-   这是真实 bug 修复，不依赖本决策也应做。
+1. ~~**v2 probe 补 `load` 能力位**~~ **已完成（2026-12-01）**：能力位改为从
+   `AcpInitializeResponse::load()` helper 读取，v2 映射为 `initialize.capabilities.session`
+   存在即可 load（`agent_servers/src/acp/v2.rs:1526-1528`）；`probe.rs` 不再维护布尔投影。
 2. **草稿项/idle 状态字段**：草稿 store 项加 `retained: bool`、`updated_at`、
    `has_saved_input: bool`、`pending_inputs: usize`。`is_idle_for_retention` 的最小形态
    （纯客户端草稿无 agent）：`输入为空 && pending_inputs == 0 && status == Ready`；

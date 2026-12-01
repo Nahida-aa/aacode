@@ -140,17 +140,19 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
 
 第 1 步已落地，未做整体重构：
 
-- `acp_types::AcpConfigurationProbeResult` 扩展为完整能力字段
-  （protocol/load/list/resume/close/delete/fork）；v1 读顶层 `loadSession` +
-  `sessionCapabilities` 子字段，v2 读 `session` baseline + `delete`/`fork` 子能力
-  （`packages/acp_client/src/agent_info.rs:214-...`）；
+- `acp_types::AcpConfigurationProbeResult` 保留协议版本与模型目录字段；
+  能力以顶层 `initialize_response: Option<AcpInitializeResponse>` 为唯一来源，
+  通过 `AcpInitializeResponse` 上的 helper（`load/list/resume/close/delete/fork/providers`）
+  从原生响应读取：v1 读顶层 `loadSession` + `sessionCapabilities` 子字段，
+  v2 读 `session` baseline + `delete`/`fork` 子能力
+  （`packages/acp_types/src/agent_info.rs:213-...`）；
 - `packages/apps/server/src/capability_cache.rs`：TTL（10min）+ single-flight +
   磁盘水合 + spec 签名失效（command+args+env）；探测到变化时通过回调广播
   `CapabilitiesResult`。落盘文件在 `{home}/caches/`（可用 `AACODE_CACHES` 覆盖）：
   - `<agent-id>.json`：主缓存，存 `CacheEntry { signature, result: AcpConfigurationProbeResult }`，
-    因此 `AcpProbeCapabilities`（协议能力位、`providers`、v2 `initialize_response` 原文）都在此文件；
+    因此 `initialize_response` 原文（ACP 原生类型，协议升级自动跟进）也在此文件；
   - `acp-model-options-<hash>.json`：独立的每模型 options 缓存（`LearnedModelOptions`），
-    与模型列表分开失效。**不含** `AcpProbeCapabilities`。
+    与模型列表分开失效。**不含** `initialize_response`。
 - server `Capabilities` 命令改走缓存（`main.rs:289-...`），不再每次现场 spawn；
 - CLI 显示完整能力字段（`remote.rs:234-...`）；
 - 单测：签名变化、文件名安全、磁盘水合（`capability_cache.rs::tests`）；
@@ -164,8 +166,8 @@ T3 的 probe 对**自己刚创建的** `started.sessionId` 发 `session/delete`�
 无 serde derive，明确注释「A snapshot belongs to the live process, not to a session or a
 saved agent configuration」（`connection.rs:210`）。`dyn AgentConnection` 无法 serialize，
 满足不了我们的缓存需求；但满足序列化的方式不止当前的可序列化结构一种。
-因此当前设计里协议原生字段（`initialize_response`/`providers`）负责保真与协议升级，
-序列化表示与之并存，不要因为「看起来重复」删掉任何一方。
+因此当前设计里 `initialize_response` 原文负责保真与协议升级，布尔能力位不再另存一份、
+统一由它上面的 helper 读出；可序列化需求由该原生类型的 serde derive 满足。
 
 第 2 步（模型目录 + deferred session）仍未做，需要单独决策。
 

@@ -14,7 +14,7 @@
 
 - Zed 同样要统一展示来自 v1/v2 的 agent，靠 `Rc<dyn AgentConnection>` trait 接口 + 已有的统一数据结构（如 `AgentSessionInfo`）解决；统一展示不是我们特有的需求。
 - Zed 的能力只作为运行时字段存于连接（v1 `agent_capabilities`、v2 `initialize_response`），均无 serde derive；重连走重新 `connect → initialize`，能力重新获取。它明确注释「A snapshot belongs to the live process, not to a session or a saved agent configuration」。
-- 我们没有照搬 Zed 的 trait 对象方案，是因为 `dyn AgentConnection` 无法 serialize、满足不了缓存需求；但满足该需求的方式不止一种（当前用可序列化的 `AcpProbeCapabilities`，也可以是别的可序列化表示）。不要把这个需求与某个具体结构绑定。
+- 我们没有照搬 Zed 的 trait 对象方案，是因为 `dyn AgentConnection` 无法 serialize、满足不了缓存需求；但满足该需求的方式不止一种（当前用可序列化的 `AcpInitializeResponse` 枚举，也可以是别的可序列化表示）。不要把这个需求与某个具体结构绑定。
 
 结论：协议原生字段（如 `initialize_response`、`providers`）负责保真与协议升级；序列化表示与原生字段并存是合理设计，不要因为"看起来重复"就删掉任何一方。
 

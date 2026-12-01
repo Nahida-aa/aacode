@@ -25,7 +25,7 @@ const TTL: Duration = Duration::from_secs(600);
 struct CacheEntry {
     /// 探测时的 spec 签名；变了就重新 probe。
     signature: String,
-    /// probe 的配置/目录结果（能力位嵌套在 result.capabilities）。
+    /// probe 的配置/目录结果（能力从 result.initialize_response 读取）。
     result: AcpConfigurationProbeResult,
 }
 
@@ -316,14 +316,14 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let spec = AcpAgentSpec::from_command("opencode");
         let sig = signature(&spec);
+        // 能力只从 initialize 原文读：v1 顶层 loadSession + sessionCapabilities.list。
+        let mut init = acp_types::V1InitializeResponse::new(acp_types::ProtocolVersion::V1);
+        init.agent_capabilities.load_session = true;
+        init.agent_capabilities.session_capabilities.list = Some(Default::default());
         let cached = CacheEntry {
             signature: sig.clone(),
             result: AcpConfigurationProbeResult {
-                capabilities: acp_types::AcpProbeCapabilities {
-                    load: true,
-                    list: true,
-                    ..Default::default()
-                },
+                initialize_response: Some(acp_types::AcpInitializeResponse::V1(init)),
                 protocol_version: acp_types::ProtocolVersion::V1,
                 ..Default::default()
             },
@@ -341,7 +341,7 @@ mod tests {
         };
         let hit = cache.cached("opencode", &sig).expect("应从磁盘水合");
         assert_eq!(hit.protocol_version, acp_types::ProtocolVersion::V1);
-        assert!(hit.capabilities.list);
+        assert!(hit.initialize_response.as_ref().is_some_and(|r| r.list()));
         // 签名不同则不命中（防止旧能力被用到新命令上）。
         let mut other = spec.clone();
         other.args.push("acp".into());

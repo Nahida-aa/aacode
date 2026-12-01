@@ -26,7 +26,7 @@ pub use agent_client_protocol_schema::ProtocolVersion;
 pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2SessionNotification;
 
 pub use agent_info::{
-    AcpConfigurationProbeResult, AcpInitializeResponse, AcpProbeCapabilities, AgentDescriptor, AgentModelInfo,
+    AcpConfigurationProbeResult, AcpInitializeResponse, AgentDescriptor, AgentModelInfo,
     AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
     DistributionPreference, ImportedThread, ImportSelection, ThreadSummary,
 };

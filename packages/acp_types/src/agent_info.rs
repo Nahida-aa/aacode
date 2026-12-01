@@ -219,41 +219,68 @@ pub enum AcpInitializeResponse {
     V2(crate::V2InitializeResponse),
 }
 
-/// 一次 probe 的 ACP 协议能力位（initialize 声明；与模型/选项无关）。
-/// 对应 T3 sessionManagement 的扁平 booleans，外加 aacode 特有的 close/fork。
-///
-/// v1/v2 字段名对齐 ACP schema：v1 的 `loadSession` 是顶层 bool，
-/// `list/delete/fork/resume/close` 是 `sessionCapabilities` 子字段；
-/// v2 的 `session` 整体存在即表示 baseline（含 list/resume/close），`delete` 是子能力。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AcpProbeCapabilities {
-    pub load: bool,
-    pub list: bool,
-    pub resume: bool,
-    pub close: bool,
-    pub delete: bool,
-    pub fork: bool,
-    /// 协议原生的 providers 能力声明（v2 `AgentCapabilities.providers`，unstable）。
-    /// 接口提前保留；当前无消费方。
-    #[serde(default)]
-    pub providers: Option<crate::V2ProvidersCapabilities>,
-    /// initialize 响应原文（ACP 原生类型，保真；协议升级自动跟进）。
-    /// V1/V2 显式区分，未探测到时为 None。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initialize_response: Option<AcpInitializeResponse>,
-}
+impl AcpInitializeResponse {
+    /// `session/load`：v1 读顶层 `loadSession` bool；v2 以 `capabilities.session` 存在为准。
+    pub fn load(&self) -> bool {
+        match self {
+            Self::V1(init) => init.agent_capabilities.load_session,
+            Self::V2(init) => init.capabilities.session.is_some(),
+        }
+    }
 
-impl Default for AcpProbeCapabilities {
-    fn default() -> Self {
-        Self {
-            load: false,
-            list: false,
-            resume: false,
-            close: false,
-            delete: false,
-            fork: false,
-            providers: None,
-            initialize_response: None,
+    /// `session/list`：v1 读 `sessionCapabilities.list`；v2 属 session baseline。
+    pub fn list(&self) -> bool {
+        match self {
+            Self::V1(init) => init.agent_capabilities.session_capabilities.list.is_some(),
+            Self::V2(init) => init.capabilities.session.is_some(),
+        }
+    }
+
+    /// `session/resume`：v1 读 `sessionCapabilities.resume`；v2 属 session baseline。
+    pub fn resume(&self) -> bool {
+        match self {
+            Self::V1(init) => init.agent_capabilities.session_capabilities.resume.is_some(),
+            Self::V2(init) => init.capabilities.session.is_some(),
+        }
+    }
+
+    /// `session/close`：v1 读 `sessionCapabilities.close`；v2 属 session baseline。
+    pub fn close(&self) -> bool {
+        match self {
+            Self::V1(init) => init.agent_capabilities.session_capabilities.close.is_some(),
+            Self::V2(init) => init.capabilities.session.is_some(),
+        }
+    }
+
+    /// `session/delete`：v1/v2 均读各自的 `delete` 子能力。
+    pub fn delete(&self) -> bool {
+        match self {
+            Self::V1(init) => init.agent_capabilities.session_capabilities.delete.is_some(),
+            Self::V2(init) => init
+                .capabilities
+                .session
+                .as_ref()
+                .is_some_and(|session| session.delete.is_some()),
+        }
+    }
+
+    /// `session/fork`：v1/v2 均读各自的 `fork` 子能力（unstable）。
+    pub fn fork(&self) -> bool {
+        match self {
+            Self::V1(init) => init.agent_capabilities.session_capabilities.fork.is_some(),
+            Self::V2(init) => init
+                .capabilities
+                .session
+                .as_ref()
+                .is_some_and(|session| session.fork.is_some()),
+        }
+    }
+
+    /// 协议原生的 providers 能力声明（v2 `AgentCapabilities.providers`，unstable；v1 返回 None）。
+    pub fn providers(&self) -> Option<&crate::V2ProvidersCapabilities> {
+        match self {
+            Self::V1(_) => None,
+            Self::V2(init) => init.capabilities.providers.as_ref(),
         }
     }
 }
@@ -268,7 +295,11 @@ impl Default for AcpProbeCapabilities {
 /// 因为两者可能独立成功/失败（对齐 t3code 的 inventory/modelOptions 拆分）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AcpConfigurationProbeResult {
-    pub capabilities: AcpProbeCapabilities,
+    /// initialize 响应原文（ACP 原生类型，保真；协议升级自动跟进）。
+    /// 这是能力的唯一来源：布尔能力位通过 `AcpInitializeResponse` 上的 helper 读取。
+    /// V1/V2 显式区分，未探测到时为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initialize_response: Option<AcpInitializeResponse>,
     /// 本次 probe 协商到的协议版本（ACP 原生类型）。
     pub protocol_version: crate::ProtocolVersion,
     /// agent 自报版本（initialize 的 agentInfo.version），用于模型 options 缓存失效。
@@ -291,7 +322,7 @@ pub struct AcpConfigurationProbeResult {
 impl Default for AcpConfigurationProbeResult {
     fn default() -> Self {
         Self {
-            capabilities: AcpProbeCapabilities::default(),
+            initialize_response: None,
             protocol_version: crate::ProtocolVersion::V2,
             agent_version: None,
             models: Vec::new(),
