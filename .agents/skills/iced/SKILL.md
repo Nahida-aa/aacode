@@ -289,6 +289,7 @@ struct App { .. }
 | 2026-11-29 | 设置界面：模态浮层 + 分类列表；button_layout 即时生效并写回 JSONC（保注释） | aacode 本次 |
 | 2026-12-01 | 设置分类 Network → Connections；Proxy 所在 "Network" 标题成为 Connections 下第二个子项 | 用户要求；aacode 本次 |
 | 2026-12-01 | 线程侧边栏无项目时渲染 ProjectEmptyState（Open Project），有项目无线程仍是 No threads yet | Zed `sidebar.rs:7577/2714`；iced_test 验证；aacode 本次 |
+| 2026-12-01 | 两侧空 UI 抽成 aa_ui_iced::ProjectEmptyState（Zed `ui/src/components/project_empty_state.rs` 同款） | Zed 单一组件 + label 参数；aa-stack/aacode 本次 |
 | 2026-11-29 | 纠正：设置改成独立原生窗口；多窗口需自实现 Program + iced_winit::run | Zed `settings_ui.rs:850`；iced `application.rs:623`；aacode 本次 |
 | 2026-11-29 | 设置窗口 UI 对齐 Zed：226px nav + 搜索框 + panel_background，内容区 background | Zed `settings_ui.rs:75/3212`；aacode 本次 |
 | 2026-11-29 | 搜索框按 Zed render_search 手搓复刻；aa_ui_iced Icon 加 color() | Zed `settings_ui.rs:3026`；aacode 本次 |

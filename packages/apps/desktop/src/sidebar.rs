@@ -204,30 +204,14 @@ pub fn view<'a, Message: Clone + 'a>(
     let mut list = column![header, header_rule].spacing(0);
 
     if state.groups.is_empty() {
-        // Zed `sidebar.rs:7577` render_empty_state：没有项目时不是空白，
-        // 而是 ProjectEmptyState("Threads Sidebar") + Open Project / Clone Repository。
-        // Clone Repository 我们没实现，不放点了没反应的假按钮。
+        // Zed 线程侧栏与项目面板共用同一个 ProjectEmptyState 组件。
+        // Clone Repository 我们没实现，不传该回调，按钮与 "or" 分隔就不渲染。
         let open_project = Rc::clone(&on_message);
         list = list.push(
-            container(
-                column![
-                    text("Choose one of the options below to use the Threads Sidebar")
-                        .size(13)
-                        .color(colors.text_muted),
-                    aa_ui_iced::Button::new(
-                        "Open Project",
-                        Some(open_project(self::Message::OpenProject)),
-                    )
-                    .into_element(theme),
-                ]
-                .spacing(8)
-                .align_x(Alignment::Center),
-            )
-            .id("aacode-threads-empty")
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
+            aa_ui_iced::ProjectEmptyState::new("Threads Sidebar")
+                .on_open_project(open_project(self::Message::OpenProject))
+                .id("aacode-threads-empty")
+                .into_element(theme),
         );
     } else {
         for (index, group) in state.groups.iter().enumerate() {

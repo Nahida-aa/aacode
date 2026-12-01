@@ -337,28 +337,11 @@ pub fn view<'a, Message: Clone + 'a>(
 
     let body: Element<'a, Message> =
         if state.content == PanelContent::Project && state.root.is_none() {
-            // Zed `ProjectPanel::render` 在没有 worktree 时渲染 ProjectEmptyState，
-            // 不是空白；切换 dock 本身不判断工作目录是否存在。
+            // Zed `ProjectPanel::render` 与线程侧栏共用 aa_ui_iced::ProjectEmptyState。
             let open_project = Rc::clone(&on_message);
-            container(
-                iced::widget::column![
-                    iced::widget::text("Choose one of the options below to use the Project Panel")
-                        .size(13.)
-                        .color(colors.text_muted),
-                    aa_ui_iced::Button::new(
-                        "Open Project",
-                        Some(open_project(self::Message::OpenProject)),
-                    )
-                    .into_element(theme),
-                ]
-                .spacing(8)
-                .align_x(iced::Alignment::Center),
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .into()
+            aa_ui_iced::ProjectEmptyState::new("Project Panel")
+                .on_open_project(open_project(self::Message::OpenProject))
+                .into_element(theme)
         } else if state.content == PanelContent::Project {
             // 根目录是一条普通树节点（可折叠），空目录也有这一行；Zed 同款。
             let rows = state
