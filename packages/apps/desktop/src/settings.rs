@@ -452,6 +452,8 @@ impl App {
             &self.theme,
             &self.theme_palette,
             servers,
+            // agent provider 列表来自 server 配置流（App::sessions.agents 是它的镜像）。
+            &self.sessions.agents,
             self.chrome.button_layout,
             self.settings.focused,
         )

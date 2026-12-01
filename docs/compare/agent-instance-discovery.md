@@ -150,3 +150,28 @@ PATH 只用于**健康探测**（某个已知 slot 的可执行文件是否存�
 3. 两边探测都是请求驱动、带 TTL、先回快照、变化再推新版本
    （aacode `revision` / T3 `updatedAt` + delta），是项目内一致的缓存模式；
 4. 模型列表、会话列表都建立在这份实例列表之上——所以发现机制是整个能力链条的第一步。
+
+## 5. 待定：provider 状态与 delta（2026-12）
+
+当前实现是「`Snapshot` 建立基准 + `AgentProviderStatuses` 整份覆盖」，**没有** delta，
+`AgentDescriptor` 也只有「能不能启动」这一层状态。这可能过于保守，记录待定点：
+
+1. **要不要补齐 provider 状态字段**：t3code 的 `ServerProvider` 有 `auth`（登录/邮箱/
+   能否登出）、`installed`、`version` / `installedVersion`、`setup`（能否安装/登录）、
+   `updateState` 与两个 `*Advisory`（版本/兼容性建议），我们只有 `status` + `status_detail`。
+   缺了它们，设置页的 Providers 就只能显示状态，无法承载「去登录 / 去安装 / 去升级」。
+2. **模型与 catalog 该不该进配置流**：现在模型走 `Capabilities` 一元按需拉，
+   t3code 把 `models` / `subProviders` / `slashCommands` / `skills` 都塞进 provider 状态。
+   若改为推送（多端同时看到能力变化），载荷立刻变大，第 3 点才有意义。
+3. **要不要 `agent_provider_statuses_deltas`**：当前不做的依据是「可省字段只有 `args` / `env`」。
+   一旦 1 或 2 落地（models / catalog / usage 进描述符），可省字段变成 KB～MB 级，
+   delta 就从「省几十字节」变成「省一个数量级」，结论会翻转。
+4. **要不要订阅入参做能力协商**（t3code 的 `environmentThemes: true` / `providerStatusDeltas: true`）：
+   它防的是「老客户端反序列化未知事件失败 → 丢掉整条配置订阅」。当前三端同仓同版本发布，
+   暂不需要；出现版本滞后的客户端时再补。
+5. **设置页 Agents 分组的归属**：桌面端已加 Agents → Providers / Threads 两个子项，
+   Providers 目前只读展示（name / command / status）。若要做成可操作页（安装、登录、改配置），
+   依赖第 1 点的字段；Threads 目前没有可配置项。
+
+判断改变的条件是**字段变多/变重**，而不是对照物有我们就必须有：只要 provider 描述符仍然
+只有几 KB，整份覆盖 + 内容去重就比 delta 简单且等价。

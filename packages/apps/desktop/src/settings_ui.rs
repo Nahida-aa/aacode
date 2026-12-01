@@ -18,6 +18,8 @@ pub enum Category {
     #[default]
     General,
     Appearance,
+    /// agent 相关：provider 列表与线程（Zed 把它们放在 Agent 分组下）。
+    Agents,
     /// 连接与环境（Zed 的 Network → Environments / Network → Proxy）。
     Connections,
 }
@@ -47,6 +49,18 @@ enum SelectedNav {
 /// 内置主题名（aa_theme_iced 只有 Catppuccin 深浅两套）。
 pub const THEMES: [&str; 2] = ["Catppuccin Latte", "Catppuccin Macchiato"];
 
+/// 左栏顺序：分类名 + 该页的 SectionHeader（也就是它的子项）。数组顺序即界面顺序。
+const NAV: [(Category, &str, &[&str]); 4] = [
+    (Category::General, "General", &["General Settings"]),
+    (Category::Appearance, "Appearance", &["Theme"]),
+    (Category::Agents, "Agents", &["Providers", "Threads"]),
+    (
+        Category::Connections,
+        "Connections",
+        &["Environments", "Network"],
+    ),
+];
+
 /// 设置界面自己的应用状态（窗口开没开由宿主的 settings_window id 决定）。
 ///
 /// 主题设置与窗口按钮布局都不在这里存：它们分别归
@@ -66,7 +80,7 @@ pub struct SettingsUi {
     pub dark_theme_menu: Option<ContextMenu<Message>>,
     selected_nav: SelectedNav,
     /// 根分类的展开态（子项 = 该页的 SectionHeader）。
-    pub expanded: [bool; 3],
+    pub expanded: [bool; 4],
     /// 导航栏搜索框（Zed 设置窗口顶部同款）。
     pub search: String,
     /// 当前按钮布局字符串（platform_default / standard / 自定义 GNOME 字符串）。
@@ -104,7 +118,7 @@ impl SettingsUi {
             light_theme_menu: None,
             dark_theme_menu: None,
             selected_nav: SelectedNav::Root(Category::General),
-            expanded: [false, false, false],
+            expanded: [false; 4],
             search: String::new(),
             button_layout_value,
             proxy_value,
@@ -161,6 +175,8 @@ pub fn window_view<'a>(
     palette: &'a AppTheme,
     // 按值传入：行内容（label/host/server_id）会克隆进 widget，返回值不借用它。
     servers: Vec<ServerEntry>,
+    // agent provider 列表由 server 配置流投影持有，这里只读。
+    agents: &'a [acp_types::AgentDescriptor],
     button_layout: WindowButtonLayout,
     focused: bool,
 ) -> Element<'a, Message> {
@@ -193,6 +209,7 @@ pub fn window_view<'a>(
         state,
         theme_settings,
         &servers,
+        agents,
         palette,
     ))
     .width(Fill)
@@ -324,11 +341,7 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
     let query = state.search.to_lowercase();
     // Zed uniform_list 行与行紧挨着，没有 gap。
     let mut items = iced::widget::column![].spacing(0);
-    for (category, label, sections) in [
-        (Category::General, "General", &["General Settings"][..]),
-        (Category::Appearance, "Appearance", &["Theme"][..]),
-        (Category::Connections, "Connections", &["Environments", "Network"][..]),
-    ] {
+    for &(category, label, sections) in &NAV {
         if !query.is_empty()
             && !label.to_lowercase().contains(&query)
             && !sections
@@ -360,11 +373,44 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
     container(items).width(Fill).into()
 }
 
+/// 设置页里的一行灰字说明（空列表 / 暂无可配置项），与 Environments 空态同款留白。
+fn muted_line<'a>(
+    text: &'a str,
+    colors: &aa_theme_iced::Colors,
+    palette: &'a AppTheme,
+) -> Element<'a, Message> {
+    container(
+        Label::new(text.to_owned())
+            .size(LabelSize::Small)
+            .color(colors.text_muted)
+            .into_element(palette),
+    )
+    .width(Fill)
+    .padding(iced::Padding {
+        top: 16.0,
+        right: 32.0,
+        bottom: 40.0,
+        left: 32.0,
+    })
+    .into()
+}
+
+/// provider 状态的展示文案（`AgentStatus` 只有「能不能启动」这一层）。
+fn agent_status_label(status: acp_types::AgentStatus) -> &'static str {
+    match status {
+        acp_types::AgentStatus::Ready => "Ready",
+        acp_types::AgentStatus::NotFound => "Not found",
+        acp_types::AgentStatus::MissingRunner => "Missing runner",
+        acp_types::AgentStatus::Unprepared => "Not prepared",
+    }
+}
+
 /// 右侧设置项。
 fn settings_page<'a>(
     state: &'a SettingsUi,
     theme_settings: &'a crate::theme::ThemeSettings,
     servers: &[ServerEntry],
+    agents: &'a [acp_types::AgentDescriptor],
     palette: &'a AppTheme,
 ) -> Element<'a, Message> {
     let colors = palette.colors();
@@ -376,6 +422,7 @@ fn settings_page<'a>(
             Label::new(match state.category {
                 Category::General => "General",
                 Category::Appearance => "Appearance",
+                Category::Agents => "Agents",
                 Category::Connections => "Connections",
             })
             .size(LabelSize::Large)
@@ -511,6 +558,53 @@ fn settings_page<'a>(
             );
             column = column.push(items);
         }
+        Category::Agents => {
+            // Providers：server 配置流给的 agent provider 列表（只读，改配置在别处）。
+            let mut items = iced::widget::column![].spacing(0);
+            items = items.push(SettingsSectionHeader::new("Providers").into_element(palette));
+            if agents.is_empty() {
+                items = items.push(muted_line(
+                    "No providers yet. The server this window is connected to has none configured.",
+                    colors,
+                    palette,
+                ));
+            } else {
+                let last_index = agents.len() - 1;
+                for (index, agent) in agents.iter().enumerate() {
+                    // 命令行 + 参数：让人能看出这个 provider 到底是什么在跑。
+                    let mut description = format!("{} {}", agent.command, agent.args.join(" "));
+                    description = description.trim_end().to_owned();
+                    if let Some(detail) = &agent.status_detail {
+                        description = format!("{description}  ·  {detail}");
+                    }
+                    items = items.push(
+                        SettingItem::new(
+                            agent.label.clone().unwrap_or_else(|| agent.name.clone()),
+                            description,
+                            Label::new(agent_status_label(agent.status))
+                                .size(LabelSize::Small)
+                                .color(colors.text_muted)
+                                .into_element(palette),
+                        )
+                        .divider(index != last_index)
+                        .last_in_section(index == last_index)
+                        .into_element(palette),
+                    );
+                }
+            }
+            column = column.push(items);
+
+            // Threads：线程相关设置（目前还没有可配置项，先如实说明）。
+            let mut thread_items = iced::widget::column![].spacing(0);
+            thread_items =
+                thread_items.push(SettingsSectionHeader::new("Threads").into_element(palette));
+            thread_items = thread_items.push(muted_line(
+                "No thread settings yet. Defaults come from the agent you start a thread with.",
+                colors,
+                palette,
+            ));
+            column = column.push(thread_items);
+        }
         Category::Connections => {
             let mut items = iced::widget::column![].spacing(0);
             items =
@@ -613,6 +707,16 @@ fn settings_page<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nav_places_agents_between_appearance_and_connections() {
+        let labels: Vec<&str> = NAV.iter().map(|(_, label, _)| *label).collect();
+        assert_eq!(labels, ["General", "Appearance", "Agents", "Connections"]);
+        assert_eq!(NAV[2].0, Category::Agents);
+        assert_eq!(NAV[2].2, ["Providers", "Threads"]);
+        // 每个分类都占 `expanded` 的一个槽位。
+        assert_eq!(NAV.len(), SettingsUi::new("standard".into(), String::new()).expanded.len());
+    }
 
     #[test]
     fn toggle_category_expands_and_search_forces_expanded() {
