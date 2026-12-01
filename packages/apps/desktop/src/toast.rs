@@ -1,4 +1,9 @@
-//! 底部 toast（Zed `ToastLayer`）的宿主状态与消息。
+//! 底部居中 status toast 的宿主状态与消息。
+//!
+//! 命名对应 Zed：`ToastLayer`（渲染层）= `aa_ui_iced::toast_overlay`；
+//! `Workspace::toggle_status_toast`（显示动作）= 本模块的 `show_status_toast`。
+//! 注意 Zed 另有 `Workspace::show_toast`——它是右下角 notification 的
+//! autohide 变体（5 秒消失），aacode 对应 `App::show_toast_notification`。
 //!
 //! 只负责计时/epoch/hover 暂停；外观在 `aa_ui_iced::toast`。
 
@@ -64,7 +69,7 @@ impl App {
     }
 
     /// 弹一条普通通知。
-    pub(crate) fn show_toast(&mut self, toast: Toast<AppMessage>) -> Task<AppMessage> {
+    pub(crate) fn show_status_toast(&mut self, toast: Toast<AppMessage>) -> Task<AppMessage> {
         self.update_toast(Message::Show(Box::new(toast)))
     }
 
@@ -112,7 +117,7 @@ mod tests {
     #[test]
     fn toast_hover_pauses_dismissal() {
         let (mut app, _) = App::boot();
-        let _ = app.show_toast(Toast::new("hello"));
+        let _ = app.show_status_toast(Toast::new("hello"));
         let epoch = app.toast.epoch;
         let _ = app.update(AppMessage::Toast(Message::Hovered(true)));
         let _ = app.update(AppMessage::Toast(Message::Dismiss(epoch)));

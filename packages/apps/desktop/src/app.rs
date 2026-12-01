@@ -549,7 +549,7 @@ impl App {
                 self.update_projects(crate::projects::Message::OpenLocalFolder)
             }
             SidebarMessage::CloneRepository => {
-                self.show_toast(aa_ui_iced::Toast::new("Clone Repository: 尚未接入"))
+                self.show_status_toast(aa_ui_iced::Toast::new("Clone Repository: 尚未接入"))
             }
             SidebarMessage::ActivateThread(id) => {
                 self.update_sessions(threads::Message::ActivateThread(id))
@@ -592,7 +592,7 @@ impl App {
                 self.update_projects(crate::projects::Message::OpenLocalFolder)
             }
             SidebarMessage::CloneRepository => {
-                self.show_toast(aa_ui_iced::Toast::new("Clone Repository: 尚未接入"))
+                self.show_status_toast(aa_ui_iced::Toast::new("Clone Repository: 尚未接入"))
             }
             SidebarMessage::ChangesPanel => {
                 if let Some(right) = self.workspace.right_mut() {

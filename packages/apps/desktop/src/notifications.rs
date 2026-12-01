@@ -60,6 +60,22 @@ impl App {
         let id = self.notifications.next_id();
         self.update_notification(Message::Show(Box::new(Notification::warning(id, text))))
     }
+
+    /// 弹一条 5 秒后自动消失的轻量通知（Zed `show_toast` 的 autohide 分支）。
+    /// 与 error/warning 的区别只在自动消失；过期后按 id retain 删除，
+    /// 用户提前手动关闭也不冲突（重复 Dismiss 是 no-op）。
+    pub(crate) fn show_toast_notification(&mut self, text: impl Into<String>) -> Task<AppMessage> {
+        let id = self.notifications.next_id();
+        let notification = Notification::new(id, text).autohide();
+        let show = self.update_notification(Message::Show(Box::new(notification)));
+        let dismiss = Task::perform(
+            async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            },
+            move |_| AppMessage::Notification(Message::Dismiss(id)),
+        );
+        Task::batch([show, dismiss])
+    }
 }
 
 #[cfg(test)]
@@ -78,6 +94,21 @@ mod tests {
         let _ = app.update(AppMessage::Notification(Message::Dismiss(first_id)));
         assert_eq!(app.notifications.items.len(), 1);
         assert_eq!(app.notifications.items[0].message, "警告二");
+    }
+
+    #[test]
+    fn autohide_notification_is_marked_and_idempotently_dismissible() {
+        let (mut app, _) = App::boot();
+        let _ = app.show_toast_notification("暂时提示");
+        assert_eq!(app.notifications.items.len(), 1);
+        assert!(app.notifications.items[0].autohide);
+
+        let id = app.notifications.items[0].id;
+        let _ = app.update(AppMessage::Notification(Message::Dismiss(id)));
+        assert!(app.notifications.items.is_empty());
+        // 5 秒 Timer 再次触发同一 id：retain 幂等，不 panic。
+        let _ = app.update(AppMessage::Notification(Message::Dismiss(id)));
+        assert!(app.notifications.items.is_empty());
     }
 
     /// 通知不自动消失：Tick 多次后仍在。

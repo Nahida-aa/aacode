@@ -225,7 +225,7 @@ impl App {
                         }],
                     },
                 ));
-                self.show_toast(aa_ui_iced::Toast::new(format!(
+                self.show_status_toast(aa_ui_iced::Toast::new(format!(
                     "正在导入 {} 的会话…",
                     menu.selected
                 )))

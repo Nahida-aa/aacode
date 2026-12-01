@@ -457,7 +457,7 @@ impl App {
                 self.connection.status = text.clone();
                 match error {
                     ResponseError::TitleRolledBack { .. } | ResponseError::Unsupported { .. } => {
-                        self.show_toast(aa_ui_iced::Toast::new(text))
+                        self.show_status_toast(aa_ui_iced::Toast::new(text))
                     }
                     _ => {
                         if let Some(id) = self.sessions.current.clone() {
@@ -519,7 +519,7 @@ impl App {
                     format!("已导入 {} 个会话", imported.len())
                 };
                 self.connection.status = text.clone();
-                self.show_toast(aa_ui_iced::Toast::new(text))
+                self.show_status_toast(aa_ui_iced::Toast::new(text))
             }
             ResponseValue::Capabilities(capabilities) => {
                 self.apply_agent_capabilities(capabilities.agent, capabilities.capabilities);
