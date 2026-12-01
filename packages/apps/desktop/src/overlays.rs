@@ -348,8 +348,9 @@ impl App {
         if let Some(position) = self.overlays.project_menu {
             let content =
                 project_popover_content(&self.theme_palette, &self.overlays.project_search);
-            // Zed Add Project：浮层 TopRight 贴在按钮 BottomRight 的 (-4,+4) 处
-            // （.anchor(BottomRight) + 顶部溢出翻转，offset(-2,-2) 翻倍）。
+            // Zed Add Project：浮层 TopRight 贴在按钮 BottomRight 的 (-4,+4) 处。
+            // 按钮在窗口下半屏时 PopoverMenu 会自动沿垂直轴翻成 BottomRight，
+            // 向上弹出（对应 Zed anchored 的顶部溢出翻转）。
             let popover = PopoverMenu::new(position)
                 .anchor(PopoverAnchor::TopRight)
                 .offset(iced::Vector::new(-4.0, 4.0))
