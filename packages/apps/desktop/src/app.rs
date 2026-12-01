@@ -554,7 +554,7 @@ impl App {
                 self.update_sessions(threads::Message::NewThreadInProject(id))
             }
             SidebarMessage::ProjectMore(id) => {
-                self.update_projects(projects::Message::ProjectMore(id))
+                self.update_overlays(overlays::Message::ProjectMore(id))
             }
         }
     }
@@ -900,6 +900,31 @@ mod tests {
             server_config_snapshot(vec![agent]),
         )));
         (app, rx)
+    }
+
+    /// 项目行 `···`：弹出菜单；点「Remove Project」发 `ProjectRemove`（不乐观删本地）。
+    #[test]
+    fn project_more_menu_sends_remove_project() {
+        let (mut app, mut rx) = connected_app();
+        // 连上时已经发过订阅，先清空队列。
+        while rx.try_recv().is_ok() {}
+
+        let _ = app.update_overlays(overlays::Message::ProjectMore("p1".into()));
+        let menu = app
+            .overlays
+            .project_more_menu
+            .as_ref()
+            .expect("点 ··· 应打开项目菜单");
+        assert_eq!(menu.project_id, "p1");
+
+        let _ = app.update_overlays(overlays::Message::RemoveProject("p1".into()));
+        assert!(app.overlays.project_more_menu.is_none(), "选完应收起菜单");
+        match rx.try_recv().expect("应发出 ProjectRemove") {
+            aacode_contracts::ClientMethod::ProjectRemove(
+                aacode_contracts::ProjectRemoveRequest { id },
+            ) => assert_eq!(id, "p1"),
+            other => panic!("应发出 ProjectRemove：{other:?}"),
+        }
     }
 
     /// Add Project 菜单里的「Import Threads」：收起菜单、打开导入浮层，

@@ -134,7 +134,7 @@ pub enum Message {
     ActivateProject(String),
     /// 项目头的 `+`：弹出 "New Thread In…" 菜单（Zed `Start New Agent Thread`）。
     NewThreadInProject(String),
-    /// 项目头的 `···`：项目菜单（暂未实现）。
+    /// 项目头的 `···`：弹出项目菜单（移除项目）。
     ProjectMore(String),
     /// 窗口按钮（标题栏让位、由 sidebar header 画）。
     WindowControl(WindowControl),

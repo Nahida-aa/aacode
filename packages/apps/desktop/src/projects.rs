@@ -34,8 +34,6 @@ pub enum Message {
     EntriesLoaded { path: PathBuf, entries: Vec<Entry> },
     /// 选中/折叠一个项目分组。
     ActivateProject(String),
-    /// 项目头的 `···`：项目菜单（暂未实现）。
-    ProjectMore(String),
 }
 
 impl App {
@@ -132,10 +130,6 @@ impl App {
                     .map(|project| project.title.as_str())
                     .unwrap_or("?");
                 self.connection.status = format!("当前项目: {title}");
-                Task::none()
-            }
-            Message::ProjectMore(id) => {
-                self.connection.status = format!("项目菜单尚未接入: {id}");
                 Task::none()
             }
         }

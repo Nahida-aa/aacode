@@ -4,11 +4,25 @@
 //! `view` 里由这些数据构造。组件只发「打开/关闭/选中」意图。
 
 use aa_theme_iced::Theme as AppTheme;
-use aa_ui_iced::{ButtonLike, KeybindingHint, PopoverAnchor, PopoverMenu};
+use aa_ui_iced::{
+    ButtonLike, ContextMenu, ContextMenuEntry, KeybindingHint, PopoverAnchor, PopoverMenu,
+};
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
 use crate::app::{App, Message as AppMessage};
+
+/// 项目行 `···` 弹出的菜单（Zed `project-header-more`）。
+///
+/// 现在只有一项「Remove Project」：删的是 server 侧登记的项目（不动磁盘目录），
+/// 列表随后由壳流 `project.removed` 更新——客户端不做乐观删除。
+#[derive(Debug, Clone)]
+pub struct ProjectMoreMenu {
+    /// 菜单所属项目。
+    pub project_id: String,
+    /// 菜单本体（位置 + 条目都在里面）。
+    pub menu: ContextMenu<Message>,
+}
 
 /// 项目头 `+` 弹出的 "New Thread In…" 菜单状态。
 ///
@@ -78,6 +92,8 @@ pub struct Overlays {
     pub import_menu: Option<ImportMenu>,
     /// 项目头 `+` 的 "New Thread In…" 菜单。
     pub new_thread_menu: Option<NewThreadMenu>,
+    /// 项目行 `···` 的菜单。
+    pub project_more_menu: Option<ProjectMoreMenu>,
     /// `Create New Worktree…` 的命名弹层。
     pub worktree_dialog: Option<WorktreeDialog>,
     /// 连接 server 的浮层锚点。
@@ -106,6 +122,11 @@ pub enum Message {
     WorktreeNameSubmit,
     DismissWorktreeDialog,
     DismissNewThreadMenu,
+    /// 项目行 `···`：弹出该项目的菜单。
+    ProjectMore(String),
+    /// 项目行菜单里的「Remove Project」：发 `ProjectRemove`，等壳流摘掉这一行。
+    RemoveProject(String),
+    DismissProjectMore,
 }
 
 impl App {
@@ -284,6 +305,37 @@ impl App {
                 self.overlays.new_thread_menu = None;
                 Task::none()
             }
+            Message::ProjectMore(project_id) => {
+                // 与 `+` 同款锚点：last_cursor ≈ 按钮中心，+11 得到右下角。
+                let center = self
+                    .chrome
+                    .last_cursor
+                    .unwrap_or(iced::Point::new(80.0, 40.0));
+                let position = iced::Point::new(center.x + 11.0, center.y + 11.0);
+                // 现在只有一条：移除项目（对齐 Zed 项目菜单的 `Remove`，删的是
+                // server 侧登记，不是磁盘目录）。
+                let menu = ContextMenu::new(position).entry(
+                    ContextMenuEntry::new("Remove Project")
+                        .on_press(Message::RemoveProject(project_id.clone())),
+                );
+                self.overlays.project_more_menu = Some(ProjectMoreMenu { project_id, menu });
+                Task::none()
+            }
+            Message::RemoveProject(project_id) => {
+                self.overlays.project_more_menu = None;
+                // 未连接时别给假反馈：项目表归 server 管，本地删不掉。
+                if self.connection.server.is_none() {
+                    return self.show_error_toast("未连接 server，无法移除项目");
+                }
+                self.send_method(aacode_contracts::ClientMethod::ProjectRemove(
+                    aacode_contracts::ProjectRemoveRequest { id: project_id },
+                ));
+                Task::none()
+            }
+            Message::DismissProjectMore => {
+                self.overlays.project_more_menu = None;
+                Task::none()
+            }
         }
     }
 
@@ -411,6 +463,13 @@ impl App {
                 project,
                 is_active,
             ));
+        }
+        if let Some(menu) = &self.overlays.project_more_menu {
+            stack = stack.push(
+                menu.menu
+                    .overlay(&self.theme_palette, Message::DismissProjectMore)
+                    .map(AppMessage::Overlays),
+            );
         }
         stack.into()
     }
