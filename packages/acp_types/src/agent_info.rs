@@ -279,6 +279,18 @@ impl AcpSessionCapabilitiesView<'_> {
                 .is_some_and(|session| session.fork.is_some()),
         }
     }
+
+    /// `session/set_title`：v2 读 `SessionCapabilities.title`（Some 即支持）；v1 无此能力。
+    pub fn set_title(self) -> bool {
+        match self.0 {
+            AcpInitializeResponse::V1(_) => false,
+            AcpInitializeResponse::V2(init) => init
+                .capabilities
+                .session
+                .as_ref()
+                .is_some_and(|session| session.title.is_some()),
+        }
+    }
 }
 
 /// agent 级能力视图：只持有 initialize 响应引用，直接读协议原生字段。
