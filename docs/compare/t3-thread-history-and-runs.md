@@ -81,6 +81,27 @@ fetchEnvironmentThreadHistoryPage({
 - 历史（HTTP 分页）与增量（WS）在客户端汇合：分页只补「更早」，新条目只从流里来；
   两者按 id 去重，合并函数在 `threadHistoryMerge.ts`。
 
+### 4.1 客户端状态按线程分区，没有分区就不建
+
+实时事件不是「应用到一个全局当前线程」，而是**按 `environmentId + threadId` 分区**：
+
+| 事实 | 位置 |
+|---|---|
+| 每线程一份 `EnvironmentThreadState`（projection + status + history + sequence） | `packages/client-runtime/src/state/threadState.ts:8-19` |
+| 状态按 `threadKey(ref)`（`environmentId\0threadId`）存成 Atom family | `state/threads.ts:1308-1332` |
+| 没有订阅者的线程状态立即销毁（`Atom.setIdleTTL(0)`）；只留一份 resume 快照供恢复 | `state/threads.ts:1299-1326` |
+| 线程状态还没建（`data` 为 None）时，事件一律 noop；`thread.deleted` 除外 | `state/threads.ts:609-617` |
+| 重新订阅时用缓存快照的 sequence 起点，再靠 `afterSequence` 追平 | `state/threads.ts:300-320` |
+| 同一批事件按 `sequence` 去重/丢弃旧事件 | `state/threads.ts:559-577` |
+
+即：**没打开的线程不保留客户端状态，事件直接丢；打开（重新订阅）时用快照 + sequence
+追平。** 丢弃之所以安全，是因为服务端持有权威投影与事件序列（§5）。
+
+对 aacode 的落点：桌面端本来就是一个会话一个 `AgentPanel`（`sessions.panels`），
+所以实时条目按 `thread_id` 落到该会话自己的面板；没打开过的会话不建面板、条目丢弃，
+打开时由 `ThreadOpen` 返回的快照整段补齐（我们没做 cursor 分页，不需要 sequence 追平，
+快照即全量）。
+
 ## 5. 持久化
 
 服务端持久化后端是 **SQLite**（`packages/shared/src/nodeSqliteClient.ts` 基于

@@ -937,6 +937,58 @@ mod tests {
         );
     }
 
+    /// 条目按 thread_id 落到各自面板：后台会话在跑时不能串进当前会话。
+    #[test]
+    fn entries_land_in_their_own_thread_panel() {
+        use aacode_contracts::HostMessage;
+        use acp_types::ThreadEntry;
+
+        let (mut app, _) = connect_test_server();
+        app.sessions.current = Some("s1".into());
+        app.sessions
+            .panels
+            .insert("s1".into(), acp_ui::AgentPanel::new("s1"));
+        app.sessions
+            .panels
+            .insert("s2".into(), acp_ui::AgentPanel::new("s2"));
+
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::Entry {
+                thread_id: "s2".into(),
+                entry: ThreadEntry::Assistant {
+                    message_id: "m1".into(),
+                    text: "后台会话".into(),
+                },
+            }),
+        )));
+
+        assert!(
+            app.sessions.panels["s1"].entries.is_empty(),
+            "不能串进当前会话的面板"
+        );
+        assert_eq!(app.sessions.panels["s2"].entries.len(), 1);
+    }
+
+    /// 没打开过的会话不替它建面板：条目丢弃，打开时由 ThreadOpen 快照补齐
+    /// （对齐 t3code：没有该线程的状态就不建，重新订阅时用快照 + sequence 追平）。
+    #[test]
+    fn entries_for_unopened_thread_are_dropped() {
+        use aacode_contracts::HostMessage;
+        use acp_types::ThreadEntry;
+
+        let (mut app, _) = connect_test_server();
+        let _ = app.update(Message::Connection(connection::Message::Event(
+            crate::server_client::Event::Host(HostMessage::Entry {
+                thread_id: "s9".into(),
+                entry: ThreadEntry::Assistant {
+                    message_id: "m1".into(),
+                    text: "还没人打开".into(),
+                },
+            }),
+        )));
+        assert!(!app.sessions.panels.contains_key("s9"));
+    }
+
     fn connect_test_server() -> (
         App,
         tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMessage>,

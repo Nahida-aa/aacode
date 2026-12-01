@@ -173,6 +173,11 @@ impl App {
                     left.activate(id.clone());
                 }
                 self.sessions.current = Some(id.clone());
+                // 先建面板再要快照：快照到达前到达的条目也有归属。
+                self.sessions
+                    .panels
+                    .entry(id.clone())
+                    .or_insert_with(|| acp_ui::AgentPanel::new(&id));
                 // 打开即向 server 要快照：本地面板可能没收到过该会话的历史条目。
                 if let Some(server) = &self.connection.server {
                     let _ = server.outgoing.send(

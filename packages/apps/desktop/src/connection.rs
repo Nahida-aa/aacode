@@ -533,7 +533,13 @@ impl App {
                     if matches!(entry, acp_types::ThreadEntry::UserText(_)) {
                         self.set_thread_status(thread_id.clone(), ThreadStatus::Working);
                     }
-                    self.active_panel_mut().push_entry(events::chat_entry(&entry));
+                    // 条目落到该线程自己的面板：别的线程在跑时不能写进当前会话。
+                    // 没有面板 = 这个会话没打开过，直接丢弃——打开时 `ThreadOpen`
+                    // 快照会补齐整段内容（对齐 t3code：没有该线程的状态就不建，
+                    // 重新订阅时用快照 + sequence 追平）。
+                    if let Some(panel) = self.sessions.panels.get_mut(&thread_id) {
+                        panel.push_entry(events::chat_entry(&entry));
+                    }
                 }
             }
             HostMessage::Projects {
@@ -632,14 +638,18 @@ impl App {
                 self.set_thread_status(thread_id, ThreadStatus::Input);
             }
             HostMessage::SubagentUpdate {
+                parent_thread_id,
                 child_thread_id,
                 title,
                 ..
             } => {
-                self.active_panel_mut().push_entry(acp_ui::ChatEntry::System(format!(
-                    "[subagent {child_thread_id}] {}",
-                    title.unwrap_or_default()
-                )));
+                // 子 agent 的提示进父线程的面板，同样按线程路由。
+                if let Some(panel) = self.sessions.panels.get_mut(&parent_thread_id) {
+                    panel.push_entry(acp_ui::ChatEntry::System(format!(
+                        "[subagent {child_thread_id}] {}",
+                        title.unwrap_or_default()
+                    )));
+                }
             }
             _ => {}
         }
