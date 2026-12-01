@@ -66,8 +66,6 @@ pub struct ThreadSidebar {
     default_width: f32,
     groups: Vec<ProjectGroupInfo>,
     collapsed: HashSet<String>,
-    /// 当前悬停的项目 id（Zed 整行高亮，没有 selected 底色）。
-    hovered_project: Option<String>,
     active: Option<String>,
 }
 
@@ -84,7 +82,6 @@ impl ThreadSidebar {
             default_width: 260.0,
             groups: Vec::new(),
             collapsed: HashSet::new(),
-            hovered_project: None,
             active: None,
         }
     }
@@ -92,10 +89,6 @@ impl ThreadSidebar {
     /// 用「项目 → 会话」替换列表（Zed 式层级）。
     pub fn set_groups(&mut self, groups: Vec<ProjectGroupInfo>) {
         self.groups = groups;
-    }
-
-    pub fn set_hovered_project(&mut self, id: Option<String>) {
-        self.hovered_project = id;
     }
 
     pub fn toggle_project(&mut self, id: String) {
@@ -133,8 +126,6 @@ pub enum Message {
     NewThreadInProject(String),
     /// 项目头的 `···`：项目菜单（暂未实现）。
     ProjectMore(String),
-    /// 项目头悬停进入/离开。
-    ProjectHovered(String, bool),
     /// 窗口按钮（标题栏让位、由 sidebar header 画）。
     WindowControl(WindowControl),
     /// 在 header 空白处按下拖拽窗口（等价于标题栏拖拽）。
@@ -210,7 +201,6 @@ pub fn view<'a, Message: Clone + 'a>(
         list = list.push(
             aa_ui_iced::ProjectEmptyState::new("Threads Sidebar")
                 .on_open_project(open_project(self::Message::OpenProject))
-                .id("aacode-threads-empty")
                 .into_element(theme),
         );
     } else {
@@ -230,22 +220,13 @@ pub fn view<'a, Message: Clone + 'a>(
             let on_more = Rc::clone(&on_message);
             let new_id = group.id.clone();
             let more_id = group.id.clone();
-            let on_enter = Rc::clone(&on_message);
-            let on_exit = Rc::clone(&on_message);
-            let enter_id = group.id.clone();
-            let exit_id = group.id.clone();
-            let hovered = state.hovered_project.as_deref() == Some(group.id.as_str());
             let header = aa_ui_iced::ListHeader::new(theme, group.title.clone())
                 .expanded(!collapsed)
                 .selected(group.active)
-                .hovered(hovered)
                 .on_press(move || on_group(self::Message::ActivateProject(gid.clone())))
                 .on_new(on_new(self::Message::NewThreadInProject(new_id)))
                 .on_more(on_more(self::Message::ProjectMore(more_id)))
                 .into_element();
-            let header = iced::widget::mouse_area(header)
-                .on_enter(on_enter(self::Message::ProjectHovered(enter_id, true)))
-                .on_exit(on_exit(self::Message::ProjectHovered(exit_id, false)));
             list = list.push(header);
             if collapsed {
                 continue;
@@ -455,7 +436,7 @@ mod tests {
         );
         let mut simulator = iced_test::simulator(element);
         let target = simulator
-            .find(iced_test::selector::id("aacode-threads-empty"))
+            .find(iced_test::selector::id("empty-state-Threads Sidebar"))
             .expect("空侧边栏应渲染 ProjectEmptyState");
         let bounds = target.visible_bounds().expect("空状态应有可见边界");
         assert!(bounds.height > 0.0, "空状态高度 {}", bounds.height);
