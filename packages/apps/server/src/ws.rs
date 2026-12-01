@@ -440,11 +440,11 @@ async fn dispatch(
             };
             let mut imported = Vec::new();
             for item in resolved {
-                let (project, created) = match state.projects.ensure(&item.session.cwd) {
+                let (project, changed) = match state.projects.ensure(&item.session.cwd) {
                     Ok(result) => result,
                     Err(message) => return Some(Error(ResponseError::rejected(message))),
                 };
-                if created {
+                if changed {
                     publish_project(state, project.clone()).await;
                 }
                 let id = state
@@ -483,7 +483,9 @@ async fn dispatch(
             value: ResponseValue::Threads(state.threads.list()),
         },
         ClientMethod::ProjectList => OkResponse {
-            value: ResponseValue::Projects(projects_with_repositories(state).await),
+            // picker 用：**全部**登记过的项目（含已移出侧边栏的），
+            // 客户端自己减去当前打开的项目就是「Recently Opened」。
+            value: ResponseValue::Projects(with_repositories(state.projects.list()).await),
         },
         ClientMethod::ProjectAdd(ProjectAddRequest { path, title }) => match state.projects.add(&path, title) {
             Ok(project) => {
@@ -524,7 +526,7 @@ async fn dispatch(
                 Err(message) => Error(ResponseError::rejected(message)),
             }
         }
-        ClientMethod::ProjectRemove(ProjectRemoveRequest { id }) => match state.projects.remove(&id) {
+        ClientMethod::ProjectRemove(ProjectRemoveRequest { id }) => match state.projects.close(&id) {
             Ok(()) => {
                 publish_shell(state, ShellEvent::ProjectRemoved { project_id: id });
                 Ack
@@ -657,7 +659,9 @@ async fn dispatch(
 /// （我们的壳事件都是幂等的 upsert/remove，重复应用无害）。
 async fn shell_snapshot(state: &Arc<ServerState>) -> ShellSnapshot {
     let snapshot_sequence = state.log.latest_shell_sequence();
-    let projects = projects_with_repositories(state).await;
+    // 只下发侧边栏里打开的项目；移除过（`opened = false`）的留给 `ProjectList` 的
+    // 「Recently Opened」列表，不进壳流。
+    let projects = with_repositories(state.projects.open_projects()).await;
     let (threads, archived_threads) = split_threads(state.threads.list());
     ShellSnapshot {
         snapshot_sequence,
@@ -667,8 +671,7 @@ async fn shell_snapshot(state: &Arc<ServerState>) -> ShellSnapshot {
     }
 }
 
-async fn projects_with_repositories(state: &Arc<ServerState>) -> Vec<Project> {
-    let mut projects = state.projects.list();
+async fn with_repositories(mut projects: Vec<Project>) -> Vec<Project> {
     for project in projects.iter_mut() {
         project.repository = repository_summary(Path::new(&project.path)).await;
     }

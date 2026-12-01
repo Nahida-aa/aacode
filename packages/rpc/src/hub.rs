@@ -269,6 +269,7 @@ mod tests {
             title: id.to_owned(),
             created_at: "0".to_owned(),
             repository: None,
+            opened: true,
         }
     }
 

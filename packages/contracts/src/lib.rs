@@ -36,6 +36,12 @@ pub struct Project {
     /// 仓库摘要；不在 git 仓库内为 None（对应 Zed `repositories().is_empty()`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<RepositorySummary>,
+    /// 是否在侧边栏里打开。
+    ///
+    /// 移除项目 = 关闭（`opened = false`），记录保留：它仍出现在 Add Project 的
+    /// 「Recently Opened」里，可以再打开（对齐 Zed 的 open workspace 与 recent projects）。
+    /// 壳快照只下发打开的项目；`ProjectList`（picker 用）返回全部。
+    pub opened: bool,
 }
 
 /// 目录条目（供远程 GUI 选路径）。

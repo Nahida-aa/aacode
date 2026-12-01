@@ -7,7 +7,7 @@ use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     ButtonLike, ContextMenu, ContextMenuEntry, KeybindingHint, PopoverAnchor, PopoverMenu,
 };
-use iced::widget::{button, column, container, row, text, text_input};
+use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
 use crate::app::{App, Message as AppMessage};
@@ -127,6 +127,8 @@ pub enum Message {
     /// 项目行菜单里的「Remove Project」：发 `ProjectRemove`，等壳流摘掉这一行。
     RemoveProject(String),
     DismissProjectMore,
+    /// Add Project 的「Recently Opened」里点了某条：按路径重新登记（server 侧是重开）。
+    OpenRecentProject(String),
 }
 
 impl App {
@@ -145,6 +147,9 @@ impl App {
                     center.x + button_half,
                     center.y + button_half,
                 ));
+                // 「Recently Opened」= server 登记的全部项目减去当前打开的，
+                // 每次打开 popover 拉一次（移除/新加都可能改变它）。
+                self.refresh_project_picker();
                 Task::none()
             }
             Message::DismissProjectMenu => {
@@ -336,6 +341,20 @@ impl App {
                 self.overlays.project_more_menu = None;
                 Task::none()
             }
+            Message::OpenRecentProject(path) => {
+                self.overlays.project_menu = None;
+                // 重新打开走 `ProjectAdd`：server 按 path 找回原记录并置 opened，
+                // 客户端不自己往列表里塞（否则会和壳流打架）。
+                if self.connection.server.is_none() {
+                    return self.show_error_toast("未连接 server，无法打开项目");
+                }
+                // 壳流随后的 `project.updated` 认领这个路径并把项目切为当前。
+                self.projects.adding = Some(path.clone());
+                self.send_method(aacode_contracts::ClientMethod::ProjectAdd(
+                    aacode_contracts::ProjectAddRequest { path, title: None },
+                ));
+                Task::none()
+            }
         }
     }
 
@@ -406,8 +425,7 @@ impl App {
             ));
         }
         if let Some(position) = self.overlays.project_menu {
-            let content =
-                project_popover_content(&self.theme_palette, &self.overlays.project_search);
+            let content = project_popover_content(self);
             // Zed Add Project：浮层 TopRight 贴在按钮 BottomRight 的 (-4,+4) 处。
             // 按钮在窗口下半屏时 PopoverMenu 会自动沿垂直轴翻成 BottomRight，
             // 向上弹出（对应 Zed anchored 的顶部溢出翻转）。
@@ -475,10 +493,12 @@ impl App {
     }
 }
 
-/// Add Project popover 的三段内容：搜索框 / Recent Projects / 两个按钮。
+/// Add Project popover 的三段内容：搜索框 / Recently Opened / 底部按钮。
 /// 对应 Zed `SidebarRecentProjects::render`（`sidebar_recent_projects.rs:106`）。
-fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<'a, AppMessage> {
+fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
+    let theme = &app.theme_palette;
     let colors = theme.colors();
+    let search = app.overlays.project_search.as_str();
 
     // 1. 搜索框：Zed picker 的 editor 无边框、14px UI 字号、h_9(36px) px_2p5(10px)。
     //    placeholder 用 text_placeholder（不是 text_muted，暗色主题下两者不同色）。
@@ -512,10 +532,28 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
 
-    // 2. 空列表状态：Zed picker/render.rs:256-268 是
-    //    `v_flex().flex_grow_1().py_2()` + `ListItem::inset(true)`（左右各 8px）
-    //    + `Label::color(Muted)`。文案见 sidebar_recent_projects.rs:288。
-    let recent =
+    // 2. Recently Opened：server 登记过、但当前不在侧边栏里的项目。
+    //    「移除项目」只是关闭，所以这里能把它放回来（对齐 Zed 的 recent projects）。
+    //    空列表状态的文案见 sidebar_recent_projects.rs:288。
+    let open_ids: std::collections::HashSet<&str> = app
+        .projects
+        .list
+        .iter()
+        .map(|project| project.id.as_str())
+        .collect();
+    let query = search.trim().to_lowercase();
+    let recent: Vec<&aacode_contracts::Project> = app
+        .projects
+        .recent
+        .iter()
+        .filter(|project| !open_ids.contains(project.id.as_str()))
+        .filter(|project| {
+            query.is_empty()
+                || project.title.to_lowercase().contains(&query)
+                || project.path.to_lowercase().contains(&query)
+        })
+        .collect();
+    let recent: Element<'_, AppMessage> = if recent.is_empty() {
         container(text("Recently opened projects will show up here").color(colors.text_muted))
             .padding(iced::Padding {
                 top: 8.0,
@@ -523,7 +561,34 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
                 bottom: 8.0,
                 left: 8.0,
             })
-            .width(Length::Fill);
+            .width(Length::Fill)
+            .into()
+    } else {
+        let mut rows = column![].spacing(0);
+        for project in recent {
+            rows = rows.push(
+                // 一行一个项目：标题 + 路径（path 提示是 server 设备上的绝对路径）。
+                ButtonLike::new(
+                    column![
+                        text(project.title.clone()).size(14.0),
+                        text(project.path.clone())
+                            .size(11.0)
+                            .color(colors.text_muted),
+                    ]
+                    .spacing(1),
+                )
+                .on_press(AppMessage::Overlays(Message::OpenRecentProject(
+                    project.path.clone(),
+                )))
+                .width(Length::Fill)
+                .into_element(theme),
+            );
+        }
+        container(scrollable(rows))
+            .width(Length::Fill)
+            .max_height(280.0)
+            .into()
+    };
 
     // 3. 底部分隔线 + 按钮（Zed `sidebar_recent_projects.rs:393`）：
     //    border_t_1 / border_variant；footer `p_1p5`(6px) + `gap_1`(4px)；
@@ -1175,6 +1240,7 @@ pub(crate) fn test_project(
             current_branch: branch.to_owned(),
             is_linked_worktree: false,
         }),
+        opened: true,
     }
 }
 
@@ -1299,6 +1365,7 @@ mod tests {
             title: "标题".into(),
             created_at: "0".into(),
             repository,
+            opened: true,
         };
         let repo = |root: &str, linked: bool| {
             Some(RepositorySummary {

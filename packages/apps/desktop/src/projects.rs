@@ -16,6 +16,9 @@ use crate::sidebar::{ProjectGroupInfo, ThreadInfo};
 #[derive(Debug, Default)]
 pub struct Projects {
     pub list: Vec<aacode_contracts::Project>,
+    /// `ProjectList` 的全部登记项目（含已移出侧边栏的）：Add Project 的
+    /// 「Recently Opened」= 它减去 [`Self::list`] 里当前打开的那些。
+    pub recent: Vec<aacode_contracts::Project>,
     pub current: Option<String>,
     /// 刚发起 `ProjectAdd` 的路径。v4 的应答只有 `Ack`（没有 origin），
     /// 所以用自己发起的路径认领壳流里随后的 `project.updated`。
@@ -34,6 +37,16 @@ pub enum Message {
     EntriesLoaded { path: PathBuf, entries: Vec<Entry> },
     /// 选中/折叠一个项目分组。
     ActivateProject(String),
+}
+
+impl App {
+    /// 拉一次登记过的全部项目（picker 用；项目表归 server 管）。
+    pub(crate) fn refresh_project_picker(&mut self) {
+        if self.connection.server.is_none() {
+            return;
+        }
+        self.send_method(aacode_contracts::ClientMethod::ProjectList);
+    }
 }
 
 impl App {
@@ -86,6 +99,8 @@ impl App {
                         title,
                         created_at: "0".into(),
                         repository: None,
+                        // 本地占位只用于「还没连 server」的临时分组。
+                        opened: true,
                     });
                     self.projects.current = Some(id);
                     self.rebuild_thread_groups();

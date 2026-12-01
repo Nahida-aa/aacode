@@ -252,6 +252,7 @@ mod tests {
                 title: "项目".into(),
                 created_at: "0".into(),
                 repository: None,
+                opened: true,
             }],
             threads: Vec::new(),
             archived_threads: Vec::new(),

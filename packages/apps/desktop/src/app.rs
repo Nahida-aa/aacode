@@ -924,6 +924,40 @@ mod tests {
         assert_eq!(app.settings.ui.clients[0].label, "my-laptop");
     }
 
+    /// Add Project 的「Recently Opened」：`ProjectList` 应答进 picker，
+    /// 点一条按路径重开（`ProjectAdd`），客户端不自己往列表里塞。
+    #[test]
+    fn recent_projects_fill_picker_and_reopen_by_path() {
+        let (mut app, mut rx) = connected_app();
+        while rx.try_recv().is_ok() {}
+
+        let project = aacode_contracts::Project {
+            id: "p1".into(),
+            path: "/tmp/p1".into(),
+            title: "p1".into(),
+            created_at: "0".into(),
+            repository: None,
+            // 已从侧边栏移除。
+            opened: false,
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(response(
+            aacode_contracts::ResponseValue::Projects(vec![project]),
+        ))));
+        assert_eq!(app.projects.recent.len(), 1);
+
+        let _ = app.update(Message::Overlays(overlays::Message::OpenRecentProject(
+            "/tmp/p1".into(),
+        )));
+        assert!(app.overlays.project_menu.is_none(), "选完应收起 picker");
+        assert_eq!(app.projects.adding.as_deref(), Some("/tmp/p1"));
+        match rx.try_recv().expect("应发出 ProjectAdd") {
+            aacode_contracts::ClientMethod::ProjectAdd(
+                aacode_contracts::ProjectAddRequest { path, .. },
+            ) => assert_eq!(path, "/tmp/p1"),
+            other => panic!("应发出 ProjectAdd：{other:?}"),
+        }
+    }
+
     /// 项目行 `···`：弹出菜单；点「Remove Project」发 `ProjectRemove`（不乐观删本地）。
     #[test]
     fn project_more_menu_sends_remove_project() {
@@ -1102,6 +1136,7 @@ mod tests {
             title: id.to_owned(),
             created_at: "0".into(),
             repository: None,
+            opened: true,
         };
         let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadSummary {
             thread_id: id.to_owned(),

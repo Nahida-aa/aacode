@@ -529,6 +529,11 @@ impl App {
                 self.settings.ui.clients = clients;
                 Task::none()
             }
+            // Add Project picker 的数据：全部登记项目，展示时减去当前打开的。
+            ResponseValue::Projects(projects) => {
+                self.projects.recent = projects;
+                Task::none()
+            }
             // 改名成功（只回发起方）：失败（回滚 / 不支持）走错误通道，见 `handle_response`。
             ResponseValue::ThreadTitleChanged(changed) => {
                 if let Some(session) = self
