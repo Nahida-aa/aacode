@@ -239,36 +239,20 @@ impl App {
                 })
                 .into()
         } else {
-            let title = self.current_title();
-            // hover 高亮走 button::Status（技术态不进 App 业务状态）。
-            // 必须给 on_press：iced 的 Button 只有在 on_press.is_some() 时才
-            // 处理鼠标事件（进入 Hovered 状态 + 手型光标），否则 hover 完全无反应。
-            // 单击走 no-op，双击由内容里的 mouse_area 捕获进入编辑。
-            // mouse_area 必须在 button 内部：button 有 on_press 时会捕获鼠标事件，
-            // 包在 button 外层的 mouse_area 收不到双击。
-            let text =
-                iced::widget::container(iced::widget::text(title).size(13.).color(colors.text))
-                    .height(iced::Length::Fill)
-                    .align_y(iced::alignment::Vertical::Center);
-            let content = iced::widget::mouse_area(text).on_double_click(AppMessage::Chrome(
-                Message::TitleBeginEdit(self.current_title()),
-            ));
+            // 直接复用 aa_ui_iced::Button：高度/padding/圆角/hover/垂直居中
+            // 都由组件提供（与侧边栏切换按钮同款），不再手搓裸 iced button。
+            // 单击 no-op 让按钮进入可交互态；双击由 Button 内置的 mouse_area
+            // 捕获进入编辑。
             iced::widget::container(
-                iced::widget::button(content)
-                    // 与其他按钮同高（aa_ui_iced::BUTTON_HEIGHT = 22）。
-                    .height(iced::Length::Fixed(22.0))
-                    .padding([0, 4])
-                    .on_press(AppMessage::Chrome(Message::TitleClickNoop))
-                    .style(move |_, status| iced::widget::button::Style {
-                        background: match status {
-                            iced::widget::button::Status::Hovered => {
-                                Some(iced::Background::Color(colors.ghost_element_hover))
-                            }
-                            _ => None,
-                        },
-                        text_color: colors.text,
-                        ..iced::widget::button::Style::default()
-                    }),
+                aa_ui_iced::Button::new(
+                    self.current_title(),
+                    AppMessage::Chrome(Message::TitleClickNoop),
+                )
+                .label_size(aa_ui_iced::LabelSize::Medium)
+                .on_double_click(AppMessage::Chrome(Message::TitleBeginEdit(
+                    self.current_title(),
+                )))
+                .into_element(&self.theme_palette),
             )
             .id(title_label_id())
             .into()
@@ -685,8 +669,18 @@ mod tests {
         let id = window::Id::unique();
         let theme = iced::Theme::Dark;
         let path = std::env::temp_dir().join("aacode-title-hover-baseline");
-        // matches_hash 会在文件不存在时写入当前 hash 并返回 true，存在时对比。
-        let _ = std::fs::remove_file(path.with_extension("sha256"));
+        // matches_hash 会写 `{name}-{renderer}.sha256`，清掉上次残留。
+        if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name
+                    .to_string_lossy()
+                    .starts_with("aacode-title-hover-baseline-")
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
 
         // 鼠标不在标题上：普通渲染，写入基线。
         let normal = iced_test::simulator(app.view_title_bar(id))
