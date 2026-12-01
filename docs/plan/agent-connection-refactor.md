@@ -4,7 +4,7 @@
 > `AgentConnectionEntry` / `AgentConnectionStatus` 建模 agent 连接，并把连接状态通过协议暴露给客户端。
 >
 > 关联：`docs/compare/acp-connection-state.md`（三方对比）。
-> 状态：**P1、P2、P3 已完成并提交**（`5431b98`、P2 同批、P3 同批）；**P4 待办**。
+> 状态：**P1–P4 全部完成并提交**（`5431b98`、P2 / P3 / P4 各自同批）。
 >
 > 本版先读 Zed 源码再改设计。**拓扑不同是硬约束**：Zed 是 client → agent（连接在 UI 进程里），
 > 我们是 client → server → agent（连接在 server 进程里，多个客户端共享）。凡是依赖 gpui `Rc`/`Entity`、
@@ -264,7 +264,7 @@ impl SessionHandle {
   （对应 Zed 的 v2 `initialize_response` / v1 `agent_capabilities`）。
 - 唯一可以留在会话级的能力是 prompt capabilities（Zed 由连接推 watch 增量）；我们目前没有，
   需要时再加，仍然由连接写入、会话只读。
-- `set_title` 是 0009 决策的接入点：句柄自带连接引用，P4 接 UI 时不再找别处拿 `ConnectionTo`。
+- `set_title` 是 0009 决策的接入点：句柄自带连接引用，P4 已接桌面标题栏，不再找别处拿 `ConnectionTo`。
 - 每个会话一个 task 拥有自己的 input / cancel / config 通道与 follow-up 队列，
   不再有「连接级 input_rx」（现在的 `run_session_auto` 就是一连接一会话）。
 
@@ -340,7 +340,7 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 | **P1 已完成** | 协议三态 + 展示 + 缓存 schema 2（`5431b98`） | 全绿 |
 | **P2 已完成** | `connection.rs`：条目 / 连接表 / `ConnectedAgent` / `SessionHandle` / 会话槽 / 响应前暂存；`run_session_auto` 改为薄封装；CLI 迁移；elicitation 按 `scope()` 路由（`Session` 查会话表） | 单测：身份与 spec 变化（新连接、旧连接不杀）、Error → 可重连、**连接断开 → Disconnected → 可重连**、连接断开时会话循环退出、v1 多会话、**响应前暂存**、**路由四分支**、per-session cancel 不串、未注册会话报错；CLI 跑通 |
 | P3 server | store 接进 `thread_store`；删 `ThreadSlot`/`live`/`agent_session_ids`；状态回调发 `ThreadUpdated`；旧连接最后一个会话结束后随 `Arc` 释放（本地回收策略的唯一实现点） | 单测：同 agent 两线程只 spawn 一次（cwd 不同也复用）；改 env 后新线程用新连接、旧会话不受影响；进程退出 → Disconnected → 可重连；fork 取 meta 的 `agent_session_id`；`replay_config_options` 仍工作；导入去重不破 |
-| P4 收尾 | 客户端三态一致性、`docs/compare/acp-connection-state.md` 与 `docs/plan/refactor-layering.md` 同步、`set_title` 接 UI | 全绿 + `cargo check -p aacode-web --target wasm32-unknown-unknown` |
+| **P4 已完成** | 客户端三态展示（P1 已就位：桌面 `●/◐/○`、Web / CLI 文案）；`ThreadSetTitle` 接 UI（桌面标题栏双击改名 → 乐观显示 → 三态回执提示；0009）；`docs/compare/acp-connection-state.md` 与 `docs/plan/refactor-layering.md` 同步到「连接池 + 每线程 session」 | 全绿 + `cargo check -p aacode-web --target wasm32-unknown-unknown`；Web 端暂无改名入口（只有展示），不在本轮范围 |
 
 ## 五、与上一版计划 / review 意见的差异
 

@@ -25,6 +25,7 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
 use aacode_contracts::{
     ShellEvent, ShellStreamItem, ThreadEvent, ThreadLocation, ThreadStreamItem,
+    ThreadTitleStatus,
 };
 use aacode_rpc::{EventLog, Hub};
 
@@ -698,6 +699,62 @@ impl ThreadStore {
         self.publish_shell_update_for_agent(agent);
     }
 
+    /// 改标题（0009）：能力检测 → 乐观写入 meta → agent 规范化回填 / 失败回滚。
+    ///
+    /// 没有打开会话时能力未知，按「不支持」处理：不改任何状态，只回原值。
+    pub async fn set_title(
+        &self,
+        id: &str,
+        title: String,
+    ) -> Result<(String, ThreadTitleStatus), String> {
+        let session = {
+            let sessions = self.sessions.lock().await;
+            sessions.get(id).map(|entry| entry.session.clone())
+        };
+        let old = {
+            let meta = self.meta.lock().expect("meta 锁被污染");
+            let Some(summary) = meta.get(id) else {
+                return Err(format!("未知会话: {id}"));
+            };
+            summary.title.clone()
+        };
+        let Some(session) = session else {
+            return Ok((old.unwrap_or_default(), ThreadTitleStatus::Unsupported));
+        };
+        if !session.capabilities().capabilities().session().set_title() {
+            return Ok((old.unwrap_or_default(), ThreadTitleStatus::Unsupported));
+        }
+
+        // 先乐观写入并广播：别的客户端立刻看到新标题，agent 回来后纠正。
+        self.write_title(id, Some(title.clone()));
+        match session.set_title(title).await {
+            Ok(normalized) => {
+                // agent 可能 trim / 截断，最终值以响应为准。
+                self.write_title(id, Some(normalized.clone()));
+                Ok((normalized, ThreadTitleStatus::Applied))
+            }
+            Err(reason) => {
+                eprintln!("线程 {id} 改标题失败，回滚: {reason}");
+                let rolled_back = old.clone().unwrap_or_default();
+                self.write_title(id, old);
+                Ok((rolled_back, ThreadTitleStatus::RolledBack))
+            }
+        }
+    }
+
+    /// 写 meta 标题 → 落盘 → 广播：乐观写入、回填、回滚共用这一条。
+    fn write_title(&self, id: &str, title: Option<String>) {
+        {
+            let mut meta = self.meta.lock().expect("meta 锁被污染");
+            let Some(summary) = meta.get_mut(id) else {
+                return;
+            };
+            summary.title = title;
+        }
+        self.persist_or_warn();
+        self.publish_shell_update(id);
+    }
+
     /// 移除线程：关掉会话、丢元数据；agent 进程留在连接池里由别的线程继续用。
     pub async fn remove(&self, id: &str) {
         let session = self.sessions.lock().await.remove(id);
@@ -732,7 +789,7 @@ mod tests {
 
     use agent_client_protocol::v2::schema as v2;
     use agent_client_protocol::{Agent as AgentRole, Channel};
-    use aacode_contracts::{ServerFrame, StreamItem, ThreadStreamItem};
+    use aacode_contracts::{ServerFrame, StreamItem, ThreadStreamItem, ThreadTitleStatus};
     use aacode_rpc::StreamScope;
 
     use super::*;
@@ -924,6 +981,28 @@ mod tests {
         assert!(
             matches!(item, ThreadStreamItem::Event { event: ThreadEvent::ConfigOptions { .. }, .. }),
             "应当是 config options 事件：{item:?}",
+        );
+    }
+
+    /// 无 `session/set_title` 能力（或还没连上）：不写标题，回 `Unsupported`（0009）。
+    #[tokio::test]
+    async fn set_title_is_unsupported_without_the_capability() {
+        let store = test_store(fake_connections(Arc::new(AtomicUsize::new(0))));
+        let id = store
+            .create("fake", "p1", PathBuf::from("/tmp/title"), None)
+            .await
+            .expect("建线程");
+        store.handle(&id).await.expect("打开线程");
+
+        let (title, status) = store
+            .set_title(&id, "新标题".to_owned())
+            .await
+            .expect("应当有应答");
+        assert_eq!(status, ThreadTitleStatus::Unsupported);
+        assert!(title.is_empty());
+        assert!(
+            store.summary(&id).expect("元信息").title.is_none(),
+            "无能力时不能写 server 标题",
         );
     }
 

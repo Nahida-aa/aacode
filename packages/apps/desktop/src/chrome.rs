@@ -178,9 +178,28 @@ impl App {
             }
             Message::TitleCommit => {
                 self.chrome.title_editing = false;
-                // TODO: 提交标题 —— 写本地 title_override（Zed
-                // thread_metadata_store::set_title_override 同款），协议层若 agent
-                // 支持 set_title 再同步；当前只有交互骨架，不改会话数据。
+                // 0009：客户端先乐观显示，server 做能力检测 + 乐观写入 + agent 回填，
+                // 最终标题以应答（或壳流的 thread.updated）为准。
+                let Some(thread_id) = self.sessions.current.clone() else {
+                    return Task::none();
+                };
+                let title = self.chrome.title_buffer.trim().to_owned();
+                if title.is_empty() {
+                    return Task::none();
+                }
+                if let Some(session) = self
+                    .sessions
+                    .server_sessions
+                    .iter_mut()
+                    .find(|session| session.thread_id == thread_id)
+                {
+                    session.title = Some(title.clone());
+                }
+                self.rebuild_thread_groups();
+                self.send_method(aacode_contracts::ClientMethod::ThreadSetTitle {
+                    thread_id,
+                    title,
+                });
                 Task::none()
             }
             Message::TitleCancel => {

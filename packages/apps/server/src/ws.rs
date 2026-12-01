@@ -547,9 +547,19 @@ async fn dispatch(
             }
             Ack
         }
-        // TODO(0009): 能力检测 + 乐观写入 + set_session_title 回填/回滚 + 广播。
-        // 当前只回敬请求，具体链路由后续步骤接上。
-        ClientMethod::ThreadSetTitle { .. } => Ack,
+        ClientMethod::ThreadSetTitle { thread_id, title } => {
+            match state.threads.set_title(&thread_id, title).await {
+                // 0009：能力检测、乐观写入与回填/回滚都在 store 里完成，这里只回报三态。
+                Ok((title, status)) => OkResponse {
+                    value: ResponseValue::ThreadTitleChanged {
+                        thread_id,
+                        title,
+                        status,
+                    },
+                },
+                Err(message) => Error { message },
+            }
+        }
         ClientMethod::ThreadClose { thread_id } => {
             // 先取元信息：删除后列表里就没有它了，壳流要用它标 location。
             let summary = state.threads.summary(&thread_id);

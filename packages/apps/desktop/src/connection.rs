@@ -506,6 +506,25 @@ impl App {
                 self.apply_agent_capabilities(agent, capabilities);
                 Task::none()
             }
+            // 改名结果（只回发起方）：shell 流也会推同一状态，这里补上失败提示。
+            ResponseValue::ThreadTitleChanged { thread_id, title, status } => {
+                if let Some(session) = self
+                    .sessions
+                    .server_sessions
+                    .iter_mut()
+                    .find(|session| session.thread_id == thread_id)
+                {
+                    session.title = (!title.is_empty()).then_some(title);
+                }
+                self.rebuild_thread_groups();
+                match status {
+                    aacode_contracts::ThreadTitleStatus::Applied => Task::none(),
+                    aacode_contracts::ThreadTitleStatus::RolledBack =>
+                        self.show_toast(aa_ui_iced::Toast::new("标题同步失败，已回滚".to_owned())),
+                    aacode_contracts::ThreadTitleStatus::Unsupported =>
+                        self.show_toast(aa_ui_iced::Toast::new("该 agent 不支持标题同步".to_owned())),
+                }
+            }
             _ => Task::none(),
         }
     }
