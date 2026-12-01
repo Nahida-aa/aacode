@@ -404,6 +404,16 @@ impl App {
                 self.connection.status = format!("agent 会话 {} 个", sessions.len());
                 Task::none()
             }
+            // 导入完成：线程与项目都由壳流下发，这里只回报结果。
+            ResponseValue::Imported(imported) => {
+                let text = if imported.is_empty() {
+                    "没有可导入的会话".to_owned()
+                } else {
+                    format!("已导入 {} 个会话", imported.len())
+                };
+                self.connection.status = text.clone();
+                self.show_toast(aa_ui_iced::Toast::new(text))
+            }
             ResponseValue::Capabilities { agent, capabilities } => {
                 self.apply_agent_capabilities(agent, capabilities);
                 Task::none()

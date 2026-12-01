@@ -68,6 +68,8 @@ pub enum Message {
     OpenProjectMenu,
     DismissProjectMenu,
     ProjectSearch(String),
+    /// 导入 agent 侧的既有会话（空 selections = 全部 agent 的全部会话）。
+    ImportThreads,
     OpenConnectMenu,
     DismissConnectMenu,
     NewThreadMenuCreate,
@@ -105,6 +107,20 @@ impl App {
             Message::ProjectSearch(value) => {
                 self.overlays.project_search = value;
                 Task::none()
+            }
+            Message::ImportThreads => {
+                self.overlays.project_menu = None;
+                // 导入是 server 侧动作：没连上就别给「正在导入」的假反馈。
+                if self.connection.server.is_none() {
+                    return self.show_error_toast("未连接 server，无法导入会话");
+                }
+                // 协议里 `selections` 为空 = 全部 agent 的全部会话；server 按每个会话的 cwd
+                // 自动建项目，所以从「Add Project」进来是合适的。结果走壳流（线程 + 项目），
+                // 这里只给一句「已发出」的反馈，真正确认在 `Imported` 应答里。
+                self.send_method(aacode_contracts::ClientMethod::ThreadImport {
+                    selections: Vec::new(),
+                });
+                self.show_toast(aa_ui_iced::Toast::new("正在导入 agent 会话…"))
             }
             Message::OpenConnectMenu => {
                 self.overlays.project_menu = None;
@@ -383,6 +399,10 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
         footer_button(
             "Open Remote Folder",
             AppMessage::Overlays(Message::OpenConnectMenu)
+        ),
+        footer_button(
+            "Import Threads",
+            AppMessage::Overlays(Message::ImportThreads)
         ),
     ]
     .spacing(2);

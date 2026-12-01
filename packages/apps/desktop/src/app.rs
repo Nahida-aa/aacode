@@ -762,6 +762,28 @@ mod tests {
         (app, rx)
     }
 
+    /// Add Project 菜单里的「Import Threads」：收起菜单并发出导入请求
+    /// （空 selections = 全部 agent 的全部会话）。
+    #[test]
+    fn add_project_menu_imports_threads() {
+        let (mut app, mut rx) = connected_app();
+        let _ = app.update(Message::Overlays(crate::overlays::Message::OpenProjectMenu));
+        assert!(app.overlays.project_menu.is_some());
+        // 连上时已经发出过订阅，先把队列清空。
+        while rx.try_recv().is_ok() {}
+
+        let _ = app.update(Message::Overlays(crate::overlays::Message::ImportThreads));
+        assert!(app.overlays.project_menu.is_none(), "点按钮后应收起菜单");
+        assert!(
+            matches!(
+                rx.try_recv(),
+                Ok(aacode_contracts::ClientMethod::ThreadImport { selections })
+                    if selections.is_empty()
+            ),
+            "应发出「导入全部会话」的请求"
+        );
+    }
+
     /// agent 列表来自 server 配置流：Snapshot 建立基准，探测结果整份覆盖。
     #[test]
     fn server_config_stream_replaces_agents_wholesale() {
