@@ -15,9 +15,10 @@ use std::sync::Arc;
 
 use acp_runtime::SessionInput;
 use aacode_contracts::{
-    ClientMethod, ClientRequest, Project, ResponseResult, ResponseValue, ServerConfigItem,
-    ServerFrame, ShellEvent, ShellSnapshot, ShellStreamItem, StreamItem, ThreadLocation,
-    ThreadSnapshot, ThreadStreamItem, ThreadTitleChanged,
+    AgentCapabilities, ClientMethod, ClientRequest, Project, ProjectEntries, ResourceKind,
+    ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellEvent,
+    ShellSnapshot, ShellStreamItem, StreamItem, ThreadCreated, ThreadLocation, ThreadSnapshot,
+    ThreadStreamItem, ThreadTitleChanged, WorktreeCreated,
 };
 use aacode_rpc::{Hub, StreamScope, can_resume_shell, can_resume_thread};
 use aacode_worktree::{create_linked_worktree, repository_summary};
@@ -159,9 +160,13 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
                         }
                     }
                     _method if connection.is_none() => {
-                        respond(&state, connection, &local, request_id, ResponseResult::Error {
-                            message: "未认证".into(),
-                        });
+                        respond(
+                            &state,
+                            connection,
+                            &local,
+                            request_id,
+                            ResponseResult::Error(ResponseError::Unauthenticated),
+                        );
                     }
                     method => {
                         let id = connection.expect("已认证连接必须有 hub 登记号");
@@ -228,7 +233,10 @@ async fn dispatch(
 ) -> Option<ResponseResult> {
     use ResponseResult::{Ack, Error, Ok as OkResponse};
 
-    let error = |message: String| Some(Error { message });
+    // 分发边界上只分类能确定语义的两种；store 给的理由随 `Rejected` 带出去。
+    let not_found = |resource: ResourceKind, id: String| {
+        Some(Error(ResponseError::NotFound { resource, id }))
+    };
 
     Some(match method {
         // Auth 在上面已经处理过；这里不可能出现。
@@ -292,7 +300,7 @@ async fn dispatch(
                 Ok(clients) => OkResponse {
                     value: ResponseValue::Clients(clients),
                 },
-                Err(message) => Error { message },
+                Err(message) => Error(ResponseError::rejected(message)),
             }
         }
         ClientMethod::AgentList => {
@@ -312,7 +320,7 @@ async fn dispatch(
                     spawn_agent_refresh(state);
                     Ack
                 }
-                Err(message) => Error { message },
+                Err(message) => Error(ResponseError::rejected(message)),
             }
         }
         ClientMethod::AgentProviderInstancesSet { instances } => {
@@ -324,7 +332,7 @@ async fn dispatch(
                     spawn_agent_refresh(state);
                     Ack
                 }
-                Err(message) => Error { message },
+                Err(message) => Error(ResponseError::rejected(message)),
             }
         }
         ClientMethod::Capabilities { agent } => {
@@ -336,12 +344,12 @@ async fn dispatch(
             };
             match result {
                 Ok(capabilities) => OkResponse {
-                    value: ResponseValue::Capabilities {
+                    value: ResponseValue::Capabilities(AgentCapabilities {
                         agent,
                         capabilities,
-                    },
+                    }),
                 },
-                Err(message) => Error { message },
+                Err(message) => Error(ResponseError::rejected(message)),
             }
         }
         ClientMethod::ThreadFork {
@@ -350,28 +358,24 @@ async fn dispatch(
         } => {
             let capabilities = match state.agents.capabilities(&agent).await {
                 Ok(capabilities) => capabilities,
-                Err(message) => return Some(Error { message }),
+                Err(message) => return Some(Error(ResponseError::rejected(message))),
             };
             if !capabilities.initialize_response.capabilities().session().fork() {
-                return Some(Error {
-                    message: format!("agent {agent} 不支持 session/fork"),
-                });
+                return Some(Error(ResponseError::Unsupported {
+                    detail: format!("agent {agent} 不支持 session/fork"),
+                }));
             }
             // 客户端传的是我们内部 thread id；ACP fork 要的是 agent 的 id。
             let parent = match state.threads.summary(&parent_thread_id) {
                 Some(summary) => summary,
-                None => {
-                    return Some(Error {
-                        message: format!("未知会话: {parent_thread_id}"),
-                    });
-                }
+                None => return not_found(ResourceKind::Thread, parent_thread_id.clone()),
             };
             let parent_agent_id = match parent.agent_session_id.clone() {
                 Some(id) => id,
                 None => {
-                    return Some(Error {
-                        message: format!("会话 {parent_thread_id} 还没连上 agent，无法 fork"),
-                    });
+                    return Some(Error(ResponseError::Unsupported {
+                        detail: format!("会话 {parent_thread_id} 还没连上 agent，无法 fork"),
+                    }));
                 }
             };
             // fork 继承父会话的工作目录。
@@ -386,36 +390,40 @@ async fn dispatch(
                 .await
             {
                 Ok(id) => id,
-                Err(message) => return Some(Error { message }),
+                Err(message) => return Some(Error(ResponseError::rejected(message))),
             };
             let thread = match state.threads.summary(&id) {
                 Some(thread) => thread,
-                None => return Some(Error { message: "缺失会话元信息".into() }),
+                None => {
+                    return Some(Error(ResponseError::Internal {
+                        detail: "缺失会话元信息".to_owned(),
+                    }));
+                }
             };
             publish_thread_shell(state, thread.clone());
             OkResponse {
-                value: ResponseValue::ThreadCreated {
+                value: ResponseValue::ThreadCreated(ThreadCreated {
                     thread_id: id,
                     thread,
-                },
+                }),
             }
         }
         ClientMethod::AgentListSessions { agents } => match state.agents.list_sessions(&agents).await {
             Ok(sessions) => OkResponse {
                 value: ResponseValue::AgentSessions(sessions),
             },
-            Err(message) => Error { message },
+            Err(message) => Error(ResponseError::rejected(message)),
         },
         ClientMethod::ThreadImport { selections } => {
             let resolved = match state.agents.resolve_import(&selections).await {
                 Ok(resolved) => resolved,
-                Err(message) => return Some(Error { message }),
+                Err(message) => return Some(Error(ResponseError::rejected(message))),
             };
             let mut imported = Vec::new();
             for item in resolved {
                 let (project, created) = match state.projects.ensure(&item.session.cwd) {
                     Ok(result) => result,
-                    Err(message) => return Some(Error { message }),
+                    Err(message) => return Some(Error(ResponseError::rejected(message))),
                 };
                 if created {
                     publish_project(state, project.clone()).await;
@@ -433,7 +441,11 @@ async fn dispatch(
                     .await;
                 let thread = match state.threads.summary(&id) {
                     Some(thread) => thread,
-                    None => return Some(Error { message: "缺失会话元信息".into() }),
+                    None => {
+                    return Some(Error(ResponseError::Internal {
+                        detail: "缺失会话元信息".to_owned(),
+                    }));
+                }
                 };
                 publish_thread_shell(state, thread);
                 imported.push(acp_types::ImportedThread {
@@ -459,14 +471,14 @@ async fn dispatch(
                 publish_project(state, project).await;
                 Ack
             }
-            Err(message) => Error { message },
+            Err(message) => Error(ResponseError::rejected(message)),
         },
         ClientMethod::ProjectUpdate { id, title } => match state.projects.update(&id, title) {
             Ok(project) => {
                 publish_project(state, project).await;
                 Ack
             }
-            Err(message) => Error { message },
+            Err(message) => Error(ResponseError::rejected(message)),
         },
         ClientMethod::WorktreeCreate {
             project_id,
@@ -474,11 +486,11 @@ async fn dispatch(
             base_branch,
         } => {
             let Some(source) = state.projects.get(&project_id) else {
-                return error(format!("未知项目: {project_id}"));
+                return not_found(ResourceKind::Project, project_id);
             };
             let worktree = match create_linked_worktree(&source.path, &name, &base_branch).await {
                 Ok(path) => path,
-                Err(message) => return Some(Error { message }),
+                Err(message) => return Some(Error(ResponseError::rejected(message))),
             };
             let title = name.trim().to_owned();
             match state.projects.add(&worktree.to_string_lossy(), Some(title)) {
@@ -487,10 +499,10 @@ async fn dispatch(
                     // 切过去并新建会话（应答只发给它，天然就是 origin）。
                     publish_project(state, project.clone()).await;
                     OkResponse {
-                        value: ResponseValue::WorktreeCreated { project },
+                        value: ResponseValue::WorktreeCreated(WorktreeCreated { project }),
                     }
                 }
-                Err(message) => Error { message },
+                Err(message) => Error(ResponseError::rejected(message)),
             }
         }
         ClientMethod::ProjectRemove { id } => match state.projects.remove(&id) {
@@ -498,13 +510,16 @@ async fn dispatch(
                 publish_shell(state, ShellEvent::ProjectRemoved { project_id: id });
                 Ack
             }
-            Err(message) => Error { message },
+            Err(message) => Error(ResponseError::rejected(message)),
         },
         ClientMethod::ProjectBrowse { path } => match state.projects.browse(&path) {
             Ok((entries, truncated)) => OkResponse {
-                value: ResponseValue::ProjectEntries { entries, truncated },
+                value: ResponseValue::ProjectEntries(ProjectEntries {
+                    entries,
+                    truncated,
+                }),
             },
-            Err(message) => Error { message },
+            Err(message) => Error(ResponseError::rejected(message)),
         },
         ClientMethod::ThreadNew {
             agent,
@@ -513,23 +528,27 @@ async fn dispatch(
         } => {
             // cwd 从项目取，客户端不给裸路径。
             let Some(project) = state.projects.get(&project_id) else {
-                return error(format!("未知项目: {project_id}"));
+                return not_found(ResourceKind::Project, project_id);
             };
             let cwd = PathBuf::from(&project.path);
             let id = match state.threads.create(&agent, &project.id, cwd, model).await {
                 Ok(id) => id,
-                Err(message) => return Some(Error { message }),
+                Err(message) => return Some(Error(ResponseError::rejected(message))),
             };
             let thread = match state.threads.summary(&id) {
                 Some(thread) => thread,
-                None => return Some(Error { message: "缺失会话元信息".into() }),
+                None => {
+                    return Some(Error(ResponseError::Internal {
+                        detail: "缺失会话元信息".to_owned(),
+                    }));
+                }
             };
             publish_thread_shell(state, thread.clone());
             OkResponse {
-                value: ResponseValue::ThreadCreated {
+                value: ResponseValue::ThreadCreated(ThreadCreated {
                     thread_id: id,
                     thread,
-                },
+                }),
             }
         }
         ClientMethod::Prompt {
@@ -549,15 +568,15 @@ async fn dispatch(
         }
         ClientMethod::ThreadSetTitle { thread_id, title } => {
             match state.threads.set_title(&thread_id, title).await {
-                // 0009：能力检测、乐观写入与回填/回滚都在 store 里完成，这里只回报三态。
-                Ok((title, status)) => OkResponse {
+                // 0009：能力检测、乐观写入与回填/回滚都在 store 里完成；
+                // 只有 agent 接受改名才算成功，回滚 / 不支持走错误通道。
+                Ok(title) => OkResponse {
                     value: ResponseValue::ThreadTitleChanged(ThreadTitleChanged {
                         thread_id,
                         title,
-                        status,
                     }),
                 },
-                Err(message) => Error { message },
+                Err(error) => Error(error),
             }
         }
         ClientMethod::ThreadClose { thread_id } => {

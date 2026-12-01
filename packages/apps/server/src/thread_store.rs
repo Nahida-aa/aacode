@@ -24,8 +24,8 @@ use acp_types::{
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
 use aacode_contracts::{
-    ShellEvent, ShellStreamItem, ThreadEvent, ThreadLocation, ThreadStreamItem,
-    ThreadTitleStatus,
+    ResourceKind, ResponseError, ShellEvent, ShellStreamItem, ThreadEvent, ThreadLocation,
+    ThreadStreamItem,
 };
 use aacode_rpc::{EventLog, Hub};
 
@@ -701,12 +701,10 @@ impl ThreadStore {
 
     /// 改标题（0009）：能力检测 → 乐观写入 meta → agent 规范化回填 / 失败回滚。
     ///
-    /// 没有打开会话时能力未知，按「不支持」处理：不改任何状态，只回原值。
-    pub async fn set_title(
-        &self,
-        id: &str,
-        title: String,
-    ) -> Result<(String, ThreadTitleStatus), String> {
+    /// 只有 agent 接受改名才算成功（返回规范化后的标题）；没有打开会话 / agent 无
+    /// `session/set_title` 能力回 [`ResponseError::Unsupported`]，agent 调用失败已回滚则回
+    /// [`ResponseError::TitleRolledBack`]（带回滚后的标题）。
+    pub async fn set_title(&self, id: &str, title: String) -> Result<String, ResponseError> {
         let session = {
             let sessions = self.sessions.lock().await;
             sessions.get(id).map(|entry| entry.session.clone())
@@ -714,15 +712,21 @@ impl ThreadStore {
         let old = {
             let meta = self.meta.lock().expect("meta 锁被污染");
             let Some(summary) = meta.get(id) else {
-                return Err(format!("未知会话: {id}"));
+                return Err(ResponseError::NotFound {
+                    resource: ResourceKind::Thread,
+                    id: id.to_owned(),
+                });
             };
             summary.title.clone()
         };
+        let unsupported = || ResponseError::Unsupported {
+            detail: "该 agent 不支持标题同步".to_owned(),
+        };
         let Some(session) = session else {
-            return Ok((old.unwrap_or_default(), ThreadTitleStatus::Unsupported));
+            return Err(unsupported());
         };
         if !session.capabilities().capabilities().session().set_title() {
-            return Ok((old.unwrap_or_default(), ThreadTitleStatus::Unsupported));
+            return Err(unsupported());
         }
 
         // 先乐观写入并广播：别的客户端立刻看到新标题，agent 回来后纠正。
@@ -731,13 +735,15 @@ impl ThreadStore {
             Ok(normalized) => {
                 // agent 可能 trim / 截断，最终值以响应为准。
                 self.write_title(id, Some(normalized.clone()));
-                Ok((normalized, ThreadTitleStatus::Applied))
+                Ok(normalized)
             }
             Err(reason) => {
                 eprintln!("线程 {id} 改标题失败，回滚: {reason}");
                 let rolled_back = old.clone().unwrap_or_default();
                 self.write_title(id, old);
-                Ok((rolled_back, ThreadTitleStatus::RolledBack))
+                Err(ResponseError::TitleRolledBack {
+                    title: rolled_back,
+                })
             }
         }
     }
@@ -789,7 +795,7 @@ mod tests {
 
     use agent_client_protocol::v2::schema as v2;
     use agent_client_protocol::{Agent as AgentRole, Channel};
-    use aacode_contracts::{ServerFrame, StreamItem, ThreadStreamItem, ThreadTitleStatus};
+    use aacode_contracts::{ServerFrame, StreamItem, ThreadStreamItem};
     use aacode_rpc::StreamScope;
 
     use super::*;
@@ -994,12 +1000,14 @@ mod tests {
             .expect("建线程");
         store.handle(&id).await.expect("打开线程");
 
-        let (title, status) = store
+        let error = store
             .set_title(&id, "新标题".to_owned())
             .await
-            .expect("应当有应答");
-        assert_eq!(status, ThreadTitleStatus::Unsupported);
-        assert!(title.is_empty());
+            .expect_err("无能力应报「不支持」");
+        assert!(
+            matches!(error, ResponseError::Unsupported { .. }),
+            "应当是 Unsupported：{error:?}",
+        );
         assert!(
             store.summary(&id).expect("元信息").title.is_none(),
             "无能力时不能写 server 标题",

@@ -199,9 +199,9 @@ async fn wait_for_list(
                             ..
                         } => return Ok(clients),
                         ServerFrame::Response {
-                            result: ResponseResult::Error { message },
+                            result: ResponseResult::Error(error),
                             ..
-                        } => return Err(message),
+                        } => return Err(error.message()),
                         _ => {}
                     },
                     RuntimeEvent::Failed { reason } => return Err(reason),

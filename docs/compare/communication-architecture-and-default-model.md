@@ -67,10 +67,13 @@
    只需在 `ServerConfig` / `ServerConfigItem` 加字段/变体（运行时已有
    `Hub::publish_server_config` 支持下发）。
 
-   已补的一小块：`aacode_rpc::method` 的 `Method` trait 把**方法 → 应答类型**绑在编译期
+   已补的两块（对齐 `Rpc.make` 的「方法 → 成功 / 错误类型」声明）：
+   `aacode_rpc::method` 的 `Method` trait 把**方法 → 应答类型**绑在编译期
    （`RemoteConnection::call::<M>()` 直接拿到载荷，形状不符归 `RequestError::Malformed`），
-   先落了 `Auth` / `ThreadSetTitle` 两个样板。payload 仍是 `ClientMethod` 变体（其字段本身
-   就是类型检查），wire 协议不变；分发侧仍是 `ws.rs` 的 match。
+   已覆盖全部有载荷的方法 + Ack 型统一为 `()`；错误侧由 `ResponseError`
+   （`unauthenticated` / `not_found` / `unsupported` / `rejected` / `title_rolled_back` /
+   `internal`）取代原来的裸 `message: String`。payload 仍是 `ClientMethod` 变体
+   （其字段本身就是类型检查），wire 协议与 `ws.rs` 的 match 分发结构不变。
 2. **客户端能力开关不同**：t3code 的 subscribeServerConfig payload 有一组 opt-in
    开关（兼容老客户端）。aacode 是开发版、无存量用户（AGENTS.md 明确不做向后兼容），
    **不加这组开关**；新增字段直接进 Snapshot。

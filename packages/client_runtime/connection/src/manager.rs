@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use aacode_transport::{CommandSender, ConnectError, Endpoint, RemoteConnection};
 use aacode_contracts::{
-    ClientInfo, ClientKind, ClientMethod, ServerDescriptor, ServerFrame,
+    ClientInfo, ClientKind, ClientMethod, ResponseError, ServerDescriptor, ServerFrame,
 };
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
@@ -462,7 +462,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::MemoryStorage;
-    use aacode_contracts::{ClientRequest, ResponseResult};
+    use aacode_contracts::{ClientRequest, ResponseError, ResponseResult};
 
     #[derive(Debug, Clone)]
     enum Step {
@@ -513,7 +513,7 @@ mod tests {
             sender
                 .send(ServerFrame::Response {
                     request_id: 1,
-                    result: ResponseResult::Error { message },
+                    result: ResponseResult::Error(ResponseError::rejected(message)),
                 })
                 .expect("server 端事件通道已关闭");
         }
@@ -718,9 +718,9 @@ mod tests {
         connector.push_event(0, "boom".to_owned());
         match next_event(&mut events).await {
             Some(Event::Host(ServerFrame::Response {
-                result: ResponseResult::Error { message },
+                result: ResponseResult::Error(error),
                 ..
-            })) => assert_eq!(message, "boom"),
+            })) => assert_eq!(error.message(), "boom"),
             other => panic!("期望 Host，实际 {other:?}"),
         }
 

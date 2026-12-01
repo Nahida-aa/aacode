@@ -586,7 +586,7 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
             }
             ResponseResult::Ok { .. } => Ok(None),
             ResponseResult::Ack => Ok(None),
-            ResponseResult::Error { message } => Err(ConnectError::Rejected(message.clone())),
+            ResponseResult::Error(error) => Err(ConnectError::Rejected(error.message())),
         },
     }
 }
@@ -594,7 +594,7 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
 #[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
-    use aacode_contracts::{AuthPolicy, ServerChannel, ThreadTitleChanged, ThreadTitleStatus};
+    use aacode_contracts::{AuthPolicy, ServerChannel, ThreadTitleChanged};
     use aacode_rpc::method::ThreadSetTitle;
 
     /// 只用来构造 [`RemoteConnection`]：一条假连接，命令从 `outgoing` 收、应答直接灌进等待者。
@@ -626,7 +626,6 @@ mod tests {
         ResponseValue::ThreadTitleChanged(ThreadTitleChanged {
             thread_id: "t1".to_owned(),
             title: "新标题".to_owned(),
-            status: ThreadTitleStatus::Applied,
         })
     }
 
@@ -652,7 +651,6 @@ mod tests {
             .await
             .expect("形状对就应解出");
         assert_eq!(changed.title, "新标题");
-        assert_eq!(changed.status, ThreadTitleStatus::Applied);
         server.await.unwrap();
     }
 

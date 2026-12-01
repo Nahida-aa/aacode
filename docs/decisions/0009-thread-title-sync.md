@@ -129,3 +129,17 @@ aacode 用乐观写入 + agent 规范化回填，T3 完全本地）。
   失败路径必须可靠广播回滚，否则客户端会短暂显示错误标题。
 - 触发重新评估的条件：若未来 agent 侧标题会被外部频繁改写且客户端需要跟进，
   才考虑引入订阅 / 对账机制——届时另写 ADR 讨论，而不是在本决策上直接加定时器。
+
+## 实施记录（2026-12-02）
+
+链路已接通，**回执形状与上面「影响清单」的设想有一处不同**：回滚 / 不支持不再塞进
+成功载荷的三态字段，而是走类型化的错误通道（P1）：
+
+- 成功只表示 agent 接受了改名：`ResponseValue::ThreadTitleChanged { thread_id, title }`
+  （`title` 是 agent 规范化后的值）；
+- 回滚 → `ResponseError::TitleRolledBack { title }`（带回滚后的标题）；
+- 无能力 / 未连上会话 → `ResponseError::Unsupported { detail }`；
+- 未知会话 → `ResponseError::NotFound { resource: Thread, id }`。
+
+原 `ThreadTitleStatus { Applied, RolledBack, Unsupported }` 已删除。客户端按 `kind` 分支：
+桌面端把回滚 / 不支持当提示（不动线程状态），其它错误才把失败落到当前线程。

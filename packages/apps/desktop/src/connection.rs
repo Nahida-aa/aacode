@@ -11,8 +11,8 @@ use workspace::SidebarSide;
 
 use aacode_client_state::{EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription};
 use aacode_contracts::{
-    ClientKind, ClientMethod, Project, ResponseResult, ResponseValue, ServerFrame, ThreadEvent,
-    ThreadSnapshot,
+    ClientKind, ClientMethod, Project, ResponseError, ResponseResult, ResponseValue, ServerFrame,
+    ThreadEvent, ThreadSnapshot,
 };
 use aacode_connection::{
     ConnectRequest, ConnectionCatalog, ConnectionProfiles, ConnectionTarget, Credentials,
@@ -436,19 +436,27 @@ impl App {
             ResponseResult::Ok { value } => self.handle_response_value(value),
             // 修改类请求的应答：状态变化走壳 / 线程流，这里无事可做。
             ResponseResult::Ack => Task::none(),
-            // 请求失败只影响发起方，按普通错误提示处理。
-            ResponseResult::Error { message } => {
+            // 请求失败只影响发起方。按 `kind` 分流：改名回滚 / 能力不支持只是提示
+            // （标题与状态由壳流纠正），其它错误把失败落到当前线程上。
+            ResponseResult::Error(error) => {
                 // 导入浮层在等列表：清掉在飞标记，否则右栏会一直停在「Loading」。
                 // 错误帧不带 agent 归属，只能整批放掉（下次切 tab 会重新请求）。
                 if let Some(menu) = self.overlays.import_menu.as_mut() {
                     menu.pending.clear();
                 }
-                let text = format!("错误: {message}");
+                let text = error.message();
                 self.connection.status = text.clone();
-                if let Some(id) = self.sessions.current.clone() {
-                    self.set_thread_status(id, ThreadStatus::Failed);
+                match error {
+                    ResponseError::TitleRolledBack { .. } | ResponseError::Unsupported { .. } => {
+                        self.show_toast(aa_ui_iced::Toast::new(text))
+                    }
+                    _ => {
+                        if let Some(id) = self.sessions.current.clone() {
+                            self.set_thread_status(id, ThreadStatus::Failed);
+                        }
+                        self.show_error_toast(format!("错误: {text}"))
+                    }
                 }
-                self.show_error_toast(text)
             }
         }
     }
@@ -456,15 +464,16 @@ impl App {
     fn handle_response_value(&mut self, value: ResponseValue) -> Task<AppMessage> {
         match value {
             // 新建 / 分叉只回给发起方：补上壳、切过去并订阅它。
-            ResponseValue::ThreadCreated { thread_id, thread } => {
-                self.upsert_thread_shell(thread);
+            ResponseValue::ThreadCreated(created) => {
+                let thread_id = created.thread_id;
+                self.upsert_thread_shell(created.thread);
                 self.set_thread_status(thread_id.clone(), ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
                 self.activate_thread(thread_id)
             }
             // worktree 同样只回给发起方：切到新项目，再在当前 agent 下起一条新会话
             // （Zed `create_worktree_workspace` 也是打开新 workspace 后新建线程）。
-            ResponseValue::WorktreeCreated { project } => self.open_created_worktree(project),
+            ResponseValue::WorktreeCreated(created) => self.open_created_worktree(created.project),
             ResponseValue::AgentSessions(sessions) => {
                 // 导入浮层正在等列表：认领这一批到对应 agent 上，不打扰全局状态栏。
                 if let Some(menu) = self.overlays.import_menu.as_mut() && !menu.pending.is_empty() {
@@ -503,30 +512,22 @@ impl App {
                 self.connection.status = text.clone();
                 self.show_toast(aa_ui_iced::Toast::new(text))
             }
-            ResponseValue::Capabilities { agent, capabilities } => {
-                self.apply_agent_capabilities(agent, capabilities);
+            ResponseValue::Capabilities(capabilities) => {
+                self.apply_agent_capabilities(capabilities.agent, capabilities.capabilities);
                 Task::none()
             }
-            // 改名结果（只回发起方）：shell 流也会推同一状态，这里补上失败提示。
+            // 改名成功（只回发起方）：失败（回滚 / 不支持）走错误通道，见 `handle_response`。
             ResponseValue::ThreadTitleChanged(changed) => {
-                let thread_id = changed.thread_id;
-                let title = changed.title;
                 if let Some(session) = self
                     .sessions
                     .server_sessions
                     .iter_mut()
-                    .find(|session| session.thread_id == thread_id)
+                    .find(|session| session.thread_id == changed.thread_id)
                 {
-                    session.title = (!title.is_empty()).then_some(title);
+                    session.title = (!changed.title.is_empty()).then_some(changed.title);
                 }
                 self.rebuild_thread_groups();
-                match changed.status {
-                    aacode_contracts::ThreadTitleStatus::Applied => Task::none(),
-                    aacode_contracts::ThreadTitleStatus::RolledBack =>
-                        self.show_toast(aa_ui_iced::Toast::new("标题同步失败，已回滚".to_owned())),
-                    aacode_contracts::ThreadTitleStatus::Unsupported =>
-                        self.show_toast(aa_ui_iced::Toast::new("该 agent 不支持标题同步".to_owned())),
-                }
+                Task::none()
             }
             _ => Task::none(),
         }

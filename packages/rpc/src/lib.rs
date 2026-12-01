@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use aacode_contracts::{ResponseResult, ResponseValue};
+use aacode_contracts::{ResponseError, ResponseResult, ResponseValue};
 use tokio::sync::oneshot;
 
 /// 应答的两种形态：带载荷的 `Ok`，以及只表示「收到了」的 `Ack`。
@@ -41,7 +41,7 @@ impl Reply {
         match result {
             ResponseResult::Ok { value } => Ok(Self::Value(value)),
             ResponseResult::Ack => Ok(Self::Ack),
-            ResponseResult::Error { message } => Err(RequestError::Rejected(message)),
+            ResponseResult::Error(error) => Err(RequestError::Rejected(error)),
         }
     }
 
@@ -60,8 +60,8 @@ pub enum RequestError {
     Closed,
     /// server 没在期限内回这条请求。
     Timeout,
-    /// server 明确拒绝，`message` 是它给的分类/原因。
-    Rejected(String),
+    /// server 明确拒绝，`error` 是它的分类与理由，调用方可按 `kind` 分支。
+    Rejected(ResponseError),
     /// 应答形状与方法契约不符（见 [`Method`]）：两端契约漂移，不是 server 拒绝。
     Malformed(String),
 }
@@ -71,7 +71,7 @@ impl std::fmt::Display for RequestError {
         match self {
             Self::Closed => write!(formatter, "连接已关闭，请求未完成"),
             Self::Timeout => write!(formatter, "等待应答超时"),
-            Self::Rejected(message) => write!(formatter, "server 拒绝: {message}"),
+            Self::Rejected(error) => write!(formatter, "server 拒绝: {error}"),
             Self::Malformed(message) => write!(formatter, "应答不符合方法契约: {message}"),
         }
     }
@@ -209,10 +209,8 @@ mod tests {
             Ok(Reply::Ack)
         ));
         assert!(matches!(
-            Reply::from_result(ResponseResult::Error {
-                message: "no".into()
-            }),
-            Err(RequestError::Rejected(message)) if message == "no"
+            Reply::from_result(ResponseResult::Error(ResponseError::Unauthenticated)),
+            Err(RequestError::Rejected(ResponseError::Unauthenticated))
         ));
         assert!(matches!(
             Reply::from_result(ok()),

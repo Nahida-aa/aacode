@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aacode_contracts::{
     AuthFailure, AuthResult, ClientInfo, ClientKind, ClientMethod, ClientRequest, PROTOCOL_VERSION,
-    ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellStreamItem, StreamItem,
-    ThreadStreamItem,
+    ResourceKind, ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame,
+    ShellStreamItem, StreamItem, ThreadStreamItem,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -311,7 +311,7 @@ async fn unauthenticated_connection_gets_no_data() {
     let mut client = Client::connect(server.port).await;
 
     match client.request(ClientMethod::ThreadList).await {
-        ResponseResult::Error { message } => assert_eq!(message, "未认证"),
+        ResponseResult::Error(ResponseError::Unauthenticated) => {}
         other => panic!("未认证的连接不该拿到数据: {other:?}"),
     }
 
@@ -322,6 +322,44 @@ async fn unauthenticated_connection_gets_no_data() {
     assert_eq!(result.reason, Some(AuthFailure::InvalidPairingCode));
     assert!(result.client_id.is_none());
     assert!(result.client_token.is_none());
+}
+
+/// P1：失败按 `kind` 分类，客户端不必再靠文案判断（这里验「目标不存在」那两档）。
+#[tokio::test]
+async fn typed_errors_classify_missing_targets() {
+    let server = Server::start().await;
+    let mut client = Client::connect(server.port).await;
+    assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
+
+    match client
+        .request(ClientMethod::ThreadSetTitle {
+            thread_id: "missing".to_owned(),
+            title: "新标题".to_owned(),
+        })
+        .await
+    {
+        ResponseResult::Error(ResponseError::NotFound { resource, id }) => {
+            assert_eq!(resource, ResourceKind::Thread);
+            assert_eq!(id, "missing");
+        }
+        other => panic!("未知会话应回 NotFound: {other:?}"),
+    }
+
+    // 未知项目在建会话之前就被拦下（不需要 agent，也不该去拉起进程）。
+    match client
+        .request(ClientMethod::ThreadNew {
+            agent: "any".to_owned(),
+            project_id: "missing".to_owned(),
+            model: None,
+        })
+        .await
+    {
+        ResponseResult::Error(ResponseError::NotFound { resource, id }) => {
+            assert_eq!(resource, ResourceKind::Project);
+            assert_eq!(id, "missing");
+        }
+        other => panic!("未知项目应回 NotFound: {other:?}"),
+    }
 }
 
 /// R3 + R5 + R4：配对拿每客户端凭据 → 复用它重连 → 撤销后连接断开。

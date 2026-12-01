@@ -504,34 +504,123 @@ pub enum ServerFrame {
 pub enum ResponseResult {
     Ok { value: ResponseValue },
     Ack,
-    Error { message: String },
+    /// 失败。分类见 [`ResponseError`]：客户端按 `kind` 决定要不要重试 / 重新拉状态 /
+    /// 只提示，不再靠匹配文案。
+    Error(ResponseError),
 }
 
-/// 会话改名结果的三态（0009）。
-///
-/// 客户端收到后按 `status` 决定本地显示：`Applied` 用 `title`（agent 规范化后的最终值），
-/// `RolledBack` 用 `title`（改名前的旧值）并提示同步失败，`Unsupported` 保持原值并提示
-/// 该 ACP 不支持标题同步。
+/// 找不到的目标类别（`ResponseError::NotFound`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThreadTitleStatus {
-    /// agent 接受改名，`title` 是成功响应里的规范化值。
-    Applied,
-    /// agent 调用失败，服务端乐观写入已撤销，`title` 是改名前的旧值。
-    RolledBack,
-    /// agent 无 `session/set_title` 能力，未写 server / agent，`title` 是原值。
-    Unsupported,
+pub enum ResourceKind {
+    Thread,
+    Project,
+    Client,
+    Agent,
+}
+
+impl ResourceKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Thread => "会话",
+            Self::Project => "项目",
+            Self::Client => "客户端",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+/// 一元方法的失败分类（P1：错误类型化）。
+///
+/// 只在**分发边界能确定语义**的地方分类；store 返回的理由统一落
+/// [`ResponseError::Rejected`]，不靠匹配文案猜。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResponseError {
+    /// 还没认证就调了别的方法：先认证。
+    Unauthenticated,
+    /// 目标不存在：`id` 是客户端给的那个值。
+    NotFound { resource: ResourceKind, id: String },
+    /// 当前能力/状态不支持该操作（agent 没声明能力、会话还没连上等）。
+    Unsupported { detail: String },
+    /// server 拒绝执行，`detail` 是它给的理由（路径不存在、重名、写配置失败等）。
+    Rejected { detail: String },
+    /// 改名被 agent 拒绝，乐观写入已回滚；`title` 是回滚后的值。
+    TitleRolledBack { title: String },
+    /// server 内部不一致（缺元信息等）：不是调用方的问题。
+    Internal { detail: String },
+}
+
+impl ResponseError {
+    /// 给人看的文案。`kind` 才是给程序看的，这里只负责展示。
+    pub fn message(&self) -> String {
+        match self {
+            Self::Unauthenticated => "未认证".to_owned(),
+            Self::NotFound { resource, id } => format!("未知{}: {id}", resource.label()),
+            Self::Unsupported { detail } | Self::Rejected { detail } | Self::Internal { detail } => {
+                detail.clone()
+            }
+            Self::TitleRolledBack { title } => {
+                if title.is_empty() {
+                    "标题同步失败，已回滚".to_owned()
+                } else {
+                    format!("标题同步失败，已回滚为「{title}」")
+                }
+            }
+        }
+    }
+
+    /// store 给的理由（`String`）统一当「server 拒绝」：它们都是业务层的拒绝原因。
+    pub fn rejected(detail: impl Into<String>) -> Self {
+        Self::Rejected {
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ResponseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message())
+    }
+}
+
+/// 某 agent 声明的 ACP 能力（`Capabilities` 的应答）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentCapabilities {
+    pub agent: String,
+    pub capabilities: AcpConfigurationProbeResult,
+}
+
+/// 新建 / 分叉出来的线程。只有发起方收到，用来切过去并订阅。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadCreated {
+    pub thread_id: String,
+    pub thread: ThreadShell,
+}
+
+/// 目录浏览结果（供远程 GUI 选路径）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectEntries {
+    pub entries: Vec<ProjectEntry>,
+    pub truncated: bool,
+}
+
+/// worktree 已创建并登记成项目（只发给发起方）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorktreeCreated {
+    pub project: Project,
 }
 
 /// 改会话标题的应答载荷（只回给发起方）。
 ///
-/// 其它客户端的标题变化走壳流的 `thread.updated`；这里的 `status` 三态供发起方
-/// 处理乐观显示 / 回滚 / 降级。
+/// 其它客户端的标题变化走壳流的 `thread.updated`。agent 拒绝改名 / 不支持改名
+/// 不再塞进成功载荷：它们走错误通道（[`ResponseError::TitleRolledBack`] /
+/// [`ResponseError::Unsupported`]），客户端按 `kind` 分支。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThreadTitleChanged {
     pub thread_id: String,
+    /// agent 规范化后的最终标题（可能被 trim / 截断）。
     pub title: String,
-    pub status: ThreadTitleStatus,
 }
 
 /// 一元方法的返回值联合（每种方法只产生其一）。
@@ -547,29 +636,14 @@ pub enum ResponseValue {
     /// `/agents` 的应答：只是当前一份拷贝，**不要**拿它覆盖配置流的状态
     /// （配置流才是唯一权威来源，两者走不同队列可能乱序）。
     Agents(Vec<AgentDescriptor>),
-    Capabilities {
-        agent: String,
-        capabilities: AcpConfigurationProbeResult,
-    },
+    Capabilities(AgentCapabilities),
     AgentSessions(Vec<DiscoveredAgentSession>),
     Threads(Vec<ThreadShell>),
-    /// 新建 / 分叉出来的线程。只有发起方收到，用来切过去并订阅。
-    ThreadCreated {
-        thread_id: String,
-        thread: ThreadShell,
-    },
+    ThreadCreated(ThreadCreated),
     Imported(Vec<ImportedThread>),
     Projects(Vec<Project>),
-    ProjectEntries {
-        entries: Vec<ProjectEntry>,
-        truncated: bool,
-    },
-    /// worktree 已创建并登记成项目（只发给发起方）。
-    WorktreeCreated {
-        project: Project,
-    },
-    /// 改名的最终结果（只回给发起方）。其它客户端的标题变化走壳流的
-    /// `thread.updated`；这里的 `status` 三态供发起方处理乐观显示 / 回滚 / 降级。
+    ProjectEntries(ProjectEntries),
+    WorktreeCreated(WorktreeCreated),
     ThreadTitleChanged(ThreadTitleChanged),
 }
 

@@ -1146,9 +1146,15 @@ mod tests {
     fn worktree_created_switches_project_and_starts_thread() {
         let (mut app, mut rx) = connected_app();
         let _ = app.update(Message::Connection(connection::Message::Event(
-            response(aacode_contracts::ResponseValue::WorktreeCreated {
-                project: crate::overlays::test_project("p2", "nimble-sky", Some("nimble-sky")),
-            }),
+            response(aacode_contracts::ResponseValue::WorktreeCreated(
+                aacode_contracts::WorktreeCreated {
+                    project: crate::overlays::test_project(
+                        "p2",
+                        "nimble-sky",
+                        Some("nimble-sky"),
+                    ),
+                },
+            )),
         )));
 
         assert_eq!(app.projects.current.as_deref(), Some("p2"), "应切到新项目");

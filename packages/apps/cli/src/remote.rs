@@ -130,7 +130,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteEvent::Host(ServerFrame::Response { result, .. }) => match result {
                         // 修改类方法只回 Ack：结果靠流里的增量体现。
                         ResponseResult::Ack => {}
-                        ResponseResult::Error { message } => eprintln!("error: {message}"),
+                        ResponseResult::Error(error) => eprintln!("error: {error}"),
                         ResponseResult::Ok { value } => match value {
                             // 握手（Auth）已经由 aacode_transport 消费；客户端管理在 `aacode-cli clients`。
                             ResponseValue::Auth(_) | ResponseValue::Clients(_) => {}
@@ -148,20 +148,22 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 state.set_projects(projects);
                                 print_projects(state.shell().projects());
                             }
-                            ResponseValue::ProjectEntries { entries, truncated } => {
-                                for entry in &entries {
+                            ResponseValue::ProjectEntries(browse) => {
+                                for entry in &browse.entries {
                                     eprintln!("  [{}] {}", entry.kind, entry.path);
                                 }
-                                if truncated {
+                                if browse.truncated {
                                     eprintln!("  ... 结果已截断");
                                 }
                             }
-                            ResponseValue::ThreadCreated { thread_id, thread } => {
+                            ResponseValue::ThreadCreated(created) => {
                                 // v4 只把新建/分叉的应答发给发起方，所以收到它就一定是自己发起的。
+                                let thread = &created.thread;
                                 eprintln!("已创建会话 {} ({} / {}){}",
                                     thread.thread_id, thread.agent, thread.cwd,
                                     if thread.archived { " [归档]" } else { "" });
                                 // 线程表由壳流的 `thread.updated` 补齐，这里只管切过去。
+                                let thread_id = created.thread_id;
                                 current_thread = Some(thread_id.clone());
                                 eprintln!("当前: {thread_id}");
                                 send(state.thread_subscription(&thread_id).to_method())?;
@@ -174,7 +176,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                         item.thread_id, item.cwd);
                                 }
                             }
-                            ResponseValue::Capabilities { agent, capabilities } => {
+                            ResponseValue::Capabilities(found) => {
+                                let agent = &found.agent;
+                                let capabilities = &found.capabilities;
                                 let yes = |value: bool| if value { "是" } else { "否" };
                                 let init = &capabilities.initialize_response;
                                 let sessions = init.capabilities().session();
@@ -206,7 +210,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 agent_sessions = sessions;
                                 eprintln!("输入序号导入，其它输入取消：");
                             }
-                            ResponseValue::WorktreeCreated { project } => {
+                            ResponseValue::WorktreeCreated(created) => {
+                                let project = &created.project;
                                 eprintln!("worktree 已创建：{} ({})", project.title, project.path);
                                 // 项目表由壳流的 `project.updated` 更新，不用再拉一次列表。
                             }

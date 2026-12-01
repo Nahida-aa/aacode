@@ -361,8 +361,8 @@ impl App {
         match frame {
             ServerFrame::Response { result, .. } => match result {
                 ResponseResult::Ack => Task::none(),
-                ResponseResult::Error { message } => {
-                    self.notice = Some(message);
+                ResponseResult::Error(error) => {
+                    self.notice = Some(error.message());
                     Task::none()
                 }
                 ResponseResult::Ok { value } => self.on_value(value),
@@ -378,12 +378,12 @@ impl App {
             // `/agents` 类查询的应答：只展示，不写投影（配置流才是权威来源）。
             ResponseValue::Agents(_) => {}
             ResponseValue::Projects(projects) => self.projection.set_projects(projects),
-            ResponseValue::ThreadCreated { thread_id, .. } => {
-                self.selected = Some(thread_id.clone());
+            ResponseValue::ThreadCreated(created) => {
+                self.selected = Some(created.thread_id.clone());
                 self.draft.clear();
                 self.notice = None;
                 // 新建后立刻订阅它的线程流：条目只从流来。
-                return self.resubscribe_thread(&thread_id);
+                return self.resubscribe_thread(&created.thread_id);
             }
             // 模型选择、导入、worktree、客户端管理等桌面端能力 Web 首版不展示。
             _ => {}
