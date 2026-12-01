@@ -66,6 +66,11 @@
    的分层，与 Zed `proto` + `rpc` 同构。**保留现状**：引入默认模型不需要换 RPC 框架，
    只需在 `ServerConfig` / `ServerConfigItem` 加字段/变体（运行时已有
    `Hub::publish_server_config` 支持下发）。
+
+   已补的一小块：`aacode_rpc::method` 的 `Method` trait 把**方法 → 应答类型**绑在编译期
+   （`RemoteConnection::call::<M>()` 直接拿到载荷，形状不符归 `RequestError::Malformed`），
+   先落了 `Auth` / `ThreadSetTitle` 两个样板。payload 仍是 `ClientMethod` 变体（其字段本身
+   就是类型检查），wire 协议不变；分发侧仍是 `ws.rs` 的 match。
 2. **客户端能力开关不同**：t3code 的 subscribeServerConfig payload 有一组 opt-in
    开关（兼容老客户端）。aacode 是开发版、无存量用户（AGENTS.md 明确不做向后兼容），
    **不加这组开关**；新增字段直接进 Snapshot。
