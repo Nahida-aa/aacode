@@ -15,10 +15,17 @@ use std::sync::Arc;
 
 use acp_runtime::SessionInput;
 use aacode_contracts::{
-    AgentCapabilities, ClientMethod, ClientRequest, Project, ProjectEntries, ResourceKind,
-    ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellEvent,
-    ShellSnapshot, ShellStreamItem, StreamItem, ThreadCreated, ThreadLocation, ThreadSnapshot,
-    ThreadStreamItem, ThreadTitleChanged, WorktreeCreated,
+    AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
+    AuthRequest, CancelRequest, CapabilitiesRequest, ClientMethod, ClientRequest,
+    ClientRevokeRequest, ConfigOptionSetRequest, ElicitationDecideRequest,
+    PermissionDecideRequest, Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries,
+    ProjectRemoveRequest, ProjectUpdateRequest, PromptRequest, ResourceKind, ResponseError,
+    ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellEvent, ShellSnapshot,
+    ShellStreamItem, StreamItem, SubscribeShellRequest, SubscribeThreadRequest, ThreadCloseRequest,
+    ThreadCreated,
+    ThreadForkRequest, ThreadImportRequest, ThreadLocation, ThreadNewRequest, ThreadSetTitleRequest,
+    ThreadSnapshot, ThreadStreamItem, ThreadTitleChanged, UnsubscribeRequest, WorktreeCreateRequest,
+    WorktreeCreated,
 };
 use aacode_rpc::{Hub, StreamScope, can_resume_shell, can_resume_thread};
 use aacode_worktree::{create_linked_worktree, repository_summary};
@@ -92,10 +99,14 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
                     else { continue };
                 match method {
                     // 一条连接只认证一次：重复认证不会刷新凭据，也不该再消耗配对码。
-                    ClientMethod::Auth { .. } if connection.is_some() => {
+                    ClientMethod::Auth(_) if connection.is_some() => {
                         respond(&state, connection, &local, request_id, ResponseResult::Ack);
                     }
-                    ClientMethod::Auth { credential, client, cwd } => {
+                    ClientMethod::Auth(AuthRequest {
+                        credential,
+                        client,
+                        cwd,
+                    }) => {
                         // 三条入口：本机引导凭据 → 已登记凭据 → 一次性配对码。
                         let AuthAttempt { outcome, renewed_code } =
                             state.auth.authenticate(&credential, &client, peer);
@@ -240,13 +251,13 @@ async fn dispatch(
 
     Some(match method {
         // Auth 在上面已经处理过；这里不可能出现。
-        ClientMethod::Auth { .. } => Ack,
+        ClientMethod::Auth(_) => Ack,
 
         // —— 流 ——
-        ClientMethod::SubscribeShell {
+        ClientMethod::SubscribeShell(SubscribeShellRequest {
             after_sequence,
             request_completion_marker,
-        } => {
+        }) => {
             subscribe_shell(
                 state,
                 connection,
@@ -257,11 +268,11 @@ async fn dispatch(
             .await;
             return None;
         }
-        ClientMethod::SubscribeThread {
+        ClientMethod::SubscribeThread(SubscribeThreadRequest {
             thread_id,
             after_sequence,
             request_completion_marker,
-        } => {
+        }) => {
             subscribe_thread(
                 state,
                 connection,
@@ -286,7 +297,7 @@ async fn dispatch(
             }
             return None;
         }
-        ClientMethod::Unsubscribe { stream } => {
+        ClientMethod::Unsubscribe(UnsubscribeRequest { stream }) => {
             state.hub.unsubscribe(connection, stream);
             Ack
         }
@@ -294,7 +305,7 @@ async fn dispatch(
         ClientMethod::ClientList => OkResponse {
             value: ResponseValue::Clients(state.auth.clients()),
         },
-        ClientMethod::ClientRevoke { client_id: target } => {
+        ClientMethod::ClientRevoke(ClientRevokeRequest { client_id: target }) => {
             // 撤销会通知该客户端的现有连接断开；其它客户端不受影响（R4）。
             match state.auth.revoke(&target) {
                 Ok(clients) => OkResponse {
@@ -313,7 +324,11 @@ async fn dispatch(
                 value: ResponseValue::Agents(agents),
             }
         }
-        ClientMethod::AgentAdd { command, args, name } => {
+        ClientMethod::AgentAdd(AgentAddRequest {
+            command,
+            args,
+            name,
+        }) => {
             match state.agents.add_local(command, args, name) {
                 Ok(changed) => {
                     publish_agents(state, changed);
@@ -323,7 +338,7 @@ async fn dispatch(
                 Err(message) => Error(ResponseError::rejected(message)),
             }
         }
-        ClientMethod::AgentProviderInstancesSet { instances } => {
+        ClientMethod::AgentProviderInstancesSet(AgentProviderInstancesSetRequest { instances }) => {
             // 全量替换：校验 + 写回 settings.jsonc，然后整体广播。
             match state.agents.set(instances) {
                 Ok(changed) => {
@@ -335,7 +350,7 @@ async fn dispatch(
                 Err(message) => Error(ResponseError::rejected(message)),
             }
         }
-        ClientMethod::Capabilities { agent } => {
+        ClientMethod::Capabilities(CapabilitiesRequest { agent }) => {
             // 走缓存：命中（签名一致 + TTL 内）直接回，否则 probe 并写回。
             // 模型列表只来自 agent 自己的 configOptions（严格 ACP），不用 manifest 兜底。
             let result = match state.agents.spec(&agent) {
@@ -352,10 +367,10 @@ async fn dispatch(
                 Err(message) => Error(ResponseError::rejected(message)),
             }
         }
-        ClientMethod::ThreadFork {
+        ClientMethod::ThreadFork(ThreadForkRequest {
             agent,
             parent_thread_id,
-        } => {
+        }) => {
             let capabilities = match state.agents.capabilities(&agent).await {
                 Ok(capabilities) => capabilities,
                 Err(message) => return Some(Error(ResponseError::rejected(message))),
@@ -408,13 +423,17 @@ async fn dispatch(
                 }),
             }
         }
-        ClientMethod::AgentListSessions { agents } => match state.agents.list_sessions(&agents).await {
+        ClientMethod::AgentListSessions(AgentListSessionsRequest { agents }) => match state
+            .agents
+            .list_sessions(&agents)
+            .await
+        {
             Ok(sessions) => OkResponse {
                 value: ResponseValue::AgentSessions(sessions),
             },
             Err(message) => Error(ResponseError::rejected(message)),
         },
-        ClientMethod::ThreadImport { selections } => {
+        ClientMethod::ThreadImport(ThreadImportRequest { selections }) => {
             let resolved = match state.agents.resolve_import(&selections).await {
                 Ok(resolved) => resolved,
                 Err(message) => return Some(Error(ResponseError::rejected(message))),
@@ -466,25 +485,25 @@ async fn dispatch(
         ClientMethod::ProjectList => OkResponse {
             value: ResponseValue::Projects(projects_with_repositories(state).await),
         },
-        ClientMethod::ProjectAdd { path, title } => match state.projects.add(&path, title) {
+        ClientMethod::ProjectAdd(ProjectAddRequest { path, title }) => match state.projects.add(&path, title) {
             Ok(project) => {
                 publish_project(state, project).await;
                 Ack
             }
             Err(message) => Error(ResponseError::rejected(message)),
         },
-        ClientMethod::ProjectUpdate { id, title } => match state.projects.update(&id, title) {
+        ClientMethod::ProjectUpdate(ProjectUpdateRequest { id, title }) => match state.projects.update(&id, title) {
             Ok(project) => {
                 publish_project(state, project).await;
                 Ack
             }
             Err(message) => Error(ResponseError::rejected(message)),
         },
-        ClientMethod::WorktreeCreate {
+        ClientMethod::WorktreeCreate(WorktreeCreateRequest {
             project_id,
             name,
             base_branch,
-        } => {
+        }) => {
             let Some(source) = state.projects.get(&project_id) else {
                 return not_found(ResourceKind::Project, project_id);
             };
@@ -505,14 +524,14 @@ async fn dispatch(
                 Err(message) => Error(ResponseError::rejected(message)),
             }
         }
-        ClientMethod::ProjectRemove { id } => match state.projects.remove(&id) {
+        ClientMethod::ProjectRemove(ProjectRemoveRequest { id }) => match state.projects.remove(&id) {
             Ok(()) => {
                 publish_shell(state, ShellEvent::ProjectRemoved { project_id: id });
                 Ack
             }
             Err(message) => Error(ResponseError::rejected(message)),
         },
-        ClientMethod::ProjectBrowse { path } => match state.projects.browse(&path) {
+        ClientMethod::ProjectBrowse(ProjectBrowseRequest { path }) => match state.projects.browse(&path) {
             Ok((entries, truncated)) => OkResponse {
                 value: ResponseValue::ProjectEntries(ProjectEntries {
                     entries,
@@ -521,11 +540,11 @@ async fn dispatch(
             },
             Err(message) => Error(ResponseError::rejected(message)),
         },
-        ClientMethod::ThreadNew {
+        ClientMethod::ThreadNew(ThreadNewRequest {
             agent,
             project_id,
             model,
-        } => {
+        }) => {
             // cwd 从项目取，客户端不给裸路径。
             let Some(project) = state.projects.get(&project_id) else {
                 return not_found(ResourceKind::Project, project_id);
@@ -551,11 +570,11 @@ async fn dispatch(
                 }),
             }
         }
-        ClientMethod::Prompt {
+        ClientMethod::Prompt(PromptRequest {
             thread_id,
             text,
             steer,
-        } => {
+        }) => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let input = if steer {
                     SessionInput::steer(text)
@@ -566,7 +585,7 @@ async fn dispatch(
             }
             Ack
         }
-        ClientMethod::ThreadSetTitle { thread_id, title } => {
+        ClientMethod::ThreadSetTitle(ThreadSetTitleRequest { thread_id, title }) => {
             match state.threads.set_title(&thread_id, title).await {
                 // 0009：能力检测、乐观写入与回填/回滚都在 store 里完成；
                 // 只有 agent 接受改名才算成功，回滚 / 不支持走错误通道。
@@ -579,7 +598,7 @@ async fn dispatch(
                 Err(error) => Error(error),
             }
         }
-        ClientMethod::ThreadClose { thread_id } => {
+        ClientMethod::ThreadClose(ThreadCloseRequest { thread_id }) => {
             // 先取元信息：删除后列表里就没有它了，壳流要用它标 location。
             let summary = state.threads.summary(&thread_id);
             // drop handle（关闭 input_tx/decision_tx）→ session loop 退出 →
@@ -596,31 +615,31 @@ async fn dispatch(
             }
             Ack
         }
-        ClientMethod::ConfigOptionSet { thread_id, choice } => {
+        ClientMethod::ConfigOptionSet(ConfigOptionSetRequest { thread_id, choice }) => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.config_tx.send(choice);
             }
             Ack
         }
-        ClientMethod::Cancel { thread_id } => {
+        ClientMethod::Cancel(CancelRequest { thread_id }) => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.cancel_tx.send(());
             }
             Ack
         }
-        ClientMethod::PermissionDecide {
+        ClientMethod::PermissionDecide(PermissionDecideRequest {
             thread_id,
             decision,
-        } => {
+        }) => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.permission_tx.send(decision);
             }
             Ack
         }
-        ClientMethod::ElicitationDecide {
+        ClientMethod::ElicitationDecide(ElicitationDecideRequest {
             thread_id,
             decision,
-        } => {
+        }) => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.elicitation_tx.send(decision);
             }

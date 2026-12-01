@@ -359,13 +359,15 @@ impl App {
         else {
             return;
         };
-        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
-            thread_id,
-            choice: acp_types::ConfigOptionChoice {
-                config_id,
-                value: acp_types::ConfigOptionValueChoice::Id { value },
+        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet(
+            aacode_contracts::ConfigOptionSetRequest {
+                thread_id,
+                choice: acp_types::ConfigOptionChoice {
+                    config_id,
+                    value: acp_types::ConfigOptionValueChoice::Id { value },
+                },
             },
-        });
+        ));
     }
 
     /// 直接按 config_id 发一个 value id 选择（overflow 菜单里 Select option 用）。
@@ -373,13 +375,15 @@ impl App {
         let Some(thread_id) = self.sessions.current.clone() else {
             return;
         };
-        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
-            thread_id,
-            choice: acp_types::ConfigOptionChoice {
-                config_id: config_id.to_owned(),
-                value: acp_types::ConfigOptionValueChoice::Id { value },
+        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet(
+            aacode_contracts::ConfigOptionSetRequest {
+                thread_id,
+                choice: acp_types::ConfigOptionChoice {
+                    config_id: config_id.to_owned(),
+                    value: acp_types::ConfigOptionValueChoice::Id { value },
+                },
             },
-        });
+        ));
     }
 
     /// 直接按 config_id 发一个 Boolean 选择（overflow 菜单用；值由调用方给出）。
@@ -387,13 +391,15 @@ impl App {
         let Some(thread_id) = self.sessions.current.clone() else {
             return;
         };
-        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet {
-            thread_id,
-            choice: acp_types::ConfigOptionChoice {
-                config_id: config_id.to_owned(),
-                value: acp_types::ConfigOptionValueChoice::Boolean { value },
+        self.send_method(aacode_contracts::ClientMethod::ConfigOptionSet(
+            aacode_contracts::ConfigOptionSetRequest {
+                thread_id,
+                choice: acp_types::ConfigOptionChoice {
+                    config_id: config_id.to_owned(),
+                    value: acp_types::ConfigOptionValueChoice::Boolean { value },
+                },
             },
-        });
+        ));
     }
 
     fn update_agent_panel(&mut self, message: acp_ui::Message) -> Task<Message> {
@@ -454,7 +460,9 @@ impl App {
             }
             acp_ui::Message::StopGeneration => {
                 if let Some(thread_id) = self.sessions.current.clone() {
-                    self.send_method(aacode_contracts::ClientMethod::Cancel { thread_id });
+                    self.send_method(aacode_contracts::ClientMethod::Cancel(
+                        aacode_contracts::CancelRequest { thread_id },
+                    ));
                 }
                 Task::none()
             }
@@ -909,7 +917,9 @@ mod tests {
         assert!(
             matches!(
                 rx.try_recv(),
-                Ok(aacode_contracts::ClientMethod::AgentListSessions { agents })
+                Ok(aacode_contracts::ClientMethod::AgentListSessions(
+                    aacode_contracts::AgentListSessionsRequest { agents }
+                ))
                     if agents == vec!["fake".to_owned()]
             ),
             "应只问选中的那个 agent"
@@ -929,7 +939,9 @@ mod tests {
         assert!(
             matches!(
                 rx.try_recv(),
-                Ok(aacode_contracts::ClientMethod::AgentListSessions { agents })
+                Ok(aacode_contracts::ClientMethod::AgentListSessions(
+                    aacode_contracts::AgentListSessionsRequest { agents }
+                ))
                     if agents == vec!["other".to_owned()]
             ),
             "切到没拉过的 tab 应发请求"
@@ -988,7 +1000,9 @@ mod tests {
         assert!(
             matches!(
                 rx.try_recv(),
-                Ok(aacode_contracts::ClientMethod::ThreadImport { selections })
+                Ok(aacode_contracts::ClientMethod::ThreadImport(
+                    aacode_contracts::ThreadImportRequest { selections }
+                ))
                     if selections.len() == 1
                         && selections[0].agent == "fake"
                         && selections[0].session_ids.is_empty()
@@ -1131,7 +1145,10 @@ mod tests {
         assert!(app.overlays.new_thread_menu.is_none(), "选择后菜单应关闭");
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMethod::ThreadNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMethod::ThreadNew(
+                aacode_contracts::ThreadNewRequest { agent, project_id, .. },
+            ) = message
+            {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p1");
                 found = true;
@@ -1170,7 +1187,10 @@ mod tests {
 
         let mut found = false;
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMethod::ThreadNew { agent, project_id, .. } = message {
+            if let aacode_contracts::ClientMethod::ThreadNew(
+                aacode_contracts::ThreadNewRequest { agent, project_id, .. },
+            ) = message
+            {
                 assert_eq!(agent, "fake");
                 assert_eq!(project_id, "p2");
                 found = true;
@@ -1371,11 +1391,13 @@ mod tests {
         )));
         assert!(matches!(
             outgoing.try_recv(),
-            Ok(aacode_contracts::ClientMethod::SubscribeThread {
-                thread_id,
-                after_sequence: Some(3),
-                ..
-            }) if thread_id == "s1"
+            Ok(aacode_contracts::ClientMethod::SubscribeThread(
+                aacode_contracts::SubscribeThreadRequest {
+                    thread_id,
+                    after_sequence: Some(3),
+                    ..
+                }
+            )) if thread_id == "s1"
         ));
         assert_eq!(
             app.sessions.statuses.get("s1"),
@@ -1467,8 +1489,9 @@ mod tests {
         )));
         assert!(matches!(
             outgoing.try_recv(),
-            Ok(aacode_contracts::ClientMethod::ConfigOptionSet { thread_id, choice })
-                if thread_id == "s1"
+            Ok(aacode_contracts::ClientMethod::ConfigOptionSet(
+                aacode_contracts::ConfigOptionSetRequest { thread_id, choice }
+            )) if thread_id == "s1"
                     && choice.config_id == "custom.verbose"
                     && choice.value == acp_types::ConfigOptionValueChoice::Boolean { value: true }
         ));
@@ -1486,7 +1509,9 @@ mod tests {
         }));
         let sent = outgoing.try_recv().expect("应发出 ConfigOptionSet");
         match sent {
-            aacode_contracts::ClientMethod::ConfigOptionSet { thread_id, choice } => {
+            aacode_contracts::ClientMethod::ConfigOptionSet(
+                aacode_contracts::ConfigOptionSetRequest { thread_id, choice },
+            ) => {
                 assert_eq!(thread_id, "s1");
                 assert_eq!(choice.config_id, "custom.mode");
                 assert_eq!(

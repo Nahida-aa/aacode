@@ -11,9 +11,11 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aacode_contracts::{
-    AuthFailure, AuthResult, ClientInfo, ClientKind, ClientMethod, ClientRequest, PROTOCOL_VERSION,
-    ResourceKind, ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame,
-    ShellStreamItem, StreamItem, ThreadStreamItem,
+    AuthFailure, AuthRequest, AuthResult, ClientInfo, ClientKind, ClientMethod, ClientRequest,
+    ClientRevokeRequest, PROTOCOL_VERSION, ProjectAddRequest, ProjectRemoveRequest, ResourceKind,
+    ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellStreamItem,
+    StreamItem, SubscribeShellRequest, SubscribeThreadRequest, ThreadNewRequest,
+    ThreadSetTitleRequest, ThreadStreamItem, UnsubscribeRequest,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -238,11 +240,11 @@ fn client_info(label: &str) -> ClientInfo {
 }
 
 fn auth(credential: &str, label: &str) -> ClientMethod {
-    ClientMethod::Auth {
+    ClientMethod::Auth(AuthRequest {
         credential: credential.to_owned(),
         client: client_info(label),
         cwd: None,
-    }
+    })
 }
 
 async fn authenticate(client: &mut Client, credential: &str, label: &str) -> AuthResult {
@@ -293,10 +295,10 @@ async fn server_config_stream_pushes_agent_list() {
 
     // 与壳流互不影响：配置流订阅后，壳订阅仍按自己的快照/序号走。
     client
-        .send(ClientMethod::SubscribeShell {
+        .send(ClientMethod::SubscribeShell(SubscribeShellRequest {
             after_sequence: None,
             request_completion_marker: None,
-        })
+        }))
         .await;
     assert!(matches!(
         client.next_shell().await,
@@ -332,10 +334,10 @@ async fn typed_errors_classify_missing_targets() {
     assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
 
     match client
-        .request(ClientMethod::ThreadSetTitle {
+        .request(ClientMethod::ThreadSetTitle(ThreadSetTitleRequest {
             thread_id: "missing".to_owned(),
             title: "新标题".to_owned(),
-        })
+        }))
         .await
     {
         ResponseResult::Error(ResponseError::NotFound { resource, id }) => {
@@ -347,11 +349,11 @@ async fn typed_errors_classify_missing_targets() {
 
     // 未知项目在建会话之前就被拦下（不需要 agent，也不该去拉起进程）。
     match client
-        .request(ClientMethod::ThreadNew {
+        .request(ClientMethod::ThreadNew(ThreadNewRequest {
             agent: "any".to_owned(),
             project_id: "missing".to_owned(),
             model: None,
-        })
+        }))
         .await
     {
         ResponseResult::Error(ResponseError::NotFound { resource, id }) => {
@@ -386,11 +388,11 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
 
     // 订阅一个还没连 agent 的线程：先快照（空条目、序号 0），再 Synchronized。
     first
-        .send(ClientMethod::SubscribeThread {
+        .send(ClientMethod::SubscribeThread(SubscribeThreadRequest {
             thread_id: "s1".to_owned(),
             after_sequence: None,
             request_completion_marker: Some(true),
-        })
+        }))
         .await;
     let (thread_id, item) = first.next_thread().await;
     assert_eq!(thread_id, "s1");
@@ -423,9 +425,9 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
 
     // 撤销：登记表置撤销时间，并断开该客户端的所有连接（R4）。
     match first
-        .request(ClientMethod::ClientRevoke {
+        .request(ClientMethod::ClientRevoke(ClientRevokeRequest {
             client_id: client_id.clone(),
-        })
+        }))
         .await
     {
         ResponseResult::Ok {
@@ -458,10 +460,10 @@ async fn shell_subscription_snapshot_increment_and_resume() {
 
     // 1) 首次订阅：快照 + Synchronized，快照序号就是起点。
     let shell_stream = client
-        .send(ClientMethod::SubscribeShell {
+        .send(ClientMethod::SubscribeShell(SubscribeShellRequest {
             after_sequence: None,
             request_completion_marker: Some(true),
-        })
+        }))
         .await;
     let snapshot_sequence = match client.next_shell().await {
         ShellStreamItem::Snapshot { snapshot } => {
@@ -479,10 +481,10 @@ async fn shell_subscription_snapshot_increment_and_resume() {
     // 2) 加项目：状态变化从壳流来（应答只有 Ack）。
     let project_dir = temp_project_dir();
     match client
-        .request(ClientMethod::ProjectAdd {
+        .request(ClientMethod::ProjectAdd(ProjectAddRequest {
             path: project_dir.to_string_lossy().into_owned(),
             title: Some("ws 测试".to_owned()),
-        })
+        }))
         .await
     {
         ResponseResult::Ack => {}
@@ -499,15 +501,13 @@ async fn shell_subscription_snapshot_increment_and_resume() {
 
     // 3) 带着游标续传：已经追平，所以不会重发旧增量；之后的事件接着来。
     client
-        .send(ClientMethod::SubscribeShell {
+        .send(ClientMethod::SubscribeShell(SubscribeShellRequest {
             after_sequence: Some(first_sequence),
             request_completion_marker: None,
-        })
+        }))
         .await;
     match client
-        .request(ClientMethod::ProjectRemove {
-            id: project_id,
-        })
+        .request(ClientMethod::ProjectRemove(ProjectRemoveRequest { id: project_id }))
         .await
     {
         ResponseResult::Ack => {}
@@ -522,10 +522,10 @@ async fn shell_subscription_snapshot_increment_and_resume() {
 
     // 4) 游标超前（例如客户端来自另一个进程）：重放不了，回 snapshot-required。
     client
-        .send(ClientMethod::SubscribeShell {
+        .send(ClientMethod::SubscribeShell(SubscribeShellRequest {
             after_sequence: Some(9_999),
             request_completion_marker: None,
-        })
+        }))
         .await;
     assert!(matches!(
         client.next_shell().await,
@@ -534,11 +534,11 @@ async fn shell_subscription_snapshot_increment_and_resume() {
 
     // 5) 线程流同理：未知线程 + 超前游标 → snapshot-required。
     client
-        .send(ClientMethod::SubscribeThread {
+        .send(ClientMethod::SubscribeThread(SubscribeThreadRequest {
             thread_id: "s1".to_owned(),
             after_sequence: Some(42),
             request_completion_marker: None,
-        })
+        }))
         .await;
     let (thread_id, item) = client.next_thread().await;
     assert_eq!(thread_id, "s1");
@@ -546,9 +546,9 @@ async fn shell_subscription_snapshot_increment_and_resume() {
 
     // 6) 退订是幂等的，退订后一元命令照常可用。
     client
-        .send(ClientMethod::Unsubscribe {
+        .send(ClientMethod::Unsubscribe(UnsubscribeRequest {
             stream: shell_stream,
-        })
+        }))
         .await;
     assert!(matches!(
         client.request(ClientMethod::ClientList).await,

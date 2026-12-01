@@ -161,114 +161,255 @@ pub struct ClientSummary {
     pub revoked_at: Option<String>,
 }
 
+/// `SubscribeShell` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscribeShellRequest {
+    /// `None`：先回 `Snapshot`，之后是增量；`Some(after)`：尽量只发 `after` 之后的增量。
+    /// 重放不了（缺口太大 / 已被裁剪 / 游标超前）时 server 回 `snapshot-required`。
+    pub after_sequence: Option<u64>,
+    /// 快照/重放发完后是否补一条 `synchronized`（客户端据此知道已追平）。
+    pub request_completion_marker: Option<bool>,
+}
+
+/// `SubscribeThread` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscribeThreadRequest {
+    pub thread_id: String,
+    /// 该线程自己的序号游标；语义同 [`SubscribeShellRequest::after_sequence`]。
+    pub after_sequence: Option<u64>,
+    pub request_completion_marker: Option<bool>,
+}
+
+/// `Unsubscribe` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnsubscribeRequest {
+    /// 发起订阅时的 `request_id`。
+    pub stream: u64,
+}
+
+/// `Auth` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthRequest {
+    /// 配对码 / 本机引导令牌 / 之前下发的客户端凭据。
+    pub credential: String,
+    pub client: ClientInfo,
+    /// 同设备时用作默认 cwd；server 校验（绝对路径且存在）后才采纳。
+    pub cwd: Option<String>,
+}
+
+/// `ClientRevoke` 的请求载荷：撤销后该客户端现有连接被断开，后续重连失败（R4）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientRevokeRequest {
+    pub client_id: String,
+}
+
+/// `AgentAdd` 的请求载荷：运行时添加一个未注册的 ACP agent。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentAddRequest {
+    pub command: String,
+    pub args: Vec<String>,
+    pub name: Option<String>,
+}
+
+/// `AgentProviderInstancesSet` 的请求载荷：全量替换 agent provider 实例
+/// （写回 settings.jsonc 的 `agent_provider_instances` 段并重新解析）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentProviderInstancesSetRequest {
+    pub instances: Vec<AgentProviderInstance>,
+}
+
+/// `Capabilities` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapabilitiesRequest {
+    pub agent: String,
+}
+
+/// `ThreadFork` 的请求载荷（agent 必须声明 fork 能力）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadForkRequest {
+    pub agent: String,
+    pub parent_thread_id: String,
+}
+
+/// `AgentListSessions` 的请求载荷（`agents` 为空 = 全部）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentListSessionsRequest {
+    pub agents: Vec<String>,
+}
+
+/// `ThreadImport` 的请求载荷：`thread_ids` 为空 = 该 agent 的全部会话；
+/// `selections` 为空 = 所有 agent 的全部会话。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadImportRequest {
+    pub selections: Vec<ImportSelection>,
+}
+
+/// `ThreadNew` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadNewRequest {
+    pub agent: String,
+    pub project_id: String,
+    pub model: Option<String>,
+}
+
+/// `ProjectAdd` 的请求载荷（`path` 在 server 所在设备上校验）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectAddRequest {
+    pub path: String,
+    pub title: Option<String>,
+}
+
+/// `ProjectUpdate` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectUpdateRequest {
+    pub id: String,
+    pub title: String,
+}
+
+/// `ProjectRemove` 的请求载荷（不删磁盘目录）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectRemoveRequest {
+    pub id: String,
+}
+
+/// `WorktreeCreate` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorktreeCreateRequest {
+    pub project_id: String,
+    /// 同时用作目录名与分支名。
+    pub name: String,
+    /// 为空表示基于 HEAD。
+    pub base_branch: String,
+}
+
+/// `ProjectBrowse` 的请求载荷（浏览 server 所在设备的目录）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectBrowseRequest {
+    pub path: String,
+}
+
+/// `Prompt` 的请求载荷（默认 steer：插入当前回合）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromptRequest {
+    pub thread_id: String,
+    pub text: String,
+    pub steer: bool,
+}
+
+/// `PermissionDecide` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionDecideRequest {
+    pub thread_id: String,
+    pub decision: PermissionDecision,
+}
+
+/// `ElicitationDecide` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ElicitationDecideRequest {
+    pub thread_id: String,
+    pub decision: ElicitationDecision,
+}
+
+/// `ConfigOptionSet` 的请求载荷（模型 / 思考等级等）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigOptionSetRequest {
+    pub thread_id: String,
+    pub choice: ConfigOptionChoice,
+}
+
+/// `Cancel` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CancelRequest {
+    pub thread_id: String,
+}
+
+/// `ThreadClose` 的请求载荷（结算所有 pending 交互）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadCloseRequest {
+    pub thread_id: String,
+}
+
+/// `ThreadSetTitle` 的请求载荷。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadSetTitleRequest {
+    pub thread_id: String,
+    pub title: String,
+}
+
 /// 客户端方法。三条流（订阅）在前，其余都是一元命令。
 ///
 /// 命名对齐 t3code 的 `subscribeShell` / `subscribeThread`：客户端**先订阅再收状态**，
 /// 游标（`after_sequence`）由客户端自己持有，server 只回答「能不能接着走」。
+///
+/// wire 形态是相邻标记：`{"method":"thread_set_title","payload":{...}}`；
+/// 无载荷方法是 `{"method":"client_list"}`。载荷结构见各自的 `XxxRequest`。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "method", rename_all = "snake_case")]
+#[serde(tag = "method", content = "payload", rename_all = "snake_case")]
 pub enum ClientMethod {
     /// 订阅壳：项目、线程壳、agent 列表。
-    ///
-    /// - `after_sequence = None`：先回 `Snapshot`，之后是增量。
-    /// - `Some(after)`：server 能重放就只发 `after` 之后的增量；重放不了
-    ///   （缺口太大 / 已被裁剪 / 游标超前）回 `SnapshotRequired`，客户端再发一次不带游标的订阅。
-    /// - `request_completion_marker`：快照/重放发完后补一条 `Synchronized`，
-    ///   客户端据此知道「已经追平，剩下的都是实时事件」。
-    SubscribeShell {
-        after_sequence: Option<u64>,
-        request_completion_marker: Option<bool>,
-    },
+    SubscribeShell(SubscribeShellRequest),
     /// 订阅一个线程：快照 + 条目/回合事件。游标是该线程自己的序号。
-    SubscribeThread {
-        thread_id: String,
-        after_sequence: Option<u64>,
-        request_completion_marker: Option<bool>,
-    },
+    SubscribeThread(SubscribeThreadRequest),
     /// 订阅 server 配置（当前只有 agent provider 列表）。
     ///
     /// 对齐 t3code 的 `subscribeServerConfig`：没有游标、没有重放。**第一条一定是
     /// `ServerConfigItem::Snapshot`**（整份配置），之后每次变化推一项对应的事件。
     /// 顺序由连接保证，所以客户端不需要版本号：拿到 Snapshot 即建立基准。
     SubscribeServerConfig,
-    /// 退订：`stream` = 发起订阅时的 `request_id`。
-    Unsubscribe { stream: u64 },
-    /// 认证：凭据（配对码 / 本机引导令牌 / 之前下发的客户端凭据）+ 客户端身份
-    /// + 工作目录（同设备时用它作默认 cwd；server 校验后才采纳）。
-    Auth {
-        credential: String,
-        client: ClientInfo,
-        cwd: Option<String>,
-    },
+    /// 退订。
+    Unsubscribe(UnsubscribeRequest),
+    /// 认证：凭据 + 客户端身份 + 工作目录。
+    Auth(AuthRequest),
     /// 列出已登记的客户端（不含凭据）。需要已认证。
     ClientList,
-    /// 撤销某个客户端的凭据：该客户端的现有连接会被断开，后续重连失败（R4）。
-    /// 其它客户端不受影响。
-    ClientRevoke { client_id: String },
+    /// 撤销某个客户端的凭据。其它客户端不受影响。
+    ClientRevoke(ClientRevokeRequest),
     /// 列出会话。
     ThreadList,
     /// 列出 server 配置的 agent。
     AgentList,
     /// 运行时添加一个未注册的 ACP agent（command + args）。
-    AgentAdd { command: String, args: Vec<String>, name: Option<String> },
-    /// 全量替换 server 的 agent provider 实例
-    /// （写回 settings.jsonc 的 `agent_provider_instances` 段并重新解析）。
-    AgentProviderInstancesSet {
-        instances: Vec<AgentProviderInstance>,
-    },
+    AgentAdd(AgentAddRequest),
+    /// 全量替换 server 的 agent provider 实例。
+    AgentProviderInstancesSet(AgentProviderInstancesSetRequest),
     /// 查询某个 agent 声明的 ACP 能力。
-    Capabilities { agent: String },
+    Capabilities(CapabilitiesRequest),
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
-    ThreadFork { agent: String, parent_thread_id: String },
-    /// 查询一个或多个 agent 设备上的会话列表（names 为空 = 全部）。
-    AgentListSessions { agents: Vec<String> },
-    /// 批量导入：每个 selection 是「agent + 若干会话 id」；
-    /// thread_ids 为空 = 该 agent 的全部会话；selections 为空 = 所有 agent 的全部会话。
-    ThreadImport { selections: Vec<ImportSelection> },
+    ThreadFork(ThreadForkRequest),
+    /// 查询一个或多个 agent 设备上的会话列表。
+    AgentListSessions(AgentListSessionsRequest),
+    /// 批量导入 agent 设备上的会话。
+    ThreadImport(ThreadImportRequest),
     /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
-    ThreadNew { agent: String, project_id: String, model: Option<String> },
+    ThreadNew(ThreadNewRequest),
     /// 列出项目（一次性快照；增量与续传都走 `SubscribeShell`）。
     ProjectList,
     /// 添加项目（path 在 server 所在设备上校验）。
-    ProjectAdd { path: String, title: Option<String> },
+    ProjectAdd(ProjectAddRequest),
     /// 改项目标题。
-    ProjectUpdate { id: String, title: String },
+    ProjectUpdate(ProjectUpdateRequest),
     /// 删除项目（不删磁盘目录）。
-    ProjectRemove { id: String },
+    ProjectRemove(ProjectRemoveRequest),
     /// 在项目所在仓库新建 linked worktree，并登记成新项目。
-    /// `name` 同时用作目录名与分支名；`base_branch` 为空表示基于 HEAD。
-    WorktreeCreate {
-        project_id: String,
-        name: String,
-        base_branch: String,
-    },
+    WorktreeCreate(WorktreeCreateRequest),
     /// 浏览 server 所在设备的目录（远程 GUI 选路径用）。
-    ProjectBrowse { path: String },
+    ProjectBrowse(ProjectBrowseRequest),
     /// 发一条 prompt（默认 steer：插入当前回合）。
-    Prompt { thread_id: String, text: String, steer: bool },
+    Prompt(PromptRequest),
     /// 权限选择。
-    PermissionDecide {
-        thread_id: String,
-        decision: PermissionDecision,
-    },
+    PermissionDecide(PermissionDecideRequest),
     /// elicitation 回答。
-    ElicitationDecide {
-        thread_id: String,
-        decision: ElicitationDecision,
-    },
+    ElicitationDecide(ElicitationDecideRequest),
     /// 选择 session config option（模型 / 思考等级等）。
-    ConfigOptionSet {
-        thread_id: String,
-        choice: ConfigOptionChoice,
-    },
+    ConfigOptionSet(ConfigOptionSetRequest),
     /// 取消当前回合。
-    Cancel { thread_id: String },
+    Cancel(CancelRequest),
     /// 关闭会话（结算所有 pending 交互）。
-    ThreadClose { thread_id: String },
+    ThreadClose(ThreadCloseRequest),
     /// 改会话标题。server 按 agent 能力决定同步方式（0009）：
     /// 有能力时乐观写入并调 `session/set_title`，成功回填规范化 title、失败回滚；
     /// 无能力时不写 server / agent，只回 `Unsupported`。应答是 `ThreadTitleChanged`。
-    ThreadSetTitle { thread_id: String, title: String },
+    ThreadSetTitle(ThreadSetTitleRequest),
 }
 
 /// 认证结果。`client_token` 是**本客户端自己的**长效凭据（server 只保存摘要），
@@ -675,14 +816,16 @@ impl ServerFrame {
 /// v4：对齐 t3code 的「应用事件日志 + 按游标订阅」——`ClientMethod::SubscribeShell` /
 /// `SubscribeThread` 取代 `ThreadOpen` 与全局事件广播，流项带序号与快照，
 /// 客户端用 `after_sequence` 续传，server 重放不了就回 `snapshot-required`。
-pub const PROTOCOL_VERSION: u32 = 4;
+/// v5：请求载荷结构化——`ClientMethod` 改为相邻标记（`method` + `payload`），
+/// 每个方法的载荷是其 `XxxRequest` 结构，`aacode_rpc::Method` 据此绑定请求与应答类型。
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// 客户端支持的最低协议版本（含）。
 ///
 /// 用区间而不是等值判断：只要协议改动是向后兼容的（加字段、加可选消息），
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
-/// v4 换了帧格式与订阅模型，下限跟着抬到 v4。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 4;
+/// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 5;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {
@@ -837,8 +980,8 @@ pub struct LocalBootstrap {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuthFailure, AuthPolicy, ServerChannel, ServerDescriptor, compare_versions,
-        protocol_compatible,
+        AuthFailure, AuthPolicy, ClientMethod, ClientRequest, ServerChannel, ServerDescriptor,
+        ThreadSetTitleRequest, UnsubscribeRequest, compare_versions, protocol_compatible,
     };
 
     fn descriptor_json() -> serde_json::Value {
@@ -915,5 +1058,40 @@ mod tests {
     fn unparsable_versions_are_not_compared() {
         assert_eq!(compare_versions("0.1.0", "0.1.0"), None);
         assert_eq!(compare_versions("2027.11.5-beta.1", "2027.11.5"), None);
+    }
+
+    /// v5 的 wire 形态：方法名在 `method`，载荷嵌套在 `payload`；无载荷方法只有方法名。
+    #[test]
+    fn client_method_wire_shape_is_adjacent_tagged() {
+        let request = ClientRequest {
+            request_id: 7,
+            method: ClientMethod::ThreadSetTitle(ThreadSetTitleRequest {
+                thread_id: "t1".to_owned(),
+                title: "新标题".to_owned(),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::json!({
+                "request_id": 7,
+                "method": {
+                    "method": "thread_set_title",
+                    "payload": { "thread_id": "t1", "title": "新标题" }
+                }
+            })
+        );
+
+        // 无载荷方法没有 `payload` 字段。
+        assert_eq!(
+            serde_json::to_value(ClientMethod::ClientList).unwrap(),
+            serde_json::json!({ "method": "client_list" })
+        );
+
+        // 反序列化认同一种形状。
+        let text = r#"{"request_id":1,"method":{"method":"unsubscribe","payload":{"stream":3}}}"#;
+        match ClientRequest::from_json(text).expect("wire 可解析").method {
+            ClientMethod::Unsubscribe(UnsubscribeRequest { stream }) => assert_eq!(stream, 3),
+            other => panic!("应解出 Unsubscribe：{other:?}"),
+        }
     }
 }

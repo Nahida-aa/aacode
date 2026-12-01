@@ -1,25 +1,36 @@
-//! 方法级类型契约：把「这条方法回来的是哪个应答」绑在编译期。
+//! 方法级类型契约：把「这条方法的请求与应答类型」绑在编译期。
 //!
-//! 对齐 Effect RPC 的 `Rpc.make`：方法名与应答类型声明在同一处，调用方写
-//! `call::<ThreadSetTitle>(...)` 直接拿到 [`ThreadTitleChanged`]，不必再去匹配
-//! [`ResponseValue`] 的某个变体。**payload 仍由 `ClientMethod` 承载**（变体字段
-//! 本身就是类型检查），所以这里只类型化应答侧，wire 协议不变。
+//! 对齐 Effect RPC 的 `Rpc.make`：方法名、请求载荷、应答载荷声明在同一处，调用方写
+//! `call::<ThreadSetTitle>(ThreadSetTitleRequest { .. })` 直接拿到 [`ThreadTitleChanged`]，
+//! 不必自己拼 [`ClientMethod::ThreadSetTitle`] 再去匹配 [`ResponseValue`] 的某个变体。
 //!
-//! 实现者是一个零大小标记类型，与 `ClientMethod` 的变体一一对应；名字与 wire 上的
+//! 实现者是一个零大小标记类型，与 [`ClientMethod`] 的变体一一对应；名字与 wire 上的
 //! `method` tag 一致（`ThreadSetTitle` ↔ `thread_set_title`），只用于出错时的文案。
 
 use aacode_contracts::{
-    AgentCapabilities, AuthResult, ClientSummary, Project, ProjectEntries, ResponseValue,
-    ThreadCreated, ThreadShell, ThreadTitleChanged, WorktreeCreated,
+    AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
+    AuthRequest, AuthResult, CancelRequest, CapabilitiesRequest, ClientMethod, ClientRevokeRequest,
+    ClientSummary, ConfigOptionSetRequest, ElicitationDecideRequest, PermissionDecideRequest,
+    Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest,
+    ProjectUpdateRequest, PromptRequest, ResponseValue, SubscribeShellRequest,
+    SubscribeThreadRequest, ThreadCloseRequest, ThreadCreated, ThreadForkRequest,
+    ThreadImportRequest, ThreadNewRequest, ThreadSetTitleRequest, ThreadShell, ThreadTitleChanged,
+    UnsubscribeRequest, WorktreeCreateRequest, WorktreeCreated,
 };
 use acp_types::{AgentDescriptor, DiscoveredAgentSession, ImportedThread};
 
 use crate::Reply;
 
-/// 一个方法的应答契约。
+/// 一个方法的请求 / 应答契约。
 pub trait Method {
-    /// 应答载荷；只回 `Ack` 的方法用 `()`。
+    /// 请求载荷；无载荷的方法是 `()`。
+    type Request;
+
+    /// 应答载荷；只回 `Ack` 的方法是 `()`。
     type Response;
+
+    /// 把请求载荷封成 wire 上的 [`ClientMethod`]。
+    fn encode(request: Self::Request) -> ClientMethod;
 
     /// 解应答。形状不符（错变体 / 该带载荷却只有 `Ack` / 该 `Ack` 却带了载荷）
     /// 就是两端契约漂移，不是 server 的业务拒绝，所以文案里带上实际收到的内容便于定位。
@@ -37,15 +48,21 @@ fn mismatch(method: &str, reply: Reply) -> String {
     }
 }
 
-/// 声明一个「有载荷」的方法：`$variant` 是 [`ResponseValue`] 的变体，它就是载荷类型。
+/// 声明一个「请求带载荷、应答带载荷」的方法：`$variant` 是 [`ResponseValue`] 的变体，
+/// 它就是应答载荷类型；请求载荷类型与 [`ClientMethod`] 变体字段一致。
 macro_rules! value_method {
-    ($($(#[$doc:meta])* $name:ident => $variant:path, $response:ty;)*) => {
+    ($($(#[$doc:meta])* $name:ident: $request:ty => $variant:path, $response:ty;)*) => {
         $(
             $(#[$doc])*
             pub struct $name;
 
             impl Method for $name {
+                type Request = $request;
                 type Response = $response;
+
+                fn encode(request: $request) -> ClientMethod {
+                    ClientMethod::$name(request)
+                }
 
                 fn decode(reply: Reply) -> Result<$response, String> {
                     match reply {
@@ -58,7 +75,59 @@ macro_rules! value_method {
     };
 }
 
-/// 声明一个只回 `Ack` 的方法：成功应答没有载荷，`type Response = ()`。
+/// 声明一个「请求无载荷、应答带载荷」的方法：`Request = ()`。
+macro_rules! unit_value_method {
+    ($($(#[$doc:meta])* $name:ident => $variant:path, $response:ty;)*) => {
+        $(
+            $(#[$doc])*
+            pub struct $name;
+
+            impl Method for $name {
+                type Request = ();
+                type Response = $response;
+
+                fn encode(_request: ()) -> ClientMethod {
+                    ClientMethod::$name
+                }
+
+                fn decode(reply: Reply) -> Result<$response, String> {
+                    match reply {
+                        Reply::Value($variant(value)) => Ok(value),
+                        other => Err(mismatch(stringify!($name), other)),
+                    }
+                }
+            }
+        )*
+    };
+}
+
+/// 声明一个「请求带载荷、应答只有 `Ack`」的方法。
+macro_rules! payload_ack_method {
+    ($($(#[$doc:meta])* $name:ident: $request:ty;)*) => {
+        $(
+            $(#[$doc])*
+            pub struct $name;
+
+            impl Method for $name {
+                type Request = $request;
+                type Response = ();
+
+                fn encode(request: $request) -> ClientMethod {
+                    ClientMethod::$name(request)
+                }
+
+                fn decode(reply: Reply) -> Result<(), String> {
+                    match reply {
+                        Reply::Ack => Ok(()),
+                        value => Err(mismatch(stringify!($name), value)),
+                    }
+                }
+            }
+        )*
+    };
+}
+
+/// 声明一个「请求无载荷、应答只有 `Ack`」的方法：`Request = ()`。
 macro_rules! ack_method {
     ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
         $(
@@ -66,12 +135,17 @@ macro_rules! ack_method {
             pub struct $name;
 
             impl Method for $name {
+                type Request = ();
                 type Response = ();
+
+                fn encode(_request: ()) -> ClientMethod {
+                    ClientMethod::$name
+                }
 
                 fn decode(reply: Reply) -> Result<(), String> {
                     match reply {
                         Reply::Ack => Ok(()),
-                        Reply::Value(value) => Err(mismatch(stringify!($name), Reply::Value(value))),
+                        value => Err(mismatch(stringify!($name), value)),
                     }
                 }
             }
@@ -81,66 +155,72 @@ macro_rules! ack_method {
 
 value_method! {
     /// `ClientMethod::Auth` → 认证结果（凭据 + 客户端身份）。
-    Auth => ResponseValue::Auth, AuthResult;
+    Auth: AuthRequest => ResponseValue::Auth, AuthResult;
+    /// `ClientMethod::ClientRevoke` → 撤销后的客户端列表。
+    ClientRevoke: ClientRevokeRequest => ResponseValue::Clients, Vec<ClientSummary>;
+    /// `ClientMethod::Capabilities` → 某 agent 声明的 ACP 能力。
+    Capabilities: CapabilitiesRequest => ResponseValue::Capabilities, AgentCapabilities;
+    /// `ClientMethod::AgentListSessions` → agent 设备上可导入的会话。
+    AgentListSessions: AgentListSessionsRequest => ResponseValue::AgentSessions, Vec<DiscoveredAgentSession>;
+    /// `ClientMethod::ThreadNew` → 新建出来的线程（只回发起方）。
+    ThreadNew: ThreadNewRequest => ResponseValue::ThreadCreated, ThreadCreated;
+    /// `ClientMethod::ThreadFork` → 分叉出来的线程（只回发起方）。
+    ThreadFork: ThreadForkRequest => ResponseValue::ThreadCreated, ThreadCreated;
+    /// `ClientMethod::ThreadImport` → 导入结果（每个 selection 一条）。
+    ThreadImport: ThreadImportRequest => ResponseValue::Imported, Vec<ImportedThread>;
+    /// `ClientMethod::ProjectBrowse` → 目录条目。
+    ProjectBrowse: ProjectBrowseRequest => ResponseValue::ProjectEntries, ProjectEntries;
+    /// `ClientMethod::WorktreeCreate` → 新建的工作树项目（只回发起方）。
+    WorktreeCreate: WorktreeCreateRequest => ResponseValue::WorktreeCreated, WorktreeCreated;
+    /// `ClientMethod::ThreadSetTitle` → agent 规范化后的最终标题。
+    ThreadSetTitle: ThreadSetTitleRequest => ResponseValue::ThreadTitleChanged, ThreadTitleChanged;
+}
+
+unit_value_method! {
     /// `ClientMethod::ClientList` → 已登记的客户端（不含凭据）。
     ClientList => ResponseValue::Clients, Vec<ClientSummary>;
-    /// `ClientMethod::ClientRevoke` → 撤销后的客户端列表。
-    ClientRevoke => ResponseValue::Clients, Vec<ClientSummary>;
     /// `ClientMethod::AgentList` → 当前 agent 列表的一份拷贝。
     AgentList => ResponseValue::Agents, Vec<AgentDescriptor>;
-    /// `ClientMethod::Capabilities` → 某 agent 声明的 ACP 能力。
-    Capabilities => ResponseValue::Capabilities, AgentCapabilities;
-    /// `ClientMethod::AgentListSessions` → agent 设备上可导入的会话。
-    AgentListSessions => ResponseValue::AgentSessions, Vec<DiscoveredAgentSession>;
     /// `ClientMethod::ThreadList` → 全部线程壳。
     ThreadList => ResponseValue::Threads, Vec<ThreadShell>;
-    /// `ClientMethod::ThreadNew` → 新建出来的线程（只回发起方）。
-    ThreadNew => ResponseValue::ThreadCreated, ThreadCreated;
-    /// `ClientMethod::ThreadFork` → 分叉出来的线程（只回发起方）。
-    ThreadFork => ResponseValue::ThreadCreated, ThreadCreated;
-    /// `ClientMethod::ThreadImport` → 导入结果（每个 selection 一条）。
-    ThreadImport => ResponseValue::Imported, Vec<ImportedThread>;
     /// `ClientMethod::ProjectList` → 项目列表（含仓库摘要）。
     ProjectList => ResponseValue::Projects, Vec<Project>;
-    /// `ClientMethod::ProjectBrowse` → 目录条目。
-    ProjectBrowse => ResponseValue::ProjectEntries, ProjectEntries;
-    /// `ClientMethod::WorktreeCreate` → 新建的工作树项目（只回发起方）。
-    WorktreeCreate => ResponseValue::WorktreeCreated, WorktreeCreated;
-    /// `ClientMethod::ThreadSetTitle` → agent 规范化后的最终标题。
-    ThreadSetTitle => ResponseValue::ThreadTitleChanged, ThreadTitleChanged;
+}
+
+payload_ack_method! {
+    /// `ClientMethod::SubscribeShell`：订阅后内容走流，应答只表示「已订阅」。
+    SubscribeShell: SubscribeShellRequest;
+    /// `ClientMethod::SubscribeThread`：同上。
+    SubscribeThread: SubscribeThreadRequest;
+    /// `ClientMethod::Unsubscribe`。
+    Unsubscribe: UnsubscribeRequest;
+    /// `ClientMethod::AgentAdd`：新增 agent，状态变化走配置流。
+    AgentAdd: AgentAddRequest;
+    /// `ClientMethod::AgentProviderInstancesSet`。
+    AgentProviderInstancesSet: AgentProviderInstancesSetRequest;
+    /// `ClientMethod::ProjectAdd`：项目变化走壳流。
+    ProjectAdd: ProjectAddRequest;
+    /// `ClientMethod::ProjectUpdate`。
+    ProjectUpdate: ProjectUpdateRequest;
+    /// `ClientMethod::ProjectRemove`。
+    ProjectRemove: ProjectRemoveRequest;
+    /// `ClientMethod::Prompt`：条目与回合事件走线程流。
+    Prompt: PromptRequest;
+    /// `ClientMethod::ThreadClose`。
+    ThreadClose: ThreadCloseRequest;
+    /// `ClientMethod::ConfigOptionSet`。
+    ConfigOptionSet: ConfigOptionSetRequest;
+    /// `ClientMethod::Cancel`。
+    Cancel: CancelRequest;
+    /// `ClientMethod::PermissionDecide`。
+    PermissionDecide: PermissionDecideRequest;
+    /// `ClientMethod::ElicitationDecide`。
+    ElicitationDecide: ElicitationDecideRequest;
 }
 
 ack_method! {
-    /// `ClientMethod::SubscribeShell`：订阅后内容走流，应答只表示「已订阅」。
-    SubscribeShell,
-    /// `ClientMethod::SubscribeThread`：同上。
-    SubscribeThread,
-    /// `ClientMethod::SubscribeServerConfig`：同上。
+    /// `ClientMethod::SubscribeServerConfig`：订阅后内容走配置流。
     SubscribeServerConfig,
-    /// `ClientMethod::Unsubscribe`。
-    Unsubscribe,
-    /// `ClientMethod::AgentAdd`：新增 agent，状态变化走配置流。
-    AgentAdd,
-    /// `ClientMethod::AgentProviderInstancesSet`。
-    AgentProviderInstancesSet,
-    /// `ClientMethod::ProjectAdd`：项目变化走壳流。
-    ProjectAdd,
-    /// `ClientMethod::ProjectUpdate`。
-    ProjectUpdate,
-    /// `ClientMethod::ProjectRemove`。
-    ProjectRemove,
-    /// `ClientMethod::Prompt`：条目与回合事件走线程流。
-    Prompt,
-    /// `ClientMethod::ThreadClose`。
-    ThreadClose,
-    /// `ClientMethod::ConfigOptionSet`。
-    ConfigOptionSet,
-    /// `ClientMethod::Cancel`。
-    Cancel,
-    /// `ClientMethod::PermissionDecide`。
-    PermissionDecide,
-    /// `ClientMethod::ElicitationDecide`。
-    ElicitationDecide,
 }
 
 #[cfg(test)]
@@ -152,6 +232,22 @@ mod tests {
         ThreadTitleChanged {
             thread_id: "t1".to_owned(),
             title: "新标题".to_owned(),
+        }
+    }
+
+    /// 请求载荷封成对应的 `ClientMethod` 变体（wire 上就是那条方法）。
+    #[test]
+    fn encodes_request_into_variant() {
+        let method = ThreadSetTitle::encode(ThreadSetTitleRequest {
+            thread_id: "t1".to_owned(),
+            title: "新标题".to_owned(),
+        });
+        match method {
+            ClientMethod::ThreadSetTitle(request) => {
+                assert_eq!(request.thread_id, "t1");
+                assert_eq!(request.title, "新标题");
+            }
+            other => panic!("应封成 ThreadSetTitle：{other:?}"),
         }
     }
 

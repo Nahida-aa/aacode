@@ -86,9 +86,9 @@ pub async fn run(args: &[String]) -> Result<(), String> {
     };
     let target = resolve_target(&home, host, code, &catalog, &credentials)?;
     let command = match &revoke {
-        Some(client_id) => ClientMethod::ClientRevoke {
+        Some(client_id) => ClientMethod::ClientRevoke(aacode_contracts::ClientRevokeRequest {
             client_id: client_id.clone(),
-        },
+        }),
         None => ClientMethod::ClientList,
     };
 

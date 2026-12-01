@@ -46,9 +46,11 @@
     `EventLog`（可重放的应用事件 `append_shell` / `read_thread_after`）、
     `ClientRpc`（客户端请求号分配 + 等待者）。刻意不带定时器，由 transport 决定超时。
     server 与 `aacode_transport` 依赖它；wire 类型仍来自 contracts。
-- `packages/contracts/src/lib.rs:170` `ClientMethod`（`tag = "method"`）定义所有客户端方法：
-  `SubscribeShell` / `SubscribeThread` / `SubscribeServerConfig`（:188-199）、`Prompt`、
-  `ConfigOptionSet`、`ThreadSetTitle` 等。
+- `packages/contracts/src/lib.rs` `ClientMethod`（相邻标记 `tag = "method", content = "payload"`，
+  v5 起）定义所有客户端方法：`SubscribeShell` / `SubscribeThread` / `SubscribeServerConfig`、
+  `Prompt`、`ConfigOptionSet`、`ThreadSetTitle` 等；每个方法的载荷是独立的 `XxxRequest`
+  结构（无载荷方法保持 unit 变体），wire 上是
+  `{"method":"thread_set_title","payload":{...}}`。
 - `StreamItem`（:448，`tag = "stream", content = "item"`）把三类流合在一条 WebSocket 帧上：
   `Shell` / `Thread { thread_id, item }` / `ServerConfig`。
 - `ServerConfigItem`（:433）：`Snapshot { config }` + `AgentProviderStatuses { agents }`；
@@ -67,13 +69,15 @@
    只需在 `ServerConfig` / `ServerConfigItem` 加字段/变体（运行时已有
    `Hub::publish_server_config` 支持下发）。
 
-   已补的两块（对齐 `Rpc.make` 的「方法 → 成功 / 错误类型」声明）：
-   `aacode_rpc::method` 的 `Method` trait 把**方法 → 应答类型**绑在编译期
-   （`RemoteConnection::call::<M>()` 直接拿到载荷，形状不符归 `RequestError::Malformed`），
-   已覆盖全部有载荷的方法 + Ack 型统一为 `()`；错误侧由 `ResponseError`
+   已补的两块（对齐 `Rpc.make` 的「方法 → payload / 成功 / 错误类型」声明）：
+   `aacode_rpc::method` 的 `Method` trait 把**方法 → 请求 / 应答类型**绑在编译期
+   （`type Request` + `encode`、`type Response` + `decode`；
+   `RemoteConnection::call::<M>(request)` 直接拿载荷，形状不符归 `RequestError::Malformed`），
+   已覆盖全部方法（无载荷方法 `Request = ()`，Ack 型 `Response = ()`）；请求载荷是独立结构，
+   wire 改成相邻标记（`method` + `payload`，协议 v5）。错误侧由 `ResponseError`
    （`unauthenticated` / `not_found` / `unsupported` / `rejected` / `title_rolled_back` /
-   `internal`）取代原来的裸 `message: String`。payload 仍是 `ClientMethod` 变体
-   （其字段本身就是类型检查），wire 协议与 `ws.rs` 的 match 分发结构不变。
+   `internal`）取代原来的裸 `message: String`。`ws.rs` 的分发仍是手写 match
+   （已定案：不做宏生成 dispatch），只是匹配形状变成 `ClientMethod::X(XRequest { .. })`。
 2. **客户端能力开关不同**：t3code 的 subscribeServerConfig payload 有一组 opt-in
    开关（兼容老客户端）。aacode 是开发版、无存量用户（AGENTS.md 明确不做向后兼容），
    **不加这组开关**；新增字段直接进 Snapshot。
@@ -233,8 +237,8 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 ### 5.3 对 aacode 的对照
 
 aacode **没有直接对应物**：`ServerConfig` 只有 `agents`，能力探测走
-`ClientMethod::Capabilities { agent }` + server 端 `capability_cache.rs`（TTL 缓存），
-模型列表来自 `session/new`——没有"按 cwd 隔离 + 客户端 fetch"这套机制。
+`ClientMethod::Capabilities`（载荷 `CapabilitiesRequest`）+ server 端 `capability_cache.rs`
+（TTL 缓存），模型列表来自 `session/new`——没有"按 cwd 隔离 + 客户端 fetch"这套机制。
 
 改进 `aacode_rpc` 时可参考的**模式**（不是照搬事件名）：
 - 能力数据按作用域（agent / cwd）隔离，而不是全塞一份 Snapshot；

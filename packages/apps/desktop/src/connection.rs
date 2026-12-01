@@ -258,10 +258,12 @@ impl App {
                         .iter()
                         .filter(|item| item.id.starts_with("local:"))
                     {
-                        self.send_method(ClientMethod::ProjectAdd {
-                            path: project.path.clone(),
-                            title: Some(project.title.clone()),
-                        });
+                        self.send_method(ClientMethod::ProjectAdd(
+                            aacode_contracts::ProjectAddRequest {
+                                path: project.path.clone(),
+                                title: Some(project.title.clone()),
+                            },
+                        ));
                     }
                     // 先订阅壳（项目 / 线程壳），再把当前会话续订上。
                     // 游标沿用本地的：server 能重放就只补增量，重放不了会回快照。
@@ -724,7 +726,9 @@ impl App {
         self.sessions.agents = agents;
         // 拉一次能力/模型列表：server 侧有缓存，重复请求代价低。
         for agent in ready_agents {
-            self.send_method(ClientMethod::Capabilities { agent });
+            self.send_method(ClientMethod::Capabilities(
+                aacode_contracts::CapabilitiesRequest { agent },
+            ));
         }
         self.connection.status = if self.sessions.agents.is_empty() {
             "server 已连接，但没有 ACP agent：请添加或在 settings.jsonc 的 agent_provider_instances 配置"

@@ -105,7 +105,7 @@ Disconnected → Connecting → Authenticating → Ready
 ### 3.4 认证协议
 
 ```text
-ClientMethod::Auth { credential, client: ClientInfo }   // label / kind / version
+ClientMethod::Auth(AuthRequest { credential, client: ClientInfo, cwd })   // label / kind / version
 ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cwd })
 ```
 

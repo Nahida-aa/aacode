@@ -3,7 +3,7 @@
 //!
 //! 不给参数时用同机 server 写的引导文件（桌面端启动走的就是这条）。
 
-use aacode_contracts::{ClientMethod, ServerFrame};
+use aacode_contracts::{ClientMethod, ServerFrame, SubscribeShellRequest};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
     ConnectionState, ConnectionTarget, Credentials, Event, RetryPolicy,
@@ -66,10 +66,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("{state:?}");
                 if matches!(state, ConnectionState::Ready { .. }) {
                     // v4：状态只有订阅才有，先订壳（快照 + 之后的增量同一条流）。
-                    handle.send(ClientMethod::SubscribeShell {
+                    handle.send(ClientMethod::SubscribeShell(SubscribeShellRequest {
                         after_sequence: None,
                         request_completion_marker: Some(true),
-                    })?;
+                    }))?;
                 }
             }
             // 一元方法的应答没有要展示的内容，示例只看流项。

@@ -67,10 +67,14 @@ impl App {
                 // 成功应答是 `Ack`，项目进列表走壳流的 `project.updated`。
                 if let Some(session) = &self.connection.server {
                     self.projects.adding = Some(path.to_string_lossy().into_owned());
-                    let _ = session.outgoing.send(aacode_contracts::ClientMethod::ProjectAdd {
-                        path: path.to_string_lossy().into_owned(),
-                        title: None,
-                    });
+                    let _ = session
+                        .outgoing
+                        .send(aacode_contracts::ClientMethod::ProjectAdd(
+                            aacode_contracts::ProjectAddRequest {
+                                path: path.to_string_lossy().into_owned(),
+                                title: None,
+                            },
+                        ));
                 } else {
                     // 还没连 server：先在本地登记，左栏立刻有分组；连上后会被 server 项目覆盖。
                     let id = format!("local:{}", path.to_string_lossy());

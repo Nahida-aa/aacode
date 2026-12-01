@@ -162,9 +162,11 @@ impl App {
                     loaded: Vec::new(),
                 });
                 // 一次只问一个 agent：`AgentListSessions` 里任一 agent 失败会让整次调用失败。
-                self.send_method(aacode_contracts::ClientMethod::AgentListSessions {
-                    agents: vec![first],
-                });
+                self.send_method(aacode_contracts::ClientMethod::AgentListSessions(
+                    aacode_contracts::AgentListSessionsRequest {
+                        agents: vec![first],
+                    },
+                ));
                 Task::none()
             }
             Message::ImportSelectAgent(agent) => {
@@ -177,9 +179,11 @@ impl App {
                     return Task::none();
                 }
                 menu.pending.push(agent.clone());
-                self.send_method(aacode_contracts::ClientMethod::AgentListSessions {
-                    agents: vec![agent],
-                });
+                self.send_method(aacode_contracts::ClientMethod::AgentListSessions(
+                    aacode_contracts::AgentListSessionsRequest {
+                        agents: vec![agent],
+                    },
+                ));
                 Task::none()
             }
             Message::ImportConfirm => {
@@ -187,12 +191,14 @@ impl App {
                     return Task::none();
                 };
                 // `session_ids` 为空 = 该 agent 的全部会话；项目由 server 按会话 cwd 自动建。
-                self.send_method(aacode_contracts::ClientMethod::ThreadImport {
-                    selections: vec![acp_types::ImportSelection {
-                        agent: menu.selected.clone(),
-                        session_ids: Vec::new(),
-                    }],
-                });
+                self.send_method(aacode_contracts::ClientMethod::ThreadImport(
+                    aacode_contracts::ThreadImportRequest {
+                        selections: vec![acp_types::ImportSelection {
+                            agent: menu.selected.clone(),
+                            session_ids: Vec::new(),
+                        }],
+                    },
+                ));
                 self.show_toast(aa_ui_iced::Toast::new(format!(
                     "正在导入 {} 的会话…",
                     menu.selected
@@ -259,11 +265,13 @@ impl App {
                 };
                 let _ = session
                     .outgoing
-                    .send(aacode_contracts::ClientMethod::WorktreeCreate {
-                        project_id: dialog.project_id.clone(),
-                        name: name.clone(),
-                        base_branch: dialog.base_branch.clone(),
-                    });
+                    .send(aacode_contracts::ClientMethod::WorktreeCreate(
+                        aacode_contracts::WorktreeCreateRequest {
+                            project_id: dialog.project_id.clone(),
+                            name: name.clone(),
+                            base_branch: dialog.base_branch.clone(),
+                        },
+                    ));
                 self.overlays.worktree_dialog = None;
                 self.connection.status = format!("正在创建 worktree {name}…");
                 Task::none()

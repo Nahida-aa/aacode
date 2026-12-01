@@ -22,8 +22,8 @@ mod shell;
 use std::collections::HashMap;
 
 use aacode_contracts::{
-    ClientMethod, Project, ServerConfig, StreamItem, ThreadEvent, ThreadShell, ThreadSnapshot,
-    ThreadStreamItem,
+    ClientMethod, Project, ServerConfig, StreamItem, SubscribeShellRequest, SubscribeThreadRequest,
+    ThreadEvent, ThreadShell, ThreadSnapshot, ThreadStreamItem,
 };
 
 pub use cache::{CACHE_SCHEMA_VERSION, EnvironmentCacheStore, StorageCacheStore};
@@ -68,18 +68,20 @@ impl Subscription {
     /// 少带一次就会让客户端永远停在「同步中」。
     pub fn to_method(&self) -> ClientMethod {
         match self {
-            Self::Shell { after_sequence } => ClientMethod::SubscribeShell {
-                after_sequence: *after_sequence,
-                request_completion_marker: Some(true),
-            },
+            Self::Shell { after_sequence } => {
+                ClientMethod::SubscribeShell(SubscribeShellRequest {
+                    after_sequence: *after_sequence,
+                    request_completion_marker: Some(true),
+                })
+            }
             Self::Thread {
                 thread_id,
                 after_sequence,
-            } => ClientMethod::SubscribeThread {
+            } => ClientMethod::SubscribeThread(SubscribeThreadRequest {
                 thread_id: thread_id.clone(),
                 after_sequence: *after_sequence,
                 request_completion_marker: Some(true),
-            },
+            }),
             Self::ServerConfig => ClientMethod::SubscribeServerConfig,
         }
     }

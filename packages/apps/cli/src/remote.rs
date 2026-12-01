@@ -17,8 +17,11 @@ use aacode_connection::{
     ConnectionState, Credentials, Event as RemoteEvent, RetryPolicy, local_client,
 };
 use aacode_contracts::{
-    ClientKind, ClientMethod, Project, ResponseResult, ResponseValue, ServerFrame, ThreadEvent,
-    ThreadShell,
+    AgentAddRequest, AgentListSessionsRequest, CapabilitiesRequest, ClientKind, ClientMethod,
+    ConfigOptionSetRequest, ElicitationDecideRequest, PermissionDecideRequest, Project,
+    ProjectAddRequest, ProjectBrowseRequest, ProjectRemoveRequest, ProjectUpdateRequest,
+    PromptRequest, ResponseResult, ResponseValue, ServerFrame, ThreadCloseRequest, ThreadEvent,
+    ThreadForkRequest, ThreadImportRequest, ThreadNewRequest, ThreadShell,
 };
 use aacode_storage::FileStorage;
 
@@ -394,7 +397,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let project_id = pending_project.take().unwrap_or_default();
                             match pick_agent(state.server_config().agents(), Some(requested)) {
                                 Ok(agent) => {
-                                    send(ClientMethod::ThreadNew { agent, project_id, model: None })?;
+                                    send(ClientMethod::ThreadNew(ThreadNewRequest {
+                                        agent,
+                                        project_id,
+                                        model: None,
+                                    }))?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -427,11 +434,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             }
                             match pick_agent(state.server_config().agents(), Some(agent)) {
                                 Ok(agent) => {
-                                    send(ClientMethod::ThreadNew {
+                                    send(ClientMethod::ThreadNew(ThreadNewRequest {
                                         agent,
                                         project_id: project_id.to_owned(),
                                         model,
-                                    })?;
+                                    }))?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -444,7 +451,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     .and_then(|options| options.iter()
                                         .find(|option| option.category == "model")),
                             ) {
-                                send(ClientMethod::ConfigOptionSet {
+                                send(ClientMethod::ConfigOptionSet(ConfigOptionSetRequest {
                                     thread_id: thread_id.clone(),
                                     choice: ConfigOptionChoice {
                                         config_id: option.config_id.clone(),
@@ -452,7 +459,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                             value: value.trim().to_owned(),
                                         },
                                     },
-                                })?;
+                                }))?;
                             } else {
                                 eprintln!("当前会话没有模型选项");
                             }
@@ -462,11 +469,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let parts: Vec<String> = rest.split_whitespace()
                                 .map(str::to_owned).collect();
                             if let Some((command, args)) = parts.split_first() {
-                                send(ClientMethod::AgentAdd {
+                                send(ClientMethod::AgentAdd(AgentAddRequest {
                                     command: command.clone(),
                                     args: args.to_vec(),
                                     name: None,
-                                })?;
+                                }))?;
                             }
                             continue;
                         }
@@ -475,10 +482,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             continue;
                         }
                         if let Some(path) = line.strip_prefix("/project add ") {
-                            send(ClientMethod::ProjectAdd {
+                            send(ClientMethod::ProjectAdd(ProjectAddRequest {
                                 path: path.trim().to_owned(),
                                 title: None,
-                            })?;
+                            }))?;
                             continue;
                         }
                         if let Some(rest) = line.strip_prefix("/project rename ") {
@@ -486,16 +493,20 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let id = parts.next().unwrap_or("").trim().to_owned();
                             let title = parts.next().unwrap_or("").trim().to_owned();
                             if !id.is_empty() && !title.is_empty() {
-                                send(ClientMethod::ProjectUpdate { id, title })?;
+                                send(ClientMethod::ProjectUpdate(ProjectUpdateRequest { id, title }))?;
                             }
                             continue;
                         }
                         if let Some(id) = line.strip_prefix("/project remove ") {
-                            send(ClientMethod::ProjectRemove { id: id.trim().to_owned() })?;
+                            send(ClientMethod::ProjectRemove(ProjectRemoveRequest {
+                                id: id.trim().to_owned(),
+                            }))?;
                             continue;
                         }
                         if let Some(path) = line.strip_prefix("/project browse ") {
-                            send(ClientMethod::ProjectBrowse { path: path.trim().to_owned() })?;
+                            send(ClientMethod::ProjectBrowse(ProjectBrowseRequest {
+                                path: path.trim().to_owned(),
+                            }))?;
                             continue;
                         }
                         if importing {
@@ -506,7 +517,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 state.server_config().agents(),
                             ) {
                                 Ok(selections) => {
-                                    send(ClientMethod::ThreadImport { selections })?;
+                                    send(ClientMethod::ThreadImport(ThreadImportRequest {
+                                        selections,
+                                    }))?;
                                 }
                                 Err(error) => eprintln!("导入选择无效: {error}"),
                             }
@@ -519,7 +532,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     .filter(|name| !name.is_empty()).collect::<Vec<_>>())
                                 .unwrap_or_default();
                             importing = true;
-                            send(ClientMethod::AgentListSessions { agents: selected })?;
+                            send(ClientMethod::AgentListSessions(AgentListSessionsRequest {
+                                agents: selected,
+                            }))?;
                             continue;
                         }
                         if line == "/help" {
@@ -534,7 +549,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             let requested = line.strip_prefix("/capabilities ").map(str::trim);
                             match pick_agent(state.server_config().agents(), requested) {
                                 Ok(agent) => {
-                                    send(ClientMethod::Capabilities { agent })?;
+                                    send(ClientMethod::Capabilities(CapabilitiesRequest { agent }))?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -551,10 +566,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             }
                             match pick_agent(state.server_config().agents(), Some(requested)) {
                                 Ok(agent) => {
-                                    send(ClientMethod::ThreadFork {
+                                    send(ClientMethod::ThreadFork(ThreadForkRequest {
                                         agent,
                                         parent_thread_id: parent,
-                                    })?;
+                                    }))?;
                                 }
                                 Err(error) => eprintln!("{error}"),
                             }
@@ -562,7 +577,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if line == "/close" {
                             if let Some(id) = current_thread.clone() {
-                                send(ClientMethod::ThreadClose { thread_id: id })?;
+                                send(ClientMethod::ThreadClose(ThreadCloseRequest { thread_id: id }))?;
                             }
                             continue;
                         }
@@ -592,7 +607,11 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             eprintln!("没有会话：输入 /new 创建后再发消息。消息未发送：{line}");
                             continue;
                         };
-                        send(ClientMethod::Prompt { thread_id, text: line, steer: true })?;
+                        send(ClientMethod::Prompt(PromptRequest {
+                            thread_id,
+                            text: line,
+                            steer: true,
+                        }))?;
                     }
                 }
             }
@@ -663,17 +682,17 @@ fn apply_thread_event(
                 prompt.title,
                 option_id.as_deref().unwrap_or("取消")
             );
-            send(ClientMethod::PermissionDecide {
+            send(ClientMethod::PermissionDecide(PermissionDecideRequest {
                 thread_id: thread_id.to_owned(),
                 decision: PermissionDecision { option_id },
-            })?;
+            }))?;
         }
         ThreadEvent::ElicitationRequested { prompt } => {
             eprintln!("信息请求: {:?} -> 拒绝", prompt.mode);
-            send(ClientMethod::ElicitationDecide {
+            send(ClientMethod::ElicitationDecide(ElicitationDecideRequest {
                 thread_id: thread_id.to_owned(),
                 decision: ElicitationDecision::Decline,
-            })?;
+            }))?;
         }
         ThreadEvent::ConfigOptions { options } => {
             // agent 上报的是整体替换，不是增量。

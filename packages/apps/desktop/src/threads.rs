@@ -148,11 +148,15 @@ impl App {
             self.active_panel_mut().push_user(text.clone());
             let session = self.connection.server.as_ref().unwrap();
             let id = self.sessions.current.clone().unwrap();
-            let _ = session.outgoing.send(aacode_contracts::ClientMethod::Prompt {
-                thread_id: id,
-                text,
-                steer: true,
-            });
+            let _ = session
+                .outgoing
+                .send(aacode_contracts::ClientMethod::Prompt(
+                    aacode_contracts::PromptRequest {
+                        thread_id: id,
+                        text,
+                        steer: true,
+                    },
+                ));
         } else {
             self.connection.status = "没有当前会话：先在左侧选择一个会话".to_owned();
         }
@@ -169,11 +173,15 @@ impl App {
             (Some(agent), Some(session)) => {
                 // 会话建好后 server 只把 `ThreadCreated` 回给发起方，切过去并订阅在
                 // `connection` 里做；这里只负责发起。
-                let _ = session.outgoing.send(aacode_contracts::ClientMethod::ThreadNew {
-                    agent,
-                    project_id,
-                    model: None,
-                });
+                let _ = session
+                    .outgoing
+                    .send(aacode_contracts::ClientMethod::ThreadNew(
+                        aacode_contracts::ThreadNewRequest {
+                            agent,
+                            project_id,
+                            model: None,
+                        },
+                    ));
             }
             _ => {
                 self.connection.status = "需要先连接 server 才能新建会话".to_owned();
@@ -370,10 +378,12 @@ impl App {
                 if let Some(server) = &self.connection.server {
                     let _ = server
                         .outgoing
-                        .send(aacode_contracts::ClientMethod::PermissionDecide {
-                            thread_id,
-                            decision: acp_types::PermissionDecision { option_id },
-                        });
+                        .send(aacode_contracts::ClientMethod::PermissionDecide(
+                            aacode_contracts::PermissionDecideRequest {
+                                thread_id,
+                                decision: acp_types::PermissionDecision { option_id },
+                            },
+                        ));
                 }
                 Task::none()
             }
@@ -388,10 +398,12 @@ impl App {
                 if let Some(server) = &self.connection.server {
                     let _ = server
                         .outgoing
-                        .send(aacode_contracts::ClientMethod::ElicitationDecide {
-                            thread_id,
-                            decision,
-                        });
+                        .send(aacode_contracts::ClientMethod::ElicitationDecide(
+                            aacode_contracts::ElicitationDecideRequest {
+                                thread_id,
+                                decision,
+                            },
+                        ));
                 }
                 Task::none()
             }

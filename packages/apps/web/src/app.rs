@@ -13,8 +13,8 @@ use aacode_client_state::{
     ClientState, EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription,
 };
 use aacode_contracts::{
-    ClientInfo, ClientKind, ClientMethod, ResponseResult, ResponseValue, ServerConfig,
-    ServerDescriptor, ServerFrame, ShellSnapshot, ThreadEvent,
+    ClientInfo, ClientKind, ClientMethod, PromptRequest, ResponseResult, ResponseValue,
+    ServerConfig, ServerDescriptor, ServerFrame, ShellSnapshot, ThreadEvent, ThreadNewRequest,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
@@ -549,11 +549,11 @@ impl App {
             self.notice = Some("server 上还没有项目：先在桌面端添加".into());
             return Task::none();
         };
-        self.send(ClientMethod::ThreadNew {
+        self.send(ClientMethod::ThreadNew(ThreadNewRequest {
             agent,
             project_id: project.id,
             model: None,
-        })
+        }))
     }
 
     fn send_prompt(&mut self) -> Task<Message> {
@@ -564,11 +564,11 @@ impl App {
         if text.is_empty() {
             return Task::none();
         }
-        let task = self.send(ClientMethod::Prompt {
+        let task = self.send(ClientMethod::Prompt(PromptRequest {
             thread_id: thread_id.clone(),
             text: text.clone(),
             steer: false,
-        });
+        }));
         self.draft.clear();
         // 用户输入不会由 server 广播回来（桌面端同样本地回显）。
         self.lines.entry(thread_id).or_default().push(Line::User(text));

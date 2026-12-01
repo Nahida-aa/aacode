@@ -35,8 +35,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aacode_contracts::{
-    AuthFailure, ClientInfo, ClientMethod, ClientRequest, PROTOCOL_VERSION, ResponseResult,
-    ResponseValue, SUPPORTED_PROTOCOL_MIN, ServerDescriptor, ServerFrame, protocol_compatible,
+    AuthFailure, AuthRequest, ClientInfo, ClientMethod, ClientRequest, PROTOCOL_VERSION,
+    ResponseResult, ResponseValue, SUPPORTED_PROTOCOL_MIN, ServerDescriptor, ServerFrame,
+    protocol_compatible,
 };
 use aacode_rpc::ClientRpc;
 use futures::{SinkExt, StreamExt};
@@ -145,12 +146,13 @@ impl RemoteConnection {
         }
     }
 
-    /// 类型化调用：应答按 [`Method`] 契约解码，调用方拿到的就是该方法声明的载荷。
+    /// 类型化调用：请求按 [`Method`] 契约封装，应答按同一契约解码。
     ///
-    /// 与 [`Self::request`] 只差最后一步解码：形状不对是两端契约漂移，
+    /// 与 [`Self::request`] 只差两步：请求载荷由 `M::encode` 封成 [`ClientMethod`]，
+    /// 应答再由 `M::decode` 取出载荷。形状不对是两端契约漂移，
     /// 归到 [`RequestError::Malformed`]，不和 server 的业务拒绝混在一起。
-    pub async fn call<M: Method>(&self, method: ClientMethod) -> Result<M::Response, RequestError> {
-        let reply = self.request(method).await?;
+    pub async fn call<M: Method>(&self, request: M::Request) -> Result<M::Response, RequestError> {
+        let reply = self.request(M::encode(request)).await?;
         M::decode(reply).map_err(RequestError::Malformed)
     }
 
@@ -338,14 +340,14 @@ pub async fn connect(
 
 /// 认证消息里的客户端身份：协议版本以本 crate 的常量为准，不信任调用方填的值。
 fn auth_method(credential: &str, client: &ClientInfo) -> ClientMethod {
-    ClientMethod::Auth {
+    ClientMethod::Auth(AuthRequest {
         credential: credential.to_owned(),
         client: ClientInfo {
             protocol_version: PROTOCOL_VERSION,
             ..client.clone()
         },
         cwd: auth_cwd(),
-    }
+    })
 }
 
 /// 认证消息里带的工作目录：浏览器没有本机 cwd，交给 server 决定默认值。
@@ -594,7 +596,7 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
 #[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
-    use aacode_contracts::{AuthPolicy, ServerChannel, ThreadTitleChanged};
+    use aacode_contracts::{AuthPolicy, ServerChannel, ThreadSetTitleRequest, ThreadTitleChanged};
     use aacode_rpc::method::ThreadSetTitle;
 
     /// 只用来构造 [`RemoteConnection`]：一条假连接，命令从 `outgoing` 收、应答直接灌进等待者。
@@ -644,7 +646,7 @@ mod tests {
         });
 
         let changed = connection
-            .call::<ThreadSetTitle>(ClientMethod::ThreadSetTitle {
+            .call::<ThreadSetTitle>(ThreadSetTitleRequest {
                 thread_id: "t1".to_owned(),
                 title: "新标题".to_owned(),
             })
@@ -671,7 +673,7 @@ mod tests {
         });
 
         let error = connection
-            .call::<ThreadSetTitle>(ClientMethod::ThreadSetTitle {
+            .call::<ThreadSetTitle>(ThreadSetTitleRequest {
                 thread_id: "t1".to_owned(),
                 title: "新标题".to_owned(),
             })
