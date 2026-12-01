@@ -308,7 +308,7 @@ pub type ThreadShell = ThreadSummary;
 /// 壳快照：一次壳订阅的起点，`snapshot_sequence` 是它对应的序号。
 ///
 /// 不含 agent 列表：那是 server 配置，走独立的 `SubscribeServerConfig`（对齐 t3code）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellSnapshot {
     pub snapshot_sequence: u64,
     pub projects: Vec<Project>,

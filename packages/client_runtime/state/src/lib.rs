@@ -8,11 +8,13 @@
 //! - 决策：[`ClientState::apply`] 返回 [`Outcome`]，其中 [`Outcome::Subscribe`] 就是
 //!   「需要重订阅」——带游标续传还是不带游标重拿快照由这里判断；
 //! - 订阅：[`Subscription`] 与 [`Subscription::to_method`]，客户端不必自己拼
-//!   `after_sequence`，也不会漏掉追平标记。
+//!   `after_sequence`，也不会漏掉追平标记；
+//! - 缓存：[`cache`] 里是「先读本地、再订阅」的那一份（t3code 的 cache-first）。
 //!
 //! 边界：条目怎么画成聊天记录、面板怎么排，仍然是客户端的事——那是渲染，不是协议。
 //! 对应 t3code 的 `packages/client-runtime/src/state`（app 只读投影，不碰 wire 类型）。
 
+pub mod cache;
 mod cursor;
 mod server_config;
 mod shell;
@@ -20,13 +22,30 @@ mod shell;
 use std::collections::HashMap;
 
 use aacode_contracts::{
-    ClientMethod, Project, StreamItem, ThreadEvent, ThreadShell, ThreadSnapshot, ThreadStreamItem,
+    ClientMethod, Project, ServerConfig, StreamItem, ThreadEvent, ThreadShell, ThreadSnapshot,
+    ThreadStreamItem,
 };
 
+pub use cache::{CACHE_SCHEMA_VERSION, EnvironmentCacheStore, StorageCacheStore};
 pub use server_config::ServerConfigState;
 pub use shell::ShellState;
 
 use crate::cursor::{Cursor, Step};
+
+/// 数据的来源：缓存先上屏，server 的流到达后转成 live。
+///
+/// 对齐 t3code 的 `source: "cache" | "live"`（以及壳的 `status: "empty" | "cached" | "live"`）。
+/// 客户端据此区别「看到的是上次的列表」还是「这次 server 确认过的列表」，不要自己再判。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Source {
+    /// 还没有任何数据（缓存里也没有）。
+    #[default]
+    Empty,
+    /// 来自本地缓存：内容可能过期，正在等 server 的流纠正。
+    Cache,
+    /// 已由 server 的流落实（快照 / 增量 / 追平标记）。
+    Live,
+}
 
 /// 需要发起的订阅。客户端把它翻译成 [`ClientMethod`] 发出去即可。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +173,23 @@ impl ClientState {
     /// 一次性查询（`ThreadList`）的应答：只覆盖列表，不动游标。
     pub fn set_threads(&mut self, threads: Vec<ThreadShell>) {
         self.shell.set_threads(threads);
+    }
+
+    /// 缓存水合：先用本地快照上屏，订阅照常发出（带它的序号续传，server 补增量）。
+    ///
+    /// 只在壳还是空的时候接受：水合是异步的，live 数据先到的话缓存不能再覆盖它
+    /// （t3code 同样「缓存只作初值」）。
+    pub fn restore_shell(&mut self, snapshot: aacode_contracts::ShellSnapshot) {
+        if self.shell.source() == Source::Empty {
+            self.shell.restore(snapshot);
+        }
+    }
+
+    /// 缓存水合 server 配置（agent provider 列表），规则同 [`ClientState::restore_shell`]。
+    pub fn restore_server_config(&mut self, config: ServerConfig) {
+        if self.server_config.source() == Source::Empty {
+            self.server_config.restore(config);
+        }
     }
 
     /// 换 server（重新配对）后清空：游标与配置基准都不能跨 server 复用。
@@ -453,5 +489,77 @@ mod tests {
         assert_eq!(state.shell().archived_threads().len(), 1);
         assert_eq!(state.shell().threads().count(), 2);
         assert_eq!(state.shell().sequence(), Some(4));
+    }
+
+    #[test]
+    fn cached_shell_is_the_starting_point_until_live_data_arrives() {
+        let mut state = ClientState::new();
+        state.restore_shell(ShellSnapshot {
+            snapshot_sequence: 42,
+            projects: vec![project("cached")],
+            threads: vec![thread("cached")],
+            archived_threads: Vec::new(),
+        });
+        assert_eq!(state.shell().source(), Source::Cache);
+        assert!(state.shell().is_loaded());
+        // 订阅带缓存游标：server 能重放就只补增量，不能就回快照。
+        assert_eq!(
+            state.shell_subscription(),
+            Subscription::Shell {
+                after_sequence: Some(42)
+            }
+        );
+
+        let outcome = state.apply(StreamItem::Shell(ShellStreamItem::ProjectUpdated {
+            sequence: 43,
+            project: project("new"),
+        }));
+        assert!(matches!(outcome, Some(Outcome::ShellProjectUpdated(_))));
+        assert_eq!(state.shell().source(), Source::Live);
+        assert_eq!(state.shell().projects().len(), 2);
+        // 写回缓存的快照用本地游标：下次启动从追平后的位置续传。
+        assert_eq!(state.shell().snapshot().snapshot_sequence, 43);
+    }
+
+    /// 水合是异步的：live 数据先到时，缓存不能把它盖回去。
+    #[test]
+    fn late_cache_does_not_overwrite_live_state() {
+        let mut state = ClientState::new();
+        state.apply(snapshot(5, vec![project("live")], Vec::new()));
+        state.restore_shell(ShellSnapshot {
+            snapshot_sequence: 1,
+            projects: vec![project("cached")],
+            threads: Vec::new(),
+            archived_threads: Vec::new(),
+        });
+        assert_eq!(state.shell().source(), Source::Live);
+        assert_eq!(state.shell().projects()[0].id, "live");
+        assert_eq!(state.shell().sequence(), Some(5));
+    }
+
+    /// 缓存里的配置也算「有内容」；连上后内容相同也要通知一次（缓存 → live）。
+    #[test]
+    fn cached_server_config_leaves_cache_once() {
+        use acp_types::AgentDescriptor;
+
+        let config = aacode_contracts::ServerConfig {
+            agents: vec![AgentDescriptor::local("a", "a", Vec::new())],
+        };
+        let mut state = ClientState::new();
+        state.restore_server_config(config.clone());
+        assert_eq!(state.server_config().source(), Source::Cache);
+        assert_eq!(state.server_config().agents().len(), 1);
+
+        assert!(matches!(
+            state.apply(StreamItem::ServerConfig(ServerConfigItem::Snapshot {
+                config: config.clone()
+            })),
+            Some(Outcome::AgentsChanged)
+        ));
+        assert_eq!(state.server_config().source(), Source::Live);
+        // 此后内容相同就不惊动 UI。
+        assert!(state
+            .apply(StreamItem::ServerConfig(ServerConfigItem::Snapshot { config }))
+            .is_none());
     }
 }

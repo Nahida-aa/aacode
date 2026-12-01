@@ -6,7 +6,7 @@
 
 use iced::Task;
 
-use aacode_client_state::{Outcome, Subscription};
+use aacode_client_state::{EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription};
 use aacode_contracts::{
     ClientKind, ClientMethod, Project, ResponseResult, ResponseValue, ServerFrame, ThreadEvent,
     ThreadSnapshot,
@@ -78,6 +78,11 @@ pub struct Connection {
     pub profiles: ConnectionProfiles<FileStorage>,
     /// 凭据库（和目录分开落盘）。
     pub credentials: Credentials<FileStorage>,
+    /// 环境 id（`ServerDescriptor.server_id`）：环境缓存按它分环境。
+    /// 连上前用自动连接的期望值，连上后以握手结果为准。
+    pub environment_id: Option<String>,
+    /// 环境缓存（壳 / server 配置）：启动先水合上屏，连上后按流写回。
+    pub cache: StorageCacheStore<FileStorage>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +97,8 @@ pub enum Message {
     LocalServerStarted(Result<crate::local_server::StartedServer, String>),
     /// 本机 server 崩溃后的自动重启结果。
     LocalServerRecovered(Result<crate::local_server::StartedServer, String>),
+    /// 环境缓存写回的结果：缓存是优化，失败只记日志，不打扰用户。
+    CacheSaved(Result<(), String>),
     Event(server_client::Event),
 }
 
@@ -112,8 +119,9 @@ impl App {
                 self.connection.active = Some(desktop_pairing(host.clone(), code));
                 self.connection.connected_host = host.clone();
                 self.connection.status = format!("连接 {host}…");
-                // 换一台 server：游标与 agent 版本号都不能沿用。
+                // 换一台 server：游标与 agent 版本号都不能沿用，缓存环境也以握手结果为准。
                 self.projection.reset();
+                self.connection.environment_id = None;
                 self.active_panel_mut().clear_chat();
                 Task::none()
             }
@@ -170,6 +178,12 @@ impl App {
                         )
                     }
                 }
+            }
+            Message::CacheSaved(result) => {
+                if let Err(error) = result {
+                    eprintln!("[desktop] 写入环境缓存失败: {error}");
+                }
+                Task::none()
             }
             Message::Event(event) => match event {
                 server_client::Event::Connected {
@@ -228,6 +242,8 @@ impl App {
                     );
                     // 目录与凭据由 manager 在连接就绪时落盘（失败走 Warning），这里不再重复写。
                     self.connection.server = Some(ServerSession { outgoing });
+                    // 握手结果是环境身份的唯一来源：缓存按它分环境（自动连接时与期望值相同）。
+                    self.connection.environment_id = Some(descriptor.server_id.clone());
                     // 连接前登记在本地的项目补报到 server：壳快照才有它们。
                     for project in self
                         .projects
@@ -314,11 +330,54 @@ impl App {
         match frame {
             ServerFrame::Response { result, .. } => self.handle_response(result),
             ServerFrame::Stream { item, .. } => match self.projection.apply(item) {
-                Some(outcome) => self.apply_outcome(outcome),
+                Some(outcome) => {
+                    // 壳的每一处变化都写回缓存（内容去重在存储层）：下次启动看到的是这次的列表。
+                    let persist = matches!(
+                        outcome,
+                        Outcome::ShellSnapshot
+                            | Outcome::ShellProjectUpdated(_)
+                            | Outcome::ShellProjectRemoved(_)
+                            | Outcome::ShellThreadUpdated(_)
+                            | Outcome::ShellThreadRemoved(_)
+                            | Outcome::ShellSynchronized
+                    );
+                    let task = self.apply_outcome(outcome);
+                    if persist {
+                        Task::batch([task, self.persist_shell_cache()])
+                    } else {
+                        task
+                    }
+                }
                 // 重复 / 越序 / 无变化：投影已经判断过，UI 什么都不用做。
                 None => Task::none(),
             },
         }
+    }
+
+    /// 壳缓存写回。内容没变时存储层自己跳过（去重基准包含 load 回来的那份）。
+    fn persist_shell_cache(&self) -> Task<AppMessage> {
+        let Some(environment_id) = self.connection.environment_id.clone() else {
+            return Task::none();
+        };
+        let cache = self.connection.cache.clone();
+        let snapshot = self.projection.shell().snapshot();
+        Task::perform(
+            async move { cache.save_shell(&environment_id, &snapshot).await },
+            |result| AppMessage::Connection(Message::CacheSaved(result)),
+        )
+    }
+
+    /// server 配置缓存写回（agent provider 列表）。
+    fn persist_server_config_cache(&self) -> Task<AppMessage> {
+        let Some(environment_id) = self.connection.environment_id.clone() else {
+            return Task::none();
+        };
+        let cache = self.connection.cache.clone();
+        let config = self.projection.server_config().snapshot();
+        Task::perform(
+            async move { cache.save_server_config(&environment_id, &config).await },
+            |result| AppMessage::Connection(Message::CacheSaved(result)),
+        )
     }
 
     /// 投影的结论 → UI 状态。
@@ -365,7 +424,7 @@ impl App {
             Outcome::ThreadEvent { thread_id, event } => self.apply_thread_event(thread_id, event),
             Outcome::AgentsChanged => {
                 self.apply_agents();
-                Task::none()
+                self.persist_server_config_cache()
             }
         }
     }
@@ -452,7 +511,7 @@ impl App {
     }
 
     /// 壳快照：项目与线程表整体替换（内容从投影读）。
-    fn sync_shell_ui(&mut self) {
+    pub(crate) fn sync_shell_ui(&mut self) {
         let projects: Vec<Project> = self.projection.shell().projects().to_vec();
         let sessions: Vec<acp_types::ThreadSummary> =
             self.projection.shell().threads().cloned().collect();
@@ -617,7 +676,7 @@ impl App {
     }
 
     /// agent provider 列表变了：内容从投影读（去重与整份覆盖都在投影里）。
-    fn apply_agents(&mut self) {
+    pub(crate) fn apply_agents(&mut self) {
         let agents = self.projection.server_config().agents().to_vec();
         // 用户当前选择的 agent 还在就保留；只有它消失了才回退。
         let keep_selection = self

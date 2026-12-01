@@ -6,13 +6,13 @@
 use aacode_contracts::{Project, ShellSnapshot, ShellStreamItem, ThreadShell};
 
 use crate::cursor::{Cursor, Step};
-use crate::{Outcome, Subscription};
+use crate::{Outcome, Source, Subscription};
 
 /// 壳投影。还没收到快照时列表为空、游标没有起点。
 #[derive(Debug, Default)]
 pub struct ShellState {
-    /// 收到过快照：在此之前列表不可信（可能被快照整体换掉）。
-    loaded: bool,
+    /// 内容来自哪里：缓存水合后是 [`Source::Cache`]，server 的流一到就是 [`Source::Live`]。
+    source: Source,
     projects: Vec<Project>,
     threads: Vec<ThreadShell>,
     archived: Vec<ThreadShell>,
@@ -20,9 +20,14 @@ pub struct ShellState {
 }
 
 impl ShellState {
-    /// 是否已经拿到过快照。
+    /// 是否有内容可画（缓存或 live）。
     pub fn is_loaded(&self) -> bool {
-        self.loaded
+        self.source != Source::Empty
+    }
+
+    /// 当前内容是缓存还是 server 确认过的。
+    pub fn source(&self) -> Source {
+        self.source
     }
 
     pub fn projects(&self) -> &[Project] {
@@ -52,6 +57,16 @@ impl ShellState {
         self.cursor.last()
     }
 
+    /// 把当前行整理成快照（写缓存用）：序号取本地游标，没有游标时为 0。
+    pub fn snapshot(&self) -> ShellSnapshot {
+        ShellSnapshot {
+            snapshot_sequence: self.cursor.last().unwrap_or(0),
+            projects: self.projects.clone(),
+            threads: self.threads.clone(),
+            archived_threads: self.archived.clone(),
+        }
+    }
+
     /// 一次性查询（`ProjectList`）的应答：只覆盖列表，不动游标。
     pub(crate) fn set_projects(&mut self, projects: Vec<Project>) {
         self.projects = projects;
@@ -70,7 +85,10 @@ impl ShellState {
     pub(crate) fn apply(&mut self, item: ShellStreamItem) -> Option<Outcome> {
         match item {
             // 追平标记：快照与重放都发完了，之后的都是实时事件。
-            ShellStreamItem::Synchronized => Some(Outcome::ShellSynchronized),
+            ShellStreamItem::Synchronized => {
+                self.mark_live();
+                Some(Outcome::ShellSynchronized)
+            }
             // 游标续不上（server 重启 / 日志已裁剪）：丢掉游标重新拿快照。
             ShellStreamItem::SnapshotRequired => {
                 self.cursor.invalidate();
@@ -79,13 +97,14 @@ impl ShellState {
                 }))
             }
             ShellStreamItem::Snapshot { snapshot } => {
-                self.apply_snapshot(snapshot);
+                self.install(snapshot, Source::Live);
                 // 快照整份都在 `self` 里，不再复制一份给调用方。
                 Some(Outcome::ShellSnapshot)
             }
             ShellStreamItem::ProjectUpdated { sequence, project } => {
                 match self.cursor.accept(sequence) {
                     Step::Apply => {
+                        self.mark_live();
                         match self.projects.iter_mut().find(|item| item.id == project.id) {
                             Some(existing) => *existing = project.clone(),
                             None => self.projects.push(project.clone()),
@@ -101,6 +120,7 @@ impl ShellState {
                 project_id,
             } => match self.cursor.accept(sequence) {
                 Step::Apply => {
+                    self.mark_live();
                     self.projects.retain(|item| item.id != project_id);
                     Some(Outcome::ShellProjectRemoved(project_id))
                 }
@@ -112,6 +132,7 @@ impl ShellState {
                 sequence, thread, ..
             } => match self.cursor.accept(sequence) {
                 Step::Apply => {
+                    self.mark_live();
                     self.upsert_thread(thread.clone());
                     Some(Outcome::ShellThreadUpdated(thread))
                 }
@@ -124,6 +145,7 @@ impl ShellState {
                 ..
             } => match self.cursor.accept(sequence) {
                 Step::Apply => {
+                    self.mark_live();
                     self.threads.retain(|item| item.thread_id != thread_id);
                     self.archived.retain(|item| item.thread_id != thread_id);
                     Some(Outcome::ShellThreadRemoved(thread_id))
@@ -134,13 +156,24 @@ impl ShellState {
         }
     }
 
+    /// 缓存水合：整份装上，来源标成 [`Source::Cache`]（等 server 的流来纠正）。
+    pub(crate) fn restore(&mut self, snapshot: ShellSnapshot) {
+        self.install(snapshot, Source::Cache);
+    }
+
+    /// server 的流落实了内容：缓存转 live（内容相同也算，来源变了）。
+    fn mark_live(&mut self) {
+        self.source = Source::Live;
+    }
+
     fn resubscribe(&self) -> Outcome {
         Outcome::Subscribe(Subscription::Shell {
             after_sequence: self.cursor.last(),
         })
     }
 
-    fn apply_snapshot(&mut self, snapshot: ShellSnapshot) {
+    /// 整份替换：快照 / 缓存水合共用一处，差别只在来源标记。
+    fn install(&mut self, snapshot: ShellSnapshot, source: Source) {
         let ShellSnapshot {
             snapshot_sequence,
             projects,
@@ -151,7 +184,7 @@ impl ShellState {
         self.projects = projects;
         self.threads = threads;
         self.archived = archived_threads;
-        self.loaded = true;
+        self.source = source;
     }
 
     /// 同 id 覆盖（标题 / 归档状态会变），新的追加；归档状态决定它在哪张表。

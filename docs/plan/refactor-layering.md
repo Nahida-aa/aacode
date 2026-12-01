@@ -27,6 +27,8 @@ aacode_storage ◄── aacode_connection ──► desktop / cli / web / mobil
                 aacode_transport
 
 aacode_contracts ──► aacode_client_state ──► desktop / cli / web / mobile
+                              ▲
+                      aacode_storage（只取 Storage 接口，用于环境缓存信封）
 ```
 
 依赖单向，**不允许反向**：`aacode_contracts` 不认识 `acp_runtime`；`aacode_transport` 不认识目录与凭据；`aacode_connection` 不认识任何平台 API。
@@ -40,7 +42,7 @@ aacode_contracts ──► aacode_client_state ──► desktop / cli / web / m
 | `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
 | `aacode_transport`（`packages/client_runtime/transport`） | `ConnectionTarget`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
 | `aacode_connection`（`packages/client_runtime/connection`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
-| `aacode_client_state`（`packages/client_runtime/state`） | 客户端共享的状态投影：壳（项目 / 线程表）、server 配置（agent provider 列表）、每条线程的游标；`apply(StreamItem)` 给出「下一件要做的事」（含要不要重订阅） | UI、渲染、IO、平台分支 |
+| `aacode_client_state`（`packages/client_runtime/state`） | 客户端共享的状态投影：壳（项目 / 线程表）、server 配置（agent provider 列表）、每条线程的游标；`apply(StreamItem)` 给出「下一件要做的事」（含要不要重订阅）；`cache` 模块是环境缓存（缓存优先渲染）的接口与落盘信封 | UI、渲染、平台分支；具体存储后端（由客户端注入 `aacode_storage` 的实现） |
 
 目录上按层分组：`packages/client_runtime/{transport, connection, state}`（对齐 t3code `client-runtime` 的
 `rpc/` + `connection/` + `state/`）；Cargo 不产生命名空间，crate 名是 `aacode_transport` / `aacode_connection`
@@ -50,6 +52,10 @@ aacode_contracts ──► aacode_client_state ──► desktop / cli / web / m
 协议（`aacode_contracts`）一变就牵连所有客户端，是因为各端原先各自手写「帧 → 状态」。这份投影把
 序号推进、快照 / 增量、`snapshot-required`、server 配置的整份 Snapshot 与去重收成一份，桌面端 / CLI / Web 只消费
 `Outcome`；各端留下的只有渲染（条目怎么画成聊天记录）。
+
+壳与 server 配置还会按 server 身份（`server_id`）落到本地（`client_state::cache`，对齐 t3code 的
+`EnvironmentCacheStore`）：启动先用缓存上屏，订阅带缓存游标只补增量；数据来源由 `Source`（cache / live）标出，
+缓存只作初值，live 先到时不会被盖回去。
 
 RPC 的运行时是**两端共有**的，所以不放在 `client_runtime` 下：`aacode_contracts` 是 schema
 （`ClientRequest` / `ClientMethod` / `ServerFrame` / `StreamItem`），`aacode_rpc` 是两端各自的机制

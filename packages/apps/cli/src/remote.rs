@@ -11,7 +11,7 @@ use acp_types::{
     AgentDescriptor, ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValueChoice,
     DiscoveredAgentSession, ElicitationDecision, ImportSelection, PermissionDecision, ThreadEntry,
 };
-use aacode_client_state::{ClientState, Outcome, Subscription};
+use aacode_client_state::{ClientState, EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription};
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
     ConnectionState, Credentials, Event as RemoteEvent, RetryPolicy, local_client,
@@ -61,6 +61,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
         credentials,
         RetryPolicy::default(),
     );
+    // 环境缓存和桌面端共用一份数据根：CLI 先水合 / 断线后写回，切到桌面端时列表已经在了。
+    let cache = StorageCacheStore::new(FileStorage::new(aacode_util::home()));
     let handle = started.handle.clone();
     let mut events = started.events;
     let mut manager = Box::pin(started.manager.run());
@@ -104,6 +106,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
     let mut current_thread: Option<String> = None;
     // 协议状态（壳 / 线程游标 / agent 列表）全在投影里，这里只留 REPL 自己的东西。
     let mut state = ClientState::new();
+    // 握手拿到的环境身份：环境缓存按它分环境（连上前不知道连的是哪台）。
+    let mut environment_id: Option<String> = None;
     let mut config_options: HashMap<String, Vec<ConfigOption>> = HashMap::new();
     let mut agent_sessions: Vec<DiscoveredAgentSession> = Vec::new();
     let mut importing = false;
@@ -211,6 +215,16 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     // 流项整条交给投影：顺序、快照 / 增量、缺口重订阅都在那一份里。
                     RemoteEvent::Host(ServerFrame::Stream { item, .. }) => {
                         let Some(outcome) = state.apply(item) else { continue };
+                        // 壳的每一处变化都写回缓存（内容去重在存储层）。
+                        let persist = matches!(
+                            &outcome,
+                            Outcome::ShellSnapshot
+                                | Outcome::ShellProjectUpdated(_)
+                                | Outcome::ShellProjectRemoved(_)
+                                | Outcome::ShellThreadUpdated(_)
+                                | Outcome::ShellThreadRemoved(_)
+                                | Outcome::ShellSynchronized
+                        );
                         match outcome {
                             Outcome::Subscribe(subscription) => send(subscription.to_method())?,
                             Outcome::ShellSnapshot => {
@@ -266,12 +280,55 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             // server 配置流：整份覆盖，内容没变时投影不会通知。
                             Outcome::AgentsChanged => {
                                 print_agents(state.server_config().agents());
+                                if let Some(environment_id) = &environment_id {
+                                    if let Err(error) = cache
+                                        .save_server_config(
+                                            environment_id,
+                                            &state.server_config().snapshot(),
+                                        )
+                                        .await
+                                    {
+                                        eprintln!("warning: 写入缓存配置失败: {error}");
+                                    }
+                                }
+                            }
+                        }
+                        if persist {
+                            if let Some(environment_id) = &environment_id {
+                                if let Err(error) = cache
+                                    .save_shell(environment_id, &state.shell().snapshot())
+                                    .await
+                                {
+                                    eprintln!("warning: 写入缓存壳失败: {error}");
+                                }
                             }
                         }
                     }
                     RemoteEvent::StateChanged(ConnectionState::Ready { descriptor, .. }) => {
                         eprintln!("连接成功：{} ({})", descriptor.label, descriptor.server_id);
                         eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
+                        // 先水合本地缓存：订阅带上缓存游标，server 只补增量（追不上会回快照）。
+                        // 重连时壳已经是 live，不必再读一遍。
+                        if !state.shell().is_loaded() {
+                            match cache.load_shell(&descriptor.server_id).await {
+                                Ok(Some(snapshot)) => {
+                                    state.restore_shell(snapshot);
+                                    eprintln!(
+                                        "本地缓存：{} 个项目 / {} 个会话（等待 server 追平）",
+                                        state.shell().projects().len(),
+                                        state.shell().threads().count()
+                                    );
+                                }
+                                Ok(None) => {}
+                                Err(error) => eprintln!("warning: 读取缓存壳失败: {error}"),
+                            }
+                            match cache.load_server_config(&descriptor.server_id).await {
+                                Ok(Some(config)) => state.restore_server_config(config),
+                                Ok(None) => {}
+                                Err(error) => eprintln!("warning: 读取缓存配置失败: {error}"),
+                            }
+                        }
+                        environment_id = Some(descriptor.server_id.clone());
                         // 连上先订阅壳：带本地游标，断线期间漏的增量由 server 重放。
                         send(state.shell_subscription().to_method())?;
                         // agent provider 列表是 server 配置，另一条流：首项是整份 Snapshot。

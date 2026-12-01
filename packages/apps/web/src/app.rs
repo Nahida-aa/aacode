@@ -9,10 +9,12 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use acp_types::{ThreadEntry, ThreadState};
-use aacode_client_state::{ClientState, Outcome, Subscription};
+use aacode_client_state::{
+    ClientState, EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription,
+};
 use aacode_contracts::{
-    ClientInfo, ClientKind, ClientMethod, ResponseResult, ResponseValue, ServerDescriptor,
-    ServerFrame, ThreadEvent,
+    ClientInfo, ClientKind, ClientMethod, ResponseResult, ResponseValue, ServerConfig,
+    ServerDescriptor, ServerFrame, ShellSnapshot, ThreadEvent,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
@@ -76,6 +78,14 @@ pub enum Message {
     DraftChanged(String),
     SendPrompt,
     Back,
+    /// Ready 后水合本地缓存的结果（失败的那一份当没有）。
+    Cached {
+        generation: u64,
+        shell: Option<ShellSnapshot>,
+        config: Option<ServerConfig>,
+    },
+    /// 环境缓存写回结果：缓存是优化，失败只记日志。
+    CacheSaved(Result<(), String>),
 }
 
 pub struct App {
@@ -88,6 +98,10 @@ pub struct App {
     server: Option<ServerDescriptor>,
     /// 协议投影：壳（项目 / 线程表）、server 配置（agent 列表）、每条线程的游标。
     projection: ClientState,
+    /// 环境 id（握手拿到的 `server_id`）：环境缓存按它分环境。
+    environment_id: Option<String>,
+    /// 环境缓存（壳 / 配置）：Ready 后先水合上屏，之后按流写回。
+    cache: StorageCacheStore<Store>,
     selected: Option<String>,
     /// 每个会话的行：本地投影（协议条目是快照，见 [`crate::thread`]）。
     lines: HashMap<String, Vec<Line>>,
@@ -147,6 +161,8 @@ impl App {
             connection: ConnectionState::Disconnected,
             server: None,
             projection: ClientState::new(),
+            environment_id: None,
+            cache: StorageCacheStore::new(Store::default()),
             selected: None,
             lines: HashMap::new(),
             draft: String::new(),
@@ -217,6 +233,29 @@ impl App {
                 self.selected = None;
                 Task::none()
             }
+            Message::Cached {
+                generation,
+                shell,
+                config,
+            } => {
+                if generation != self.generation {
+                    return Task::none();
+                }
+                // 投影自己挡住「live 先到」的情况：缓存只作初值。
+                if let Some(shell) = shell {
+                    self.projection.restore_shell(shell);
+                }
+                if let Some(config) = config {
+                    self.projection.restore_server_config(config);
+                }
+                Task::none()
+            }
+            Message::CacheSaved(result) => {
+                if let Err(error) = result {
+                    eprintln!("[web] 写入环境缓存失败: {error}");
+                }
+                Task::none()
+            }
         }
     }
 
@@ -229,8 +268,10 @@ impl App {
         self.server = None;
         self.lines.clear();
         self.selected = None;
-        // 重新配对可能换了一台 server：游标与 agent 版本号都不能跨 server 复用。
+        // 重新配对可能换了一台 server：游标与 agent 版本号都不能跨 server 复用，
+        // 缓存环境也以新的握手结果为准。
         self.projection.reset();
+        self.environment_id = None;
         self.error = None;
         self.notice = None;
         if let Some(request) = &request {
@@ -282,13 +323,17 @@ impl App {
                 let ready = matches!(state, ConnectionState::Ready { .. });
                 if let ConnectionState::Ready { descriptor, .. } = &state {
                     self.server = Some(descriptor.clone());
+                    // 握手结果是环境身份的唯一来源（缓存按它分环境）。
+                    self.environment_id = Some(descriptor.server_id.clone());
                 }
                 self.connection = state;
                 if ready {
                     self.error = None;
                     // v4：状态只有订阅才有。带游标订阅壳，断线期间漏的增量由 server 重放；
+                    // 本地缓存先水合上屏（live 先到时缓存不会盖回去），
                     // agent provider 列表是 server 配置，另一条流：首项是整份 Snapshot。
                     Task::batch(vec![
+                        self.hydrate_cache(),
                         self.resubscribe_shell(),
                         self.send(Subscription::ServerConfig.to_method()),
                     ])
@@ -349,9 +394,78 @@ impl App {
     /// 流项整条交给投影：顺序、快照 / 增量、缺口重订阅都在那一份里。
     fn on_stream(&mut self, item: aacode_contracts::StreamItem) -> Task<Message> {
         match self.projection.apply(item) {
-            Some(outcome) => self.apply_outcome(outcome),
+            Some(outcome) => {
+                // 壳的每一处变化都写回缓存（内容去重在存储层）：下次启动先看到这次的列表。
+                let persist = matches!(
+                    outcome,
+                    Outcome::ShellSnapshot
+                        | Outcome::ShellProjectUpdated(_)
+                        | Outcome::ShellProjectRemoved(_)
+                        | Outcome::ShellThreadUpdated(_)
+                        | Outcome::ShellThreadRemoved(_)
+                        | Outcome::ShellSynchronized
+                );
+                let task = self.apply_outcome(outcome);
+                if persist {
+                    Task::batch([task, self.persist_shell_cache()])
+                } else {
+                    task
+                }
+            }
             None => Task::none(),
         }
+    }
+
+    /// Ready 后读本地缓存：壳与配置各自独立，失败的那一份当没有。
+    fn hydrate_cache(&self) -> Task<Message> {
+        let Some(environment_id) = self.environment_id.clone() else {
+            return Task::none();
+        };
+        let cache = self.cache.clone();
+        let generation = self.generation;
+        Task::perform(
+            async move {
+                (
+                    cache.load_shell(&environment_id).await.ok().flatten(),
+                    cache
+                        .load_server_config(&environment_id)
+                        .await
+                        .ok()
+                        .flatten(),
+                )
+            },
+            move |(shell, config)| Message::Cached {
+                generation,
+                shell,
+                config,
+            },
+        )
+    }
+
+    /// 壳缓存写回。内容没变时存储层自己跳过。
+    fn persist_shell_cache(&self) -> Task<Message> {
+        let Some(environment_id) = self.environment_id.clone() else {
+            return Task::none();
+        };
+        let cache = self.cache.clone();
+        let snapshot = self.projection.shell().snapshot();
+        Task::perform(
+            async move { cache.save_shell(&environment_id, &snapshot).await },
+            Message::CacheSaved,
+        )
+    }
+
+    /// server 配置缓存写回（agent provider 列表）。
+    fn persist_server_config_cache(&self) -> Task<Message> {
+        let Some(environment_id) = self.environment_id.clone() else {
+            return Task::none();
+        };
+        let cache = self.cache.clone();
+        let config = self.projection.server_config().snapshot();
+        Task::perform(
+            async move { cache.save_server_config(&environment_id, &config).await },
+            Message::CacheSaved,
+        )
     }
 
     fn apply_outcome(&mut self, outcome: Outcome) -> Task<Message> {
@@ -380,7 +494,7 @@ impl App {
                 Task::none()
             }
             Outcome::ThreadEvent { thread_id, event } => self.on_thread_event(&thread_id, event),
-            Outcome::AgentsChanged => Task::none(),
+            Outcome::AgentsChanged => self.persist_server_config_cache(),
         }
     }
 

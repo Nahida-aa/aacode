@@ -5,6 +5,7 @@
 //! 每个模块在自己的文件里处理自己的消息。
 
 use aa_theme_iced::Theme as AppTheme;
+use aacode_client_state::EnvironmentCacheStore;
 use iced::{Element, Length, Subscription, Task, window};
 use workspace::{MultiWorkspace, SidebarSide};
 
@@ -197,6 +198,28 @@ impl App {
             .map(|(_, host)| host.clone())
             .unwrap_or_default();
         let auto = auto.map(|(request, _)| request);
+        // 环境缓存：和服务端身份绑定的壳 / server 配置（t3code 的 cache-first）。
+        // 先用自动连接的期望 server_id 水合上屏，连上后以握手结果为准写回。
+        let cache = aacode_client_state::StorageCacheStore::new(aacode_storage::FileStorage::new(
+            client_state_root(),
+        ));
+        let environment_id = auto
+            .as_ref()
+            .and_then(|request| request.expected_server_id.clone());
+        let mut projection = aacode_client_state::ClientState::new();
+        if let Some(environment_id) = &environment_id {
+            // boot 是同步路径，文件存储内部也是同步小文件读写（和上面的目录 / 凭据一致）。
+            match iced::futures::executor::block_on(cache.load_shell(environment_id)) {
+                Ok(Some(snapshot)) => projection.restore_shell(snapshot),
+                Ok(None) => {}
+                Err(error) => eprintln!("[desktop] 读取缓存壳失败: {error}"),
+            }
+            match iced::futures::executor::block_on(cache.load_server_config(environment_id)) {
+                Ok(Some(config)) => projection.restore_server_config(config),
+                Ok(None) => {}
+                Err(error) => eprintln!("[desktop] 读取缓存配置失败: {error}"),
+            }
+        }
         // 手动连接框不写死端口：优先用引导/目录里已知的地址，否则留空让用户填。
         let remote_host_default = if !connected_host.is_empty() {
             connected_host.clone()
@@ -214,40 +237,52 @@ impl App {
             "未连接：点 Add Project → Open Remote Folder 连接 server".to_owned()
         };
 
-        (
-            Self {
-                theme,
-                theme_palette,
-                message_editor_min_lines,
-                max_content_width,
-                workspace: MultiWorkspace::new(ThreadSidebar::new(), RightSidebar::new()),
-                pane: pane::Pane::new(),
-                chrome: chrome::Chrome::new(button_layout),
-                overlays: Overlays::default(),
-                settings: SettingsState::new(layout_value, proxy_value),
-                projects: Projects::default(),
-                sessions: Threads::default(),
-                connection: Connection {
-                    remote_host: remote_host_default,
-                    remote_code: String::new(),
-                    active: auto,
-                    connected_host,
-                    server: None,
-                    server_label: None,
-                    server_machine: None,
-                    server_version: None,
-                    server_channel: None,
-                    local_server_pid: None,
-                    local_server_reused: false,
-                    recovery_in_progress: false,
-                    status: initial_status,
-                    catalog,
-                    profiles,
-                    credentials,
-                },
-                projection: aacode_client_state::ClientState::new(),
-                toast: ToastState::default(),
+        let mut app = Self {
+            theme,
+            theme_palette,
+            message_editor_min_lines,
+            max_content_width,
+            workspace: MultiWorkspace::new(ThreadSidebar::new(), RightSidebar::new()),
+            pane: pane::Pane::new(),
+            chrome: chrome::Chrome::new(button_layout),
+            overlays: Overlays::default(),
+            settings: SettingsState::new(layout_value, proxy_value),
+            projects: Projects::default(),
+            sessions: Threads::default(),
+            connection: Connection {
+                remote_host: remote_host_default,
+                remote_code: String::new(),
+                active: auto,
+                connected_host,
+                server: None,
+                server_label: None,
+                server_machine: None,
+                server_version: None,
+                server_channel: None,
+                local_server_pid: None,
+                local_server_reused: false,
+                recovery_in_progress: false,
+                status: initial_status,
+                catalog,
+                profiles,
+                credentials,
+                environment_id,
+                cache,
             },
+            projection,
+            toast: ToastState::default(),
+        };
+        // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
+        if app.projection.shell().is_loaded() {
+            app.sync_shell_ui();
+            app.apply_agents();
+            app.connection.status = format!(
+                "显示本地缓存 · {}",
+                app.connection.connected_host
+            );
+        }
+        (
+            app,
             Task::batch([
                 aa_ui_iced::load_fonts().map(|_| Message::FontsLoaded),
                 iced::system::theme().map(Message::SystemThemeChanged),

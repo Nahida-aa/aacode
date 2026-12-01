@@ -10,12 +10,14 @@
 use acp_types::AgentDescriptor;
 use aacode_contracts::{ServerConfig, ServerConfigItem};
 
+use crate::Source;
+
 /// server 配置的本地投影。还没收到 `Snapshot` 时为空。
 #[derive(Debug, Default)]
 pub struct ServerConfigState {
     config: ServerConfig,
-    /// 收到过 `Snapshot`：在此之前配置不可信（可能被整份换掉）。
-    loaded: bool,
+    /// 内容来自哪里：缓存水合后是 [`Source::Cache`]，配置流一到就是 [`Source::Live`]。
+    source: Source,
 }
 
 impl ServerConfigState {
@@ -23,26 +25,45 @@ impl ServerConfigState {
         &self.config.agents
     }
 
-    /// 是否已经拿到过订阅起点。
+    /// 是否已经有内容（缓存或 live）。
     pub fn is_loaded(&self) -> bool {
-        self.loaded
+        self.source != Source::Empty
     }
 
-    /// 应用一项；返回是否真的变了。
+    /// 当前内容是缓存还是 server 确认过的。
+    pub fn source(&self) -> Source {
+        self.source
+    }
+
+    /// 整份配置的副本（写缓存用）。
+    pub fn snapshot(&self) -> ServerConfig {
+        self.config.clone()
+    }
+
+    /// 缓存水合：装上缓存里的配置，来源标成 [`Source::Cache`]。
+    pub(crate) fn restore(&mut self, config: ServerConfig) {
+        self.config = config;
+        self.source = Source::Cache;
+    }
+
+    /// 应用一项；返回是否要让客户端刷新（`false` = 内容没变）。
+    ///
+    /// 从缓存转 live 也算「变了」：客户端要在连上后重新按 live 内容做一次副作用
+    /// （比如重新探测 agent 能力），不能因为内容相同就跳过。
     pub(crate) fn apply(&mut self, item: ServerConfigItem) -> bool {
-        match item {
+        let was_cached = self.source == Source::Cache;
+        let changed = match item {
             // 订阅起点 / 重连起点：整份替换。布局与字段都按它重置。
             ServerConfigItem::Snapshot { config } => {
-                let changed = !self.loaded || self.config != config;
+                let changed = !self.is_loaded() || self.config != config;
                 self.config = config;
-                self.loaded = true;
                 changed
             }
             // 探测结果：只换 agents，其它配置项不动。
-            ServerConfigItem::AgentProviderStatuses { agents } => {
-                self.replace_agents(agents)
-            }
-        }
+            ServerConfigItem::AgentProviderStatuses { agents } => self.replace_agents(agents),
+        };
+        self.source = Source::Live;
+        changed || was_cached
     }
 
     /// 覆盖 agent provider 列表（一次查询的应答也走这里）。

@@ -237,7 +237,11 @@ name = "aacode_client_state"
 version = "0.1.0"
 dependencies = [
  "aacode_contracts",
+ "aacode_storage",
  "acp_types",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
