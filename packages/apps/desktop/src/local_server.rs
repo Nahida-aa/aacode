@@ -75,7 +75,7 @@ pub async fn ensure_local_server() -> Result<StartedServer, String> {
                 "[desktop] 复用已有的本机 server: {} pid={:?}",
                 bootstrap.host, bootstrap.pid
             );
-            log_web_url(&bootstrap.host);
+            log_web_url(&bootstrap);
             return Ok(StartedServer {
                 bootstrap,
                 reused: true,
@@ -139,7 +139,7 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
         {
             *CHILD.lock().expect("server child 锁被污染") = Some(child);
             *SPAWNED.lock().expect("spawned 锁被污染") = true;
-            log_web_url(&bootstrap.host);
+            log_web_url(&bootstrap);
             return Ok(StartedServer {
                 bootstrap,
                 reused: false,
@@ -151,15 +151,20 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
     Err("本机 server 启动超时（15s 内没有写出可用的引导文件）".into())
 }
 
-/// 打一行 Web 客户端的地址。
+/// 打一行 Web 客户端的地址（引导文件里有配对码时附上，浏览器打开即配对）。
 ///
 /// 页面由 server 托管，地址 = 引导文件里的 host；桌面端丢掉了子进程的
 /// stdout/stderr（见 [`spawn`]），不在这里说一声，用户就无从知道浏览器该开哪个地址。
-fn log_web_url(host: &str) {
-    if web_dist_built() {
-        eprintln!("[desktop] web: http://{host}/");
-    } else {
+/// 配对码放在 URL **fragment** 而不是 query：不会被 server 访问日志 / `Referer`
+/// 带出去，web 端读到后立刻 `history.replaceState` 抹掉（`packages/apps/web/src/pairing.rs`）。
+fn log_web_url(bootstrap: &LocalBootstrap) {
+    if !web_dist_built() {
         eprintln!("[desktop] web: 未构建（cd packages/apps/web && trunk build）");
+        return;
+    }
+    match &bootstrap.pairing_code {
+        Some(code) => eprintln!("[desktop] web: http://{}/#token={code}", bootstrap.host),
+        None => eprintln!("[desktop] web: http://{}/", bootstrap.host),
     }
 }
 

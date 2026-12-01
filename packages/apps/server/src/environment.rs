@@ -347,7 +347,15 @@ fn local_bootstrap_path() -> Result<std::path::PathBuf, String> {
 
 /// server 启动成功后写引导文件：GUI 同机自动连接只读这里，
 /// 不会误连默认端口上的其它服务。
-pub fn write_local_bootstrap(server_id: &str, host: &str, token: &str) -> Result<(), String> {
+///
+/// `pairing_code` 只在桌面端拉起的本机 server 上传入：浏览器也要凭据，
+/// GUI 拿它拼免输入的 Web 链接。
+pub fn write_local_bootstrap(
+    server_id: &str,
+    host: &str,
+    token: &str,
+    pairing_code: Option<&str>,
+) -> Result<(), String> {
     use aacode_contracts::LocalBootstrap;
 
     let path = local_bootstrap_path()?;
@@ -357,6 +365,7 @@ pub fn write_local_bootstrap(server_id: &str, host: &str, token: &str) -> Result
         token: token.to_owned(),
         // 客户端（尤其 dev）据此停掉旧实例、显示连的是哪个进程。
         pid: Some(std::process::id()),
+        pairing_code: pairing_code.map(str::to_owned),
     };
     let text = serde_json::to_string_pretty(&bootstrap)
         .map_err(|error| format!("序列化引导文件失败: {error}"))?;

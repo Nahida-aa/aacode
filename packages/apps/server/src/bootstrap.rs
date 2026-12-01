@@ -151,10 +151,19 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         ),
         _ => eprintln!("  其它设备: 未开启（只监听 loopback，改用 --bind=<ADDR> 重启）"),
     }
+    // 桌面端拉起的本机 server：浏览器同样要凭据（DesktopManagedLocal 不信任
+    // loopback），把当前配对码写进引导文件，GUI 才能打印「打开即配对」的链接。
+    let web_pairing_code = (policy == auth::AuthPolicy::DesktopManagedLocal)
+        .then(|| auth.pairing_code());
     // Web 客户端：同一台 server 托管页面，浏览器拿到的是带配对码的 fragment 链接。
     let web_dir = web_dir.or_else(http::default_web_dir);
     match (&web_dir, reachable) {
         (Some(_), Some(ip)) if policy.pairing_required() => eprintln!(
+            "  浏览器: http://{}#token={}",
+            host_port(ip, local_addr.port()),
+            auth.pairing_code()
+        ),
+        (Some(_), Some(ip)) if web_pairing_code.is_some() => eprintln!(
             "  浏览器: http://{}#token={}",
             host_port(ip, local_addr.port()),
             auth.pairing_code()
@@ -187,7 +196,12 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     } else {
         local_addr.to_string()
     };
-    write_local_bootstrap(&descriptor.server_id, &bootstrap_host, &local_token)?;
+    write_local_bootstrap(
+        &descriptor.server_id,
+        &bootstrap_host,
+        &local_token,
+        web_pairing_code.as_deref(),
+    )?;
     // 运行态文件：给「同 home 已有 server」的报错和排查提供 pid/端口/版本。
     write_server_runtime(&home, &descriptor, local_addr.port())?;
 

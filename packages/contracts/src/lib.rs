@@ -746,6 +746,11 @@ pub struct LocalBootstrap {
     /// 老文件没有这个字段，按 None 处理。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// 当前的一次性配对码（只有桌面端拉起的本机 server 才写）。
+    ///
+    /// 本机浏览器也要凭据（`DesktopManagedLocal` 不信任 loopback），桌面端据此
+    /// 打印 `http://host/#token=CODE`，打开即完成配对，不用手抄终端里的码。
+    pub pairing_code: Option<String>,
 }
 
 #[cfg(test)]

@@ -37,6 +37,11 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
+        Self::spawn("0.0.0.0", false).await
+    }
+
+    /// `bind` / `managed` 决定认证策略：桌面端拉起 + loopback = `DesktopManagedLocal`。
+    async fn spawn(bind: &str, managed: bool) -> Self {
         let home = std::env::temp_dir().join(format!(
             "aacode-ws-test-{}-{}",
             std::process::id(),
@@ -47,14 +52,18 @@ impl Server {
         ));
         std::fs::create_dir_all(&home).expect("创建临时 home");
 
-        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_aacode-server"))
-            .args(["up", "--bind=0.0.0.0", "--port=0"])
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_aacode-server"));
+        command
+            .args(["up", &format!("--bind={bind}"), "--port=0"])
             .env("AACODE_HOME", &home)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("启动 aacode-server");
+            .kill_on_drop(true);
+        if managed {
+            // 与桌面端 `local_server.rs` 拉起的子进程一致。
+            command.env("AACODE_SERVER_MANAGED_BY", "desktop");
+        }
+        let mut child = command.spawn().expect("启动 aacode-server");
 
         let stderr = child.stderr.take().expect("拿到 stderr");
         let mut lines = BufReader::new(stderr).lines();
@@ -502,4 +511,21 @@ async fn shell_subscription_snapshot_increment_and_resume() {
         }
     ));
     let _ = std::fs::remove_dir_all(&project_dir);
+}
+
+/// 桌面端拉起的本机 server：引导文件里带当前配对码，桌面端据此打印
+/// `http://host/#token=CODE`，浏览器打开即配对，不用手抄终端里的码。
+#[tokio::test]
+async fn managed_local_bootstrap_carries_a_usable_pairing_code() {
+    let server = Server::spawn("127.0.0.1", true).await;
+    let text = std::fs::read_to_string(server.home.join("local_server.json")).expect("读引导文件");
+    let bootstrap: aacode_contracts::LocalBootstrap =
+        serde_json::from_str(&text).expect("引导文件可解析");
+    let code = bootstrap.pairing_code.clone().expect("本机 server 应写配对码");
+    assert_eq!(code, server.code, "写的应是当前配对码");
+
+    let mut client = Client::connect(server.port).await;
+    let result = authenticate(&mut client, &code, "browser@127.0.0.1").await;
+    assert!(result.ok, "引导文件里的配对码应能通过认证: {result:?}");
+    assert!(result.client_id.is_some());
 }
