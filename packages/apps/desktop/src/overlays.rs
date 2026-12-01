@@ -445,20 +445,23 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
 
-    // 2. Recent Projects：空列表文案用 text_muted，撑满宽度。
+    // 2. 空列表状态：Zed picker/render.rs:256-268 是
+    //    `v_flex().flex_grow_1().py_2()` + `ListItem::inset(true)`（左右各 8px）
+    //    + `Label::color(Muted)`。文案见 sidebar_recent_projects.rs:288。
     let recent =
         container(text("Recently opened projects will show up here").color(colors.text_muted))
             .padding(iced::Padding {
-                top: 16.0,
-                right: 12.0,
-                bottom: 20.0,
-                left: 12.0,
+                top: 8.0,
+                right: 8.0,
+                bottom: 8.0,
+                left: 8.0,
             })
             .width(Length::Fill);
 
-    // 3. 底部分隔线 + 两个按钮（Zed `sidebar_recent_projects.rs:393`）：
-    //    border_t_1 / border_variant；按钮是 ButtonLike 默认样式——透明底、
-    //    文字左对齐、宽度撑满、悬停才显 ghost_element_hover。
+    // 3. 底部分隔线 + 按钮（Zed `sidebar_recent_projects.rs:393`）：
+    //    border_t_1 / border_variant；footer `p_1p5`(6px) + `gap_1`(4px)；
+    //    按钮是 ButtonLike 默认样式——透明底、文字左对齐、宽度撑满、
+    //    悬停才显 ghost_element_hover。
     let rule = aa_ui_iced::Divider::horizontal()
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
@@ -470,7 +473,8 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
         )
         .on_press(message)
         .width(Length::Fill)
-        .padding([5, 8])
+        // Zed footer 是 `p_1p5`（四边 6px），不是旧版的上下 5 / 左右 8。
+        .padding([6, 6])
         .style(move |_theme, status| button::Style {
             background: match status {
                 button::Status::Hovered | button::Status::Pressed => {
@@ -498,7 +502,8 @@ fn project_popover_content<'a>(theme: &'a AppTheme, search: &'a str) -> Element<
             AppMessage::Overlays(Message::ImportThreads)
         ),
     ]
-    .spacing(2);
+    // Zed footer 用 `gap_1`（4px），不是旧版的 2px。
+    .spacing(4);
 
     column![search_box, divider, recent, rule, buttons]
         .spacing(0)

@@ -137,6 +137,11 @@ impl RightSidebar {
         self.content = PanelContent::Project;
     }
 
+    /// 当前面板的根目录；没打开项目时为 None。
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_ref().map(|entry| entry.path.as_path())
+    }
+
     /// 点 Project Panel 图标：切到项目面板。
     pub fn show_project(&mut self) {
         self.content = PanelContent::Project;

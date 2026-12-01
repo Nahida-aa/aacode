@@ -30,8 +30,8 @@ pub enum Message {
     OpenLocalFolder,
     /// 目录选择结果（取消为 None）。
     FolderPicked(Option<PathBuf>),
-    /// 异步读完项目目录的文件树。
-    EntriesLoaded(Vec<Entry>),
+    /// 异步读完项目目录的文件树（带上读取时的路径，落盘慢于切换时据此丢弃旧结果）。
+    EntriesLoaded { path: PathBuf, entries: Vec<Entry> },
     /// 选中/折叠一个项目分组。
     ActivateProject(String),
     /// 项目头的 `···`：项目菜单（暂未实现）。
@@ -93,25 +93,29 @@ impl App {
                 if !self.workspace.is_open(SidebarSide::Right) {
                     self.workspace.toggle(SidebarSide::Right);
                 }
+                let load_path = path.clone();
                 Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || load_entries(&path))
+                        tokio::task::spawn_blocking(move || load_entries(&load_path))
                             .await
                             .unwrap_or_default()
                     },
-                    |entries| AppMessage::Projects(Message::EntriesLoaded(entries)),
+                    move |entries| {
+                        AppMessage::Projects(Message::EntriesLoaded { path, entries })
+                    },
                 )
             }
-            Message::EntriesLoaded(entries) => {
+            Message::EntriesLoaded { path, entries } => {
+                // 切得快时上一个项目的读取可能后到：只认当前项目路径的结果，避免
+                // 面板被旧内容盖回去（Zed 的面板跟着 workspace 走，不会串）。
+                if self.projects.path.as_ref() != Some(&path) {
+                    return Task::none();
+                }
                 if let Some(right) = self.workspace.right_mut() {
-                    right.set_project(
-                        self.projects.path.as_deref().unwrap_or(Path::new("")),
-                        entries,
-                    );
+                    right.set_project(&path, entries);
                 }
                 Task::none()
-            }
-            Message::ActivateProject(id) => {
+            }            Message::ActivateProject(id) => {
                 self.projects.current = Some(id.clone());
                 if let Some(left) = self.workspace.left_mut() {
                     left.toggle_project(id);

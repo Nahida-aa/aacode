@@ -100,6 +100,11 @@ impl ThreadSidebar {
         }
     }
 
+    /// 展开某个项目分组（切到别的项目的会话时用，不改变其它分组的折叠状态）。
+    pub fn expand(&mut self, id: &str) {
+        self.collapsed.remove(id);
+    }
+
     pub fn activate(&mut self, id: String) {
         self.active = Some(id);
     }

@@ -4,7 +4,10 @@
 //! 句柄，把服务端帧交给 `aacode_client_state` 的投影（游标 / 快照 / 重订阅都在那里），
 //! 再按投影给出的结论更新 UI 状态。UI 不直接碰 socket。
 
+use std::path::PathBuf;
+
 use iced::Task;
+use workspace::SidebarSide;
 
 use aacode_client_state::{EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription};
 use aacode_contracts::{
@@ -390,10 +393,7 @@ impl App {
                 self.send_method(subscription.to_method());
                 Task::none()
             }
-            Outcome::ShellSnapshot => {
-                self.sync_shell_ui();
-                Task::none()
-            }
+            Outcome::ShellSnapshot => self.sync_shell_ui(),
             Outcome::ShellProjectUpdated(project) => {
                 // 自己刚加的项目：切过去（v4 的应答只有 `Ack`，靠路径认领）。
                 if self.projects.adding.as_deref() == Some(project.path.as_str()) {
@@ -460,8 +460,7 @@ impl App {
                 self.upsert_thread_shell(thread);
                 self.set_thread_status(thread_id.clone(), ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
-                self.activate_thread(thread_id);
-                Task::none()
+                self.activate_thread(thread_id)
             }
             // worktree 同样只回给发起方：切到新项目，再在当前 agent 下起一条新会话
             // （Zed `create_worktree_workspace` 也是打开新 workspace 后新建线程）。
@@ -532,7 +531,7 @@ impl App {
     }
 
     /// 壳快照：项目与线程表整体替换（内容从投影读）。
-    pub(crate) fn sync_shell_ui(&mut self) {
+    pub(crate) fn sync_shell_ui(&mut self) -> Task<AppMessage> {
         let projects: Vec<Project> = self.projection.shell().projects().to_vec();
         let sessions: Vec<acp_types::ThreadSummary> =
             self.projection.shell().threads().cloned().collect();
@@ -571,11 +570,12 @@ impl App {
             self.sessions.server_sessions.len()
         );
         // 还没有打开任何会话时自动打开第一条活跃会话（t3code 的默认选中）。
-        if self.sessions.current.is_none() {
-            if let Some(thread_id) = first_active {
-                self.activate_thread(thread_id);
-            }
+        if self.sessions.current.is_none()
+            && let Some(thread_id) = first_active
+        {
+            return self.activate_thread(thread_id);
         }
+        Task::none()
     }
 
     /// 线程快照：条目历史是权威内容，整体替换面板（游标由投影维护）。
@@ -839,22 +839,34 @@ impl App {
         self.projects.path = Some(path.clone());
         self.rebuild_thread_groups();
         self.connection.status = format!("已创建 worktree {project_id}");
+        let load_path = path.clone();
         Task::batch([
             self.start_new_thread(project_id),
             // 右栏项目面板跟着切到新 worktree。
             Task::perform(
                 async move {
-                    tokio::task::spawn_blocking(move || crate::right_sidebar::load_entries(&path))
-                        .await
-                        .unwrap_or_default()
+                    tokio::task::spawn_blocking(move || {
+                        crate::right_sidebar::load_entries(&load_path)
+                    })
+                    .await
+                    .unwrap_or_default()
                 },
-                |entries| AppMessage::Projects(crate::projects::Message::EntriesLoaded(entries)),
+                move |entries| {
+                    AppMessage::Projects(crate::projects::Message::EntriesLoaded {
+                        path,
+                        entries,
+                    })
+                },
             ),
         ])
     }
 
     /// 打开一个会话：切高亮、建面板（快照到达前先有归属），再订阅它的流。
-    pub(crate) fn activate_thread(&mut self, thread_id: String) {
+    ///
+    /// 面板（右栏项目树、当前项目）一起跟着线程所属项目走——Zed 里线程挂在
+    /// workspace 上，切线程等于切 workspace，项目面板自然跟着变；我们只是把
+    /// 「多个 workspace」压成了同一个窗口里的一组项目状态。
+    pub(crate) fn activate_thread(&mut self, thread_id: String) -> Task<AppMessage> {
         if let Some(left) = self.workspace.left_mut() {
             left.activate(thread_id.clone());
         }
@@ -863,7 +875,58 @@ impl App {
             .panels
             .entry(thread_id.clone())
             .or_insert_with(|| acp_ui::AgentPanel::new(&thread_id));
-        self.subscribe_thread(thread_id);
+        self.subscribe_thread(thread_id.clone());
+        self.follow_thread_project(&thread_id)
+    }
+
+    /// 把当前项目与右栏项目树切到线程所属项目。
+    fn follow_thread_project(&mut self, thread_id: &str) -> Task<AppMessage> {
+        let Some(thread) = self
+            .sessions
+            .server_sessions
+            .iter()
+            .find(|item| item.thread_id == thread_id)
+        else {
+            return Task::none();
+        };
+        let Some(project_id) = thread.project_id.clone() else {
+            return Task::none();
+        };
+        // 项目没登记（例如导入的会话所属项目已被删）就退回线程自己的 cwd。
+        let path = self
+            .projects
+            .list
+            .iter()
+            .find(|project| project.id == project_id)
+            .map(|project| PathBuf::from(&project.path))
+            .unwrap_or_else(|| PathBuf::from(&thread.cwd));
+        let same_project = self.projects.current.as_deref() == Some(project_id.as_str());
+        let same_root = self
+            .workspace
+            .right_mut()
+            .and_then(|right| right.root())
+            .is_some_and(|root| root == path);
+        self.projects.current = Some(project_id.clone());
+        if let Some(left) = self.workspace.left_mut() {
+            // 目标项目默认展开：切过去的会话不能落在折叠的分组里看不见。
+            left.expand(&project_id);
+        }
+        if same_project && same_root {
+            return Task::none();
+        }
+        self.projects.path = Some(path.clone());
+        // 面板开关归用户：这里只把内容换成新项目，不强行展开右栏。
+        let load_path = path.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || crate::right_sidebar::load_entries(&load_path))
+                    .await
+                    .unwrap_or_default()
+            },
+            move |entries| {
+                AppMessage::Projects(crate::projects::Message::EntriesLoaded { path, entries })
+            },
+        )
     }
 
     /// 线程壳 upsert：同 id 覆盖（标题 / 归档状态会变），新的追加。

@@ -180,13 +180,7 @@ impl App {
 
     pub(crate) fn update_sessions(&mut self, message: Message) -> Task<AppMessage> {
         match message {
-            Message::ActivateThread(id) => {
-                // 左栏高亮、右侧面板与订阅必须一起切：以前只改了左栏，点别的会话
-                // 面板内容不变（一直停在快照里选中的第一个会话）。
-                // 打开 = 发 `SubscribeThread`（没有本地游标时 server 回快照）。
-                self.activate_thread(id);
-                Task::none()
-            }
+            Message::ActivateThread(id) => self.activate_thread(id),
             Message::NewThreadInProject(project_id) => {
                 // Zed：`+` 先弹 "New Thread In…"（单 workspace 也弹），
                 // 选中菜单里的 workspace 行才真正新建会话。

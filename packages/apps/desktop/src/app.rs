@@ -282,8 +282,9 @@ impl App {
             toast: ToastState::default(),
         };
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
+        let mut restore = Task::none();
         if app.projection.shell().is_loaded() {
-            app.sync_shell_ui();
+            restore = app.sync_shell_ui();
             app.apply_agents();
             app.connection.status = format!(
                 "显示本地缓存 · {}",
@@ -293,6 +294,7 @@ impl App {
         (
             app,
             Task::batch([
+                restore,
                 aa_ui_iced::load_fonts().map(|_| Message::FontsLoaded),
                 iced::system::theme().map(Message::SystemThemeChanged),
                 Task::perform(crate::local_server::ensure_local_server(), |result| {
@@ -965,6 +967,68 @@ mod tests {
         )));
         assert_eq!(app.sessions.agents.len(), 1);
         assert_eq!(app.sessions.agents[0].name, "other");
+    }
+
+    #[test]
+    fn switching_thread_moves_project_panel_to_thread_project() {
+        let (mut app, _) = App::boot();
+        let base = std::env::temp_dir().join(format!("aacode-follow-{}", std::process::id()));
+        let alpha = base.join("alpha");
+        let beta = base.join("beta");
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::create_dir_all(&beta).unwrap();
+        let project = |id: &str, path: &std::path::Path| aacode_contracts::Project {
+            id: id.to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            title: id.to_owned(),
+            created_at: "0".into(),
+            repository: None,
+        };
+        let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadSummary {
+            thread_id: id.to_owned(),
+            project_id: Some(project.to_owned()),
+            agent_session_id: None,
+            agent: "opencode".to_owned(),
+            cwd: path.to_string_lossy().into_owned(),
+            title: None,
+            updated_at: None,
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+        };
+        app.projects.list = vec![project("p1", &alpha), project("p2", &beta)];
+        app.sessions.server_sessions = vec![
+            thread("s1", "p1", &alpha),
+            thread("s2", "p2", &beta),
+        ];
+        let root = |app: &mut App| {
+            app.workspace
+                .right_mut()
+                .and_then(|right| right.root().map(|path| path.to_path_buf()))
+        };
+
+        let _ = app.update(Message::Threads(threads::Message::ActivateThread("s1".into())));
+        let _ = app.update(Message::Projects(projects::Message::EntriesLoaded {
+            path: alpha.clone(),
+            entries: Vec::new(),
+        }));
+        assert_eq!(root(&mut app).as_deref(), Some(alpha.as_path()));
+
+        // 切到别的项目的会话：右栏项目树跟着换成那个项目的根目录。
+        let _ = app.update(Message::Threads(threads::Message::ActivateThread("s2".into())));
+        let _ = app.update(Message::Projects(projects::Message::EntriesLoaded {
+            path: beta.clone(),
+            entries: Vec::new(),
+        }));
+        assert_eq!(root(&mut app).as_deref(), Some(beta.as_path()));
+
+        // 上一个项目迟到的读取结果不能把面板盖回去。
+        let _ = app.update(Message::Projects(projects::Message::EntriesLoaded {
+            path: alpha.clone(),
+            entries: Vec::new(),
+        }));
+        assert_eq!(root(&mut app).as_deref(), Some(beta.as_path()));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
