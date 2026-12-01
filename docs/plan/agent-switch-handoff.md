@@ -86,7 +86,7 @@
 
 ---
 
-### 2.3 源线程（`source_thread`）：普通 fork 与 handoff
+### 2.3 父线程（`parent`）：普通 fork 与 handoff
 
 t3code 的记录方式（核实过）：
 
@@ -98,21 +98,22 @@ t3code 的记录方式（核实过）：
 我们的对应设计（比 t3code 少一层）：
 
 ```rust
-/// 源线程：普通 fork（同 agent，ACP session/fork）或 handoff（跨 agent，文本交接）。
-/// 命名用 `SourceThread`（源线程，是个实体）而不是 `ThreadSource`（容易被读成来源类别）。
-pub struct SourceThread {
+/// 父线程：本线程从哪个线程分出来，以及分法。
+/// 命名对齐 t3code 的 `parentThreadId` + `relationshipToParent`；
+/// 不用 `origin`（仓库里已被 git 远端语义占用）。
+pub struct ParentThread {
     pub thread_id: String,
-    pub kind: SourceThreadKind, // Fork | Handoff
+    pub relation: ThreadRelation, // Fork | Handoff
 }
 ```
 
-- `ThreadSummary.source_thread: Option<SourceThread>`（wire）+ `StoredThread.source_thread`（落盘，serde default）。
+- `ThreadSummary.parent: Option<ParentThread>`（wire）+ `StoredThread.parent`（落盘，serde default）。
 - `create_fork` 记 `Fork`；`create_continued` 记 `Handoff`。
 - 标题：fork 用 `{父标题} fork`（**现在实现错用了 agent 的 session id**，顺手修正）；
   handoff 用 `{父标题} → {agent}`。
 - 不引入 `forkedFrom` 的「源点」（我们没有 run 实体）和 `ContextTransfer` 记录；
-  `root_thread_id` 暂不加（需要时沿 `source_thread` 链推）。
-- 用途：UI 来源标记；链式交接去重（`source_thread.kind == Handoff` 时可跳过父线程的首条交接）。
+  `root_thread_id` 暂不加（需要时沿 `parent` 链推）。
+- 用途：UI 来源标记；链式交接去重（`parent.relation == Handoff` 时可跳过父线程的首条交接）。
 
 ---
 
@@ -149,7 +150,7 @@ pub struct SourceThread {
      - 校验 agent 可用（`agents.spec`）
      - 读父线程 summary，复制 `project_id` / `cwd`；标题沿用父标题并加 agent 后缀（可调）
      - `create(agent, project_id, cwd, model)` 建**惰性**线程（不立刻起 agent 进程），
-       并记 `source_thread = { thread_id: 父线程 id, kind: Handoff }`
+       并记 `parent = { thread_id: 父线程 id, relation: Handoff }`
      - `handle(parent_id).await` 确保父会话已打开（订阅本身就会打开，见 `ws.rs:814`），
        再 `snapshot(parent_id)` 取历史 → `build_context(cap)` → 存 pending；
        父历史为空（从未聊过）就不存
@@ -258,8 +259,8 @@ project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
    若想更稳，可在 `ThreadState::Running` 时给客户端提示「等这一轮结束再切换」。
 6. **链式交接会重复**：A→B→C 时，B 的条目里第一条 user 文本就是 A 的交接块，C 的交接会
    再把它带上。预算选择是「新的优先」，旧块会被先挤掉，所以不会无限膨胀；有了 §2.3 的
-   `source_thread.kind == Handoff`，后续可以据此跳过父线程的首条交接。
-7. **`source_thread` 指向的父线程可能被关闭**：只做展示用，父线程不在列表里就不显示来源标记。
+   `parent.relation == Handoff`，后续可以据此跳过父线程的首条交接。
+7. **`parent` 指向的线程可能被关闭**：只做展示用，父线程不在列表里就不显示来源标记。
 
 ---
 
@@ -268,8 +269,8 @@ project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
 - [x] 审核 §4 的四项简化
 - [x] 审核后提交阶段 A 代码（handoff.rs + main.rs 注册）
 - [ ] 阶段 A 补充：`build_handoff` 拆成 `build_context`（历史与用户文本分离）
-- [ ] 阶段 B：contracts `ThreadContinue` + `SourceThread` + `create_continued` + prompt 注入 + server 测试
-- [ ] 阶段 B 附带：fork 记录 `source_thread` 并把标题从 agent session id 改成父标题
+- [ ] 阶段 B：contracts `ThreadContinue` + `ParentThread` + `create_continued` + prompt 注入 + server 测试
+- [ ] 阶段 B 附带：fork 记录 `parent` 并把标题从 agent session id 改成父标题
 - [ ] 阶段 C：acp_ui 跨 agent 项可点并标明「新线程继续」+ desktop 接线 + 测试
 - [ ] 更新 `docs/compare/communication-architecture-and-default-model.md` 的对应段落
 - [ ] （可选）引入 handoff token cap 配置项
