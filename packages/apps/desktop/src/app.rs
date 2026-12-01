@@ -776,7 +776,7 @@ mod tests {
         assert!(app.overlays.project_menu.is_none(), "点按钮后应收起菜单");
         let menu = app.overlays.import_menu.as_ref().expect("应打开导入浮层");
         assert_eq!(menu.selected, "fake", "默认选中第一个 provider");
-        assert_eq!(menu.loading.as_deref(), Some("fake"));
+        assert_eq!(menu.pending, vec!["fake".to_owned()]);
         assert!(
             matches!(
                 rx.try_recv(),
@@ -785,6 +785,48 @@ mod tests {
             ),
             "应只问选中的那个 agent"
         );
+    }
+
+    /// 切 tab 时上一个请求还在飞：旧应答只认领它自己的 agent，不能清掉新 tab 的在飞标记。
+    #[test]
+    fn import_menu_tab_switch_does_not_steal_old_response() {
+        let (mut app, mut rx) = connected_app();
+        let _ = app.update(Message::Overlays(crate::overlays::Message::ImportThreads));
+        while rx.try_recv().is_ok() {}
+
+        let _ = app.update(Message::Overlays(crate::overlays::Message::ImportSelectAgent(
+            "other".into(),
+        )));
+        assert!(
+            matches!(
+                rx.try_recv(),
+                Ok(aacode_contracts::ClientMethod::AgentListSessions { agents })
+                    if agents == vec!["other".to_owned()]
+            ),
+            "切到没拉过的 tab 应发请求"
+        );
+        assert_eq!(
+            app.overlays.import_menu.as_ref().unwrap().pending,
+            vec!["fake".to_owned(), "other".to_owned()]
+        );
+
+        // `fake` 的应答迟到（此时 tab 已经切到 `other`）。
+        let session = acp_types::DiscoveredAgentSession {
+            agent: "fake".into(),
+            session: acp_types::DiscoveredSession {
+                id: "s1".into(),
+                cwd: "/tmp/project".into(),
+                additional_directories: Vec::new(),
+                title: None,
+                updated_at: None,
+            },
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(response(
+            aacode_contracts::ResponseValue::AgentSessions(vec![session]),
+        ))));
+        let menu = app.overlays.import_menu.as_ref().unwrap();
+        assert_eq!(menu.pending, vec!["other".to_owned()], "只应清掉 fake 的标记");
+        assert_eq!(menu.loaded, vec!["fake".to_owned()]);
     }
 
     /// 导入浮层：会话列表落到右栏，确认后按 agent 导入（空 session_ids = 该 agent 全部）。
@@ -809,7 +851,7 @@ mod tests {
         ))));
         let menu = app.overlays.import_menu.as_ref().unwrap();
         assert_eq!(menu.sessions.len(), 1);
-        assert!(menu.loading.is_none(), "应答到达后应清掉 loading");
+        assert!(menu.pending.is_empty(), "应答到达后应清掉在飞标记");
         assert_eq!(menu.loaded, vec!["fake".to_owned()]);
 
         let _ = app.update(Message::Overlays(crate::overlays::Message::ImportConfirm));

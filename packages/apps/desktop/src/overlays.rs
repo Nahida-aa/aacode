@@ -61,8 +61,9 @@ pub struct ImportMenu {
     pub selected: String,
     /// 已经拉到的会话（多个 agent 混在一起，按 `agent` 过滤）。
     pub sessions: Vec<acp_types::DiscoveredAgentSession>,
-    /// 正在为哪个 agent 拉会话；`None` = 空闲。
-    pub loading: Option<String>,
+    /// 正在为哪些 agent 拉会话。用集合而不是单个槽位：切 tab 不该把别人的请求卡住，
+    /// 应答按 `session.agent`（空批时按这里的队首）认领。
+    pub pending: Vec<String>,
     /// 已经拉过会话的 agent：切回旧 tab 不再请求。
     pub loaded: Vec<String>,
 }
@@ -157,7 +158,7 @@ impl App {
                     anchor: iced::Point::new(center.x + 11.0, center.y + 11.0),
                     selected: first.clone(),
                     sessions: Vec::new(),
-                    loading: Some(first.clone()),
+                    pending: vec![first.clone()],
                     loaded: Vec::new(),
                 });
                 // 一次只问一个 agent：`AgentListSessions` 里任一 agent 失败会让整次调用失败。
@@ -171,10 +172,11 @@ impl App {
                     return Task::none();
                 };
                 menu.selected = agent.clone();
-                if menu.loaded.contains(&agent) || menu.loading.is_some() {
+                // 拉过的不再问；正在拉的不重复问（同一 agent 的应答会落到它自己的分组里）。
+                if menu.loaded.contains(&agent) || menu.pending.contains(&agent) {
                     return Task::none();
                 }
-                menu.loading = Some(agent.clone());
+                menu.pending.push(agent.clone());
                 self.send_method(aacode_contracts::ClientMethod::AgentListSessions {
                     agents: vec![agent],
                 });
@@ -562,7 +564,7 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
         .height(Length::Fixed(260.0));
 
     // —— 右栏：当前 provider 的会话。
-    let loading = menu.loading.as_deref() == Some(menu.selected.as_str());
+    let loading = menu.pending.iter().any(|agent| agent == &menu.selected);
     let sessions: Vec<&acp_types::DiscoveredAgentSession> = menu
         .sessions
         .iter()

@@ -377,9 +377,10 @@ impl App {
             ResponseResult::Ack => Task::none(),
             // 请求失败只影响发起方，按普通错误提示处理。
             ResponseResult::Error { message } => {
-                // 导入浮层在等这一份列表：清掉 loading，否则右栏会一直停在「Loading」。
+                // 导入浮层在等列表：清掉在飞标记，否则右栏会一直停在「Loading」。
+                // 错误帧不带 agent 归属，只能整批放掉（下次切 tab 会重新请求）。
                 if let Some(menu) = self.overlays.import_menu.as_mut() {
-                    menu.loading = None;
+                    menu.pending.clear();
                 }
                 let text = format!("错误: {message}");
                 self.connection.status = text.clone();
@@ -405,13 +406,16 @@ impl App {
             // （Zed `create_worktree_workspace` 也是打开新 workspace 后新建线程）。
             ResponseValue::WorktreeCreated { project } => self.open_created_worktree(project),
             ResponseValue::AgentSessions(sessions) => {
-                // 导入浮层正在等这份列表：接到对应 tab 上，不打扰全局状态栏。
-                if let Some(menu) = self.overlays.import_menu.as_mut()
-                    && menu.loading.is_some()
-                {
-                    let agent = menu.loading.take().expect("刚判过是 Some");
+                // 导入浮层正在等列表：认领这一批到对应 agent 上，不打扰全局状态栏。
+                if let Some(menu) = self.overlays.import_menu.as_mut() && !menu.pending.is_empty() {
+                    // 整批必属同一个 agent（server 一次只查一个），所以用第一条认领；
+                    // 空批没有 agent 信息，退回 pending 的队首。
+                    let agent = sessions
+                        .first()
+                        .map(|session| session.agent.clone())
+                        .unwrap_or_else(|| menu.pending[0].clone());
                     for session in sessions {
-                        // 同一 agent 重复拉取时去重（`AgentListSessions` 也可能返回已导入的）。
+                        // 同一 agent 重复拉取时去重（列表里可能已经含已导入的会话）。
                         if !menu
                             .sessions
                             .iter()
@@ -420,6 +424,7 @@ impl App {
                             menu.sessions.push(session);
                         }
                     }
+                    menu.pending.retain(|pending| pending != &agent);
                     if !menu.loaded.contains(&agent) {
                         menu.loaded.push(agent);
                     }
