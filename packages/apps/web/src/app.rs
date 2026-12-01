@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use acp_types::{ThreadEntry, ThreadState};
+use acp_types::{AgentConnectionStatus, ThreadEntry, ThreadState};
 use aacode_client_state::{
     ClientState, EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription,
 };
@@ -654,9 +654,14 @@ impl App {
         for session in self.projection.shell().threads() {
             let title = session.title.clone().unwrap_or_else(|| session.cwd.clone());
             list = list.push(
-                button(text(format!("{title} · {}", session.agent)))
-                    .on_press(Message::SelectThread(session.thread_id.clone()))
-                    .width(Length::Fill),
+                button(text(format!(
+                    "{} · {} · {}",
+                    title,
+                    session.agent,
+                    connection_label(session.agent_connection)
+                )))
+                .on_press(Message::SelectThread(session.thread_id.clone()))
+                .width(Length::Fill),
             );
         }
 
@@ -694,6 +699,15 @@ impl App {
         .spacing(8)
         .height(Length::Fill)
         .into()
+    }
+}
+
+/// 连接状态的中文短标签（与「活动状态」分开：这是与 agent 进程的连接）。
+fn connection_label(status: AgentConnectionStatus) -> &'static str {
+    match status {
+        AgentConnectionStatus::Connected => "已连",
+        AgentConnectionStatus::Connecting => "连接中",
+        AgentConnectionStatus::Disconnected => "未连",
     }
 }
 

@@ -178,11 +178,20 @@ impl ClientState {
     /// 缓存水合：先用本地快照上屏，订阅照常发出（带它的序号续传，server 补增量）。
     ///
     /// 只在壳还是空的时候接受：水合是异步的，live 数据先到的话缓存不能再覆盖它
-    /// （t3code 同样「缓存只作初值」）。
-    pub fn restore_shell(&mut self, snapshot: aacode_contracts::ShellSnapshot) {
-        if self.shell.source() == Source::Empty {
-            self.shell.restore(snapshot);
+    /// （t3code 同样「缓存只作初值」）。缓存不代表连接，线程的连接状态一律按
+    /// `Disconnected` 上屏，由随后的壳流纠正。
+    pub fn restore_shell(&mut self, mut snapshot: aacode_contracts::ShellSnapshot) {
+        if self.shell.source() != Source::Empty {
+            return;
         }
+        for thread in snapshot
+            .threads
+            .iter_mut()
+            .chain(snapshot.archived_threads.iter_mut())
+        {
+            thread.agent_connection = acp_types::AgentConnectionStatus::Disconnected;
+        }
+        self.shell.restore(snapshot);
     }
 
     /// 缓存水合 server 配置（agent provider 列表），规则同 [`ClientState::restore_shell`]。
@@ -280,6 +289,7 @@ mod tests {
             title: Some(id.to_owned()),
             updated_at: None,
             archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
         }
     }
 

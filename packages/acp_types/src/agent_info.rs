@@ -161,6 +161,22 @@ pub struct DiscoveredAgentSession {
     pub session: DiscoveredSession,
 }
 
+/// 与 agent 进程的连接状态（对应 Zed 的 `AgentConnectionStatus`）。
+///
+/// 和「与 server 的连接」无关：server 连接断了不代表 agent 断开，反之亦然。
+/// 这是线程维度的连接事实，客户端直接消费（列表上的「连接中 / 已连 / 未连」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentConnectionStatus {
+    /// 没有连接：还没打开过、已断开，或上次连接失败。
+    #[default]
+    Disconnected,
+    /// 正在 spawn / initialize（握手还没完成）。
+    Connecting,
+    /// 已连接，agent 会话可用。
+    Connected,
+}
+
 /// 会话摘要：client 列会话/切换会话用的元信息。
 /// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -176,6 +192,8 @@ pub struct ThreadSummary {
     /// agent 报告的最近活跃时间（RFC3339），用于 Zed 式相对时间显示。
     pub updated_at: Option<String>,
     pub archived: bool,
+    /// 该线程与 agent 进程的连接状态（服务端维护，客户端只读）。
+    pub agent_connection: AgentConnectionStatus,
 }
 
 /// 一次导入选择：`agent` + 该 agent 上要导入的会话 id。

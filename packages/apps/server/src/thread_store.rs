@@ -13,12 +13,14 @@ use acp_runtime::{
     AcpAgentSpec, SessionInput, elicitation_channels, permission_channels,
 };
 use acp_types::{
-    AcpThread, ConfigOption, ConfigOptionChoice, ElicitationDecision,
+    AcpThread, AgentConnectionStatus, ConfigOption, ConfigOptionChoice, ElicitationDecision,
     PermissionDecision, ThreadSummary, ThreadEntry,
 };
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
-use aacode_contracts::{ThreadEvent, ThreadStreamItem};
+use aacode_contracts::{
+    ShellEvent, ShellStreamItem, ThreadEvent, ThreadLocation, ThreadStreamItem,
+};
 use aacode_rpc::{EventLog, Hub};
 
 use crate::agents::AgentRegistry;
@@ -101,8 +103,22 @@ pub struct ThreadStore {
     next_id: Mutex<u64>,
 }
 
-fn store_path() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("AACODE_THREADS") {
+/// 线程当前的 agent 连接状态。
+///
+/// 过渡期从 slot 映射：`Live` = 已连，`Pending`（含从未连过） = 未连。
+/// 等连接/会话拆分完成（见 `docs/plan/agent-connection-refactor.md`），
+/// 这里换成 `AgentConnectionStore` 给出的三态（含 `Connecting`）。
+fn slots_status(
+    sessions: &HashMap<String, ThreadSlot>,
+    id: &str,
+) -> AgentConnectionStatus {
+    match sessions.get(id) {
+        Some(ThreadSlot::Live(_)) => AgentConnectionStatus::Connected,
+        Some(ThreadSlot::Pending(_)) | None => AgentConnectionStatus::Disconnected,
+    }
+}
+
+fn store_path() -> Result<PathBuf, String> {    if let Some(path) = std::env::var_os("AACODE_THREADS") {
         return Ok(PathBuf::from(path));
     }
     Ok(aacode_util::home().join("threads.json"))
@@ -184,6 +200,7 @@ impl ThreadStore {
                     title: item.title,
                     updated_at: item.updated_at,
                     archived: item.archived,
+                    agent_connection: AgentConnectionStatus::Disconnected,
                 },
             );
         }
@@ -243,8 +260,18 @@ impl ThreadStore {
     }
 
     pub async fn list(&self) -> Vec<ThreadSummary> {
-        let meta = self.meta.lock().expect("meta 锁被污染");
-        let mut summaries: Vec<_> = meta.values().cloned().collect();
+        let mut summaries: Vec<_> = {
+            // 先看连接表，再读元数据：锁顺序固定为 sessions → meta，避免交叉死锁。
+            let sessions = self.sessions.lock().await;
+            let meta = self.meta.lock().expect("meta 锁被污染");
+            meta.values()
+                .map(|summary| {
+                    let mut summary = summary.clone();
+                    summary.agent_connection = slots_status(&sessions, &summary.thread_id);
+                    summary
+                })
+                .collect::<Vec<_>>()
+        };
         // 活跃在前，归档在后；同组按内部 id 排，列表稳定。
         summaries.sort_by(|a, b| {
             a.archived.cmp(&b.archived).then_with(|| a.thread_id.cmp(&b.thread_id))
@@ -299,9 +326,24 @@ impl ThreadStore {
     }
 
     pub async fn summary(&self, id: &str) -> Option<ThreadSummary> {
+        let sessions = self.sessions.lock().await;
         let mut summary = self.meta.lock().expect("meta 锁被污染").get(id).cloned()?;
         summary.agent_session_id = self.agent_session_ids.lock().expect("agent session id 锁被污染").get(id).cloned();
+        summary.agent_connection = slots_status(&sessions, id);
         Some(summary)
+    }
+
+    /// 连接状态变了：把整条线程壳推给壳订阅者（`ThreadUpdated` 是幂等 upsert）。
+    async fn publish_shell_update(&self, id: &str) {
+        let Some(thread) = self.summary(id).await else {
+            return;
+        };
+        let event = ShellEvent::ThreadUpdated {
+            location: ThreadLocation::of(&thread),
+            thread,
+        };
+        let sequence = self.log.append_shell(event.clone());
+        self.hub.publish_shell(ShellStreamItem::from_event(sequence, event));
     }
 
     fn next_id(&self) -> String {
@@ -334,6 +376,7 @@ impl ThreadStore {
             title: None,
             updated_at: None,
             archived: false,
+            agent_connection: AgentConnectionStatus::Disconnected,
         });
         if let Some(model) = model {
             self.models.lock().expect("model 锁被污染").insert(id.clone(), model);
@@ -360,6 +403,7 @@ impl ThreadStore {
             title: Some(format!("fork of {parent_id}")),
             updated_at: None,
             archived: false,
+            agent_connection: AgentConnectionStatus::Disconnected,
         });
         self.persist_or_warn();
         Ok(id)
@@ -403,6 +447,7 @@ impl ThreadStore {
             updated_at,
             // 导入的会话直接进活跃列表：用户是主动把它们拉进来的，藏进归档看不见。
             archived: false,
+            agent_connection: AgentConnectionStatus::Disconnected,
         });
         self.persist_or_warn();
         id
@@ -412,33 +457,41 @@ impl ThreadStore {
     ///
     /// 重启恢复的线程也走这里：agent 名重新解析成启动配置，再从 agent 侧重放历史。
     pub async fn handle(self: &Arc<Self>, id: &str) -> Option<ThreadHandle> {
-        let mut sessions = self.sessions.lock().await;
-        match sessions.get(id) {
-            Some(ThreadSlot::Live(handle)) => Some(handle.clone()),
-            Some(ThreadSlot::Pending(pending)) => {
-                let pending = pending.clone();
-                let spec = match self.agents.spec(&pending.agent) {
-                    Ok(spec) => spec,
-                    Err(error) => {
-                        eprintln!("线程 {id} 无法连接 agent {}: {error}", pending.agent);
-                        return None;
-                    }
-                };
-                let model = self.models.lock().expect("model 锁被污染").get(id).cloned();
-                let handle = self.spawn(
-                    id.to_owned(),
-                    spec,
-                    None,
-                    if pending.resume_id.is_empty() { None } else { Some(pending.resume_id) },
-                    pending.cwd,
-                    if pending.imported_key.is_empty() { None } else { Some(pending.imported_key) },
-                    model,
-                ).await;
-                sessions.insert(id.to_owned(), ThreadSlot::Live(handle.clone()));
-                Some(handle)
+        // 已连的直接复用；未连的在这里首次连上（连接期间持锁，避免并发重复 spawn）。
+        let (handle, connected) = {
+            let mut sessions = self.sessions.lock().await;
+            match sessions.get(id) {
+                Some(ThreadSlot::Live(handle)) => (Some(handle.clone()), false),
+                Some(ThreadSlot::Pending(pending)) => {
+                    let pending = pending.clone();
+                    let spec = match self.agents.spec(&pending.agent) {
+                        Ok(spec) => spec,
+                        Err(error) => {
+                            eprintln!("线程 {id} 无法连接 agent {}: {error}", pending.agent);
+                            return None;
+                        }
+                    };
+                    let model = self.models.lock().expect("model 锁被污染").get(id).cloned();
+                    let handle = self.spawn(
+                        id.to_owned(),
+                        spec,
+                        None,
+                        if pending.resume_id.is_empty() { None } else { Some(pending.resume_id) },
+                        pending.cwd,
+                        if pending.imported_key.is_empty() { None } else { Some(pending.imported_key) },
+                        model,
+                    ).await;
+                    sessions.insert(id.to_owned(), ThreadSlot::Live(handle.clone()));
+                    (Some(handle), true)
+                }
+                None => (None, false),
             }
-            None => None,
+        };
+        if connected {
+            // 未连 → 已连：推一版线程壳，客户端才能把连接状态刷新出来。
+            self.publish_shell_update(id).await;
         }
+        handle
     }
 
     /// 移除线程：pending 直接丢元数据；live 的 drop handle 让 pending
@@ -484,6 +537,8 @@ impl ThreadStore {
         // 序号也跟着作废：否则续传的客户端会拿到旧序号，而新实体又从 1 开始发。
         self.live.lock().expect("live 锁被污染").remove(id);
         self.log.reset_thread(id);
+        // 已连 → 未连：进程死了但要保留线程，客户端据此把状态翻回「未连」。
+        self.publish_shell_update(id).await;
     }
 
     /// 启动一个 agent 进程并接好全部通道。调用方负责把 handle 放进 sessions。

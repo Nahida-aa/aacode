@@ -33,6 +33,8 @@ pub struct ThreadInfo {
     pub server_machine: Option<String>,
     /// 状态开始时间，用来算 working / waiting 的持续时间。
     pub since: SystemTime,
+    /// 与 agent 进程的连接状态（server 维护，来自 `ThreadSummary`）。
+    pub connection: acp_types::AgentConnectionStatus,
 }
 
 impl ThreadInfo {
@@ -45,6 +47,7 @@ impl ThreadInfo {
             server_label: None,
             server_machine: None,
             since: SystemTime::now(),
+            connection: acp_types::AgentConnectionStatus::Disconnected,
         }
     }
 }
@@ -289,6 +292,15 @@ pub fn view<'a, Message: Clone + 'a>(
                     ),
                 };
                 meta = meta.push(Space::new().width(Length::Fill));
+                // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
+                let (connection_glyph, connection_color) = match thread.connection {
+                    acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
+                    acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
+                    acp_types::AgentConnectionStatus::Disconnected => {
+                        ("○", colors.icon_placeholder)
+                    }
+                };
+                meta = meta.push(text(connection_glyph).size(8).color(connection_color));
                 let status_color = thread.status.color(theme);
                 // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
                 // 我们不做未读追踪，统一显示空闲时长。

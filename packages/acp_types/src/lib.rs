@@ -30,9 +30,9 @@ pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2Session
 
 pub use agent_info::{
     AcpAgentCapabilitiesView, AcpConfigurationProbeResult, AcpInitializeResponse,
-    AcpSessionCapabilitiesView, AgentDescriptor, AgentModelInfo, AgentProviderInstance,
-    AgentSource, AgentStatus, DiscoveredAgentSession, DistributionPreference, ImportedThread,
-    ImportSelection, ThreadSummary,
+    AcpSessionCapabilitiesView, AgentConnectionStatus, AgentDescriptor, AgentModelInfo,
+    AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
+    DistributionPreference, ImportedThread, ImportSelection, ThreadSummary,
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,

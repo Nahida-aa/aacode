@@ -21,7 +21,7 @@ use aacode_storage::Storage;
 use serde::{Deserialize, Serialize};
 
 /// 缓存格式版本：字段变了就 +1，旧记录直接当没有。
-pub const CACHE_SCHEMA_VERSION: u32 = 1;
+pub const CACHE_SCHEMA_VERSION: u32 = 2;
 
 /// 环境缓存的读写接口。实现由客户端提供（native 文件 / 浏览器 IndexedDB）。
 ///

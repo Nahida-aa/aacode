@@ -164,6 +164,7 @@ impl App {
                                 .unwrap_or_else(|| "New Thread".to_owned()),
                         );
                         info.agent = session.agent.clone();
+                        info.connection = session.agent_connection;
                         info.server_label = self.connection.server_label.clone();
                         info.server_machine = self.connection.server_machine.clone();
                         // 待处理的 ACP 请求优先于普通状态（对齐 t3code 的派生顺序）。
