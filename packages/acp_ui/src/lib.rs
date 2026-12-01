@@ -675,11 +675,20 @@ impl AgentPanel {
                 .selected_thought_level
                 .clone()
                 .unwrap_or_else(|| "Thought Level".to_owned());
+            // Zed thinking_effort_trigger（agent_ui/src/ui.rs）：菜单展开时
+            // label 从 muted 切到 accent、chevron 由 Down 翻成 Up。
+            let menu_open = self.thought_level_menu.is_some();
+            let chevron = if menu_open {
+                aa_icons::IconName::ChevronUp
+            } else {
+                aa_icons::IconName::ChevronDown
+            };
             left_actions = left_actions.push(
                 iced::widget::container(
                     Tooltip::new(
                         Button::new(label, Some(Message::ToggleThoughtLevelMenu))
-                            .end_icon(aa_icons::IconName::ChevronDown)
+                            .end_icon(chevron)
+                            .selected(menu_open)
                             .into_element(theme),
                         "Change Thinking Effort",
                     )
