@@ -11,6 +11,7 @@ mod auth;
 mod bootstrap;
 mod capability_cache;
 mod environment;
+mod handoff;
 mod http;
 mod lock;
 mod project_registry;
