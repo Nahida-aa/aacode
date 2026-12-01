@@ -241,7 +241,10 @@ impl App {
             // 无 on_press 让 button 吃掉按下事件，避免触发整条标题栏的拖拽。
             let button =
                 iced::widget::button(iced::widget::text(title).size(13.).color(colors.text))
-                    .padding([2, 4])
+                    // 与其他按钮同高（aa_ui_iced::BUTTON_HEIGHT = 22），
+                    // 否则 hover 区域只有文字高度，很难命中。
+                    .height(iced::Length::Fixed(22.0))
+                    .padding([0, 4])
                     .style(move |_, status| iced::widget::button::Style {
                         background: match status {
                             iced::widget::button::Status::Hovered => {
