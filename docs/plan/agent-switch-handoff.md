@@ -1,7 +1,8 @@
 # 跨 agent 切换与上下文交接（handoff）实施计划
 
 > 日期：2026-12-02
-> 状态：**已审核**（§4 四项简化接受；审核结论与修正见 §7）
+> 状态：**待审核（第二轮）**——§2.1/§4.1 已按「run/attempt 有等价物」修正；
+> §7 是第一轮审核记录，结论需在第二轮确认
 > 对照：t3code `apps/server/src/orchestration-v2/ProviderSwitchService.ts` /
 > `ProviderSessionTransitionPolicy.ts` / `ContextHandoffDelivery.ts` /
 > `packages/provider-core/src/server/handoffBudget.ts`
@@ -74,15 +75,15 @@
 | `switch_model_in_session` | 已有：`ConfigOptionSelect` | 同 agent 换模型，现成 |
 | `create_with_handoff` | 本计划：切 agent + handoff 文本 | 跨 agent |
 | `restart_and_resume` | 不需要（同一 agent 的 resume 已有） | 我们的 resume 在重连/导入时用 |
-| Handoff 持久化记录 | **待审核：简化为一次性 pending 文本** | 见 §4 |
-| `alreadyDeliveredItemIds` | **待审核：一次性消费即清** | 见 §4 |
+| Handoff 持久化记录 | **简化：一次性 pending 文本** | 见 §4.1 |
+| `alreadyDeliveredItemIds` | **简化：一次性消费即清** | 见 §4.2 |
 | `handoffBudget` + `selectHistory` + `renderHistory` | 照搬核心算法 | 已写于 `server/src/handoff.rs`（6 测试） |
 
 ---
 
 ## 3. 实施步骤
 
-### 阶段 A：handoff 算法（已写代码，待审核后提交）
+### 阶段 A：handoff 算法（已提交 abb9c85）
 
 `packages/apps/server/src/handoff.rs`：
 - `historical_messages(entries)`：从 `ThreadEntry` 提取 UserText / Assistant 文本
@@ -91,13 +92,16 @@
 - `select_history`：优先级 最后 user → 最后 assistant → 第一 user → 从新往旧，按字节预算
 - `render_history` + `build_handoff`：渲染成
   `"Context handoff from previous agent (...):\n<历史>\n\nUser message:\n<当前输入>"`
-- 5 个单元测试（提取、优先级、渲染、无历史、token 估算）
+- 6 个单元测试（提取、优先级、渲染、无历史、token 估算、选中判重）
 
 ### 阶段 B：server 侧切换与注入
 
 1. `contracts`：新增 `ClientMethod::ThreadSwitchAgent { thread_id, agent, model }` + Request 类型
 2. `thread_store.rs`：
-   - `ThreadStore` 加 `pending_handoffs: Mutex<HashMap<String, String>>`
+   - `ThreadStore` 加 `pending_handoffs: Mutex<HashMap<String, Handoff>>`
+   - pending 的值记 `{ agent, text }`（目标 agent + 文本）：**只在「线程当前 agent == 目标
+     agent」时消费**，否则丢弃——避免切回旧 agent 时把属于新 agent 的交接误注进旧 agent
+     的会话；`ThreadClose` 时一并清掉，防止线程复用时串上下文
    - `switch_agent(thread_id, agent, model)`：
      - 校验 agent 可用（`agents.spec`）
      - 关闭旧 session（drop handle → session loop 退出）
@@ -188,9 +192,12 @@ A→B 的交接丢失——但 B 的历史本来就没产生（没发 prompt）�
 
 ---
 
-## 7. 审核记录（2026-12-02）
+## 7. 第一轮审核记录（2026-12-02）
 
-§4 四项简化**全部接受**，理由成立（没有 run/attempt 实体；消费即清已足以避免重复注入；
+> 前提修正：作者随后把 §2.1 从「没有 run/attempt 概念」改为「有等价物（回合状态 +
+> revision/序号）」——第一轮结论建立在旧表述上，**需第二轮确认是否维持**。
+
+§4 四项简化**全部接受**，理由成立（切换触发点唯一；消费即清已足以避免重复注入；
 没有 `t3_thread_read` 类工具时覆盖说明无意义；`UsageInfo` 不是 agent 侧权威计数）。
 
 审核中修正了两处：
