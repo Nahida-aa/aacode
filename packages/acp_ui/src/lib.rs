@@ -1189,6 +1189,22 @@ impl AgentPanel {
 mod bounds_tests {
     use super::*;
 
+    /// 斜杠菜单图标必须在 aa_icons 里内嵌，否则 iced 渲染时 panic
+    /// （aa_ui_iced::icon::image_handle 对 svg_bytes()==None 直接 panic）。
+    #[test]
+    fn slash_menu_icons_are_embedded() {
+        for icon in [
+            aa_icons::IconName::Folder,
+            aa_icons::IconName::Terminal,
+            aa_icons::IconName::File,
+        ] {
+            assert!(
+                icon.svg_bytes().is_some(),
+                "slash_menu 图标 {icon:?} 未随 aa_icons 内嵌"
+            );
+        }
+    }
+
     #[test]
     fn user_message_is_right_aligned_and_capped_at_four_fifths() {
         let theme = aa_theme_iced::Theme::dark();
