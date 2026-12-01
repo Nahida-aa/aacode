@@ -523,6 +523,12 @@ impl App {
                 self.apply_agent_capabilities(capabilities.agent, capabilities.capabilities);
                 Task::none()
             }
+            // 设置页 Sharing & Access 的列表（`ClientList` / `ClientRevoke` 的应答）：
+            // 整份替换，撤销后 `revoked_at` 有值。
+            ResponseValue::Clients(clients) => {
+                self.settings.ui.clients = clients;
+                Task::none()
+            }
             // 改名成功（只回发起方）：失败（回滚 / 不支持）走错误通道，见 `handle_response`。
             ResponseValue::ThreadTitleChanged(changed) => {
                 if let Some(session) = self

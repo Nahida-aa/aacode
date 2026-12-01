@@ -57,7 +57,7 @@ const NAV: [(Category, &str, &[&str]); 4] = [
     (
         Category::Connections,
         "Connections",
-        &["Environments", "Network"],
+        &["Environments", "Sharing & Access", "Network"],
     ),
 ];
 
@@ -87,6 +87,8 @@ pub struct SettingsUi {
     pub button_layout_value: String,
     /// 顶层 `proxy`（空串 = 跟随环境变量）。
     pub proxy_value: String,
+    /// 已配对的客户端（server 的 `ClientList` 应答；撤销后整份替换）。
+    pub clients: Vec<aacode_contracts::ClientSummary>,
 }
 
 impl SettingsUi {
@@ -122,6 +124,7 @@ impl SettingsUi {
             search: String::new(),
             button_layout_value,
             proxy_value,
+            clients: Vec::new(),
         }
     }
 }
@@ -154,6 +157,8 @@ pub enum Message {
     ServerConnect(String),
     /// 从连接目录里移除某个 server（参数是 server_id）。
     ServerRemove(String),
+    /// 撤销某个已配对客户端的凭据（参数是 client_id）。
+    ClientRevoke(String),
     /// 移除结果（目录与凭据都删完才成功）。
     ServerRemoved(Result<(), String>),
     /// 设置窗口标题栏消息（带窗口 id 由宿主处理）。
@@ -678,8 +683,52 @@ fn settings_page<'a>(
             }
             column = column.push(items);
 
+            // Sharing & access：这台 server 上「谁连过 / 谁还能连」。
+            // 数据来自 `ClientList`，撤销走 `ClientRevoke`（server 随后断开该客户端）。
+            // 与 Environments 同一种行样式：标题 + 描述 + 行尾操作。
+            let mut sharing_items = iced::widget::column![].spacing(0);
+            sharing_items = sharing_items
+                .push(SettingsSectionHeader::new("Sharing & Access").into_element(palette));
+            if state.clients.is_empty() {
+                sharing_items = sharing_items.push(muted_line(
+                    "No paired clients yet. Pair a device with the server's pairing code.",
+                    colors,
+                    palette,
+                ));
+            } else {
+                let last_index = state.clients.len() - 1;
+                for (index, client) in state.clients.iter().enumerate() {
+                    let control: Element<'_, Message> = match &client.revoked_at {
+                        // 已撤销的仍列出来（看得出「谁曾经连过」），但不再给操作。
+                        Some(_) => Label::new("Revoked")
+                            .size(LabelSize::Small)
+                            .color(colors.text_muted)
+                            .into_element(palette),
+                        None => Button::new(
+                            "Revoke",
+                            Some(Message::ClientRevoke(client.client_id.clone())),
+                        )
+                        .into_element(palette),
+                    };
+                    let mut description = format!("{} · v{}", client.kind.label(), client.version);
+                    if !client.peer.is_empty() {
+                        description.push_str(&format!(" · {}", client.peer));
+                    }
+                    if !client.last_seen_at.is_empty() {
+                        description.push_str(&format!(" · last seen {}", client.last_seen_at));
+                    }
+                    sharing_items = sharing_items.push(
+                        SettingItem::new(client.label.clone(), description, control)
+                            .divider(index != last_index)
+                            .last_in_section(index == last_index)
+                            .into_element(palette),
+                    );
+                }
+            }
+            column = column.push(sharing_items);
+
             // Zed network_page 的 Network 分组：Proxy（顶层 `proxy` 设置）。
-            // 这个标题同时是 Connections 左侧树里的第二个子项。
+            // 这个标题同时是 Connections 左侧树里的第三个子项。
             let mut network_items = iced::widget::column![].spacing(0);
             network_items =
                 network_items.push(SettingsSectionHeader::new("Network").into_element(palette));
@@ -707,6 +756,15 @@ fn settings_page<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Connections 的子项顺序：Environments → Sharing & Access → Network。
+    #[test]
+    fn connections_lists_sharing_between_environments_and_network() {
+        assert_eq!(
+            NAV[3].2,
+            ["Environments", "Sharing & Access", "Network"]
+        );
+    }
 
     #[test]
     fn nav_places_agents_between_appearance_and_connections() {

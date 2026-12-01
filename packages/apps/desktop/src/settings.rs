@@ -86,6 +86,8 @@ impl App {
     pub(crate) fn update_settings(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::Open => {
+                // 打开时刷新一次「谁连过」：server 侧随时可能新增配对。
+                self.refresh_clients();
                 if let Some(id) = self.settings.window {
                     // Zed 这里会 `existing_window.update(... activate_window())`；
                     // iced 的等价物是本文件的 `activate_window`。
@@ -96,10 +98,16 @@ impl App {
                 task.map(AppMessage::SettingsWindowOpened)
             }
             Message::SelectCategory(category) => {
+                if category == settings_ui::Category::Connections {
+                    self.refresh_clients();
+                }
                 self.settings.ui.select_root(category);
                 Task::none()
             }
             Message::SelectSection(category, index) => {
+                if category == settings_ui::Category::Connections {
+                    self.refresh_clients();
+                }
                 self.settings.ui.select_section(category, index);
                 Task::none()
             }
@@ -305,6 +313,17 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ClientRevoke(client_id) => {
+                // 撤销由 server 执行：应答带回新的整份列表（含 revoked_at），
+                // 该客户端的现有连接也会被 server 断开。
+                if self.connection.server.is_none() {
+                    return Task::none();
+                }
+                self.send_method(aacode_contracts::ClientMethod::ClientRevoke(
+                    aacode_contracts::ClientRevokeRequest { client_id },
+                ));
+                Task::none()
+            }
             Message::ServerConnect(server_id) => {
                 // 目录里的 server 用保存的长效凭据连接（与启动时自动连接同一条路径）。
                 let Some(entry) = self
@@ -404,6 +423,14 @@ impl App {
     /// 主题的唯一出口：设置变了就重算调色板。
     pub(crate) fn apply_theme(&mut self) {
         self.theme_palette = self.theme.palette();
+    }
+
+    /// 拉一次已配对客户端；未连接时保持现状（列表归 server 管，不在本地编造）。
+    fn refresh_clients(&mut self) {
+        if self.connection.server.is_none() {
+            return;
+        }
+        self.send_method(aacode_contracts::ClientMethod::ClientList);
     }
 
     /// 设置窗口内容（含菜单浮层与缩放热区）。

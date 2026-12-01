@@ -902,6 +902,28 @@ mod tests {
         (app, rx)
     }
 
+    /// 设置页 Sharing & Access：`ClientList` 的应答整份装进设置状态。
+    #[test]
+    fn clients_response_fills_sharing_section() {
+        let (mut app, _) = connected_app();
+        let client = aacode_contracts::ClientSummary {
+            client_id: "c1".into(),
+            label: "my-laptop".into(),
+            kind: aacode_contracts::ClientKind::Desktop,
+            version: "2027.11.5".into(),
+            source: aacode_contracts::AuthSource::PairingCode,
+            peer: "127.0.0.1:5000".into(),
+            created_at: "2027-11-05 10:00:00Z".into(),
+            last_seen_at: "2027-11-05 11:00:00Z".into(),
+            revoked_at: None,
+        };
+        let _ = app.update(Message::Connection(connection::Message::Event(response(
+            aacode_contracts::ResponseValue::Clients(vec![client]),
+        ))));
+        assert_eq!(app.settings.ui.clients.len(), 1);
+        assert_eq!(app.settings.ui.clients[0].label, "my-laptop");
+    }
+
     /// 项目行 `···`：弹出菜单；点「Remove Project」发 `ProjectRemove`（不乐观删本地）。
     #[test]
     fn project_more_menu_sends_remove_project() {
