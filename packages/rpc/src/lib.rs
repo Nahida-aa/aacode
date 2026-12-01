@@ -11,6 +11,7 @@
 
 pub mod hub;
 pub mod log;
+pub mod method;
 
 pub use hub::{Hub, StreamScope};
 pub use log::{
@@ -18,6 +19,7 @@ pub use log::{
     THREAD_REPLAY_PAYLOAD_BUDGET_BYTES, THREAD_RESUME_MAX_EVENTS, can_resume_shell,
     can_resume_thread,
 };
+pub use method::Method;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -60,6 +62,8 @@ pub enum RequestError {
     Timeout,
     /// server 明确拒绝，`message` 是它给的分类/原因。
     Rejected(String),
+    /// 应答形状与方法契约不符（见 [`Method`]）：两端契约漂移，不是 server 拒绝。
+    Malformed(String),
 }
 
 impl std::fmt::Display for RequestError {
@@ -68,6 +72,7 @@ impl std::fmt::Display for RequestError {
             Self::Closed => write!(formatter, "连接已关闭，请求未完成"),
             Self::Timeout => write!(formatter, "等待应答超时"),
             Self::Rejected(message) => write!(formatter, "server 拒绝: {message}"),
+            Self::Malformed(message) => write!(formatter, "应答不符合方法契约: {message}"),
         }
     }
 }

@@ -17,7 +17,7 @@ use acp_runtime::SessionInput;
 use aacode_contracts::{
     ClientMethod, ClientRequest, Project, ResponseResult, ResponseValue, ServerConfigItem,
     ServerFrame, ShellEvent, ShellSnapshot, ShellStreamItem, StreamItem, ThreadLocation,
-    ThreadSnapshot, ThreadStreamItem,
+    ThreadSnapshot, ThreadStreamItem, ThreadTitleChanged,
 };
 use aacode_rpc::{Hub, StreamScope, can_resume_shell, can_resume_thread};
 use aacode_worktree::{create_linked_worktree, repository_summary};
@@ -551,11 +551,11 @@ async fn dispatch(
             match state.threads.set_title(&thread_id, title).await {
                 // 0009：能力检测、乐观写入与回填/回滚都在 store 里完成，这里只回报三态。
                 Ok((title, status)) => OkResponse {
-                    value: ResponseValue::ThreadTitleChanged {
+                    value: ResponseValue::ThreadTitleChanged(ThreadTitleChanged {
                         thread_id,
                         title,
                         status,
-                    },
+                    }),
                 },
                 Err(message) => Error { message },
             }

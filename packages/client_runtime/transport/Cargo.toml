@@ -41,3 +41,7 @@ browser = [
     "dep:wasm-bindgen-futures",
     "dep:web-sys",
 ]
+
+# 类型化调用的单测需要 runtime（正式代码只要 sync 通道，定时器由使用方决定）。
+[dev-dependencies]
+tokio.workspace = true

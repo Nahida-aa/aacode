@@ -43,7 +43,7 @@ use futures::{SinkExt, StreamExt};
 use tokio::sync::{mpsc, oneshot};
 
 /// 请求的应答类型由 `aacode_rpc` 定义：调用方不必再单独依赖它。
-pub use aacode_rpc::{Reply, RequestError};
+pub use aacode_rpc::{Method, Reply, RequestError};
 
 /// 已解析的直连地址（host:port）。凭据仍由调用方单独给。
 ///
@@ -143,6 +143,15 @@ impl RemoteConnection {
             }
             Either::Right(_) => Err(RequestError::Timeout),
         }
+    }
+
+    /// 类型化调用：应答按 [`Method`] 契约解码，调用方拿到的就是该方法声明的载荷。
+    ///
+    /// 与 [`Self::request`] 只差最后一步解码：形状不对是两端契约漂移，
+    /// 归到 [`RequestError::Malformed`]，不和 server 的业务拒绝混在一起。
+    pub async fn call<M: Method>(&self, method: ClientMethod) -> Result<M::Response, RequestError> {
+        let reply = self.request(method).await?;
+        M::decode(reply).map_err(RequestError::Malformed)
     }
 
     /// 先登记等待者再发送：两步用同一个请求号，应答不会错配。
@@ -579,5 +588,98 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
             ResponseResult::Ack => Ok(None),
             ResponseResult::Error { message } => Err(ConnectError::Rejected(message.clone())),
         },
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod tests {
+    use super::*;
+    use aacode_contracts::{AuthPolicy, ServerChannel, ThreadTitleChanged, ThreadTitleStatus};
+    use aacode_rpc::method::ThreadSetTitle;
+
+    /// 只用来构造 [`RemoteConnection`]：一条假连接，命令从 `outgoing` 收、应答直接灌进等待者。
+    fn fake_connection(
+        rpc: Arc<ClientRpc>,
+    ) -> (RemoteConnection, mpsc::UnboundedReceiver<ClientRequest>) {
+        let (outgoing_tx, outgoing_rx) = mpsc::unbounded_channel();
+        let (_incoming_tx, incoming) = mpsc::unbounded_channel();
+        let connection = RemoteConnection {
+            descriptor: ServerDescriptor {
+                server_id: "test".to_owned(),
+                label: "test".to_owned(),
+                platform: "linux".to_owned(),
+                machine: None,
+                version: "2027.1.1".to_owned(),
+                channel: ServerChannel::Stable,
+                protocol_version: PROTOCOL_VERSION,
+                auth: AuthPolicy::RemoteReachable,
+            },
+            credential: String::new(),
+            client_id: "c1".to_owned(),
+            outgoing: CommandSender::with_rpc(outgoing_tx, rpc),
+            incoming,
+        };
+        (connection, outgoing_rx)
+    }
+
+    fn renamed() -> ResponseValue {
+        ResponseValue::ThreadTitleChanged(ThreadTitleChanged {
+            thread_id: "t1".to_owned(),
+            title: "新标题".to_owned(),
+            status: ThreadTitleStatus::Applied,
+        })
+    }
+
+    /// 类型化调用：应答按方法契约解码，调用方拿到的就是载荷本身。
+    #[tokio::test]
+    async fn call_decodes_into_method_response() {
+        let rpc = Arc::new(ClientRpc::new());
+        let (connection, mut outgoing) = fake_connection(Arc::clone(&rpc));
+        let responder = Arc::clone(&rpc);
+        let server = tokio::spawn(async move {
+            let request = outgoing.recv().await.expect("应发出请求");
+            responder.resolve(
+                request.request_id,
+                ResponseResult::Ok { value: renamed() },
+            );
+        });
+
+        let changed = connection
+            .call::<ThreadSetTitle>(ClientMethod::ThreadSetTitle {
+                thread_id: "t1".to_owned(),
+                title: "新标题".to_owned(),
+            })
+            .await
+            .expect("形状对就应解出");
+        assert_eq!(changed.title, "新标题");
+        assert_eq!(changed.status, ThreadTitleStatus::Applied);
+        server.await.unwrap();
+    }
+
+    /// 形状不符是契约漂移：归到 `Malformed`，不冒充 server 的业务拒绝。
+    #[tokio::test]
+    async fn call_reports_shape_mismatch_as_malformed() {
+        let rpc = Arc::new(ClientRpc::new());
+        let (connection, mut outgoing) = fake_connection(Arc::clone(&rpc));
+        let responder = Arc::clone(&rpc);
+        let server = tokio::spawn(async move {
+            let request = outgoing.recv().await.expect("应发出请求");
+            responder.resolve(
+                request.request_id,
+                ResponseResult::Ok {
+                    value: ResponseValue::Threads(Vec::new()),
+                },
+            );
+        });
+
+        let error = connection
+            .call::<ThreadSetTitle>(ClientMethod::ThreadSetTitle {
+                thread_id: "t1".to_owned(),
+                title: "新标题".to_owned(),
+            })
+            .await
+            .expect_err("错变体应报错");
+        assert!(matches!(error, RequestError::Malformed(_)), "{error:?}");
+        server.await.unwrap();
     }
 }

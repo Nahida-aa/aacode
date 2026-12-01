@@ -508,7 +508,9 @@ impl App {
                 Task::none()
             }
             // 改名结果（只回发起方）：shell 流也会推同一状态，这里补上失败提示。
-            ResponseValue::ThreadTitleChanged { thread_id, title, status } => {
+            ResponseValue::ThreadTitleChanged(changed) => {
+                let thread_id = changed.thread_id;
+                let title = changed.title;
                 if let Some(session) = self
                     .sessions
                     .server_sessions
@@ -518,7 +520,7 @@ impl App {
                     session.title = (!title.is_empty()).then_some(title);
                 }
                 self.rebuild_thread_groups();
-                match status {
+                match changed.status {
                     aacode_contracts::ThreadTitleStatus::Applied => Task::none(),
                     aacode_contracts::ThreadTitleStatus::RolledBack =>
                         self.show_toast(aa_ui_iced::Toast::new("标题同步失败，已回滚".to_owned())),

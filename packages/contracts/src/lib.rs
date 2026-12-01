@@ -523,6 +523,17 @@ pub enum ThreadTitleStatus {
     Unsupported,
 }
 
+/// 改会话标题的应答载荷（只回给发起方）。
+///
+/// 其它客户端的标题变化走壳流的 `thread.updated`；这里的 `status` 三态供发起方
+/// 处理乐观显示 / 回滚 / 降级。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadTitleChanged {
+    pub thread_id: String,
+    pub title: String,
+    pub status: ThreadTitleStatus,
+}
+
 /// 一元方法的返回值联合（每种方法只产生其一）。
 ///
 /// 用相邻标记（`type` + `value`）而不是内部标记：返回值里有列表与结构体两种形状，
@@ -559,11 +570,7 @@ pub enum ResponseValue {
     },
     /// 改名的最终结果（只回给发起方）。其它客户端的标题变化走壳流的
     /// `thread.updated`；这里的 `status` 三态供发起方处理乐观显示 / 回滚 / 降级。
-    ThreadTitleChanged {
-        thread_id: String,
-        title: String,
-        status: ThreadTitleStatus,
-    },
+    ThreadTitleChanged(ThreadTitleChanged),
 }
 
 impl ClientRequest {
