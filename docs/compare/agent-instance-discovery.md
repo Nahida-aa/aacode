@@ -5,7 +5,7 @@
 > 前置问题：模型列表、会话列表的前提是"先知道有哪些 agent 实例"。
 > 本文记录 aacode 的实例发现机制，并对照 T3 Code。
 
-## 1. aacode：三来源合并 + TTL 探测 + revision 广播
+## 1. aacode：三来源合并 + TTL 探测 + 整份覆盖广播
 
 `packages/apps/server/src/agents.rs:1-9` 的模块注释给出总纲：
 
@@ -13,7 +13,7 @@
 > - `configured`：`settings.jsonc` 的 `agent_provider_instances` 段（用户意图，落盘）；
 > - `discovered`：server 从 PATH 探测到的常见 ACP（只存内存，永不写回设置）。
 > 探测由客户端请求驱动（`AgentList` / 改配置后），带 TTL 与 single-flight：
-> 先回当前快照，后台探测完成且有变化时再广播一版 `revision` 更大的列表。
+> 先回当前列表，后台探测完成且有变化时再沿 server 配置流推一份 `agent_provider_statuses`。
 
 实际上源码里有**三**个来源（`AgentRegistry` 字段，`agents.rs:43-57`）：
 
@@ -57,17 +57,17 @@ PATH 重扫 / registry 索引重拉 → `rebuild()`。失败时保持旧索引�
 "让已解析的 agent 继续可用；失败也记时间，别每个请求都打网络"）。
 
 **注意这和 [model-cache-freshness.md](model-cache-freshness.md) 里 T3 的模型目录刷新完全同构**：
-TTL 门控 + single-flight + 先回快照 + 变化时广播 + 版本号（这里是 `revision`，那里是
-`updatedAt`）。是我们项目内一致的缓存模式。
+TTL 门控 + single-flight + 先回当前值 + 变化时广播 + **内容去重**（这里由 server 比较整份
+列表，那里靠 `updatedAt`）。是我们项目内一致的缓存模式。
 
 ### 1.5 协议与客户端
 
 - `ClientMessage::AgentProviderInstancesSet { instances }`（`protocol/src/lib.rs:62-63`）——
   写配置走这里，server 校验后写回 `settings.jsonc` 并热生效（`agents.rs:81-90` `set()`）；
-- `HostMessage::Agents { agents, revision }`（`protocol/src/lib.rs:133`）——列表广播；
-- 客户端 `connection.rs:239-259` 处理：用 `revision` 丢弃旧版本（"后台探测完成会再推一版：
-  旧版本直接丢，别把界面刷回去"），保留当前选中 agent（若还在），否则优先选
-  `AgentStatus::Ready` 的；
+- `ServerConfigItem::Snapshot { config }` / `AgentProviderStatuses { agents }`
+  （`packages/contracts/src/lib.rs`）——订阅起点 + 探测结果整份覆盖，wire 上没有版本号；
+- 客户端 `packages/client_runtime/state/src/server_config.rs` 处理：整份替换后比较内容，
+  没变就不惊动 UI；保留当前选中 agent（若还在），否则优先选 `AgentStatus::Ready` 的；
 - `AgentList` / `AgentAdd` / `Capabilities` / `AgentListSessions` 命令由 server 处理
   （`agents.rs:182-245`）：能力只从 initialize 声明读
   （`probe_capabilities`，`agents.rs:181-185`），严格 ACP、不按名字分支。
@@ -131,8 +131,8 @@ PATH 只用于**健康探测**（某个已知 slot 的可执行文件是否存�
 | 第三方 agent | Registry 索引解析 + `/agent add` | Registry 搜索 + Prepare/Add + local command |
 | 实例清单存储 | `settings.jsonc` 的 `agent_provider_instances` | `userdata/settings.json` 的 `providerInstances` |
 | 状态缓存 | 内存 `discovered`（10s TTL） | `caches/<instanceId>.json`（冷启动水合） |
-| 同步协议 | `HostMessage::Agents { agents, revision }` | WS `providerStatuses` / `providerStatusDeltas` |
-| 变更检测 | revision 单调递增，客户端丢弃旧版 | `serverProviderDeltas` 增量 + debounce |
+| 同步协议 | `ServerConfigItem::Snapshot` + `AgentProviderStatuses` | WS `snapshot` + `providerStatuses` / `providerStatusDeltas` |
+| 变更检测 | server 侧比较整份列表，相同不发 | `serverProviderDeltas` 增量 + debounce |
 | 能力探测 | `probe_capabilities()`，只 initialize 读声明 | ACP Registry probe 开临时 session 读能力/模型 |
 
 **一个值得注意的点**：aacode 的 `agents.rs:25` 注释写"PATH 探测的最小间隔（对齐 t3code 的

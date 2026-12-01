@@ -262,14 +262,16 @@ async fn server_config_stream_pushes_agent_list() {
         .send(ClientMethod::SubscribeServerConfig)
         .await;
     match client.next_server_config().await {
-        ServerConfigItem::Configured { agents } => {
+        // 订阅起点必须是整份配置（不是某种增量）：客户端拿它建立基准。
+        ServerConfigItem::Snapshot { config } => {
             // 临时 home 里没有配置，列表通常是空的；要验的是「整份状态」这个形状：
             // 每个条目都必须带名字（不是增量、不是 id 列表）。
             assert!(
-                agents.agents.iter().all(|agent| !agent.name.is_empty()),
+                config.agents.iter().all(|agent| !agent.name.is_empty()),
                 "配置流给的是完整 agent 描述"
             );
         }
+        other => panic!("首项应为 Snapshot，实际 {other:?}"),
     }
 
     // 与壳流互不影响：配置流订阅后，壳订阅仍按自己的快照/序号走。

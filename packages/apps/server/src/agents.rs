@@ -5,7 +5,7 @@
 //! - `discovered`：server 从 PATH 探测到的常见 ACP（只存内存，永不写回设置）。
 //!
 //! 探测由客户端请求驱动（`AgentList` / 改配置后），带 TTL 与 single-flight：
-//! 先回当前快照，后台探测完成且有变化时再广播一版 `revision` 更大的列表。
+//! 先回当前列表，后台探测完成且有变化时再沿 server 配置流推一份 `agent_provider_statuses`。
 //! 严格 ACP：不按 agent 名写能力分支，能力只从 initialize 声明读。
 
 use std::collections::HashSet;
@@ -29,12 +29,8 @@ const PROBE_TTL: Duration = Duration::from_secs(10);
 /// registry 索引是网络请求，刷新间隔长得多。
 const INDEX_TTL: Duration = Duration::from_secs(600);
 
-/// 发给客户端的一版 agent 列表；`revision` 单调递增，客户端丢弃旧版本。
-pub use aacode_contracts::AgentsSnapshot;
-
 struct Current {
     agents: Vec<AgentDescriptor>,
-    revision: u64,
 }
 
 pub struct AgentRegistry {
@@ -65,7 +61,7 @@ impl AgentRegistry {
             configured: Mutex::new(configured),
             discovered: Mutex::new(discovered),
             index: Mutex::new(index),
-            current: Mutex::new(Current { agents, revision: 1 }),
+            current: Mutex::new(Current { agents }),
             // 启动时刚扫过，短时间内不必再扫。
             last_probe: Mutex::new(Some(Instant::now())),
             // 缓存索引可能过期：第一次请求时联网校验一次。
@@ -78,7 +74,10 @@ impl AgentRegistry {
     /// 全量替换用户配置：校验 → 落盘 → 重新合并。
     ///
     /// 返回值只在列表真的变化时非空（调用方据此决定是否广播）。
-    pub fn set(&self, instances: Vec<AgentProviderInstance>) -> Result<Option<AgentsSnapshot>, String> {
+    pub fn set(
+        &self,
+        instances: Vec<AgentProviderInstance>,
+    ) -> Result<Option<Vec<AgentDescriptor>>, String> {
         validate_instances(&instances)?;
         // 先落盘再换内存：写失败时运行态保持原样，不会「看着生效了，重启就丢」。
         save_instances(&self.settings_path, &instances)?;
@@ -94,7 +93,7 @@ impl AgentRegistry {
         command: String,
         args: Vec<String>,
         id: Option<String>,
-    ) -> Result<Option<AgentsSnapshot>, String> {
+    ) -> Result<Option<Vec<AgentDescriptor>>, String> {
         let id = id.unwrap_or_else(|| {
             std::path::Path::new(&command)
                 .file_name()
@@ -112,8 +111,8 @@ impl AgentRegistry {
 
     /// 请求驱动的刷新：PATH 探测（10s TTL）+ registry 索引（10min TTL）。
     ///
-    /// 变化时返回新快照；没有变化返回 `None`（调用方不必广播）。
-    pub async fn refresh(&self) -> Option<AgentsSnapshot> {
+    /// 变化时返回新列表；没有变化返回 `None`（调用方不必广播）。
+    pub async fn refresh(&self) -> Option<Vec<AgentDescriptor>> {
         // single-flight：并发请求共用一次探测，后到者拿锁后 TTL 已刷新就直接返回。
         let _guard = self.refresh_lock.lock().await;
 
@@ -145,14 +144,6 @@ impl AgentRegistry {
         self.current.lock().expect("agents 锁被污染").agents.clone()
     }
 
-    /// 当前快照（列表与 revision 一起取，避免读到半新半旧的状态）。
-    pub fn snapshot(&self) -> AgentsSnapshot {
-        let current = self.current.lock().expect("agents 锁被污染");
-        AgentsSnapshot {
-            agents: current.agents.clone(),
-            revision: current.revision,
-        }
-    }
 
     pub fn names(&self) -> Vec<String> {
         self.list().into_iter().map(|agent| agent.name).collect()
@@ -270,8 +261,11 @@ impl AgentRegistry {
             .any(|instance| instance.enabled && instance.source == acp_types::AgentSource::Registry)
     }
 
-    /// 用当前配置 + 探测 + 索引重算列表；内容没变就不动 revision。
-    fn rebuild(&self) -> Option<AgentsSnapshot> {
+    /// 用当前配置 + 探测 + 索引重算列表；内容没变就返回 `None`。
+    ///
+    /// 去重放在 server 侧（对齐 t3code 的 `changesWith`）：客户端因此不需要版本号，
+    /// 「没变」这件事根本不会出现在 wire 上。
+    fn rebuild(&self) -> Option<Vec<AgentDescriptor>> {
         let configured = self
             .configured
             .lock()
@@ -285,12 +279,8 @@ impl AgentRegistry {
         if current.agents == agents {
             return None;
         }
-        current.revision += 1;
         current.agents = agents;
-        Some(AgentsSnapshot {
-            agents: current.agents.clone(),
-            revision: current.revision,
-        })
+        Some(current.agents.clone())
     }
 }
 

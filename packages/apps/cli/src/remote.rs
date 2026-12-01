@@ -130,10 +130,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         ResponseResult::Ok { value } => match value {
                             // 握手（Auth）已经由 aacode_transport 消费；客户端管理在 `aacode-cli clients`。
                             ResponseValue::Auth(_) | ResponseValue::Clients(_) => {}
-                            ResponseValue::Agents(configured) => {
-                                // `/agents` 是显式查询：按应答更新本地，再打印当前一版。
-                                state.apply_agents(configured);
-                                print_agents(state.server_config().agents());
+                            ResponseValue::Agents(agents) => {
+                                // `/agents` 是显式查询：应答只是拷贝，不写状态（配置流才是权威），
+                                // 直接把这一份打印出来；有变化时投影会再触发一次打印。
+                                print_agents(&agents);
                             }
                             ResponseValue::Threads(threads) => {
                                 state.set_threads(threads);
@@ -263,7 +263,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     }
                                 }
                             }
-                            // server 配置流整份覆盖：投影只按 revision 丢旧版。
+                            // server 配置流：整份覆盖，内容没变时投影不会通知。
                             Outcome::AgentsChanged => {
                                 print_agents(state.server_config().agents());
                             }
@@ -272,11 +272,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteEvent::StateChanged(ConnectionState::Ready { descriptor, .. }) => {
                         eprintln!("连接成功：{} ({})", descriptor.label, descriptor.server_id);
                         eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
-                        // server 可能重启过：agent 的 revision 会从更小的值重新开始。
-                        state.reset_server_config();
                         // 连上先订阅壳：带本地游标，断线期间漏的增量由 server 重放。
                         send(state.shell_subscription().to_method())?;
-                        // agent 列表是 server 配置，另一条流（订阅即推一份当前值）。
+                        // agent provider 列表是 server 配置，另一条流：首项是整份 Snapshot。
                         send(Subscription::ServerConfig.to_method())?;
                     }
                     RemoteEvent::StateChanged(ConnectionState::Reconnecting { attempt, reason }) => {

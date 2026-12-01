@@ -6,8 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use acp_types::AgentDescriptor;
 use aacode_contracts::{
-    AgentsSnapshot, Project, ServerConfigItem, ShellEvent, ShellStreamItem, ThreadLocation,
+    Project, ServerConfig, ServerConfigItem, ShellEvent, ShellStreamItem, ThreadLocation,
     ThreadShell,
 };
 use aacode_rpc::{EventLog, Hub};
@@ -65,24 +66,33 @@ pub(crate) fn publish_thread_shell(state: &ServerState, thread: ThreadShell) {
     );
 }
 
-/// 推一版 agent 列表（server 配置流，整份覆盖）；内容没变（`None`）就不发。
-pub(crate) fn publish_agents(state: &ServerState, changed: Option<AgentsSnapshot>) {
+/// 推一版 agent provider 列表（server 配置流）；内容没变（`None`）就不发。
+pub(crate) fn publish_agents(state: &ServerState, changed: Option<Vec<AgentDescriptor>>) {
     if let Some(agents) = changed {
         state
             .hub
-            .publish_server_config(ServerConfigItem::Configured { agents });
+            .publish_server_config(ServerConfigItem::AgentProviderStatuses { agents });
+    }
+}
+
+/// 订阅起点：整份配置。客户端收到它就是「基准已建立」。
+pub(crate) fn server_config_snapshot(state: &ServerState) -> ServerConfigItem {
+    ServerConfigItem::Snapshot {
+        config: ServerConfig {
+            agents: state.agents.list(),
+        },
     }
 }
 
 /// 后台刷新 agents：PATH 探测 + registry 索引，有变化时推新一版。
 ///
-/// 不阻塞当前请求：客户端先拿到旧配置，刷新完成后再收到 revision 更大的整份状态。
+/// 不阻塞当前请求：客户端先拿到当前列表，刷新完成后再收到整份覆盖的 statuses。
 pub(crate) fn spawn_agent_refresh(state: &Arc<ServerState>) {
     let agents = Arc::clone(&state.agents);
     let hub = Arc::clone(&state.hub);
     tokio::spawn(async move {
         if let Some(agents) = agents.refresh().await {
-            hub.publish_server_config(ServerConfigItem::Configured { agents });
+            hub.publish_server_config(ServerConfigItem::AgentProviderStatuses { agents });
         }
     });
 }

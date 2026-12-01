@@ -40,7 +40,7 @@ aacode_contracts ──► aacode_client_state ──► desktop / cli / web / m
 | `aacode_storage`（`packages/storage`） | 异步 `Storage` trait + File / IndexedDB 实现 | 知道任何业务字段 |
 | `aacode_transport`（`packages/client_runtime/transport`） | `ConnectionTarget`（不含凭据）、descriptor 探测与校验、WS 握手；native/browser 两实现 | 目录、凭据持久化、重连 |
 | `aacode_connection`（`packages/client_runtime/connection`） | 连接目录、凭据库、连接 supervisor、事件流、命令队列 | 平台 API、UI、`cfg(target_arch)` 分支 |
-| `aacode_client_state`（`packages/client_runtime/state`） | 客户端共享的状态投影：壳（项目 / 线程表）、server 配置（agent 列表 + revision）、每条线程的游标；`apply(StreamItem)` 给出「下一件要做的事」（含要不要重订阅） | UI、渲染、IO、平台分支 |
+| `aacode_client_state`（`packages/client_runtime/state`） | 客户端共享的状态投影：壳（项目 / 线程表）、server 配置（agent provider 列表）、每条线程的游标；`apply(StreamItem)` 给出「下一件要做的事」（含要不要重订阅） | UI、渲染、IO、平台分支 |
 
 目录上按层分组：`packages/client_runtime/{transport, connection, state}`（对齐 t3code `client-runtime` 的
 `rpc/` + `connection/` + `state/`）；Cargo 不产生命名空间，crate 名是 `aacode_transport` / `aacode_connection`
@@ -48,7 +48,7 @@ aacode_contracts ──► aacode_client_state ──► desktop / cli / web / m
 `runtime` 一词只保留给 `acp_runtime`（agent 进程），客户端这层一律叫 connection。
 
 协议（`aacode_contracts`）一变就牵连所有客户端，是因为各端原先各自手写「帧 → 状态」。这份投影把
-序号推进、快照 / 增量、`snapshot-required`、agent 列表 revision 收成一份，桌面端 / CLI / Web 只消费
+序号推进、快照 / 增量、`snapshot-required`、server 配置的整份 Snapshot 与去重收成一份，桌面端 / CLI / Web 只消费
 `Outcome`；各端留下的只有渲染（条目怎么画成聊天记录）。
 
 RPC 的运行时是**两端共有**的，所以不放在 `client_runtime` 下：`aacode_contracts` 是 schema

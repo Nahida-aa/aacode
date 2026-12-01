@@ -185,10 +185,11 @@ pub enum ClientMethod {
         after_sequence: Option<u64>,
         request_completion_marker: Option<bool>,
     },
-    /// 订阅 server 配置（当前只有 agent 列表）。
+    /// 订阅 server 配置（当前只有 agent provider 列表）。
     ///
-    /// 对齐 t3code 的 `subscribeServerConfig`：这是一条**整份覆盖**的流，没有游标、
-    /// 没有重放——订阅时推一份当前状态，之后每次变化再推一份，客户端按 `revision` 丢旧。
+    /// 对齐 t3code 的 `subscribeServerConfig`：没有游标、没有重放。**第一条一定是
+    /// `ServerConfigItem::Snapshot`**（整份配置），之后每次变化推一项对应的事件。
+    /// 顺序由连接保证，所以客户端不需要版本号：拿到 Snapshot 即建立基准。
     SubscribeServerConfig,
     /// 退订：`stream` = 发起订阅时的 `request_id`。
     Unsubscribe { stream: u64 },
@@ -277,11 +278,14 @@ pub struct AuthResult {
     pub default_cwd: String,
 }
 
-/// server 的 agent 列表。`revision` 单调递增：客户端丢弃比已收到的更旧的一版。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AgentsSnapshot {
+/// server 配置：一次订阅拿到的整份状态。
+///
+/// 对齐 t3code 的 `ServerConfig`：wire 上**没有版本号**，靠「每连接先发一份 `Snapshot`」
+/// 建立基准，之后每种会独立变化的东西有自己的事件（见 [`ServerConfigItem`]）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ServerConfig {
+    /// agent provider 列表：静态描述 + 探测到的状态，一起下发。
     pub agents: Vec<AgentDescriptor>,
-    pub revision: u64,
 }
 
 /// 线程归属：活跃列表还是归档列表（serde: `active` / `archive`）。
@@ -414,12 +418,22 @@ pub enum ThreadStreamItem {
 /// server 配置流项：每次都是一份**完整状态**，没有序号、没有重放。
 ///
 /// 对齐 t3code `subscribeServerConfig` 的 `providerStatuses`：整份覆盖，
-/// 客户端用 `AgentsSnapshot.revision` 丢掉比已收到的更旧的一版。
+/// server 配置流的一项。
+///
+/// 对齐 t3code 的 `ServerConfigStreamEvent`：`snapshot` 是订阅起点（也是重连起点），
+/// 其余按「变化的来源」分开——现在只有探测结果（`agent_provider_statuses`）。
+/// 没有序号、没有重放：**每条连接收到的第一项一定是 `Snapshot`**，这条约定替代了版本号，
+/// 所以客户端不需要（也不该）比较「哪一份更新」。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ServerConfigItem {
-    #[serde(rename = "configured")]
-    Configured { agents: AgentsSnapshot },
+    /// 整份配置。订阅时先发这一项，客户端据此建立基准。
+    Snapshot { config: ServerConfig },
+    /// agent provider 列表整份覆盖（对齐 t3code `providerStatuses`）。
+    ///
+    /// 探测（PATH / registry 索引）会独立改变状态与成员，与用户改配置无关，
+    /// 所以单独成一种事件：只替换 `agents`，不动配置里的其它字段。
+    AgentProviderStatuses { agents: Vec<AgentDescriptor> },
 }
 
 /// 一条流上的项：壳与线程各一条游标命名空间，server 配置流是整份覆盖。
@@ -499,7 +513,9 @@ pub enum ResponseValue {
     Auth(AuthResult),
     /// 已登记的客户端（含已撤销的，便于看出「谁曾经连过」）。
     Clients(Vec<ClientSummary>),
-    Agents(AgentsSnapshot),
+    /// `/agents` 的应答：只是当前一份拷贝，**不要**拿它覆盖配置流的状态
+    /// （配置流才是唯一权威来源，两者走不同队列可能乱序）。
+    Agents(Vec<AgentDescriptor>),
     Capabilities {
         agent: String,
         capabilities: AcpConfigurationProbeResult,

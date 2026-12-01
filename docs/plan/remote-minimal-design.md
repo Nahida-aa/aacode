@@ -255,10 +255,11 @@ New Thread 用当前项目 + 当前 agent 发 `ThreadNew`。
   `SubscribeThread { thread_id, after_sequence, ... }` 收该线程的条目与回合事件。
   首帧是 `snapshot`（`ShellSnapshot` / `ThreadSnapshot` 带 `snapshot_sequence`），之后是带
   序号的增量；带 `request_completion_marker` 时以 `synchronized` 收尾。
-- server 配置另开一条流：`SubscribeServerConfig` → `configured { agents }`，
-  对齐 t3code 的 `subscribeServerConfig` / `providerStatuses`。它是**整份覆盖**，
-  没有游标、没有快照/重放，客户端用 `AgentsSnapshot.revision` 丢旧版。
-  agent 列表因此不进出壳流，也不落事件日志。
+- server 配置另开一条流：`SubscribeServerConfig`，对齐 t3code 的 `subscribeServerConfig`。
+  **第一项一定是 `snapshot { config }`**（整份配置，也是重连的基准），之后按「变化的来源」
+  分开：目前只有 `agent_provider_statuses { agents }`（探测结果整份覆盖）。
+  这条流没有游标、没有重放，也**没有版本号**：顺序由连接保证，内容没变 server 根本不发
+  （对齐 t3code 的 `changesWith` 去重）。agent 列表因此不进出壳流，也不落事件日志。
 - 游标：壳一条命名空间（`EventLog::append_shell` 分配），每线程一条（`AcpThread::revision`
   分配，与条目同源，所以两类事件不会错序）。客户端持有 `shell_sequence` 与每线程
   `last_sequence`：`≤ last` 丢弃、`== last+1` 应用、`> last+1` 视为缺口 →

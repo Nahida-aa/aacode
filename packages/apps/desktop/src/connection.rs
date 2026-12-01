@@ -243,10 +243,8 @@ impl App {
                     // 先订阅壳（项目 / 线程壳），再把当前会话续订上。
                     // 游标沿用本地的：server 能重放就只补增量，重放不了会回快照。
                     self.subscribe_shell();
-                    // agent 列表是 server 配置，走独立流（对齐 t3code）：
-                    // 整份覆盖、无游标。新连接可能连的是重启过的 server（revision 从 1 起），
-                    // 重置本地版本号，否则比旧版本小的那一份会被当成过期丢掉。
-                    self.projection.reset_server_config();
+                    // agent provider 列表是 server 配置，走独立流（对齐 t3code）：
+                    // 首项一定是整份 `Snapshot`，它本身就是新基准——不需要重置版本号。
                     self.send_method(Subscription::ServerConfig.to_method());
                     if let Some(thread_id) = self.sessions.current.clone() {
                         self.subscribe_thread(thread_id);
@@ -579,7 +577,7 @@ impl App {
         }
     }
 
-    /// agent 列表换了新的一版：内容从投影读（`revision` 判断在投影里）。
+    /// agent provider 列表变了：内容从投影读（去重与整份覆盖都在投影里）。
     fn apply_agents(&mut self) {
         let agents = self.projection.server_config().agents().to_vec();
         // 用户当前选择的 agent 还在就保留；只有它消失了才回退。

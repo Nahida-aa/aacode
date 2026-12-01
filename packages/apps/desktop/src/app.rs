@@ -415,6 +415,9 @@ impl App {
             SidebarMessage::OpenProject => {
                 self.update_projects(crate::projects::Message::OpenLocalFolder)
             }
+            SidebarMessage::CloneRepository => {
+                self.show_toast(aa_ui_iced::Toast::new("Clone Repository: 尚未接入"))
+            }
             SidebarMessage::ActivateThread(id) => {
                 self.update_sessions(threads::Message::ActivateThread(id))
             }
@@ -454,6 +457,9 @@ impl App {
             }
             SidebarMessage::OpenProject => {
                 self.update_projects(crate::projects::Message::OpenLocalFolder)
+            }
+            SidebarMessage::CloneRepository => {
+                self.show_toast(aa_ui_iced::Toast::new("Clone Repository: 尚未接入"))
             }
             SidebarMessage::ChangesPanel => {
                 if let Some(right) = self.workspace.right_mut() {
@@ -696,17 +702,28 @@ mod tests {
         })
     }
 
-    /// 测试用 server 配置流项：整份覆盖，无序号。
-    fn server_config(
+    /// 测试用 server 配置流项：订阅起点（整份配置）。
+    fn server_config_snapshot(
         agents: Vec<acp_types::AgentDescriptor>,
-        revision: u64,
     ) -> crate::server_client::Event {
         crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
             request_id: 4,
             item: aacode_contracts::StreamItem::ServerConfig(
-                aacode_contracts::ServerConfigItem::Configured {
-                    agents: aacode_contracts::AgentsSnapshot { agents, revision },
+                aacode_contracts::ServerConfigItem::Snapshot {
+                    config: aacode_contracts::ServerConfig { agents },
                 },
+            ),
+        })
+    }
+
+    /// 测试用 server 配置流项：探测结果（只换 agent provider 列表）。
+    fn provider_statuses(
+        agents: Vec<acp_types::AgentDescriptor>,
+    ) -> crate::server_client::Event {
+        crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
+            request_id: 4,
+            item: aacode_contracts::StreamItem::ServerConfig(
+                aacode_contracts::ServerConfigItem::AgentProviderStatuses { agents },
             ),
         })
     }
@@ -740,33 +757,33 @@ mod tests {
             shell_snapshot(Vec::new(), Vec::new()),
         )));
         let _ = app.update(Message::Connection(connection::Message::Event(
-            server_config(vec![agent], 1),
+            server_config_snapshot(vec![agent]),
         )));
         (app, rx)
     }
 
-    /// agent 列表来自 server 配置流：整份覆盖，旧 revision 丢弃。
+    /// agent 列表来自 server 配置流：Snapshot 建立基准，探测结果整份覆盖。
     #[test]
-    fn server_config_stream_is_whole_replacement_and_drops_older_revision() {
+    fn server_config_stream_replaces_agents_wholesale() {
         use acp_types::AgentDescriptor;
 
         let (mut app, _) = connected_app();
         assert_eq!(app.sessions.agents.len(), 1);
         assert_eq!(app.sessions.selected_agent.as_deref(), Some("fake"));
 
-        // revision 更大：整份替换。
-        let newer = AgentDescriptor::local("other", "aacode-other-agent", vec![]);
+        // 探测结果整份替换：成员变了，选择跟着回退。
+        let other = AgentDescriptor::local("other", "aacode-other-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
-            server_config(vec![newer], 2),
+            provider_statuses(vec![other]),
         )));
         assert_eq!(app.sessions.agents.len(), 1);
         assert_eq!(app.sessions.agents[0].name, "other");
         assert_eq!(app.sessions.selected_agent.as_deref(), Some("other"));
 
-        // revision 更旧：直接丢，界面不能被刷回去。
-        let stale = AgentDescriptor::local("stale", "aacode-stale-agent", vec![]);
+        // 内容一样：投影判为无变化，界面不被无谓刷新。
+        let same = AgentDescriptor::local("other", "aacode-other-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
-            server_config(vec![stale], 1),
+            provider_statuses(vec![same]),
         )));
         assert_eq!(app.sessions.agents.len(), 1);
         assert_eq!(app.sessions.agents[0].name, "other");

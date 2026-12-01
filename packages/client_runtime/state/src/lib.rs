@@ -1,10 +1,10 @@
 //! 客户端状态投影：协议流项 → 与 UI 无关的状态，外加上「下一件要做的事」。
 //!
 //! 桌面端 / CLI / Web 原先各自手写「帧 → 状态」：各自维护壳游标、各自按序号丢重复、
-//! 各自按 revision 丢旧 agent 列表。协议一改（v3 → v4 就是一次）三处都要跟着动。
+//! 各自按「版本号 / 内容比较」丢旧 agent 列表。协议一改（v3 → v4 就是一次）三处都要跟着动。
 //! 这里把那份逻辑收成一份：
 //!
-//! - 状态：壳（项目 / 线程表）、server 配置（agent 列表 + revision）、每条线程的游标；
+//! - 状态：壳（项目 / 线程表）、server 配置（agent provider 列表）、每条线程的游标；
 //! - 决策：[`ClientState::apply`] 返回 [`Outcome`]，其中 [`Outcome::Subscribe`] 就是
 //!   「需要重订阅」——带游标续传还是不带游标重拿快照由这里判断；
 //! - 订阅：[`Subscription`] 与 [`Subscription::to_method`]，客户端不必自己拼
@@ -20,8 +20,7 @@ mod shell;
 use std::collections::HashMap;
 
 use aacode_contracts::{
-    AgentsSnapshot, ClientMethod, Project, StreamItem, ThreadEvent, ThreadShell, ThreadSnapshot,
-    ThreadStreamItem,
+    ClientMethod, Project, StreamItem, ThreadEvent, ThreadShell, ThreadSnapshot, ThreadStreamItem,
 };
 
 pub use server_config::ServerConfigState;
@@ -39,7 +38,7 @@ pub enum Subscription {
         thread_id: String,
         after_sequence: Option<u64>,
     },
-    /// server 配置：订阅即推一份当前值，之后每次变化再推一份。
+    /// server 配置：首项是整份 `Snapshot`，之后按事件种类更新。
     ServerConfig,
 }
 
@@ -91,7 +90,7 @@ pub enum Outcome {
         thread_id: String,
         event: ThreadEvent,
     },
-    /// agent 列表换了新的一版（内容读 [`ClientState::server_config`]）。
+    /// agent provider 列表变了（内容从 [`ClientState::server_config`] 读）。
     AgentsChanged,
     /// 需要发起的订阅（缺口续传 / 快照续不上）。
     Subscribe(Subscription),
@@ -157,17 +156,10 @@ impl ClientState {
         self.shell.set_threads(threads);
     }
 
-    /// 一次性查询（`AgentList`）的应答：和配置流走同一份 revision 判断。
-    pub fn apply_agents(&mut self, agents: AgentsSnapshot) -> bool {
-        self.server_config.apply_snapshot(agents)
-    }
-
-    /// 重连后重置 server 配置：server 可能重启过，revision 会从更小的值开始。
-    pub fn reset_server_config(&mut self) {
-        self.server_config.reset();
-    }
-
-    /// 换 server（重新配对）后清空：游标与 revision 都不能跨 server 复用。
+    /// 换 server（重新配对）后清空：游标与配置基准都不能跨 server 复用。
+    ///
+    /// 注意：`AgentList` 这类一次性应答**不写状态**（配置流才是权威来源），所以这里
+    /// 不存在「重置版本号」这种要求——重连后配置流的第一项一定是 `Snapshot`。
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -228,8 +220,8 @@ impl ClientState {
 mod tests {
     use super::*;
     use aacode_contracts::{
-        AgentsSnapshot, Project, ServerConfigItem, ShellSnapshot, ShellStreamItem, ThreadLocation,
-        ThreadShell, ThreadSnapshot, ThreadStreamItem,
+        Project, ServerConfigItem, ShellSnapshot, ShellStreamItem, ThreadLocation, ThreadShell,
+        ThreadSnapshot, ThreadStreamItem,
     };
 
     fn project(id: &str) -> Project {
@@ -410,24 +402,44 @@ mod tests {
     }
 
     #[test]
-    fn agents_drop_older_revision() {
-        let mut state = ClientState::new();
-        let configured = |revision: u64| StreamItem::ServerConfig(ServerConfigItem::Configured {
-            agents: AgentsSnapshot {
-                agents: Vec::new(),
-                revision,
-            },
-        });
-        assert!(matches!(state.apply(configured(2)), Some(Outcome::AgentsChanged)));
-        assert_eq!(state.server_config().revision(), 2);
-        // 更旧的版本丢弃；相同版本也不必再让 UI 重渲染。
-        assert!(state.apply(configured(1)).is_none());
-        assert!(state.apply(configured(2)).is_none());
+    fn server_config_snapshot_then_provider_statuses() {
+        use acp_types::AgentDescriptor;
 
-        // server 重启后 revision 从头开始：必须 reset 才能重新采纳。
-        state.reset_server_config();
-        assert!(matches!(state.apply(configured(1)), Some(Outcome::AgentsChanged)));
-        assert_eq!(state.server_config().revision(), 1);
+        let mut state = ClientState::new();
+        let agent = |name: &str| AgentDescriptor::local(name, name, Vec::new());
+        let snapshot = |agents: Vec<AgentDescriptor>| {
+            StreamItem::ServerConfig(ServerConfigItem::Snapshot {
+                config: aacode_contracts::ServerConfig { agents },
+            })
+        };
+        let statuses = |agents: Vec<AgentDescriptor>| {
+            StreamItem::ServerConfig(ServerConfigItem::AgentProviderStatuses { agents })
+        };
+
+        // 订阅起点：整份配置。
+        assert!(matches!(
+            state.apply(snapshot(vec![agent("a")])),
+            Some(Outcome::AgentsChanged)
+        ));
+        assert!(state.server_config().is_loaded());
+        assert_eq!(state.server_config().agents().len(), 1);
+
+        // 探测结果整份覆盖，内容相同则不惊动 UI（服务端已去重，这里兜住重连重叠）。
+        assert!(state.apply(statuses(vec![agent("a")])).is_none());
+
+        // 成员变化：整份替换。
+        assert!(matches!(
+            state.apply(statuses(vec![agent("a"), agent("b")])),
+            Some(Outcome::AgentsChanged)
+        ));
+        assert_eq!(state.server_config().agents().len(), 2);
+
+        // 再次重连：新的 Snapshot 就是新基准（没有版本号要 reset）。
+        assert!(matches!(
+            state.apply(snapshot(vec![agent("c")])),
+            Some(Outcome::AgentsChanged)
+        ));
+        assert_eq!(state.server_config().agents()[0].name, "c");
     }
 
     #[test]

@@ -287,9 +287,7 @@ impl App {
                 if ready {
                     self.error = None;
                     // v4：状态只有订阅才有。带游标订阅壳，断线期间漏的增量由 server 重放；
-                    // agent 列表是 server 配置，另走一条整份覆盖的流。
-                    // server 可能重启过：agent 的 revision 会从更小的值重新开始。
-                    self.projection.reset_server_config();
+                    // agent provider 列表是 server 配置，另一条流：首项是整份 Snapshot。
                     Task::batch(vec![
                         self.resubscribe_shell(),
                         self.send(Subscription::ServerConfig.to_method()),
@@ -332,10 +330,8 @@ impl App {
         match value {
             // 一次性查询的应答只覆盖列表（壳流随后的增量仍按序号纠正它）。
             ResponseValue::Threads(threads) => self.projection.set_threads(threads),
-            // `/agents` 类查询的应答仍可用（同样按 revision 更新）。
-            ResponseValue::Agents(configured) => {
-                self.projection.apply_agents(configured);
-            }
+            // `/agents` 类查询的应答：只展示，不写投影（配置流才是权威来源）。
+            ResponseValue::Agents(_) => {}
             ResponseValue::Projects(projects) => self.projection.set_projects(projects),
             ResponseValue::ThreadCreated { thread_id, .. } => {
                 self.selected = Some(thread_id.clone());

@@ -34,7 +34,7 @@ use tokio::sync::{broadcast, mpsc};
 use crate::auth::AuthAttempt;
 use crate::state::{
     ServerState, publish_agents, publish_project, publish_shell, publish_thread_shell,
-    spawn_agent_refresh,
+    server_config_snapshot, spawn_agent_refresh,
 };
 
 pub(crate) async fn ws_upgrade(
@@ -266,10 +266,8 @@ async fn dispatch(
             return None;
         }
         ClientMethod::SubscribeServerConfig => {
-            // 整份覆盖：先推当前配置，之后每次变化再推一份（无游标、无重放）。
-            let item = ServerConfigItem::Configured {
-                agents: state.agents.snapshot(),
-            };
+            // 对齐 t3code：订阅先发整份 `Snapshot` 作基准，之后每次变化再推一项对应事件。
+            let item = server_config_snapshot(state);
             if state
                 .hub
                 .subscribe(connection, request_id, StreamScope::ServerConfig)
@@ -298,12 +296,13 @@ async fn dispatch(
             }
         }
         ClientMethod::AgentList => {
-            // 先回当前快照（可能是启动时探测的旧结果），再后台刷新；
-            // 探测有变化时会沿壳流推一版 revision 更大的列表。
-            let snapshot = state.agents.snapshot();
+            // 先回当前列表（可能是启动时探测的旧结果），再后台刷新；
+            // 探测有变化时会沿 server 配置流推一份 `agent_provider_statuses`。
+            // 应答只是拷贝：客户端不要用它覆盖投影（配置流才是权威来源）。
+            let agents = state.agents.list();
             spawn_agent_refresh(state);
             OkResponse {
-                value: ResponseValue::Agents(snapshot),
+                value: ResponseValue::Agents(agents),
             }
         }
         ClientMethod::AgentAdd { command, args, name } => {
