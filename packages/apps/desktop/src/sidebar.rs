@@ -178,7 +178,6 @@ pub fn view<'a, Message: Clone + 'a>(
         .icon_size(IconSize::Small)
         .into_element(theme),
         "Add Project",
-        true, // Zed 同款：tooltip 跟随光标，而不是固定在按钮上方
     )];
     let header = crate::sidebar_header::view(
         theme,
