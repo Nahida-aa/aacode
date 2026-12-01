@@ -17,8 +17,8 @@
 | 订阅命名 | `subscribeShell` / `subscribeThread` / `subscribeServerConfig` | 同名（snake_case wire） | 对齐 |
 | 快照基准 | 每连接第一条必是 Snapshot，无版本号 | 同样约定（无序号、先 Snapshot） | 对齐 |
 | 增量游标 | 客户端持有 `afterSequence`，server 可重放 | 客户端持有 `after_sequence`，可重放 | 对齐 |
-| ServerConfig 内容 | `providers` + `settings`（含 `defaultModelSelection`） + issues | 只有 `agents: Vec<AgentDescriptor>` | **缺 settings / 默认模型** |
-| 默认模型 | `defaultModelSelection: ModelSelection \| null`，server settings 下发 | 无 | **缺** |
+| ServerConfig 内容 | `providers` + `settings`（含 `defaultModelSelection`） + issues | `agents: Vec<AgentDescriptor>` + `settings`（含 `default_models`，协议 v6） | 对齐（我们按 agent 隔离） |
+| 默认模型 | `defaultModelSelection: ModelSelection \| null`，server settings 下发 | `ServerSettings.default_models: Vec<AgentDefault>`，随 Snapshot 下发（已实现 `6513b7b`） | 对齐（命名 `agent` 代替 `instanceId`） |
 
 ---
 
@@ -55,7 +55,7 @@
   `Shell` / `Thread { thread_id, item }` / `ServerConfig`。
 - `ServerConfigItem`（:433）：`Snapshot { config }` + `AgentProviderStatuses { agents }`；
   **约定：每条连接第一项一定是 Snapshot**（:429-431 注释），替代版本号。
-- `ServerConfig`（:287）目前只有 `agents: Vec<AgentDescriptor>`。
+- `ServerConfig` 现有 `agents: Vec<AgentDescriptor>` + `settings: ServerSettings`（默认模型，协议 v6，见 §3.2）。
 
 ### 1.3 明确的不同做法（不强行照搬 t3code）
 
@@ -66,19 +66,6 @@
 
    aacode 的分层是 `aacode_contracts`（serde wire 类型）+ `aacode_rpc`
    （Hub/EventLog/ClientRpc 运行时），与 Zed `proto` + `rpc` 同构。
-   **方法级类型契约已补上**（2026-12-02）：`aacode_rpc::method::Method` trait 把
-   方法 → 请求/应答类型绑在编译期（`type Request`/`encode`、`type Response`/`decode`），
-   `call::<M>(request)` 直接拿到载荷，形状不符归 `RequestError::Malformed`；
-   请求载荷是独立结构，wire 用相邻标记（`method` + `payload`，协议 v5）；
-   错误侧 `ResponseError`（unauthenticated/not_found/unsupported/rejected/
-   title_rolled_back/internal）取代裸 `message: String`。这覆盖了 `Rpc.make` 的
-   「方法 → payload / 成功 / 错误类型」声明部分。
-
-   **仍保留的差异**：`ws.rs` 的分发是手写 match（已定案不做宏生成 dispatch），
-   匹配形状为 `ClientMethod::X(XRequest { .. })`；t3code 由框架生成路由。
-   引入默认模型**不需要**再动 RPC 框架，只需在 `ServerConfig` / `ServerConfigItem`
-   加字段/变体（运行时已有 `Hub::publish_server_config` 支持下发）。
-
    已补的两块（对齐 `Rpc.make` 的「方法 → payload / 成功 / 错误类型」声明）：
    `aacode_rpc::method` 的 `Method` trait 把**方法 → 请求 / 应答类型**绑在编译期
    （`type Request` + `encode`、`type Response` + `decode`；
@@ -230,7 +217,7 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
 - 命名硬约束：`instanceId` → `agent`，与 `ThreadSummary.agent` 保持一致；
 - 时序风险见 §3.4——默认模型只能作为 thread 持久 model 字段的初值，
   不要在 `session/new` 前解析；
-- 本文只记录事实与方案；实现由后续任务完成。
+- 默认模型已实现（提交 `6513b7b`，协议 v6）；本文记录事实、对照与落地结果。
 
 ---
 
@@ -265,7 +252,8 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
 
 ### 5.3 对 aacode 的对照
 
-aacode **没有直接对应物**：`ServerConfig` 只有 `agents`，能力探测走
+aacode **没有直接对应物**：`ServerConfig` 有 `agents` + `settings`（默认模型），
+但没有按 cwd 的能力快照；能力探测走
 `ClientMethod::Capabilities`（载荷 `CapabilitiesRequest`）+ server 端 `capability_cache.rs`
 （TTL 缓存），模型列表来自 `session/new`——没有"按 cwd 隔离 + 客户端 fetch"这套机制。
 
