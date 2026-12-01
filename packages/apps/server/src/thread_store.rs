@@ -401,7 +401,8 @@ impl ThreadStore {
             cwd: cwd.to_string_lossy().into_owned(),
             title,
             updated_at,
-            archived: true,
+            // 导入的会话直接进活跃列表：用户是主动把它们拉进来的，藏进归档看不见。
+            archived: false,
         });
         self.persist_or_warn();
         id
