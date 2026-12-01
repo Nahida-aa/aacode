@@ -18,8 +18,8 @@ pub enum Category {
     #[default]
     General,
     Appearance,
-    /// 远端环境（对应 Zed 的 Network → Environments）。
-    Network,
+    /// 连接与环境（Zed 的 Network → Environments / Network → Proxy）。
+    Connections,
 }
 
 /// 设置页「Environments」里的一行（来自连接目录 + 当前连接状态）。
@@ -40,7 +40,8 @@ pub struct ServerEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectedNav {
     Root(Category),
-    Section(Category),
+    /// 分类下的某个 section（用下标区分，Connections 有 Environments / Network 两个）。
+    Section(Category, usize),
 }
 
 /// 内置主题名（aa_theme_iced 只有 Catppuccin 深浅两套）。
@@ -85,9 +86,9 @@ impl SettingsUi {
         self.selected_nav = SelectedNav::Root(category);
     }
 
-    pub fn select_section(&mut self, category: Category) {
+    pub fn select_section(&mut self, category: Category, index: usize) {
         self.category = category;
-        self.selected_nav = SelectedNav::Section(category);
+        self.selected_nav = SelectedNav::Section(category, index);
     }
 
     pub fn toggle_expanded(&mut self, category: Category) {
@@ -116,7 +117,7 @@ impl SettingsUi {
 pub enum Message {
     Open,
     SelectCategory(Category),
-    SelectSection(Category),
+    SelectSection(Category, usize),
     ToggleCategory(Category),
     SearchInput(String),
     ButtonLayoutInput(String),
@@ -323,14 +324,16 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
     let query = state.search.to_lowercase();
     // Zed uniform_list 行与行紧挨着，没有 gap。
     let mut items = iced::widget::column![].spacing(0);
-    for (category, label, section) in [
-        (Category::General, "General", "General Settings"),
-        (Category::Appearance, "Appearance", "Theme"),
-        (Category::Network, "Network", "Environments"),
+    for (category, label, sections) in [
+        (Category::General, "General", &["General Settings"][..]),
+        (Category::Appearance, "Appearance", &["Theme"][..]),
+        (Category::Connections, "Connections", &["Environments", "Network"][..]),
     ] {
         if !query.is_empty()
             && !label.to_lowercase().contains(&query)
-            && !section.to_lowercase().contains(&query)
+            && !sections
+                .iter()
+                .any(|section| section.to_lowercase().contains(&query))
         {
             continue;
         }
@@ -343,13 +346,15 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
                 .into_element(theme),
         );
         if state.is_expanded(category) {
-            items = items.push(
-                TreeViewItem::new(section)
-                    .indent(1)
-                    .selected(state.selected_nav == SelectedNav::Section(category))
-                    .on_press(Message::SelectSection(category))
-                    .into_element(theme),
-            );
+            for (index, section) in sections.iter().enumerate() {
+                items = items.push(
+                    TreeViewItem::new(*section)
+                        .indent(1)
+                        .selected(state.selected_nav == SelectedNav::Section(category, index))
+                        .on_press(Message::SelectSection(category, index))
+                        .into_element(theme),
+                );
+            }
         }
     }
     container(items).width(Fill).into()
@@ -371,7 +376,7 @@ fn settings_page<'a>(
             Label::new(match state.category {
                 Category::General => "General",
                 Category::Appearance => "Appearance",
-                Category::Network => "Network",
+                Category::Connections => "Connections",
             })
             .size(LabelSize::Large)
             .into_element(palette),
@@ -506,7 +511,7 @@ fn settings_page<'a>(
             );
             column = column.push(items);
         }
-        Category::Network => {
+        Category::Connections => {
             let mut items = iced::widget::column![].spacing(0);
             items =
                 items.push(SettingsSectionHeader::new("Environments").into_element(palette));
@@ -580,6 +585,7 @@ fn settings_page<'a>(
             column = column.push(items);
 
             // Zed network_page 的 Network 分组：Proxy（顶层 `proxy` 设置）。
+            // 这个标题同时是 Connections 左侧树里的第二个子项。
             let mut network_items = iced::widget::column![].spacing(0);
             network_items =
                 network_items.push(SettingsSectionHeader::new("Network").into_element(palette));
@@ -621,28 +627,28 @@ mod tests {
     }
 
     #[test]
-    fn network_category_uses_its_own_nav_slot() {
+    fn connections_category_uses_its_own_nav_slot() {
         let mut ui = SettingsUi::new("standard".into(), String::new());
-        ui.select_section(Category::Network);
-        assert_eq!(ui.category, Category::Network);
+        ui.select_section(Category::Connections, 1);
+        assert_eq!(ui.category, Category::Connections);
         assert!(matches!(
             ui.selected_nav,
-            SelectedNav::Section(Category::Network)
+            SelectedNav::Section(Category::Connections, 1)
         ));
-        assert!(!ui.is_expanded(Category::Network));
-        ui.toggle_expanded(Category::Network);
-        assert!(ui.is_expanded(Category::Network));
+        assert!(!ui.is_expanded(Category::Connections));
+        ui.toggle_expanded(Category::Connections);
+        assert!(ui.is_expanded(Category::Connections));
         assert!(!ui.is_expanded(Category::General));
     }
 
     #[test]
     fn selecting_section_does_not_select_root() {
         let mut ui = SettingsUi::new("standard".into(), String::new());
-        ui.select_section(Category::Appearance);
+        ui.select_section(Category::Appearance, 0);
         assert_eq!(ui.category, Category::Appearance);
         assert!(matches!(
             ui.selected_nav,
-            SelectedNav::Section(Category::Appearance)
+            SelectedNav::Section(Category::Appearance, 0)
         ));
         assert!(matches!(ui.selected_nav, SelectedNav::Root(_)) == false);
         ui.select_root(Category::General);

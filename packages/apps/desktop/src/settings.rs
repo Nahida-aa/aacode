@@ -99,8 +99,8 @@ impl App {
                 self.settings.ui.select_root(category);
                 Task::none()
             }
-            Message::SelectSection(category) => {
-                self.settings.ui.select_section(category);
+            Message::SelectSection(category, index) => {
+                self.settings.ui.select_section(category, index);
                 Task::none()
             }
             Message::ToggleCategory(category) => {
