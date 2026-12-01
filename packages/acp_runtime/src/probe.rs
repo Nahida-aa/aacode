@@ -84,7 +84,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                                 name: item.name.clone(),
                             }).collect();
                             result.models = models.clone();
-                            result.models_from_model_select = true;
+                            result.models_discovered_from_select = true;
                             // 初始 options 属于当前模型。
                             if let Some(current_id) = &current {
                                 result.model_options.insert(current_id.clone(), other_options);
@@ -228,7 +228,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                             }
                         });
                         result.models = models.clone();
-                        result.models_from_model_select = true;
+                        result.models_discovered_from_select = true;
                         // 初始 options 属于当前模型，归档供 picker 显示。
                         if let Some(current_id) = &current {
                             let projected = config_options_from_v1(raw_options);

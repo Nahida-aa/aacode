@@ -255,7 +255,7 @@ impl Default for AcpProbeCapabilities {
 ///
 /// `models` 来自一次探测 session 的 configOptions（category="model"），
 /// 为空表示 agent 没声明模型选择，不代表没有模型。
-/// `models_from_model_select` 标记模型列表是否来自 configOptions 的 model select。
+/// `models_discovered_from_select` 标记模型列表是否来自 configOptions 的 model select。
 /// `model_options` 是每个模型各自的 config options（如 thought_level）：
 /// agent 只上报当前模型的选项，所以要逐个切换读取；与模型列表分开存储，
 /// 因为两者可能独立成功/失败（对齐 t3code 的 inventory/modelOptions 拆分）。
@@ -268,8 +268,8 @@ pub struct AcpConfigurationProbeResult {
     #[serde(default)]
     pub models: Vec<AgentModelInfo>,
     /// 模型列表是否来自 configOptions 的 model select。
-    #[serde(default)]
-    pub models_from_model_select: bool,
+    #[serde(default, alias = "models_from_model_select")]
+    pub models_discovered_from_select: bool,
     /// model id → 该模型专属的 config options。
     #[serde(default)]
     pub model_options: std::collections::BTreeMap<String, Vec<crate::ConfigOption>>,
@@ -281,7 +281,7 @@ impl Default for AcpConfigurationProbeResult {
             capabilities: AcpProbeCapabilities::default(),
             agent_version: None,
             models: Vec::new(),
-            models_from_model_select: false,
+            models_discovered_from_select: false,
             model_options: std::collections::BTreeMap::new(),
         }
     }

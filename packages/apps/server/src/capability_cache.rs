@@ -93,7 +93,7 @@ impl<'de> serde::Deserialize<'de> for CacheEntry {
                 },
                 agent_version: legacy.capabilities.version,
                 models: legacy.capabilities.models,
-                models_from_model_select: false,
+                models_discovered_from_select: false,
                 model_options: legacy.capabilities.model_options,
             },
         })
@@ -443,6 +443,6 @@ mod tests {
         assert_eq!(entry.result.capabilities.protocol, "v2");
         assert!(entry.result.capabilities.load);
         assert_eq!(entry.result.agent_version.as_deref(), Some("9.9.9"));
-        assert!(!entry.result.models_from_model_select);
+        assert!(!entry.result.models_discovered_from_select);
     }
 }
