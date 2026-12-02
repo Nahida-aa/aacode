@@ -635,8 +635,9 @@ async fn shared_server_serves_many_clients_and_quits_after_last_leaves() {
 /// dev：可执行文件被替换（cargo build）后 server 自己退出，等桌面端用新构建拉起。
 #[tokio::test]
 async fn server_exits_when_its_binary_is_replaced() {
-    let home = std::env::temp_dir().join(format!("aacode-watch-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    // TempDir 在测试结束时自动清理（含复制的 server 二进制，避免 /tmp 堆积大目录）。
+    let home = tempfile::tempdir().expect("创建临时目录");
+    let home = home.path();
     let bin_dir = home.join("bin");
     std::fs::create_dir_all(&bin_dir).expect("创建目录");
     let binary = bin_dir.join("aacode-server");
