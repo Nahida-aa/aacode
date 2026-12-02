@@ -7,7 +7,8 @@
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::{ConnectionTo as V1Connection, schema as v1};
-use agent_client_protocol::v2::schema as v2;
+use agent_client_protocol::v2::{ActiveSession, schema as v2};
+use agent_client_protocol::Agent;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -34,6 +35,20 @@ async fn recv<T>(receiver: &Arc<AsyncMutex<UnboundedReceiver<T>>>) -> Option<T> 
 /// 不回传给 `on_entry`：各客户端都在本地回显用户输入，再广播一条会重复。
 fn record_user_text(thread: &Arc<Mutex<AcpThread>>, text: &str) {
     thread.lock().expect("thread 锁被污染").push_user_text(text.to_owned());
+}
+
+/// 把一次 config 选择应用到 v2 会话（`session/set_config_option`）。
+async fn apply_config_choice(driver: &ActiveSession<Agent>, choice: ConfigOptionChoice) {
+    let value = match choice.value {
+        ConfigOptionValueChoice::Id { value } =>
+            v2::SessionConfigOptionValue::id(v2::SessionConfigValueId::new(value)),
+        ConfigOptionValueChoice::Boolean { value } =>
+            v2::SessionConfigOptionValue::boolean(value),
+    };
+    let _ = driver
+        .set_config_option(v2::SessionConfigId::new(choice.config_id), value)
+        .block_task()
+        .await;
 }
 
 /// 一条线程的会话回调。条目回调串行调用（同一 task 内），无需互斥。
@@ -137,7 +152,12 @@ async fn run_v2_session(
                 let Some(input) = input else { break };
                 match input {
                     Input::Stop => break,
-                    Input::Prompt { text, mode } => {
+                    Input::Prompt { text, mode, model } => {
+                        // 草稿模型随本条输入提交：先改 config option，再发 prompt，
+                        // 保证这一回合就用新模型（两条通道各自 select，不能分开送）。
+                        if let Some(choice) = model {
+                            apply_config_choice(&driver, choice).await;
+                        }
                         // v2 的 session/prompt 在回合运行时也可发送，agent 会 hold 并在
                         // 下一次模型调用前插入（steering）；idle 由更新流统一处理。
                         record_user_text(&thread, &text);
@@ -156,16 +176,7 @@ async fn run_v2_session(
             }
             choice = recv(&events.config) => {
                 let Some(choice) = choice else { break };
-                let value = match choice.value {
-                    ConfigOptionValueChoice::Id { value } =>
-                        v2::SessionConfigOptionValue::id(v2::SessionConfigValueId::new(value)),
-                    ConfigOptionValueChoice::Boolean { value } =>
-                        v2::SessionConfigOptionValue::boolean(value),
-                };
-                let _ = driver
-                    .set_config_option(v2::SessionConfigId::new(choice.config_id), value)
-                    .block_task()
-                    .await;
+                apply_config_choice(&driver, choice).await;
             }
         }
     }
@@ -219,7 +230,7 @@ async fn run_v1_session(
                 let Some(input) = input else { break };
                 match input {
                     Input::Stop => break,
-                    Input::Prompt { text, mode } => {
+                    Input::Prompt { text, mode, model: _ } => {
                         record_user_text(&thread, &text);
                         match mode {
                             // steer：立即发，agent 会 hold 并插入当前回合

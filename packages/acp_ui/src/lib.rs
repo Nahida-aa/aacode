@@ -232,6 +232,8 @@ pub struct AgentPanel {
     selected_model_id: Option<String>,
     /// 跨 agent 的待定选择（仅客户端草稿）：选中不通知 server，发送时由宿主新建线程。
     pending_agent: Option<String>,
+    /// 同 agent 的待定模型（仅客户端草稿）：随下次发送的 prompt 一起提交。
+    pending_model: Option<String>,
     /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
     models: Vec<UiModel>,
     /// 所有 agent 的模型分组（按 agent 分组展示，跨 agent 切换待阶段 2）。
@@ -278,6 +280,7 @@ impl AgentPanel {
             agent_icon: None,
             selected_model_id: None,
             pending_agent: None,
+            pending_model: None,
             models: Vec::new(),
             model_groups: Vec::new(),
             default_model: None,
@@ -306,7 +309,10 @@ impl AgentPanel {
     /// server 下发 capabilities / config options 后更新可选模型与思考档位。
     /// `self.model` 始终是显示名，`selected_model_id` 是发给 server 的 id。
     pub fn set_models(&mut self, models: Vec<UiModel>) {
-        if let Some(current) = models.iter().find(|model| model.current) {
+        // 有未提交的草稿选择时不要被 agent 的当前值覆盖显示。
+        if self.pending_agent.is_none() && self.pending_model.is_none()
+            && let Some(current) = models.iter().find(|model| model.current)
+        {
             self.model = current.name.clone();
             self.selected_model_id = Some(current.value.clone());
         }
@@ -340,6 +346,11 @@ impl AgentPanel {
 
     pub fn take_pending_agent(&mut self) -> Option<String> {
         self.pending_agent.take()
+    }
+
+    /// 同 agent 的待定模型（客户端草稿）：宿主在发送时取走，随 prompt 一起提交。
+    pub fn take_pending_model(&mut self) -> Option<String> {
+        self.pending_model.take()
     }
 
     /// 当前显示的模型 id（可能来自跨 agent 草稿）。
@@ -509,7 +520,12 @@ impl AgentPanel {
                             }
                             entries.push(
                                 ContextMenuEntry::new(model.name.clone())
-                                    .selected(model.current)
+                                    .selected(
+                                        model.current
+                                            || (is_current
+                                                && self.selected_model_id.as_deref()
+                                                    == Some(model.value.as_str())),
+                                    )
                                     .end_slot(hint)
                                     .on_press(Message::SelectModel {
                                         agent: Some(group.agent.clone()),
@@ -536,7 +552,11 @@ impl AgentPanel {
                         }
                         menu = menu.entry(
                             ContextMenuEntry::new(model.name.clone())
-                                .selected(model.current)
+                                .selected(
+                                    model.current
+                                        || self.selected_model_id.as_deref()
+                                            == Some(model.value.as_str()),
+                                )
                                 .end_slot(hint)
                                 .on_press(Message::SelectModel {
                                     agent: None,
@@ -557,8 +577,9 @@ impl AgentPanel {
                     .as_deref()
                     .map_or(true, |agent| self.agent_name.as_deref() == Some(agent));
                 if is_current {
-                    // 同 agent：真正切换本会话的模型（宿主随后发 ConfigOptionSet）。
+                    // 同 agent：只是客户端草稿——选中不改会话，随下次发送的 prompt 提交。
                     self.pending_agent = None;
+                    self.pending_model = Some(model.clone());
                     let found = self
                         .models
                         .iter()
@@ -581,6 +602,7 @@ impl AgentPanel {
                 } else {
                     // 跨 agent：只是客户端草稿——只更新显示，不通知 server；
                     // 用户点发送时才由宿主用 handoff 新建线程。
+                    self.pending_model = None;
                     self.selected_thought_level = None;
                     self.selected_model_id = Some(model.clone());
                     self.model = self
@@ -1507,6 +1529,11 @@ mod bounds_tests {
         });
         assert_eq!(panel.pending_agent(), None);
         assert_eq!(panel.selected_model_id(), Some("opencode-model"));
+        // 同 agent 的选择也是草稿：宿主在发送时取走，随 prompt 提交。
+        assert_eq!(
+            panel.take_pending_model().as_deref(),
+            Some("opencode-model")
+        );
     }
 
     #[test]

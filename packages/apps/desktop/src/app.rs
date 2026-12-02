@@ -451,31 +451,9 @@ impl App {
                 self.update_sessions(SessionsMessage::DismissModeMenu)
             }
             acp_ui::Message::SelectModel { agent, model } => {
-                // 跨 agent 的选择只是客户端草稿（发送时才新建线程），不通知 server；
-                // 同 agent 才是真正改当前会话的 config option。
-                let current_agent = self
-                    .sessions
-                    .current
-                    .as_ref()
-                    .and_then(|id| {
-                        self.sessions
-                            .server_sessions
-                            .iter()
-                            .find(|thread| &thread.thread_id == id)
-                    })
-                    .map(|thread| thread.agent.clone());
-                let same_agent = !matches!(
-                    (agent.as_deref(), current_agent.as_deref()),
-                    (Some(target), Some(current)) if target != current
-                );
-                let task = self.update_sessions(SessionsMessage::SelectModel {
-                    agent,
-                    model: model.clone(),
-                });
-                if same_agent {
-                    self.send_config_select("model", model);
-                }
-                task
+                // 模型选择都只是客户端草稿：同 agent 随下次发送的 prompt 提交，
+                // 跨 agent 在发送时用 handoff 新建线程。选中本身不通知 server。
+                self.update_sessions(SessionsMessage::SelectModel { agent, model })
             }
             acp_ui::Message::SelectThoughtLevel(level) => {
                 let task = self.update_sessions(SessionsMessage::SelectThoughtLevel(level.clone()));
@@ -1753,9 +1731,9 @@ mod tests {
         assert!(app.sessions.pending_continue_text.is_none());
     }
 
-    /// 同 agent 选模型：保持旧行为，发 ConfigOptionSet 切模型，不新建线程。
+    /// 同 agent 选模型也只是草稿：选中不发请求，发送时随 prompt 提交。
     #[test]
-    fn same_agent_model_selection_sets_config_option() {
+    fn same_agent_model_selection_commits_with_prompt() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
         app.sessions.server_sessions = vec![acp_types::ThreadMetadata {
@@ -1770,35 +1748,31 @@ mod tests {
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }];
-        app.sessions.config_options.insert(
-            "s1".into(),
-            vec![acp_types::ConfigOption {
-                config_id: "model".into(),
-                name: "Model".into(),
-                description: None,
-                category: "model".into(),
-                kind: acp_types::ConfigOptionKind::Select {
-                    current_value: None,
-                    options: Vec::new(),
-                },
-            }],
-        );
         let _ = app.update(Message::AgentPanel(acp_ui::Message::SelectModel {
             agent: Some("fake".into()),
             model: "fake-model".into(),
         }));
-        match outgoing.try_recv().expect("应发出 ConfigOptionSet") {
-            aacode_contracts::ClientMethod::ConfigOptionSet(
-                aacode_contracts::ConfigOptionSetRequest { thread_id, choice },
+        assert!(
+            outgoing.try_recv().is_err(),
+            "选中模型只是草稿，不应立刻通知 server"
+        );
+
+        let _ = app.send_prompt_text("问题".into());
+        match outgoing.try_recv().expect("应发出 Prompt") {
+            aacode_contracts::ClientMethod::Prompt(
+                aacode_contracts::PromptRequest {
+                    thread_id,
+                    text,
+                    steer,
+                    model,
+                },
             ) => {
                 assert_eq!(thread_id, "s1");
-                assert_eq!(choice.config_id, "model");
-                assert_eq!(
-                    choice.value,
-                    acp_types::ConfigOptionValueChoice::Id { value: "fake-model".into() }
-                );
+                assert_eq!(text, "问题");
+                assert!(steer);
+                assert_eq!(model.as_deref(), Some("fake-model"), "草稿模型随 prompt 提交");
             }
-            other => panic!("期望 ConfigOptionSet，实际 {other:?}"),
+            other => panic!("期望 Prompt，实际 {other:?}"),
         }
     }
 

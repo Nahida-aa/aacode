@@ -320,6 +320,9 @@ pub struct PromptRequest {
     pub thread_id: String,
     pub text: String,
     pub steer: bool,
+    /// 随本条消息提交的模型选择（同 agent 的草稿模型）：server 在发 prompt 前先应用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// `PermissionDecide` 的请求载荷。

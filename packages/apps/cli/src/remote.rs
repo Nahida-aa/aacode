@@ -613,6 +613,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             thread_id,
                             text: line,
                             steer: true,
+                            model: None,
                         }))?;
                     }
                 }

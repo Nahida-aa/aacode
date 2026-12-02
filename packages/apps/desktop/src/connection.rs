@@ -491,6 +491,7 @@ impl App {
                                 thread_id,
                                 text,
                                 steer: true,
+                                model: None,
                             },
                         ));
                     }

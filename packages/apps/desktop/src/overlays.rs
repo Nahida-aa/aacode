@@ -576,14 +576,21 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             rows = rows.push(
                 // Zed render_match：单行路径 + 搜索命中高亮；ListItem.inset(true)
                 // + Sparse = 左右 6px、上下 4px，所以 padding([4,6]) + height 28。
-                ButtonLike::new(highlighted_path(&project.path, &query, colors))
-                    .on_press(AppMessage::Overlays(Message::OpenRecentProject(
-                        project.path.clone(),
-                    )))
-                    .width(Length::Fill)
-                    .padding([4.0, 6.0])
-                    .height(Length::Fixed(28.0))
-                    .into_element(theme),
+                // Zed 每行 tooltip：title "Open Project in This Window" + meta 为路径。
+                aa_ui_iced::Tooltip::new(
+                    ButtonLike::new(highlighted_path(&project.path, &query, colors))
+                        .on_press(AppMessage::Overlays(Message::OpenRecentProject(
+                            project.path.clone(),
+                        )))
+                        .width(Length::Fill)
+                        .padding([4.0, 6.0])
+                        .height(Length::Fixed(28.0))
+                        .into_element(theme),
+                    "Open Project in This Window",
+                )
+                .meta(project.path.clone())
+                .anchor_to_target()
+                .into_element(theme),
             );
         }
         container(scrollable(rows))

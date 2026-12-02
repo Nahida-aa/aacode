@@ -606,6 +606,7 @@ async fn dispatch(
             thread_id,
             text,
             steer,
+            model,
         }) => {
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 // 跨 agent 接手的新线程：第一次 prompt 前现读父线程历史、拼上交接
@@ -614,11 +615,18 @@ async fn dispatch(
                     Some(context) => crate::handoff::compose_prompt(&context, &text),
                     None => text,
                 };
-                let input = if steer {
+                let mut input = if steer {
                     SessionInput::steer(text)
                 } else {
                     SessionInput::follow_up(text)
                 };
+                // 同 agent 的草稿模型随这条 prompt 提交：会话循环会先应用再发 prompt。
+                if let Some(value) = model {
+                    input = input.with_model(acp_types::ConfigOptionChoice {
+                        config_id: "model".to_owned(),
+                        value: acp_types::ConfigOptionValueChoice::Id { value },
+                    });
+                }
                 let _ = handle.input_tx.send(input);
             }
             Ack

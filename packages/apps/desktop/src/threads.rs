@@ -153,16 +153,33 @@ impl App {
             return Task::none();
         }
         let parent_thread_id = self.sessions.current.clone().unwrap();
-        // 跨 agent 的选择只是草稿：发送时才用 handoff 新建线程，并把这条消息投进去。
-        // 新线程的 `ThreadCreated` 应答到达后再补发 Prompt。
-        if let Some(agent) = self.active_panel_mut().take_pending_agent() {
+        // 两种草稿都在发送时才提交：跨 agent 用 handoff 新建线程（新线程的
+        // `ThreadCreated` 应答到达后再补发 Prompt）；同 agent 随 prompt 提交模型。
+        let pending_agent = self.active_panel_mut().take_pending_agent();
+        let pending_model = self.active_panel_mut().take_pending_model();
+        // 以线程元数据里的 agent 为准（面板的 agent_name 只是展示用，可能未知）。
+        let current_agent = self
+            .sessions
+            .current
+            .as_ref()
+            .and_then(|id| {
+                self.sessions
+                    .server_sessions
+                    .iter()
+                    .find(|thread| &thread.thread_id == id)
+            })
+            .map(|thread| thread.agent.clone());
+        let cross_agent = pending_agent
+            .as_deref()
+            .is_some_and(|target| current_agent.as_deref() != Some(target));
+        if cross_agent {
             let model = self.active_panel().selected_model_id().map(str::to_owned);
             self.sessions.pending_continue_text = Some(text);
             if let Some(session) = &self.connection.server {
                 let _ = session.outgoing.send(aacode_contracts::ClientMethod::ThreadContinue(
                     aacode_contracts::ThreadContinueRequest {
                         parent_thread_id,
-                        agent,
+                        agent: pending_agent.unwrap_or_default(),
                         model,
                     },
                 ));
@@ -170,6 +187,12 @@ impl App {
             return Task::none();
         }
         self.active_panel_mut().push_user(text.clone());
+        // 同 agent 的草稿模型：随这条 prompt 提交，由 server 在发输入前应用。
+        let model = pending_model.or(if pending_agent.is_some() {
+            self.active_panel().selected_model_id().map(str::to_owned)
+        } else {
+            None
+        });
         let session = self.connection.server.as_ref().unwrap();
         let _ = session
             .outgoing
@@ -178,6 +201,7 @@ impl App {
                     thread_id: parent_thread_id,
                     text,
                     steer: true,
+                    model,
                 },
             ));
         Task::none()

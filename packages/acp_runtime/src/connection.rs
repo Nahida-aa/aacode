@@ -46,17 +46,30 @@ pub enum PromptMode {
 /// 用户输入流的一个回合。`stop` 表示用户要退出。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    Prompt { text: String, mode: PromptMode },
+    Prompt {
+        text: String,
+        mode: PromptMode,
+        /// 随本条输入一起提交的模型选择：会话循环先应用它，再发 prompt。
+        model: Option<ConfigOptionChoice>,
+    },
     Stop,
 }
 
 impl Input {
     pub fn steer(text: impl Into<String>) -> Self {
-        Self::Prompt { text: text.into(), mode: PromptMode::Steer }
+        Self::Prompt { text: text.into(), mode: PromptMode::Steer, model: None }
     }
 
     pub fn follow_up(text: impl Into<String>) -> Self {
-        Self::Prompt { text: text.into(), mode: PromptMode::FollowUp }
+        Self::Prompt { text: text.into(), mode: PromptMode::FollowUp, model: None }
+    }
+
+    /// 给输入附上模型选择（同为草稿提交：先改 config option，再发 prompt）。
+    pub fn with_model(mut self, choice: ConfigOptionChoice) -> Self {
+        if let Self::Prompt { model, .. } = &mut self {
+            *model = Some(choice);
+        }
+        self
     }
 }
 
