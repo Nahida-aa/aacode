@@ -511,6 +511,7 @@ mod tests {
             StreamItem::ServerConfig(ServerConfigItem::SettingsUpdated {
                 settings: ServerSettings {
                     default_models: models,
+                    favorites: Vec::new(),
                 },
             })
         };

@@ -1,6 +1,7 @@
 # 跨 agent 模型选择（草稿 / 建线程）的交互语义
 
-> 状态：pending（当前代码按「草稿 + 发送时建线程」走，不阻塞选择器重做）
+> 状态：pending（当前代码按「草稿 + 发送时建线程」走；两栏选择器与收藏已落地，
+> 下列 1–5 仍未定案）
 > 日期：2026-12-02
 > 关联：[`../plan/agent-switch-handoff.md`](../plan/agent-switch-handoff.md) 阶段 C、
 > [`../compare/communication-architecture-and-default-model.md`](../compare/communication-architecture-and-default-model.md) §3.4
@@ -40,11 +41,12 @@
 4. **失败/取消的回滚**：`ThreadContinue` 失败时，已从编辑器取走的文本与草稿选择如何恢复。
 5. **同 agent 的提交时机**：立即 `ConfigOptionSet`（Zed 式）/ 随 `Prompt.model` 提交
    （当前实现）/ 只写线程元数据、下回合生效（t3code 式）。
-6. **与收藏、分组选择器的关系**：新选择器（收藏 + provider 分组）落地后再定交互，避免
-   两套草稿状态并存。
+6. **与收藏、分组选择器的关系**：选择器已按 t3code 做成两栏（收藏 + provider 分组），
+   收藏写回 server settings（`FavoriteModelsSet`）；但「跨 agent 选择后、发送前」的
+   可见反馈（是否显示交接提示、旁注）仍待定，见问题 2。
 
 ## 何时重新评估
 
-- 模型选择器（收藏 + provider 分组）重做完成时，一并决定上述 1–5；
+- 模型选择器的交互细节（问题 2 / 3 / 4）需要对照 t3code ComposerModelControl 时；
 - 需要多客户端同步「未发送的选择」时（此时应移到共享 state / server settings）；
 - 需要在发送前展示交接预览（父线程历史摘要）时。

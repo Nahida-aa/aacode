@@ -10,8 +10,8 @@
 use aacode_contracts::{
     AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
     AuthRequest, AuthResult, CancelRequest, CapabilitiesRequest, ClientMethod, ClientRevokeRequest,
-    ClientSummary, ConfigOptionSetRequest, ElicitationDecideRequest, PermissionDecideRequest,
-    Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest,
+    ClientSummary, ConfigOptionSetRequest, ElicitationDecideRequest, FavoriteModelsSetRequest,
+    PermissionDecideRequest, Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest,
     ProjectUpdateRequest, PromptRequest, ResponseValue, SubscribeShellRequest,
     SubscribeThreadRequest, ThreadCloseRequest, ThreadContinueRequest, ThreadCreated,
     ThreadForkRequest, ThreadImportRequest, ThreadNewRequest, ThreadSetTitleRequest, ThreadShell,
@@ -200,6 +200,8 @@ payload_ack_method! {
     AgentAdd: AgentAddRequest;
     /// `ClientMethod::AgentProviderInstancesSet`。
     AgentProviderInstancesSet: AgentProviderInstancesSetRequest;
+    /// `ClientMethod::FavoriteModelsSet`：收藏整体写回，结果走 `settings_updated`。
+    FavoriteModelsSet: FavoriteModelsSetRequest;
     /// `ClientMethod::ProjectAdd`：项目变化走壳流。
     ProjectAdd: ProjectAddRequest;
     /// `ClientMethod::ProjectUpdate`。

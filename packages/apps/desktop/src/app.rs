@@ -438,6 +438,40 @@ impl App {
             acp_ui::Message::DismissModelMenu => {
                 self.update_sessions(SessionsMessage::DismissModelMenu)
             }
+            // 选择器的查询串 / 分栏是纯 UI 状态，直接落在当前面板上。
+            acp_ui::Message::ModelSearchChanged(query) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::ModelSearchChanged(query));
+                Task::none()
+            }
+            acp_ui::Message::SelectModelTab(tab) => {
+                self.active_panel_mut()
+                    .update(acp_ui::Message::SelectModelTab(tab));
+                Task::none()
+            }
+            // 收藏写回 server：全量替换（server 校验后写回 settings.jsonc 并广播）。
+            // 星标态不在这里乐观改：以 server 的 `SettingsUpdated` 为准。
+            acp_ui::Message::ToggleFavorite { agent, model } => {
+                let mut favorites = self
+                    .projection
+                    .server_config()
+                    .settings()
+                    .favorites
+                    .clone();
+                match favorites
+                    .iter()
+                    .position(|favorite| favorite.agent == agent && favorite.model == model)
+                {
+                    Some(index) => {
+                        favorites.remove(index);
+                    }
+                    None => favorites.push(aacode_contracts::FavoriteModel { agent, model }),
+                }
+                self.send_method(aacode_contracts::ClientMethod::FavoriteModelsSet(
+                    aacode_contracts::FavoriteModelsSetRequest { favorites },
+                ));
+                Task::none()
+            }
             acp_ui::Message::ToggleThoughtLevelMenu => {
                 self.update_sessions(SessionsMessage::ToggleThoughtLevelMenu)
             }
@@ -1644,6 +1678,31 @@ mod tests {
                 );
             }
             other => panic!("期望 ConfigOptionSet，实际 {other:?}"),
+        }
+    }
+
+    /// 模型选择器点星标：宿主把收藏全量写回 server（不乐观改星标态，
+    /// 等 `SettingsUpdated` 回来再更新面板）。
+    #[test]
+    fn toggle_favorite_sends_full_favorites_set() {
+        let (mut app, mut outgoing) = connect_test_server();
+        let _ = app.update(Message::AgentPanel(acp_ui::Message::ToggleFavorite {
+            agent: "opencode".into(),
+            model: "gpt-5".into(),
+        }));
+        match outgoing.try_recv().expect("应发出 FavoriteModelsSet") {
+            aacode_contracts::ClientMethod::FavoriteModelsSet(
+                aacode_contracts::FavoriteModelsSetRequest { favorites },
+            ) => {
+                assert_eq!(
+                    favorites,
+                    vec![aacode_contracts::FavoriteModel {
+                        agent: "opencode".into(),
+                        model: "gpt-5".into(),
+                    }]
+                );
+            }
+            other => panic!("期望 FavoriteModelsSet，实际 {other:?}"),
         }
     }
 

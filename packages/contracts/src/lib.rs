@@ -232,6 +232,15 @@ pub struct AgentProviderInstancesSetRequest {
     pub instances: Vec<AgentProviderInstance>,
 }
 
+/// `FavoriteModelsSet` 的请求载荷：全量替换收藏的模型
+/// （写回 settings.jsonc 的 `agent_favorite_models` 段）。
+///
+/// 全量而不是单个增删：多客户端并发时不会互相覆盖成半份状态，重试也幂等。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FavoriteModelsSetRequest {
+    pub favorites: Vec<FavoriteModel>,
+}
+
 /// `Capabilities` 的请求载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilitiesRequest {
@@ -401,6 +410,8 @@ pub enum ClientMethod {
     AgentAdd(AgentAddRequest),
     /// 全量替换 server 的 agent provider 实例。
     AgentProviderInstancesSet(AgentProviderInstancesSetRequest),
+    /// 全量替换收藏的模型（用户设置）。
+    FavoriteModelsSet(FavoriteModelsSetRequest),
     /// 查询某个 agent 声明的 ACP 能力。
     Capabilities(CapabilitiesRequest),
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
@@ -473,15 +484,31 @@ pub struct AgentDefault {
     pub options: Vec<ConfigOptionChoice>,
 }
 
+/// 一个收藏的模型（用户设置，不是 ACP 协议事实）。
+///
+/// 对齐 t3code `ServerSettings.favorites`（`{provider, model}`），这里用
+/// `agent`：与 [`AgentDefault`] / `ThreadMetadata.agent` 一致。收藏只影响
+/// 模型选择器的展示（收藏分栏、行尾星标），不参与协议协商。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteModel {
+    /// agent id。
+    pub agent: String,
+    /// 模型 id（即 ACP `session/set_config_option` 的 value）。
+    pub model: String,
+}
+
 /// server 下发的用户设置子集。
 ///
 /// 只放客户端**需要看到**的设置：ACP agent 归 server 管，客户端不必知道
-/// provider 密钥、代理这类本机配置。目前只有按 agent 的默认模型。
+/// provider 密钥、代理这类本机配置。目前是按 agent 的默认模型与收藏的模型。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerSettings {
     /// 按 agent 的默认模型；同一 agent 以第一条为准。
     #[serde(default)]
     pub default_models: Vec<AgentDefault>,
+    /// 收藏的模型（选择器里的「收藏」分栏）。
+    #[serde(default)]
+    pub favorites: Vec<FavoriteModel>,
 }
 
 impl ServerSettings {
@@ -491,6 +518,13 @@ impl ServerSettings {
             .iter()
             .find(|default| default.agent == agent)
             .map(|default| default.model.as_str())
+    }
+
+    /// 某个模型是否被收藏。
+    pub fn is_favorite(&self, agent: &str, model: &str) -> bool {
+        self.favorites
+            .iter()
+            .any(|favorite| favorite.agent == agent && favorite.model == model)
     }
 }
 
@@ -656,10 +690,8 @@ pub enum ServerConfigItem {
     /// 用户设置整份覆盖（对齐 t3code `settingsUpdated`）。
     ///
     /// 通用通道：不按设置项各开一个事件（t3code 也没有 `DefaultModelChanged`），
-    /// 客户端整份替换 `settings` 即可。
-    ///
-    /// 现在 server 只在启动时读设置、没有写接口，所以这一项**暂无发送方**；
-    /// 等设置能运行时修改（或加文件监听）时复用，不必新增事件种类。
+    /// 客户端整份替换 `settings` 即可。发送方是 server 里改设置的写接口
+    /// （目前是 `FavoriteModelsSet`）。
     SettingsUpdated { settings: ServerSettings },
 }
 
@@ -904,7 +936,9 @@ impl ServerFrame {
 /// 用来下发按 agent 的默认模型。只加字段与一种事件，旧客户端解新 Snapshot 不受影响。
 /// v7：新增 `ThreadContinue`（跨 agent 用 handoff 新建线程）与
 /// `ThreadMetadata.parent`（fork / handoff 的来源）。只加方法、字段与可选值。
-pub const PROTOCOL_VERSION: u32 = 7;
+/// v8：server 设置增加 `favorites`，并新增 `FavoriteModelsSet` 写回收藏
+/// （`settings_updated` 通道早就存在，这次才有了运行时发送方）。
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// 客户端支持的最低协议版本（含）。
 ///
@@ -1066,9 +1100,10 @@ pub struct LocalBootstrap {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentDefault, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, ServerChannel,
-        ServerConfigItem, ServerDescriptor, ServerSettings, ThreadSetTitleRequest,
-        UnsubscribeRequest, compare_versions, protocol_compatible,
+        AgentDefault, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, FavoriteModel,
+        FavoriteModelsSetRequest, ServerChannel, ServerConfigItem, ServerDescriptor,
+        ServerSettings, ThreadSetTitleRequest, UnsubscribeRequest, compare_versions,
+        protocol_compatible,
     };
 
     fn descriptor_json() -> serde_json::Value {
@@ -1191,6 +1226,10 @@ mod tests {
                 model: "gpt-5".into(),
                 options: Vec::new(),
             }],
+            favorites: vec![FavoriteModel {
+                agent: "opencode".into(),
+                model: "gpt-5".into(),
+            }],
         };
         assert_eq!(
             serde_json::to_value(ServerConfigItem::SettingsUpdated {
@@ -1202,12 +1241,42 @@ mod tests {
                 "settings": {
                     "default_models": [
                         { "agent": "opencode", "model": "gpt-5" }
+                    ],
+                    "favorites": [
+                        { "agent": "opencode", "model": "gpt-5" }
                     ]
                 }
             })
         );
         assert_eq!(settings.default_model("opencode"), Some("gpt-5"));
         assert_eq!(settings.default_model("codex"), None);
+        assert!(settings.is_favorite("opencode", "gpt-5"));
+        assert!(!settings.is_favorite("codex", "gpt-5"));
+    }
+
+    /// 收藏写接口：全量替换，wire 上是 `favorite_models_set` + `payload.favorites`。
+    #[test]
+    fn favorite_models_set_is_full_replacement() {
+        let method = ClientMethod::FavoriteModelsSet(FavoriteModelsSetRequest {
+            favorites: vec![FavoriteModel {
+                agent: "codex".into(),
+                model: "o3".into(),
+            }],
+        });
+        let value = serde_json::to_value(&method).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "method": "favorite_models_set",
+                "payload": {
+                    "favorites": [{ "agent": "codex", "model": "o3" }]
+                }
+            })
+        );
+        let ClientMethod::FavoriteModelsSet(request) = method else {
+            panic!("应解出 FavoriteModelsSet");
+        };
+        assert_eq!(request.favorites[0].model, "o3");
     }
 
     /// 设置子集是加法：没带 `settings` 的 Snapshot（旧 server）按空设置解析。

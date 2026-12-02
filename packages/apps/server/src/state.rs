@@ -35,8 +35,9 @@ pub(crate) struct ServerState {
     pub(crate) hub: Arc<Hub>,
     /// 应用事件日志：壳与线程两条游标命名空间，负责重放与续传。
     pub(crate) log: Arc<EventLog>,
-    /// 用户设置里客户端需要看到的那一份（启动时读一次，见 [`crate::settings`]）。
-    pub(crate) settings: ServerSettings,
+    /// 用户设置里客户端需要看到的那一份。启动时读一次（见 [`crate::settings`]），
+    /// 之后由写接口（目前是收藏）更新并广播 `SettingsUpdated`。
+    pub(crate) settings: std::sync::RwLock<ServerSettings>,
     pub(crate) cwd: PathBuf,
     /// 发给 Web 客户端的中文字体（见 [`crate::http::find_system_font`]）。
     pub(crate) web_font: Option<Bytes>,
@@ -82,9 +83,17 @@ pub(crate) fn server_config_snapshot(state: &ServerState) -> ServerConfigItem {
     ServerConfigItem::Snapshot {
         config: ServerConfig {
             agents: state.agents.list(),
-            settings: state.settings.clone(),
+            settings: state.settings.read().expect("settings 锁").clone(),
         },
     }
+}
+
+/// 用户设置变了：整份广播（`SettingsUpdated`）。
+pub(crate) fn publish_settings(state: &ServerState) {
+    let settings = state.settings.read().expect("settings 锁").clone();
+    state
+        .hub
+        .publish_server_config(ServerConfigItem::SettingsUpdated { settings });
 }
 
 /// 后台刷新 agents：PATH 探测 + registry 索引，有变化时推新一版。

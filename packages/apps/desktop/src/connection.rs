@@ -433,7 +433,7 @@ impl App {
                     self.apply_agents();
                 }
                 if settings {
-                    self.apply_default_models();
+                    self.apply_settings();
                 }
                 self.persist_server_config_cache()
             }
@@ -737,9 +737,24 @@ impl App {
         }
     }
 
-    /// 设置里的默认模型变了：只重算模型菜单的「默认」标注，不重新探测能力。
-    pub(crate) fn apply_default_models(&mut self) {
+    /// 设置里的收藏模型，转成选择器认识的 UI 结构。
+    fn ui_favorites(&self) -> Vec<acp_ui::UiFavorite> {
+        self.projection
+            .server_config()
+            .settings()
+            .favorites
+            .iter()
+            .map(|favorite| acp_ui::UiFavorite {
+                agent: favorite.agent.clone(),
+                model: favorite.model.clone(),
+            })
+            .collect()
+    }
+
+    /// 设置变了（默认模型 / 收藏）：只重算模型选择器的标注与星标，不重新探测能力。
+    pub(crate) fn apply_settings(&mut self) {
         let settings = self.projection.server_config().settings().clone();
+        let favorites = self.ui_favorites();
         // 面板与线程一一对应；线程属于哪个 agent 从壳读。
         let thread_agents: std::collections::HashMap<String, String> = self
             .sessions
@@ -753,6 +768,7 @@ impl App {
                 .and_then(|agent| settings.default_model(agent))
                 .map(str::to_owned);
             panel.set_default_model(default);
+            panel.set_favorites(favorites.clone());
         }
         let fallback = self
             .sessions
@@ -761,6 +777,7 @@ impl App {
             .and_then(|agent| settings.default_model(agent))
             .map(str::to_owned);
         self.sessions.fallback_panel.set_default_model(fallback);
+        self.sessions.fallback_panel.set_favorites(favorites);
     }
 
     /// agent provider 列表变了：内容从投影读（去重与整份覆盖都在投影里）。
@@ -866,10 +883,12 @@ impl App {
                 models: models.clone(),
             })
             .collect();
+        let favorites = self.ui_favorites();
         for (thread_id, panel) in self.sessions.panels.iter_mut() {
             panel.set_models(models.clone());
             panel.set_default_model(default_model.clone());
             panel.set_model_groups(model_groups.clone());
+            panel.set_favorites(favorites.clone());
             if let Some(owner) = thread_agents.get(thread_id) {
                 panel.set_agent_name(Some(owner.clone()));
                 panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(owner)));
@@ -880,6 +899,7 @@ impl App {
             .fallback_panel
             .set_default_model(default_model);
         self.sessions.fallback_panel.set_model_groups(model_groups);
+        self.sessions.fallback_panel.set_favorites(favorites);
         if let Some(owner) = self.sessions.selected_agent.as_deref() {
             self.sessions
                 .fallback_panel

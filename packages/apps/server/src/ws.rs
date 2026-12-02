@@ -18,6 +18,7 @@ use aacode_contracts::{
     AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
     AuthRequest, CancelRequest, CapabilitiesRequest, ClientMethod, ClientRequest,
     ClientRevokeRequest, ConfigOptionSetRequest, ElicitationDecideRequest,
+    FavoriteModelsSetRequest,
     PermissionDecideRequest, Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries,
     ProjectRemoveRequest, ProjectUpdateRequest, PromptRequest, ResourceKind, ResponseError,
     ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellEvent, ShellSnapshot,
@@ -42,8 +43,8 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::auth::AuthAttempt;
 use crate::state::{
-    ServerState, publish_agents, publish_project, publish_shell, publish_thread_shell,
-    server_config_snapshot, spawn_agent_refresh,
+    ServerState, publish_agents, publish_project, publish_settings, publish_shell,
+    publish_thread_shell, server_config_snapshot, spawn_agent_refresh,
 };
 
 pub(crate) async fn ws_upgrade(
@@ -351,6 +352,20 @@ async fn dispatch(
                 Err(message) => Error(ResponseError::rejected(message)),
             }
         }
+        ClientMethod::FavoriteModelsSet(FavoriteModelsSetRequest { favorites }) => {
+            // 全量替换：先校验 + 写回 settings.jsonc，成功后更新内存并整份广播。
+            // 写失败就什么都不改，避免「内存变了磁盘没变」的漂移。
+            match crate::settings::save_favorites(&favorites) {
+                Ok(()) => {
+                    if let Ok(mut settings) = state.settings.write() {
+                        settings.favorites = favorites;
+                    }
+                    publish_settings(state);
+                    Ack
+                }
+                Err(message) => Error(ResponseError::rejected(message)),
+            }
+        }
         ClientMethod::Capabilities(CapabilitiesRequest { agent }) => {
             // 走缓存：命中（签名一致 + TTL 内）直接回，否则 probe 并写回。
             // 模型列表只来自 agent 自己的 configOptions（严格 ACP），不用 manifest 兜底。
@@ -546,7 +561,15 @@ async fn dispatch(
             let cwd = PathBuf::from(&project.path);
             // 显式选择优先；没选就用设置里该 agent 的默认模型。它只是会话 model
             // 字段的初值，真正生效在 `session/new` 拿到 config options 之后。
-            let model = model.or_else(|| state.settings.default_model(&agent).map(str::to_owned));
+            let model = {
+                let default = state
+                    .settings
+                    .read()
+                    .expect("settings 锁")
+                    .default_model(&agent)
+                    .map(str::to_owned);
+                model.or(default)
+            };
             let id = match state.threads.create(&agent, &project.id, cwd, model).await {
                 Ok(id) => id,
                 Err(message) => return Some(Error(ResponseError::rejected(message))),
@@ -577,7 +600,15 @@ async fn dispatch(
                 return not_found(ResourceKind::Thread, parent_thread_id);
             }
             // 模型语义与 ThreadNew 一致：显式选择优先，否则用该 agent 的默认模型。
-            let model = model.or_else(|| state.settings.default_model(&agent).map(str::to_owned));
+            let model = {
+                let default = state
+                    .settings
+                    .read()
+                    .expect("settings 锁")
+                    .default_model(&agent)
+                    .map(str::to_owned);
+                model.or(default)
+            };
             let id = match state
                 .threads
                 .create_continued(&parent_thread_id, &agent, model)

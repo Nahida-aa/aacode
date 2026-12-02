@@ -163,13 +163,15 @@ t3code 的默认模型是**客户端 settings / project 层**的概念：
 
 ### 3.2 通信契约（`packages/contracts/src/lib.rs`）
 
-已实现（协议 v6）：
+已实现（协议 v6 默认模型；v8 起加收藏）：
 
 ```rust
 struct ServerConfig { agents: Vec<AgentDescriptor>, settings: ServerSettings }
-struct ServerSettings { default_models: Vec<AgentDefault> }
+struct ServerSettings { default_models: Vec<AgentDefault>, favorites: Vec<FavoriteModel> }
 struct AgentDefault { agent: String, model: String, options: Vec<ConfigOptionChoice> }
+struct FavoriteModel { agent: String, model: String }
 enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, SettingsUpdated { settings } }
+enum ClientMethod { /* … */ FavoriteModelsSet(FavoriteModelsSetRequest) }
 ```
 
 - 默认模型挂在 `ServerConfig.settings` 下，而不是 `ServerConfig.default_models`：
@@ -187,11 +189,14 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
 - 新 section `agent_default_models`（与 `agent_provider_instances` 并列，同一份
   `settings.jsonc`）：数组，每项 `{ "agent": …, "model": …, "options": []? }`；
   同一 agent 重复、agent / model 为空都按配置错误拒绝，不静默挑一条。
+- 收藏存在并列的 `agent_favorite_models` section（每项 `{ "agent": …, "model": … }`），
+  由 `FavoriteModelsSet` **全量替换**：server 先校验并写回 JSONC（文本补丁，保留注释），
+  成功后才更新内存并沿 `SettingsUpdated` 整份广播；写失败就什么都不改。
 - 由 `packages/apps/server/src/settings.rs` 在启动时读一次（`packages/settings`
   的 `Settings` 是 LLM 侧配置，server 不依赖它；`agent_provider_instances`
   也是由 `aacode_agents` 直接读同一文件，同一套做法）。
-- 在 `subscribeServerConfig` 的 Snapshot 里整份下发；`SettingsUpdated` 通道已建，
-  但目前没有写接口 / 文件监听，所以暂无发送方。
+- 在 `subscribeServerConfig` 的 Snapshot 里整份下发；改设置走 `SettingsUpdated`
+  （收藏是目前唯一的运行时写接口）。
 
 ### 3.4 解析链与时机
 
@@ -218,8 +223,14 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
 
 ### 3.5 UI（`acp_ui`）
 
-- 模型按钮旁不做「Default」徽章（ACP option 无默认标记）；在模型菜单里给默认项
-  标「默认」（`set_default_model`，数据来自 `ServerConfig.settings.default_models`）；
+- 模型选择器是 t3code 式**两栏 picker**（`aa_ui_iced::model_picker`）：左栏「收藏 +
+  每个 agent 一栏」，右栏带搜索的模型列表、行尾星标；有收藏时默认打开收藏分栏，
+  有查询串时跨全部分栏过滤、左栏收起（对齐 t3code `ModelPickerContent`）。
+- 当前 agent 的模型行标注「默认」（`set_default_model`，数据来自
+  `ServerConfig.settings.default_models`）与思考档位；收藏行置顶并显示实心星标
+  （`set_favorites`，数据来自 `ServerConfig.settings.favorites`）。
+- 星标点击只抛 `Message::ToggleFavorite`：宿主把它换算成 `FavoriteModelsSet` 全量写回，
+  星标态以 server 回传的 `SettingsUpdated` 为准（不乐观更新）。
 - 模型菜单按 agent 分组：当前 agent 的模型选择记为面板草稿（`pending_model`），
   随发送的 prompt 提交；其它 agent 的项可点，标注「新线程继续」，选择同样只记在
   面板里（`pending_agent`），发送时由宿主取走（`take_pending_agent`）新建线程；
@@ -229,13 +240,14 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
 
 ## 四、待办与风险
 
-- 设置目前只在 server 启动时读一次；运行时要改默认模型需加写接口或文件监听，
-  并沿已建的 `SettingsUpdated` 通道下发；
+- 设置目前只在 server 启动时读一次；默认模型要运行时修改仍需写接口或文件监听，
+  并沿已建的 `SettingsUpdated` 通道下发（收藏已有写接口，可照抄同一路径）；
 - 命名硬约束：`instanceId` → `agent`，与 `ThreadMetadata.agent` 保持一致；
 - 时序风险见 §3.4——默认模型只能作为 thread 持久 model 字段的初值，
   不要在 `session/new` 前解析；
 - 默认模型已实现（提交 `6513b7b`，协议 v6）；跨 agent 交接（新线程 + handoff）已实现
-  （协议 v7）；本文记录事实、对照与落地结果。
+  （协议 v7）；模型收藏与两栏选择器已实现（协议 v8）；
+  本文记录事实、对照与落地结果。
 
 ---
 

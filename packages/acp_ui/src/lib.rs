@@ -6,7 +6,9 @@
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, Tooltip, message_editor,
+    Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, ModelPickerMessage,
+    ModelPickerRow, ModelPickerState, ModelPickerTab, ModelPickerTabItem, Tooltip, message_editor,
+    model_picker,
 };
 use iced::widget::text_editor;
 use iced::{Element, Length};
@@ -69,6 +71,13 @@ pub struct UiModelGroup {
     pub models: Vec<UiModel>,
 }
 
+/// 一个收藏的模型（选择器「收藏」分栏的数据源，由宿主从设置注入）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiFavorite {
+    pub agent: String,
+    pub model: String,
+}
+
 /// agent 面板抛给宿主的消息。
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -90,9 +99,15 @@ pub enum Message {
     ToggleFollow,
     ToggleModelMenu,
     DismissModelMenu,
+    /// 模型选择器搜索框文本变化。
+    ModelSearchChanged(String),
+    /// 模型选择器切换左栏分栏（收藏 / 某个 agent）。
+    SelectModelTab(ModelPickerTab),
     /// 选中一个模型。`agent` = 所属 agent（`None` = 当前 agent）；
     /// 与当前 agent 不同时由宿主新开线程交接（acp_ui 只负责发消息）。
     SelectModel { agent: Option<String>, model: String },
+    /// 切换收藏（只发意图；写回设置与广播由宿主 / server 负责）。
+    ToggleFavorite { agent: String, model: String },
     /// 打开/选择思考档位（Zed 消息编辑器左组 response control）。
     ToggleThoughtLevelMenu,
     DismissThoughtLevelMenu,
@@ -238,9 +253,16 @@ pub struct AgentPanel {
     models: Vec<UiModel>,
     /// 所有 agent 的模型分组（按 agent 分组展示，跨 agent 切换待阶段 2）。
     model_groups: Vec<UiModelGroup>,
+    /// 收藏的模型（由宿主从 server 设置注入）。
+    favorites: Vec<UiFavorite>,
     /// 设置里该 agent 的默认模型 id；菜单里据此标注「默认」（None = 没配）。
     default_model: Option<String>,
-    model_menu: Option<ContextMenu<Message>>,
+    /// 模型选择器状态；`Some` = 打开（对齐 t3code 的两栏 picker）。
+    model_picker: Option<ModelPickerState>,
+    /// 选择器左栏 / 右栏的渲染数据：视图每帧借用它们（`view` 只有 `&self`，
+    /// 不能临时构造再传引用），所以数据变化时由 [`Self::rebuild_picker`] 重算。
+    picker_tabs: Vec<ModelPickerTabItem>,
+    picker_rows: Vec<ModelPickerRow>,
     /// 当前思考档位与菜单（Zed thought_level response control）。
     selected_thought_level: Option<String>,
     thought_level_menu: Option<ContextMenu<Message>>,
@@ -283,8 +305,11 @@ impl AgentPanel {
             pending_model: None,
             models: Vec::new(),
             model_groups: Vec::new(),
+            favorites: Vec::new(),
             default_model: None,
-            model_menu: None,
+            model_picker: None,
+            picker_tabs: Vec::new(),
+            picker_rows: Vec::new(),
             selected_thought_level: None,
             thought_level_menu: None,
             modes: Vec::new(),
@@ -317,26 +342,123 @@ impl AgentPanel {
             self.selected_model_id = Some(current.value.clone());
         }
         self.models = models;
+        self.rebuild_picker();
     }
 
     /// 设置里该 agent 的默认模型：只用于菜单标注「默认」，不改变当前选择。
     pub fn set_default_model(&mut self, model: Option<String>) {
         self.default_model = model;
+        self.rebuild_picker();
     }
 
     /// 设置当前 agent 的图标（模型按钮左侧显示）。
     pub fn set_agent_icon(&mut self, icon: Option<aa_icons::IconName>) {
         self.agent_icon = icon;
+        self.rebuild_picker();
     }
 
     /// 设置当前 agent 的名字（分组菜单里判断哪些模型可选）。
     pub fn set_agent_name(&mut self, name: Option<String>) {
         self.agent_name = name;
+        self.rebuild_picker();
     }
 
     /// 设置所有 agent 的模型分组，供模型菜单按 agent 分组展示。
     pub fn set_model_groups(&mut self, groups: Vec<UiModelGroup>) {
         self.model_groups = groups;
+        self.rebuild_picker();
+    }
+
+    /// 设置收藏的模型（server 设置下发；选择器据此置顶与显示实心星标）。
+    pub fn set_favorites(&mut self, favorites: Vec<UiFavorite>) {
+        self.favorites = favorites;
+        self.rebuild_picker();
+    }
+
+    /// 某个模型是否被收藏。
+    fn is_favorite(&self, agent: &str, model: &str) -> bool {
+        self.favorites
+            .iter()
+            .any(|favorite| favorite.agent == agent && favorite.model == model)
+    }
+
+    /// 重算选择器的分栏与行（数据源：模型分组 / 收藏 / 默认模型 / 当前选择）。
+    ///
+    /// 每帧 `view` 只有 `&self`，不能临时构造再借给 Element，所以数据变化时
+    /// 在这里预先算好。
+    fn rebuild_picker(&mut self) {
+        // 分栏：收藏 + 各 agent（没有分组时退化成当前 agent 一组）。
+        let groups: Vec<(String, Option<aa_icons::IconName>, Vec<UiModel>)> =
+            if self.model_groups.is_empty() {
+                self.agent_name
+                    .clone()
+                    .map(|agent| vec![(agent, self.agent_icon, self.models.clone())])
+                    .unwrap_or_default()
+            } else {
+                self.model_groups
+                    .iter()
+                    .map(|group| (group.agent.clone(), group.icon, group.models.clone()))
+                    .collect()
+            };
+
+        let mut tabs = vec![ModelPickerTabItem {
+            tab: ModelPickerTab::Favorites,
+            label: "Favorites".to_owned(),
+            icon: Some(aa_icons::IconName::StarFilled),
+        }];
+        for (agent, icon, _) in &groups {
+            tabs.push(ModelPickerTabItem {
+                tab: ModelPickerTab::Agent(agent.clone()),
+                label: agent.clone(),
+                icon: *icon,
+            });
+        }
+
+        let mut rows = Vec::new();
+        for (agent, _, models) in &groups {
+            let is_current = self.agent_name.as_deref() == Some(agent.as_str());
+            // 收藏置顶（对齐 t3code sortProviderModelItems 的 groupFavorites）。
+            for favorite_first in [true, false] {
+                for model in models {
+                    if self.is_favorite(agent, &model.value) != favorite_first {
+                        continue;
+                    }
+                    let hint = if is_current {
+                        let mut parts = Vec::new();
+                        if self.default_model.as_deref() == Some(model.value.as_str()) {
+                            parts.push("默认".to_owned());
+                        }
+                        if !model.thought_levels.is_empty() {
+                            parts.push(if model.thought_levels.len() <= 3 {
+                                model.thought_levels.join(" · ")
+                            } else {
+                                format!("{} 档", model.thought_levels.len())
+                            });
+                        }
+                        (!parts.is_empty()).then(|| parts.join(" · "))
+                    } else {
+                        Some("新线程继续".to_owned())
+                    };
+                    let selected = if is_current {
+                        model.current
+                            || self.selected_model_id.as_deref() == Some(model.value.as_str())
+                    } else {
+                        self.pending_agent.as_deref() == Some(agent.as_str())
+                            && self.selected_model_id.as_deref() == Some(model.value.as_str())
+                    };
+                    rows.push(ModelPickerRow {
+                        agent: agent.clone(),
+                        model: model.value.clone(),
+                        label: model.name.clone(),
+                        hint,
+                        selected,
+                        favorite: self.is_favorite(agent, &model.value),
+                    });
+                }
+            }
+        }
+        self.picker_tabs = tabs;
+        self.picker_rows = rows;
     }
 
     /// 跨 agent 的待定选择（仅客户端草稿）：宿主在发送时取走并新建线程。
@@ -397,6 +519,7 @@ impl AgentPanel {
         if let Some(model) = self.models.iter().find(|model| model.value == id) {
             self.model = model.name.clone();
             self.selected_model_id = Some(id.to_owned());
+            self.rebuild_picker();
         }
     }
 
@@ -486,92 +609,44 @@ impl AgentPanel {
                 None
             }
             Message::ToggleModelMenu => {
-                if self.model_menu.is_some() {
-                    self.model_menu = None;
+                if self.model_picker.is_some() {
+                    self.model_picker = None;
                     return None;
                 }
-                let mut menu = ContextMenu::new(self.menu_anchor);
-                if self.model_groups.is_empty() && self.models.is_empty() {
-                    menu = menu.entry(ContextMenuEntry::new("No models reported"));
-                } else if !self.model_groups.is_empty() {
-                    // 按 agent 分组展示所有 provider 的模型（对齐 t3code groupByProvider）。
-                    // 当前 agent 的模型直接切换；其它 agent 的模型也可点，语义是
-                    // 「用 handoff 新建线程继续」（由宿主区分，acp_ui 只发带 agent 的选择）。
-                    for group in &self.model_groups {
-                        let is_current = self.agent_name.as_deref() == Some(group.agent.as_str());
-                        let mut entries = Vec::new();
-                        for model in &group.models {
-                            let mut hint = if model.thought_levels.is_empty() {
-                                String::new()
-                            } else if model.thought_levels.len() <= 3 {
-                                model.thought_levels.join(" · ")
-                            } else {
-                                format!("{} levels", model.thought_levels.len())
-                            };
-                            if self.default_model.as_deref() == Some(model.value.as_str()) {
-                                hint = if hint.is_empty() {
-                                    "默认".to_owned()
-                                } else {
-                                    format!("默认 · {hint}")
-                                };
-                            }
-                            if !is_current {
-                                hint = "新线程继续".to_owned();
-                            }
-                            entries.push(
-                                ContextMenuEntry::new(model.name.clone())
-                                    .selected(
-                                        model.current
-                                            || (is_current
-                                                && self.selected_model_id.as_deref()
-                                                    == Some(model.value.as_str())),
-                                    )
-                                    .end_slot(hint)
-                                    .on_press(Message::SelectModel {
-                                        agent: Some(group.agent.clone()),
-                                        model: model.value.clone(),
-                                    }),
-                            );
-                        }
-                        let parent = ContextMenuEntry::new(group.agent.clone())
-                            .submenu(entries);
-                        menu = menu.entry(parent);
-                    }
+                // 打开时重置查询；有收藏就先落在收藏分栏，否则落在当前 agent
+                // （对齐 t3code：初始化时若收藏里有可选项就默认打开 Favorites）。
+                let tab = if self.favorites.is_empty() {
+                    self.agent_name
+                        .clone()
+                        .map_or(ModelPickerTab::Favorites, ModelPickerTab::Agent)
                 } else {
-                    // 兼容：未设置分组时仍按当前 agent 的平铺模型渲染。
-                    for model in &self.models {
-                        let mut hint = if model.thought_levels.is_empty() {
-                            String::new()
-                        } else if model.thought_levels.len() <= 3 {
-                            model.thought_levels.join(" · ")
-                        } else {
-                            format!("{} levels", model.thought_levels.len())
-                        };
-                        if self.default_model.as_deref() == Some(model.value.as_str()) {
-                            hint = if hint.is_empty() { "默认".to_owned() } else { format!("默认 · {hint}") };
-                        }
-                        menu = menu.entry(
-                            ContextMenuEntry::new(model.name.clone())
-                                .selected(
-                                    model.current
-                                        || self.selected_model_id.as_deref()
-                                            == Some(model.value.as_str()),
-                                )
-                                .end_slot(hint)
-                                .on_press(Message::SelectModel {
-                                    agent: None,
-                                    model: model.value.clone(),
-                                }),
-                        );
-                    }
-                }
-                self.model_menu = Some(menu);
+                    ModelPickerTab::Favorites
+                };
+                self.model_picker = Some(ModelPickerState {
+                    query: String::new(),
+                    tab,
+                });
                 None
             }
             Message::DismissModelMenu => {
-                self.model_menu = None;
+                self.model_picker = None;
                 None
             }
+            Message::ModelSearchChanged(query) => {
+                if let Some(state) = &mut self.model_picker {
+                    state.query = query;
+                }
+                None
+            }
+            Message::SelectModelTab(tab) => {
+                if let Some(state) = &mut self.model_picker {
+                    state.tab = tab;
+                    state.query.clear();
+                }
+                None
+            }
+            // 收藏写回由宿主发 `FavoriteModelsSet`；这里只等 server 广播回来。
+            Message::ToggleFavorite { .. } => None,
             Message::SelectModel { agent, model } => {
                 let is_current = agent
                     .as_deref()
@@ -614,7 +689,8 @@ impl AgentPanel {
                         .map_or(model, |found| found.name.clone());
                     self.pending_agent = agent;
                 }
-                self.model_menu = None;
+                self.rebuild_picker();
+                self.model_picker = None;
                 None
             }
             Message::ToggleThoughtLevelMenu => {
@@ -1292,11 +1368,30 @@ impl AgentPanel {
         // 真实尺寸，按 trigger 位置精确决定上/下翻转（贴边不会被裁剪）。
         // 用 PopoverMenu::widget() 而不是 ContextMenu::overlay —— 后者定位基准
         // 是所在 Stack（panel 内容区），且靠锚点启发式猜翻转方向。
-        if let Some(menu) = &self.model_menu {
+        if let Some(state) = &self.model_picker {
+            // 两栏选择器（t3code ModelPickerContent）：比静态 ContextMenu 宽得多，
+            // 锚在按钮右下并右对齐，贴边时由 PopoverMenu 自己翻/clamp。
+            let content = model_picker(
+                state,
+                &self.picker_tabs,
+                &self.picker_rows,
+                theme,
+                |message| match message {
+                    ModelPickerMessage::Search(query) => Message::ModelSearchChanged(query),
+                    ModelPickerMessage::SelectTab(tab) => Message::SelectModelTab(tab),
+                    ModelPickerMessage::SelectModel { agent, model } => Message::SelectModel {
+                        agent: Some(agent),
+                        model,
+                    },
+                    ModelPickerMessage::ToggleFavorite { agent, model } => {
+                        Message::ToggleFavorite { agent, model }
+                    }
+                },
+            );
             let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
-                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomRight)
                 .offset(iced::Vector::new(0.0, -2.0))
-                .content(menu.element(theme));
+                .content(content);
             layers.push(popover.widget(Message::DismissModelMenu));
         }
         if let Some(menu) = &self.thought_level_menu {
@@ -1484,9 +1579,49 @@ mod bounds_tests {
         );
     }
 
-    /// 多 agent 模型菜单按 agent 分组：设置分组后菜单能构建，当前 agent 的模型仍可选。
+    /// 选择器渲染：收藏星标、agent 图标、搜索/清空图标都必须随 aa_icons 内嵌，
+    /// 否则 `image_handle` 会在渲染时 panic。
     #[test]
-    fn model_menu_groups_agents_and_selects_current_agent_model() {
+    fn model_picker_renders_with_embedded_icons() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        panel.set_agent_name(Some("opencode".to_owned()));
+        panel.set_agent_icon(Some(aa_icons::IconName::AiOpenCode));
+        panel.set_model_groups(vec![UiModelGroup {
+            agent: "opencode".to_owned(),
+            icon: Some(aa_icons::IconName::AiOpenCode),
+            models: vec![UiModel {
+                value: "gpt-5".to_owned(),
+                name: "gpt-5".to_owned(),
+                current: true,
+                thought_levels: Vec::new(),
+            }],
+        }]);
+        panel.set_favorites(vec![UiFavorite {
+            agent: "opencode".to_owned(),
+            model: "gpt-5".to_owned(),
+        }]);
+        let _ = panel.update(Message::ToggleModelMenu);
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(element)
+                .find(iced_test::selector::id("aacode-model"))
+                .is_ok(),
+            "打开选择器时面板应能渲染"
+        );
+        // 有查询串时搜索框右侧出现清空按钮（GenericClose 图标）。
+        let _ = panel.update(Message::ModelSearchChanged("gpt".to_owned()));
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        assert!(
+            iced_test::simulator(element)
+                .find(iced_test::selector::id("aacode-model"))
+                .is_ok()
+        );
+    }
+
+    /// 多 agent 模型选择器按 agent 分栏：打开后能选中当前 / 跨 agent 的模型。
+    #[test]
+    fn model_picker_groups_agents_and_selects_current_agent_model() {
         let mut panel = AgentPanel::new("test");
         let model = |name: &str| UiModel {
             value: name.to_owned(),
@@ -1508,7 +1643,10 @@ mod bounds_tests {
             },
         ]);
         let _ = panel.update(Message::ToggleModelMenu);
-        assert!(panel.model_menu.is_some(), "分组菜单应能构建");
+        assert!(panel.model_picker.is_some(), "分组选择器应能打开");
+        // 左栏 = 收藏 + 每个 agent 一栏；右栏 = 两个 agent 的模型。
+        assert_eq!(panel.picker_tabs.len(), 3);
+        assert_eq!(panel.picker_rows.len(), 2);
         // 当前 agent 的模型可选：直接切换本面板的模型。
         let _ = panel.update(Message::SelectModel {
             agent: Some("opencode".to_owned()),
@@ -1522,6 +1660,16 @@ mod bounds_tests {
         });
         assert_eq!(panel.pending_agent(), Some("codex"));
         assert_eq!(panel.selected_model_id(), Some("codex-model"));
+        // 跨 agent 的行带「新线程继续」提示。
+        assert_eq!(
+            panel
+                .picker_rows
+                .iter()
+                .find(|row| row.model == "codex-model")
+                .and_then(|row| row.hint.clone())
+                .as_deref(),
+            Some("新线程继续")
+        );
         // 再选回当前 agent 的模型：草稿清掉。
         let _ = panel.update(Message::SelectModel {
             agent: Some("opencode".to_owned()),
@@ -1533,6 +1681,55 @@ mod bounds_tests {
         assert_eq!(
             panel.take_pending_model().as_deref(),
             Some("opencode-model")
+        );
+    }
+
+    /// 收藏置顶 + 星标态来自宿主注入；搜索跨分栏过滤。
+    #[test]
+    fn model_picker_marks_favorites_and_searches_across_tabs() {
+        let mut panel = AgentPanel::new("test");
+        let model = |name: &str| UiModel {
+            value: name.to_owned(),
+            name: name.to_owned(),
+            current: false,
+            thought_levels: Vec::new(),
+        };
+        panel.set_agent_name(Some("opencode".to_owned()));
+        panel.set_model_groups(vec![
+            UiModelGroup {
+                agent: "opencode".to_owned(),
+                icon: None,
+                models: vec![model("gpt-5"), model("gpt-5-mini")],
+            },
+            UiModelGroup {
+                agent: "codex".to_owned(),
+                icon: None,
+                models: vec![model("o3")],
+            },
+        ]);
+        panel.set_favorites(vec![UiFavorite {
+            agent: "opencode".to_owned(),
+            model: "gpt-5-mini".to_owned(),
+        }]);
+        let _ = panel.update(Message::ToggleModelMenu);
+        // 有收藏时默认打开收藏分栏。
+        assert_eq!(
+            panel.model_picker.as_ref().map(|state| state.tab.clone()),
+            Some(ModelPickerTab::Favorites)
+        );
+        assert!(
+            panel
+                .picker_rows
+                .iter()
+                .find(|row| row.model == "gpt-5-mini")
+                .is_some_and(|row| row.favorite),
+            "收藏行的星标应为实心"
+        );
+        // 搜索跨全部分栏。
+        let _ = panel.update(Message::ModelSearchChanged("o3".to_owned()));
+        assert!(
+            panel.picker_rows.iter().any(|row| row.model == "o3"),
+            "搜索应在所有 agent 里过滤，而不是只看当前分栏"
         );
     }
 
