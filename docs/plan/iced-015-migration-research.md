@@ -6,12 +6,14 @@
 
 ## 1. 0.15 改了什么（源码事实）
 
-### 1.1 `Element` / `Widget` 从 2 参数变 4 参数
+### 1.1 `Element` 的 4 参数默认值没变；0.15 新增带默认值的 `Widget` 便利 trait
 
 - `iced::Element<'a, Message, Theme = crate::Theme, Renderer = crate::Renderer>`
-  （`src/lib.rs:623`、`widget/src/lib.rs:176`）
-- 便利 trait `iced::widget::Widget<Message, Theme = crate::Theme, Renderer = crate::Renderer>`
-  扩展 core `Widget`，带默认 Theme/Renderer（`widget/src/lib.rs:186`）
+  （`widget/src/lib.rs:178`；`iced::Element` 在 `src/lib.rs:670` re-export）。
+  0.14 已经是这 4 个参数 + 默认值，不是 0.15 新增的。
+- 0.15 新增便利 trait `iced::widget::Widget<Message, Theme = crate::Theme, Renderer = crate::Renderer>`，
+  扩展 core `Widget`（core 的 `Widget<Message, Theme, Renderer>` 仍无默认值）
+  （`widget/src/lib.rs:186`）。
 - 官方所有示例的 `view()` 返回 `impl Widget<Message>`（`examples/*/src/main.rs`），
   而非 `Element`
 
@@ -38,6 +40,9 @@ where Theme: button::Catalog + 'a
 - `Overlay::draw()` 去掉 `layout` 参数
 - `Clipboard` 从 `Widget::update` 移除
 - `Event` 改为按引用传（`CHANGELOG` "Mutable Widget Methods" #3038）
+- 每个 widget 的 `From<W> for Element` impl 被移除（0.14 的 `Row`/`Column`/`Container`
+  等都有，见 `iced_widget-0.14.2/src/row.rs:346`）；擦成 `Element` 统一改用
+  `Widget::boxed()`（`core/src/widget.rs:152`、`widget/src/lib.rs:337`）
 
 ### 1.4 Catalog 体系
 
@@ -68,17 +73,24 @@ where Theme: button::Catalog + 'a
 2. 自定义 Widget 实现 core `Widget`，Theme/Renderer 用泛型参数，由调用点决定。
 3. 自定义 Theme 要实现所用 widget 的 `Catalog` trait（`impl button::Catalog for MyTheme` 等）。
 4. helper 包装示例：`fn padded_button<M>(label: &str) -> Button<'_, M, &str>`（只写 W，Theme 默认）。
+5. 具体 widget 擦成 `Element` 用 `.boxed()`；0.15 已移除每个 widget 的
+   `From<W> for Element`，`.into()` 不再可用（不是 Theme 推断问题）。
 
 ## 4. 我们当前的问题（根因，不是症状列表）
 
 - aa_ui_iced 用 `aa_theme_iced::Theme`（独立 struct）**只作取色参数**，
-  而 `Element` 的 Theme 是 `iced::Theme`——处于「半吊子」：既没让 AppTheme 实现 Catalog，
-  也没完全依赖 iced::Theme 的默认推断。
-- 大量 `.into()` 到 `Element<'a, Message>` 时，helper 的 Theme/W/Renderer 泛型
-  无法从 context 推断（尤其 `Row<W>` 的 W 是推断变量、`Container<Element>` 的 Renderer），
-  报 `From<Row<Container<...>>>` 不满足。
+  而 `Element` 的 Theme 是 `iced::Theme`。这不是推断问题：`Element` 的默认 Theme
+  本来就是 `iced::Theme`，迁移前 `git grep` 也确认没有任何
+  `Element<..., aa_theme_iced::Theme>`。需要解决的只是设计问题：明确选
+  `iced::Theme` 作为唯一 Widget Theme。
+- 迁移时大量 `.into()` 报 `From<Row<Container<...>>>` 不满足，**主因是 0.15
+  移除了每个 widget 的 `From<W> for Element` impl**（§1.3），与 Theme 推断无关；
+  即使 Theme/W/Renderer 全部具体，`.into()` 也会失败。修法是 `.boxed()`。
+- 次因才是某些中间表达式（如未标注的 `let mut row = row![]`）的 W/Renderer
+  仍是推断变量，需要给容器标注 `Row<Element<...>>` 或尽早 `.boxed()`。
 - 我此前的尝试（Element 别名、helper 包装、显式泛型、iced_core 统一）都是
-  「快速消错」，没有解决「Theme 到底是谁」这个设计问题，所以错误数在 140–153 波动。
+  「快速消错」；其中 Element 别名尤其没必要——0.15 的 `Element` 已经默认
+  `Theme = iced::Theme`，再写一遍不提供任何额外推断锚点。
 
 ## 5. 一次性正统迁移方案
 
@@ -86,18 +98,21 @@ where Theme: button::Catalog + 'a
 
 理由：aa_theme 本质是一张语义颜色表（`colors()` 返回 `text_muted` 等），
 不是一套需要被 widget 查询的样式 catalog；让它实现十几个 Catalog 是把取色器硬塞成主题系统，
-成本高且无收益。全部统一用 `iced::Theme` 后，helper 的默认 Theme 生效，泛型推断恢复正常。
+成本高且无收益。全部统一用 `iced::Theme` 后，`Element` / `Widget` 的默认参数与
+组件签名里的具体类型就能给 helper 的 Theme 提供唯一锚点。
 
 步骤（按依赖顺序，不按错误列表）：
-1. **类型层**：crate 根 `pub type Element<'a, Message> = iced::Element<'a, Message, iced::Theme>`
-   （已做）；所有组件函数签名统一用它（已做）。
+1. **类型层**：直接使用 `iced::Element<'a, Message>`（0.15 已默认
+   `Theme = iced::Theme`），crate 根最多 `pub use iced::Element;`；
+   不要再声明一个重复 Theme 的本地别名。
 2. **自定义 Widget**（已完成 3 个）：按 §1.3 重写 impl；将其 Theme 参数固定为 `iced::Theme`
    以与 Element 一致；overlay 在 `Widget::overlay()` 里 layout 后构造 `Layout`。
 3. **helper 调用**：按 §3.4 给helper 包装函数返回类型写出 `Button<'_, M, W>` /
    `Text<'a>` / `Container<'_, W>`（Theme 走默认），组件改用这些包装（而非裸 `iced::widget::*`），
    使推断有锚点。
 4. **容器变量**：`row![]` / `column![]` 的 W 推断不出来时，给变量标注
-   `Row<Element<'a, Message>>` / `Column<Element<'a, Message>>`（Element 就是 Widget，满足 W: Meta）。
+   `Row<Element<'a, Message>>` / `Column<Element<'a, Message>>`（Element 就是 Widget，满足 W: Meta）；
+   不同 widget 类型擦成 `Element` 用 `.boxed()`，不要再用 `.into()`。
 5. **style 闭包**：`.style(move |_, status| ...)` 的返回类型写 `button::Style`，
    Theme 由 helper 默认参数提供；`text_input::Style` 的 `icon` 字段已移除，对照 0.15 Style 定义改。
 6. **验证**：`cargo check -p aa_ui_iced` → `cargo check -p acp_ui`（aacode）→ 全 workspace test。
