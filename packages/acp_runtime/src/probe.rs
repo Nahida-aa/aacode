@@ -7,7 +7,7 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
 use acp_types::{
-    AcpConfigurationProbeResult, AcpInitializeResponse, AgentModelInfo,
+    AcpConfigurationProbeResult, AcpInitializeResponse, AgentModelInfo, ModelSelect,
     ConfigOption, config_options_from_v1, config_options_from_v2,
 };
 
@@ -83,14 +83,16 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                         let (model_option, other_options) = split_options(options);
                         if let Some((config_id, choices, current_value)) = model_option {
                             let current = current_value.clone();
-                            let models: Vec<AgentModelInfo> = choices.iter().map(|item| AgentModelInfo {
-                                current: current.as_deref() == Some(item.value.as_str()),
+                            let options: Vec<AgentModelInfo> = choices.iter().map(|item| AgentModelInfo {
                                 value: item.value.clone(),
                                 name: item.name.clone(),
                                 description: item.description.clone(),
                                 meta: item.meta.clone(),
                             }).collect();
-                            result.models = models.clone();
+                            result.models = ModelSelect {
+                                current_value: current.clone(),
+                                options,
+                            };
                             result.models_discovered_from_select = true;
                             // 初始 options 属于当前模型。
                             if let Some(current_id) = &current {
@@ -100,7 +102,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                             let sid = setup.session.session_id().clone();
                             if let Some(original) = current {
                                 const MAX_MODELS: usize = 24;
-                                for model in models.iter().take(MAX_MODELS) {
+                                for model in result.models.options.iter().take(MAX_MODELS) {
                                     if model.value == original {
                                         continue;
                                     }
@@ -180,7 +182,6 @@ fn models_from_v1(
                 .map(|item| AgentModelInfo {
                     value: item.value.to_string(),
                     name: item.name.clone(),
-                    current: item.value.to_string() == current,
                     description: item.description.clone(),
                     meta: item.meta.clone(),
                 })
@@ -228,7 +229,10 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                                 None
                             }
                         });
-                        result.models = models.clone();
+                        result.models = ModelSelect {
+                            current_value: current.clone(),
+                            options: models.clone(),
+                        };
                         result.models_discovered_from_select = true;
                         // 初始 options 属于当前模型，归档供 picker 显示。
                         if let Some(current_id) = &current {

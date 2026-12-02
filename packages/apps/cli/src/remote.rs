@@ -194,7 +194,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     yes(sessions.close()),
                                     yes(sessions.delete()),
                                     yes(sessions.fork()),
-                                    capabilities.models.len(),
+                                    capabilities.models.options.len(),
                                 );
                             }
                             ResponseValue::AgentSessions(sessions) => {

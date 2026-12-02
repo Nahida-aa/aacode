@@ -912,17 +912,21 @@ impl App {
                 _ => (Vec::new(), None),
             }
         };
+        // current 是 select 级属性（ModelSelect.current_value），逐项选中在 UI 层再判断。
+        let current_value = capabilities.models.current_value;
         let models: Vec<acp_ui::UiModel> = capabilities
             .models
+            .options
             .into_iter()
             .map(|model| {
                 let (thought_levels, default_thought_level) = reasoning(&model.value);
+                let current = current_value.as_deref() == Some(model.value.as_str());
                 acp_ui::UiModel {
                     thought_levels,
                     default_thought_level,
                     value: model.value,
                     name: model.name,
-                    current: model.current,
+                    current,
                     description: model.description,
                     meta: model.meta,
                 }

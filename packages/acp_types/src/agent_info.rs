@@ -252,12 +252,27 @@ pub struct AgentModelInfo {
     pub value: String,
     /// UI 显示名。
     pub name: String,
-    /// 当前模型（session/new 响应里的 currentValue）。
-    pub current: bool,
     /// ACP select option 的 description（agent 下发的模型说明）。
     pub description: Option<String>,
     /// ACP `_meta`：agent 附带的额外元数据，原样保留不解释。
     pub meta: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// category="model" 的 select：当前值 + 候选项（ACP `SessionConfigKind::Select` 同构）。
+/// `current` 是 select 级属性，故不放进每个 `AgentModelInfo`。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ModelSelect {
+    pub current_value: Option<String>,
+    pub options: Vec<AgentModelInfo>,
+}
+
+impl Default for ModelSelect {
+    fn default() -> Self {
+        Self {
+            current_value: None,
+            options: Vec::new(),
+        }
+    }
 }
 
 /// 一次 probe 拿到的 initialize 响应原文，按协议版本区分。
@@ -408,7 +423,7 @@ pub struct AcpConfigurationProbeResult {
     /// V1/V2 显式区分；initialize 探测失败时整个 probe 失败，故此处必填。
     pub initialize_response: crate::AcpInitializeResponse,
     #[serde(default)]
-    pub models: Vec<AgentModelInfo>,
+    pub models: ModelSelect,
     /// 模型列表是否来自 configOptions 的 model select。
     #[serde(default)]
     pub models_discovered_from_select: bool,
@@ -432,7 +447,7 @@ impl Default for AcpConfigurationProbeResult {
                     crate::V2Implementation::new("unknown", "unknown"),
                 ),
             ),
-            models: Vec::new(),
+            models: ModelSelect::default(),
             models_discovered_from_select: false,
             model_options: std::collections::BTreeMap::new(),
             available_commands: Vec::new(),
@@ -440,3 +455,27 @@ impl Default for AcpConfigurationProbeResult {
     }
 }
 
+
+#[cfg(test)]
+mod model_select_tests {
+    use super::*;
+
+    #[test]
+    fn model_select_serializes_as_current_value_and_options() {
+        let select = ModelSelect {
+            current_value: Some("hy4std".into()),
+            options: vec![AgentModelInfo {
+                value: "hy4std".into(),
+                name: "Hy4".into(),
+                description: Some("标准模式".into()),
+                meta: None,
+            }],
+        };
+        let json = serde_json::to_value(&select).unwrap();
+        assert_eq!(json["current_value"], "hy4std");
+        assert!(json["options"].is_array());
+        assert_eq!(json["options"][0]["value"], "hy4std");
+        // current 不在项内（已上移到 select 级）。
+        assert!(json["options"][0].get("current").is_none());
+    }
+}
