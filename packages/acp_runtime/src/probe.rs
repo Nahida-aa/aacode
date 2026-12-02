@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
-use agent_client_protocol::{Client, schema};
+use agent_client_protocol::{Client, UntypedMessage, schema};
 
 use acp_types::{
-    AcpNewSessionResponse, AcpProbeResult, AcpInitializeResponse, AgentModelInfo, ModelSelect,
+    NewSessionResponse, AcpProbeResult, AcpInitializeResponse, AgentModelInfo, ModelSelect,
     ConfigOption, config_options_from_v1, config_options_from_v2,
 };
 
@@ -79,8 +79,30 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
                 // 这是模型列表的唯一协议来源（initialize 不声明模型）。
                 if let Ok(cwd) = std::env::current_dir() {
                     if let Ok(setup) = connection.build_session(&cwd).start_session().block_task().await {
-                        // session/new 响应原文（协议 typed 类型，显式 V1/V2 区分）。
-                        result.new_session_response = AcpNewSessionResponse::V2(setup.response.clone());
+                        // session/new 响应原文：另发一次 raw 请求，保留 agent 私有扩展字段。
+                        if let Ok(request) = UntypedMessage::new(
+                            "session/new",
+                            serde_json::json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] }),
+                        ) {
+                            if let Ok(raw) = connection.send_request(request).block_task().await {
+                                if let Ok(parsed) = serde_json::from_value::<NewSessionResponse>(raw.clone()) {
+                                    result.new_session_response = parsed;
+                                }
+                                // 清理 raw 探测 session。
+                                if let Some(sid) = raw.get("sessionId").and_then(|v| v.as_str()) {
+                                    let sid = sid.to_owned();
+                                    if result.initialize_response.capabilities().session().delete() {
+                                        let _ = connection
+                                            .send_request(acp_v2::DeleteSessionRequest::new(sid))
+                                            .block_task().await;
+                                    } else {
+                                        let _ = connection
+                                            .send_request(acp_v2::CloseSessionRequest::new(sid))
+                                            .block_task().await;
+                                    }
+                                }
+                            }
+                        }
                         let options = config_options_from_v2(&setup.response.config_options);
                         let (model_option, other_options) = split_options(options);
                         if let Some((config_id, choices, current_value)) = model_option {
@@ -218,11 +240,28 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
             // 临时 session 读模型目录（initialize 不声明模型）。
             if let Ok(cwd) = std::env::current_dir() {
                 if let Ok(opened) = connection
-                    .send_request(acp_v1::NewSessionRequest::new(cwd))
+                    .send_request(acp_v1::NewSessionRequest::new(cwd.clone()))
                     .block_task().await
                 {
                     let sid = opened.session_id.clone();
-                    result.new_session_response = AcpNewSessionResponse::V1(opened.clone());
+                    if let Ok(request) = UntypedMessage::new(
+                        "session/new",
+                        serde_json::json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] }),
+                    ) {
+                        if let Ok(raw) = connection.send_request(request).block_task().await {
+                            if let Ok(parsed) = serde_json::from_value::<NewSessionResponse>(raw.clone()) {
+                                result.new_session_response = parsed;
+                            }
+                            if let Some(sid) = raw.get("sessionId").and_then(|v| v.as_str()) {
+                                let sid = sid.to_owned();
+                                if result.initialize_response.capabilities().session().delete() {
+                                    let _ = connection
+                                        .send_request(acp_v1::DeleteSessionRequest::new(sid))
+                                        .block_task().await;
+                                }
+                            }
+                        }
+                    }
                     if let Some(raw_options) = &opened.config_options {
                         let (models, current) = models_from_v1(raw_options);
                         // model select 的 config id，用于逐模型切换。

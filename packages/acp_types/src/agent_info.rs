@@ -285,17 +285,33 @@ pub enum AcpInitializeResponse {
     V2(crate::V2InitializeResponse),
 }
 
-/// 一次 probe 拿到的 session/new 响应原文，按协议版本区分（ACP 原生类型）。
-/// 显式 tag 而非 untagged：v1/v2 字段高度重叠，避免误判版本。
+/// 一次 probe 拿到的 session/new 响应。
+///
+/// 用自定义结构而不是协议 typed 类型：协议 crate 的 `NewSessionResponse`
+/// 没有 `#[serde(flatten)]`，会静默丢弃 agent 的私有扩展字段（如 codebuddy
+/// 顶层返回的 `models.availableModels`，含每个模型的 `_meta`/`effortOptions`）。
+/// 这里把标准字段显式列出，其余全部收进 `extra` 原样保留。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum AcpNewSessionResponse {
-    V1(crate::NewSessionResponseV1),
-    V2(crate::NewSessionResponseV2),
+#[serde(rename_all = "camelCase")]
+pub struct NewSessionResponse {
+    /// session id（v1/v2 都是顶层 `sessionId`）。
+    pub session_id: String,
+    /// ACP `_meta`（标准字段）。
+    #[serde(default, rename = "_meta")]
+    pub meta: Option<crate::Meta>,
+    /// 其余字段原样保留：`modes` / `configOptions` / `availableCommands`，
+    /// 以及 agent 私有扩展（如 codebuddy 的 `models`）。
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-impl Default for AcpNewSessionResponse {
+impl Default for NewSessionResponse {
     fn default() -> Self {
-        Self::V2(crate::NewSessionResponseV2::new(crate::V2SessionId::new("")))
+        Self {
+            session_id: String::new(),
+            meta: None,
+            extra: serde_json::Map::new(),
+        }
     }
 }
 
@@ -451,7 +467,7 @@ pub struct AcpProbeResult {
     pub available_commands: Vec<crate::V2AvailableCommand>,
     /// session/new 响应原文（raw JSON，保留 agent 私有扩展字段）。
     #[serde(default)]
-    pub new_session_response: crate::AcpNewSessionResponse,
+    pub new_session_response: crate::NewSessionResponse,
 }
 
 impl Default for AcpProbeResult {
@@ -469,7 +485,7 @@ impl Default for AcpProbeResult {
             models_discovered_from_select: false,
             model_options: std::collections::BTreeMap::new(),
             available_commands: Vec::new(),
-            new_session_response: crate::AcpNewSessionResponse::default(),
+            new_session_response: crate::NewSessionResponse::default(),
         }
     }
 }
@@ -504,20 +520,21 @@ mod new_session_response_tests {
     use super::*;
 
     #[test]
-    fn v1_v2_variants_serialize_with_explicit_tag() {
-        let v2 = AcpNewSessionResponse::V2(crate::NewSessionResponseV2::new(
-            crate::V2SessionId::new("s-1"),
-        ));
-        let json = serde_json::to_value(&v2).unwrap();
-        assert!(json.get("V2").is_some(), "显式 tag 应为 V2");
-        assert_eq!(json["V2"]["sessionId"], "s-1");
-        let back: AcpNewSessionResponse = serde_json::from_value(json).unwrap();
-        assert_eq!(back, v2);
+    fn preserves_unknown_extension_fields() {
+        let raw = serde_json::json!({
+            "sessionId": "s-1",
+            "models": { "availableModels": [{ "modelId": "hy4std", "_meta": { "effortOptions": [] } }] },
+        });
+        let parsed: NewSessionResponse = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(parsed.session_id, "s-1");
+        assert!(parsed.extra.contains_key("models"), "未知扩展字段应保留");
+        let json = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(json["models"][0], raw["models"][0], "round-trip 保真");
     }
 
     #[test]
     fn probe_result_default_has_new_session_response() {
         let result = AcpProbeResult::default();
-        assert!(result.new_session_response == AcpNewSessionResponse::default());
+        assert_eq!(result.new_session_response, NewSessionResponse::default());
     }
 }
