@@ -262,7 +262,8 @@ pub struct AgentModelInfo {
 /// `current` 是 select 级属性，故不放进每个 `AgentModelInfo`。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelSelect {
-    pub current_value: Option<String>,
+    /// ACP 原生 value id（schema v2 `SessionConfigValueId`），serde 透明为字符串。
+    pub current_value: Option<crate::SessionConfigValueIdV2>,
     pub options: Vec<AgentModelInfo>,
 }
 

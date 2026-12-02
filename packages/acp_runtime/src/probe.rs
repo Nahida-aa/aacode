@@ -90,7 +90,9 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                                 meta: item.meta.clone(),
                             }).collect();
                             result.models = ModelSelect {
-                                current_value: current.clone(),
+                                current_value: current
+                                    .clone()
+                                    .map(acp_types::SessionConfigValueIdV2::new),
                                 options,
                             };
                             result.models_discovered_from_select = true;
@@ -230,7 +232,9 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                             }
                         });
                         result.models = ModelSelect {
-                            current_value: current.clone(),
+                            current_value: current
+                                .clone()
+                                .map(acp_types::SessionConfigValueIdV2::new),
                             options: models.clone(),
                         };
                         result.models_discovered_from_select = true;

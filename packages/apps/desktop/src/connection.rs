@@ -920,7 +920,9 @@ impl App {
             .into_iter()
             .map(|model| {
                 let (thought_levels, default_thought_level) = reasoning(&model.value);
-                let current = current_value.as_deref() == Some(model.value.as_str());
+                let current = current_value
+                    .as_ref()
+                    .is_some_and(|id| id.to_string() == model.value);
                 acp_ui::UiModel {
                     thought_levels,
                     default_thought_level,

@@ -18,6 +18,7 @@ pub use agent_client_protocol_schema::v1::InitializeResponse as V1InitializeResp
 pub use agent_client_protocol_schema::v2::AvailableCommand as V2AvailableCommand;
 pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabilities;
 pub use agent_client_protocol_schema::v2::ElicitationContentValue;
+pub use agent_client_protocol_schema::v2::SessionConfigValueId as SessionConfigValueIdV2;
 pub use agent_client_protocol_schema::v2::Implementation as V2Implementation;
 pub use agent_client_protocol_schema::v2::InitializeResponse as V2InitializeResponse;
 /// `_meta` 的协议原生类型；v1/v2 同型（`serde_json::Map<String, serde_json::Value>`）。
