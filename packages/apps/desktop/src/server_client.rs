@@ -4,6 +4,7 @@
 //! 把 manager 的事件流接进 iced，并把 UI 的命令通道转给 manager 的句柄。
 //! 不再有本地退避、探测或身份校验。
 
+use iced::widget::Widget;
 use std::hash::{Hash, Hasher};
 
 use aacode_contracts::{ClientMethod, ServerDescriptor, ServerFrame};

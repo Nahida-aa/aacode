@@ -4,6 +4,7 @@
 //! [`ThemeSettings::palette`] 一处算出。以前主题字段在 `App` 和 `SettingsUi`
 //! 各存一份，每个 match 分支手动同步，容易漏。
 
+use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 
 /// 主题应用状态（持久化字段 + 运行时系统明暗）。

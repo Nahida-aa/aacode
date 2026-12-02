@@ -3,6 +3,7 @@
 //! 这些状态都是「窗口级」的，和会话/项目无关。视图函数直接产出
 //! [`crate::app::Message`]，宿主按窗口 id 组合。
 
+use iced::widget::Widget;
 use aa_ui_iced::{WindowButtonLayout, WindowControl};
 use iced::widget::{column, container, row};
 use iced::{window, Element, Length, Task};

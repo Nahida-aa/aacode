@@ -6,6 +6,7 @@
 //! 项目文件树对齐 Zed 的思路：目录一注册（我们这里是选中目录）面板就能看到内容，
 //! 不等完整扫描；我们第一版一次性读树，支持展开/收起。
 
+use iced::widget::Widget;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 

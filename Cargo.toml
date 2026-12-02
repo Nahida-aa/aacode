@@ -30,7 +30,8 @@ aacode_agents = { path = "packages/agents" }
 aa_icons = { path = "../../lib_ls/aa-stack/packages/ui/icons" }
 aa_ui_iced = { path = "../../lib_ls/aa-stack/packages/ui/aa_ui_iced" }
 aa_theme_iced = { path = "../../lib_ls/aa-stack/packages/theme/aa_theme_iced" }
-iced = { version = "0.14.0", features = ["tokio"] }
+# 与 aa-stack 锁同一个 iced rev（monorepo git 源，0.15-dev）。
+iced = { git = "ssh://git@github.com/iced-rs/iced.git", rev = "98bd48fe0", features = ["advanced", "canvas", "tokio"] }
 acp_types = { path = "packages/acp_types" }
 acp_runtime = { path = "packages/acp_runtime" }
 aacode_contracts = { path = "packages/contracts" }

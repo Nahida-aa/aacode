@@ -4,6 +4,7 @@
 //! sessions / connection / toast），`update` 只做一层 `match` 转发；
 //! 每个模块在自己的文件里处理自己的消息。
 
+use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use aacode_client_state::EnvironmentCacheStore;
 use iced::{Element, Length, Subscription, Task, window};

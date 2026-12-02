@@ -3,6 +3,7 @@
 //! 对应 Zed 的 project / recent projects 部分。左栏的「项目 → 会话」分组也
 //! 在这里重建（会话数据来自 [`crate::threads::Threads`]）。
 
+use iced::widget::Widget;
 use std::path::{Path, PathBuf};
 
 use iced::Task;

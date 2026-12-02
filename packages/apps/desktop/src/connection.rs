@@ -4,6 +4,7 @@
 //! 句柄，把服务端帧交给 `aacode_client_state` 的投影（游标 / 快照 / 重订阅都在那里），
 //! 再按投影给出的结论更新 UI 状态。UI 不直接碰 socket。
 
+use iced::widget::Widget;
 use std::path::PathBuf;
 
 use iced::Task;

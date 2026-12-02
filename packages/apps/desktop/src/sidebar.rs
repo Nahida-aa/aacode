@@ -4,6 +4,7 @@
 //! 只发左侧栏自己的意图；窗口壳相关（切换/拖拽/窗口按钮）也在本枚举里，
 //! 但不会出现右侧栏专属的条目。
 
+use iced::widget::Widget;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::SystemTime;

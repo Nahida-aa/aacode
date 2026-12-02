@@ -3,6 +3,7 @@
 //! 键盘 Enter、鼠标、窗口事件都在这里翻译成 [`crate::app::Message`]；
 //! 服务端帧（应答 / 订阅流项）的语义处理在 [`crate::connection`]。
 
+use iced::widget::Widget;
 use iced::window;
 
 use crate::app::Message as AppMessage;

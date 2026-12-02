@@ -3,6 +3,7 @@
 //! 第一版只有一个真实设置项：`title_bar.button_layout`。左侧分类列表 +
 //! 右侧设置项，改动即时生效并写回 settings.jsonc。
 
+use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     Button, ContextMenu, Divider, Icon, IconButton, IconButtonShape, IconSize, KeybindingHint,
@@ -191,8 +192,8 @@ pub fn window_view<'a>(
         iced::widget::column![
             search_box(state, palette),
             iced::widget::Space::new().height(12.0), // Zed mb_3
-            Scrollable::new(category_list(state, palette)).into_element(palette),
-            Divider::horizontal().faded().into_element(palette),
+            Scrollable::new(category_list(state, palette)).into_element(palette).boxed(),
+            Divider::horizontal().faded().into_element(palette).boxed(),
             nav_footer(palette),
         ]
         .spacing(0),
@@ -208,7 +209,7 @@ pub fn window_view<'a>(
     // Zed `.border_r_1()` 只有右侧一条线，不能用 container 的四边 border。
     let nav_border = Divider::vertical()
         .color(colors.border)
-        .into_element(palette);
+        .into_element(palette).boxed();
 
     let page = container(settings_page(
         state,
@@ -250,7 +251,7 @@ pub fn window_view<'a>(
     .spacing(0)
     .width(Fill)
     .height(Fill)
-    .into();
+    .boxed();
     let mut layers: Vec<Element<'a, Message>> = vec![content];
     for menu in [
         &state.theme_menu,
@@ -267,7 +268,7 @@ pub fn window_view<'a>(
     if layers.len() == 1 {
         layers.pop().unwrap()
     } else {
-        iced::widget::Stack::with_children(layers).into()
+        iced::widget::Stack::with_children(layers).boxed()
     }
 }
 
@@ -287,7 +288,6 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
             .style(move |_, _| iced::widget::text_input::Style {
                 background: iced::Background::Color(iced::Color::TRANSPARENT),
                 border: iced::Border::default(),
-                icon: colors.text_muted,
                 placeholder: colors.text_placeholder,
                 value: colors.text,
                 selection: colors.text_accent,
@@ -323,7 +323,7 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
             },
             ..container::Style::default()
         })
-        .into()
+        .boxed()
 }
 
 /// 导航底部快捷键提示栏（Zed `settings_ui.rs:3290`：h_8、p_2/pb_0p5、上边框）。
@@ -337,7 +337,7 @@ fn nav_footer(theme: &AppTheme) -> Element<'_, Message> {
             bottom: 2.0,
             left: 8.0,
         })
-        .into()
+        .boxed()
 }
 
 /// 左侧分类列表：Zed 用 `TreeViewItem`，子项就是各页的 SectionHeader
@@ -375,7 +375,7 @@ fn category_list<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, 
             }
         }
     }
-    container(items).width(Fill).into()
+    container(items).width(Fill).boxed()
 }
 
 /// 设置页里的一行灰字说明（空列表 / 暂无可配置项），与 Environments 空态同款留白。
@@ -388,7 +388,7 @@ fn muted_line<'a>(
         Label::new(text.to_owned())
             .size(LabelSize::Small)
             .color(colors.text_muted)
-            .into_element(palette),
+            .into_element(palette).boxed(),
     )
     .width(Fill)
     .padding(iced::Padding {
@@ -397,7 +397,7 @@ fn muted_line<'a>(
         bottom: 40.0,
         left: 32.0,
     })
-    .into()
+    .boxed()
 }
 
 /// provider 状态的展示文案（`AgentStatus` 只有「能不能启动」这一层）。
@@ -431,7 +431,7 @@ fn settings_page<'a>(
                 Category::Connections => "Connections",
             })
             .size(LabelSize::Large)
-            .into_element(palette),
+            .into_element(palette).boxed(),
         )
         .width(Fill)
         .padding(iced::Padding {
@@ -446,16 +446,16 @@ fn settings_page<'a>(
         Category::General => {
             // Zed 设置页用 SectionHeader 分组；第一页先放 General Settings。
             let mut items = iced::widget::column![].spacing(0);
-            items = items.push(SettingsSectionHeader::new("General Settings").into_element(palette));
+            items = items.push(SettingsSectionHeader::new("General Settings").into_element(palette).boxed());
             let control = iced::widget::column![
                 iced::widget::row![
                     Button::new(
                         "Platform Default",
                         Some(Message::UsePreset("platform_default".into()))
                     )
-                    .into_element(palette),
+                    .into_element(palette).boxed(),
                     Button::new("Standard", Some(Message::UsePreset("standard".into())))
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                 ]
                 .spacing(8),
                 SettingsInputField::new(
@@ -463,10 +463,10 @@ fn settings_page<'a>(
                     "close:minimize,maximize",
                     Message::ButtonLayoutInput,
                 )
-                .into_element(palette),
+                .into_element(palette).boxed(),
             ]
             .spacing(8)
-            .into();
+            .boxed();
             items = items.push(
                 SettingItem::new(
                     "Window Button Layout",
@@ -474,13 +474,13 @@ fn settings_page<'a>(
                     control,
                 )
                 .last_in_section(true)
-                .into_element(palette),
+                .into_element(palette).boxed(),
             );
-            column = column.push(items);
+            column = column.push(items.boxed());
         }
         Category::Appearance => {
             let mut items = iced::widget::column![].spacing(0);
-            items = items.push(SettingsSectionHeader::new("Theme").into_element(palette));
+            items = items.push(SettingsSectionHeader::new("Theme").into_element(palette).boxed());
             let selection_label = if theme_settings.selection == "static" {
                 "Static"
             } else {
@@ -495,7 +495,7 @@ fn settings_page<'a>(
                     theme_picker(selection_label, Message::OpenThemeMenu, palette),
                 )
                 .bottom_padding(32.0)
-                .into_element(palette),
+                .into_element(palette).boxed(),
             );
 
             let mut sub_section = SettingsSubSection::new();
@@ -511,7 +511,7 @@ fn settings_page<'a>(
                         ),
                     )
                     .sub_field()
-                    .into_element(palette),
+                    .into_element(palette).boxed(),
                 );
             } else {
                 let appearance = match theme_settings.mode.as_str() {
@@ -527,7 +527,7 @@ fn settings_page<'a>(
                             theme_picker(appearance, Message::OpenAppearanceMenu, palette),
                         )
                         .sub_field()
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                     )
                     .row(
                         SettingItem::new(
@@ -540,7 +540,7 @@ fn settings_page<'a>(
                             ),
                         )
                         .sub_field()
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                     )
                     .row(
                         SettingItem::new(
@@ -553,20 +553,20 @@ fn settings_page<'a>(
                             ),
                         )
                         .sub_field()
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                     );
             }
             items = items.push(
                 sub_section
                     .last_in_section(true)
-                    .into_element(palette),
+                    .into_element(palette).boxed(),
             );
-            column = column.push(items);
+            column = column.push(items.boxed());
         }
         Category::Agents => {
             // Providers：server 配置流给的 agent provider 列表（只读，改配置在别处）。
             let mut items = iced::widget::column![].spacing(0);
-            items = items.push(SettingsSectionHeader::new("Providers").into_element(palette));
+            items = items.push(SettingsSectionHeader::new("Providers").into_element(palette).boxed());
             if agents.is_empty() {
                 items = items.push(muted_line(
                     "No providers yet. The server this window is connected to has none configured.",
@@ -589,20 +589,20 @@ fn settings_page<'a>(
                             Label::new(agent_status_label(agent.status))
                                 .size(LabelSize::Small)
                                 .color(colors.text_muted)
-                                .into_element(palette),
+                                .into_element(palette).boxed(),
                         )
                         .divider(index != last_index)
                         .last_in_section(index == last_index)
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                     );
                 }
             }
-            column = column.push(items);
+            column = column.push(items.boxed());
 
             // Threads：线程相关设置（目前还没有可配置项，先如实说明）。
             let mut thread_items = iced::widget::column![].spacing(0);
             thread_items =
-                thread_items.push(SettingsSectionHeader::new("Threads").into_element(palette));
+                thread_items.push(SettingsSectionHeader::new("Threads").into_element(palette).boxed());
             thread_items = thread_items.push(muted_line(
                 "No thread settings yet. Defaults come from the agent you start a thread with.",
                 colors,
@@ -613,7 +613,7 @@ fn settings_page<'a>(
         Category::Connections => {
             let mut items = iced::widget::column![].spacing(0);
             items =
-                items.push(SettingsSectionHeader::new("Environments").into_element(palette));
+                items.push(SettingsSectionHeader::new("Environments").into_element(palette).boxed());
 
             if servers.is_empty() {
                 // 空列表：Zed 的项占位一样带 px_8 + pt_4 + pb_10。
@@ -624,7 +624,7 @@ fn settings_page<'a>(
                         )
                         .size(LabelSize::Small)
                         .color(colors.text_muted)
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                     )
                     .width(Fill)
                     .padding(iced::Padding {
@@ -643,7 +643,7 @@ fn settings_page<'a>(
                             Label::new("Connected")
                                 .size(LabelSize::Small)
                                 .color(colors.text_muted)
-                                .into_element(palette),
+                                .into_element(palette).boxed(),
                         );
                     } else {
                         control = control.push(
@@ -651,7 +651,7 @@ fn settings_page<'a>(
                                 "Connect",
                                 Some(Message::ServerConnect(server.server_id.clone())),
                             )
-                            .into_element(palette),
+                            .into_element(palette).boxed(),
                         );
                     }
                     control = control.push(
@@ -662,7 +662,7 @@ fn settings_page<'a>(
                         .icon_size(IconSize::Small)
                         .icon_color(colors.text_muted)
                         .shape(IconButtonShape::Square)
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                     );
 
                     // 第二行：host + 上次连上时的 server 版本号（对齐线程行的环境信息）。
@@ -671,24 +671,24 @@ fn settings_page<'a>(
                         None => server.host.clone(),
                     };
                     items = items.push(
-                        SettingItem::new(server.label.clone(), description, control.into())
+                        SettingItem::new(server.label.clone(), description, control.boxed())
                             .icon(crate::thread_status::server_icon(
                                 server.machine.as_deref(),
                             ))
                             .divider(index != last_index)
                             .last_in_section(index == last_index)
-                            .into_element(palette),
+                            .into_element(palette).boxed(),
                     );
                 }
             }
-            column = column.push(items);
+            column = column.push(items.boxed());
 
             // Sharing & access：这台 server 上「谁连过 / 谁还能连」。
             // 数据来自 `ClientList`，撤销走 `ClientRevoke`（server 随后断开该客户端）。
             // 与 Environments 同一种行样式：标题 + 描述 + 行尾操作。
             let mut sharing_items = iced::widget::column![].spacing(0);
             sharing_items = sharing_items
-                .push(SettingsSectionHeader::new("Sharing & Access").into_element(palette));
+                .push(SettingsSectionHeader::new("Sharing & Access").into_element(palette).boxed());
             if state.clients.is_empty() {
                 sharing_items = sharing_items.push(muted_line(
                     "No paired clients yet. Pair a device with the server's pairing code.",
@@ -703,12 +703,12 @@ fn settings_page<'a>(
                         Some(_) => Label::new("Revoked")
                             .size(LabelSize::Small)
                             .color(colors.text_muted)
-                            .into_element(palette),
+                            .into_element(palette).boxed(),
                         None => Button::new(
                             "Revoke",
                             Some(Message::ClientRevoke(client.client_id.clone())),
                         )
-                        .into_element(palette),
+                        .into_element(palette).boxed(),
                     };
                     let mut description = format!("{} · v{}", client.kind.label(), client.version);
                     if !client.peer.is_empty() {
@@ -721,7 +721,7 @@ fn settings_page<'a>(
                         SettingItem::new(client.label.clone(), description, control)
                             .divider(index != last_index)
                             .last_in_section(index == last_index)
-                            .into_element(palette),
+                            .into_element(palette).boxed(),
                     );
                 }
             }
@@ -731,7 +731,7 @@ fn settings_page<'a>(
             // 这个标题同时是 Connections 左侧树里的第三个子项。
             let mut network_items = iced::widget::column![].spacing(0);
             network_items =
-                network_items.push(SettingsSectionHeader::new("Network").into_element(palette));
+                network_items.push(SettingsSectionHeader::new("Network").into_element(palette).boxed());
             network_items = network_items.push(
                 SettingItem::new(
                     "Proxy",
@@ -741,16 +741,16 @@ fn settings_page<'a>(
                         "http://127.0.0.1:8080",
                         Message::ProxyInput,
                     )
-                    .into_element(palette),
+                    .into_element(palette).boxed(),
                 )
                 .last_in_section(true)
-                .into_element(palette),
+                .into_element(palette).boxed(),
             );
             column = column.push(network_items);
         }
     }
 
-    Scrollable::new(column).into_element(palette)
+    Scrollable::new(column).into_element(palette).boxed()
 }
 
 #[cfg(test)]
@@ -773,24 +773,24 @@ mod tests {
         assert_eq!(NAV[2].0, Category::Agents);
         assert_eq!(NAV[2].2, ["Providers", "Threads"]);
         // 每个分类都占 `expanded` 的一个槽位。
-        assert_eq!(NAV.len(), SettingsUi::new("standard".into(), String::new()).expanded.len());
+        assert_eq!(NAV.len(), SettingsUi::new("standard".boxed(), String::new()).expanded.len());
     }
 
     #[test]
     fn toggle_category_expands_and_search_forces_expanded() {
-        let mut ui = SettingsUi::new("standard".into(), String::new());
+        let mut ui = SettingsUi::new("standard".boxed(), String::new());
         assert!(!ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(!ui.is_expanded(Category::General));
-        ui.search = "Theme".into();
+        ui.search = "Theme".boxed();
         assert!(ui.is_expanded(Category::Appearance));
     }
 
     #[test]
     fn connections_category_uses_its_own_nav_slot() {
-        let mut ui = SettingsUi::new("standard".into(), String::new());
+        let mut ui = SettingsUi::new("standard".boxed(), String::new());
         ui.select_section(Category::Connections, 1);
         assert_eq!(ui.category, Category::Connections);
         assert!(matches!(
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn selecting_section_does_not_select_root() {
-        let mut ui = SettingsUi::new("standard".into(), String::new());
+        let mut ui = SettingsUi::new("standard".boxed(), String::new());
         ui.select_section(Category::Appearance, 0);
         assert_eq!(ui.category, Category::Appearance);
         assert!(matches!(

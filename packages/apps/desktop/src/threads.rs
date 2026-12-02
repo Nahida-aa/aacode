@@ -3,6 +3,7 @@
 //! 对应 Zed 的 agent 会话侧。面板外观在 `acp_ui` crate，这里只持有状态并
 //! 把消息翻译成对面板的更新或发给 server 的命令。
 
+use iced::widget::Widget;
 use std::collections::HashMap;
 use std::time::SystemTime;
 

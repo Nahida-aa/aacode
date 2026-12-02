@@ -492,7 +492,7 @@ impl App {
                     .map(AppMessage::Overlays),
             );
         }
-        stack.into()
+        stack.boxed()
     }
 }
 
@@ -520,7 +520,6 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 width: 0.0,
                 ..Default::default()
             },
-            icon: colors.icon_muted,
             placeholder: colors.text_placeholder,
             value: colors.text,
             selection: colors.text,
@@ -605,8 +604,8 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         }
         container(scrollable(rows))
             .width(Length::Fill)
-            .max_height(280.0)
-            .into()
+            .height(280.0)
+            .boxed()
     };
 
     // 3. 底部分隔线 + 按钮（Zed `sidebar_recent_projects.rs:393`）：
@@ -630,7 +629,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         ]
         .width(Length::Fill)
         .align_y(Alignment::Center);
-        ButtonLike::new(content)
+        ButtonLike::new(content.boxed())
             .on_press(message)
             .width(Length::Fill)
             // Zed footer `p_1p5`(6px) 的内缩：popover padding 已清零，
@@ -671,7 +670,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
 
     column![search_box, divider, recent, rule, buttons]
         .spacing(0)
-        .into()
+        .boxed()
 }
 
 /// 项目显示名（Zed `highlights_for_path` 的 file_name）：路径最后一段。
@@ -707,7 +706,7 @@ fn highlighted_project_name<'a>(
 ) -> Element<'a, AppMessage> {
     let query = query.trim();
     if query.is_empty() {
-        return text(name.to_owned()).size(14.0).into();
+        return text(name.to_owned()).size(14.0).boxed();
     }
     let lower_name = name.to_lowercase();
     let lower_query = query.to_lowercase();
@@ -728,7 +727,7 @@ fn highlighted_project_name<'a>(
     }
     iced::widget::text::Rich::with_spans(spans)
         .size(14.0)
-        .into()
+        .boxed()
 }
 
 /// picker 的提示行（空列表 / 未连接）：样式与 Zed 的空列表一致
@@ -743,7 +742,7 @@ fn recent_hint<'a>(message: &'a str, theme: &'a AppTheme) -> Element<'a, AppMess
             left: 8.0,
         })
         .width(Length::Fill)
-        .into()
+        .boxed()
 }
 
 /// Import Threads 浮层内容：左栏竖直 tabs（每行一个 provider）+ 右栏该 provider 的会话。
@@ -904,7 +903,7 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
         right
     ]
     .spacing(0)
-    .into()
+    .boxed()
 }
 
 fn connect_popover_content<'a>(host: &'a str, code: &'a str) -> Element<'a, AppMessage> {
@@ -934,7 +933,7 @@ fn connect_popover_content<'a>(host: &'a str, code: &'a str) -> Element<'a, AppM
     ]
     .spacing(8)
     .padding(12)
-    .into()
+    .boxed()
 }
 
 /// "New Thread In…" 菜单的覆盖层：主菜单 +（展开时）worktree 子菜单。
@@ -1002,7 +1001,7 @@ fn new_thread_menu_overlay<'a>(
         }
     }
 
-    stack.into()
+    stack.boxed()
 }
 
 /// 菜单主体 —— Zed `sidebar.rs:2825` 的 `ContextMenu::build`：
@@ -1030,7 +1029,7 @@ fn new_thread_menu_content<'a>(
     // iced 侧只内嵌了窗口控制那几枚 SVG（见 `aa_icons::IconName::svg_bytes`），
     // 所以勾选态和 `aa_ui_iced::ContextMenu` 一样用文本 ✓。
     let check: Option<Element<'_, AppMessage>> =
-        is_active.then(|| text("✓").size(13.0).color(colors.text_accent).into());
+        is_active.then(|| text("✓").size(13.0).color(colors.text_accent).boxed());
     let workspace = new_thread_menu_custom_entry(
         theme,
         new_thread_workspace_label(theme, project),
@@ -1052,7 +1051,7 @@ fn new_thread_menu_content<'a>(
     });
 
     // 子菜单触发器：Zed `menu.submenu(...)` —— 左侧文字、右侧 chevron，悬停即展开。
-    let chevron: Element<'_, AppMessage> = text("›").size(14.0).color(colors.text_muted).into();
+    let chevron: Element<'_, AppMessage> = text("›").size(14.0).color(colors.text_muted).boxed();
     let worktree = new_thread_menu_entry(
         theme,
         "Create New Worktree…",
@@ -1061,7 +1060,7 @@ fn new_thread_menu_content<'a>(
     );
     let worktree: Element<'_, AppMessage> = iced::widget::mouse_area(worktree)
         .on_enter(AppMessage::Overlays(Message::NewThreadMenuWorktreeHover))
-        .into();
+        .boxed();
 
     // Zed：这个 project group 没有 git 仓库时，分隔线和 worktree 子菜单整段不画
     // （`project.is_via_collab() || project.repositories(cx).is_empty()`）。
@@ -1069,7 +1068,7 @@ fn new_thread_menu_content<'a>(
     if repository.is_some() {
         items = items.push(separator).push(worktree);
     }
-    items.into()
+    items.boxed()
 }
 
 /// workspace 行的标签 —— Zed `workspace_menu_worktree_labels`：
@@ -1084,7 +1083,7 @@ fn new_thread_workspace_label<'a>(
 ) -> Element<'a, AppMessage> {
     let colors = theme.colors();
     let Some(project) = project else {
-        return text("").into();
+        return text("").boxed();
     };
     let label = workspace_menu_label(project);
     let mut content = row![].align_y(Alignment::Center).spacing(2.0);
@@ -1099,7 +1098,7 @@ fn new_thread_workspace_label<'a>(
             .push(text("/").size(14.0).color(colors.text_muted))
             .push(text(secondary).size(14.0).color(colors.text_muted));
     }
-    content.into()
+    content.boxed()
 }
 
 /// 菜单行标签的数据部分（不依赖 iced，方便单测）。
@@ -1165,7 +1164,7 @@ fn new_thread_worktree_content<'a>(
             AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(branch.clone())),
         ));
     }
-    items.into()
+    items.boxed()
 }
 
 /// 可作 base 的分支：默认分支在前，当前分支不同则追加；detached HEAD 不列。
@@ -1215,7 +1214,7 @@ fn worktree_dialog_content<'a>(
     ]
     .spacing(8)
     .padding(12)
-    .into()
+    .boxed()
 }
 
 /// 命名弹层输入框的 id（打开时用来聚焦）。
@@ -1232,7 +1231,7 @@ fn new_thread_menu_entry<'a>(
     on_press: AppMessage,
 ) -> Element<'a, AppMessage> {
     let colors = theme.colors();
-    let start: Element<'a, AppMessage> = text(label.to_owned()).size(14.0).color(colors.text).into();
+    let start: Element<'a, AppMessage> = text(label.to_owned()).size(14.0).color(colors.text).boxed();
     new_thread_menu_custom_entry(theme, start, end, on_press)
 }
 
@@ -1265,7 +1264,7 @@ fn new_thread_menu_custom_entry<'a>(
             background: hovered.then(|| iced::Background::Color(colors.ghost_element_hover)),
             text_color: colors.text,
             border: iced::Border {
-                radius: 4.0.into(),
+                radius: 4.0.boxed(),
                 ..iced::Border::default()
             },
             shadow: iced::Shadow::default(),
@@ -1273,7 +1272,7 @@ fn new_thread_menu_custom_entry<'a>(
         }
     })
     .on_press(on_press)
-    .into()
+    .boxed()
 }
 
 /// 菜单浮层本体：Zed `elevation_2`（elevated 底色 + border_variant 1px + 圆角 + 阴影）
@@ -1291,7 +1290,7 @@ fn new_thread_menu_surface<'a>(
             border: iced::Border {
                 color: colors.border_variant,
                 width: 1.0,
-                radius: 6.0.into(),
+                radius: 6.0.boxed(),
             },
             shadow: iced::Shadow {
                 offset: iced::Vector::new(0.0, 4.0),
@@ -1300,7 +1299,7 @@ fn new_thread_menu_surface<'a>(
             },
             ..container::Style::default()
         })
-        .into()
+        .boxed()
 }
 
 /// 把菜单推到 (x, y)：外层 Fill + 对齐 + 单侧 padding（iced 没有绝对定位）。
@@ -1316,7 +1315,7 @@ fn positioned_new_thread_menu<'a>(
         .align_x(align_x)
         .align_y(Alignment::Start)
         .padding(padding)
-        .into()
+        .boxed()
 }
 
 /// 测试用：一个项目（仓库摘要正常由 server 下发，这里直接构造）。
@@ -1331,7 +1330,7 @@ pub(crate) fn test_project(
         id: id.to_owned(),
         path: root.clone(),
         title: title.to_owned(),
-        created_at: "0".into(),
+        created_at: "0".boxed(),
         repository: repository.map(|branch| aacode_contracts::RepositorySummary {
             root: root.clone(),
             default_branch: branch.to_owned(),
@@ -1387,7 +1386,7 @@ mod tests {
         let (mut app, _) = App::boot();
         app.chrome.last_cursor = Some(iced::Point::new(40.0, 50.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".into()),
+            crate::threads::Message::NewThreadInProject("p1".boxed()),
         ));
         let menu = app.overlays.new_thread_menu.as_ref().expect("菜单应打开");
         assert_eq!(menu.project_id, "p1");
@@ -1417,10 +1416,10 @@ mod tests {
         app.projects
             .list
             .push(test_project("p1", "tmp-project", Some("main")));
-        app.projects.current = Some("p1".into());
+        app.projects.current = Some("p1".boxed());
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".into()),
+            crate::threads::Message::NewThreadInProject("p1".boxed()),
         ));
         assert!(
             app.overlays
@@ -1455,7 +1454,7 @@ mod tests {
 
         // 点 `Based on main`：关菜单、打开命名弹层。
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(
-            "main".into(),
+            "main".boxed(),
         )));
         assert!(app.overlays.new_thread_menu.is_none(), "选完 base 应关菜单");
         let dialog = app
@@ -1479,18 +1478,18 @@ mod tests {
         use aacode_contracts::{Project, RepositorySummary};
 
         let project = |path: &str, repository: Option<RepositorySummary>| Project {
-            id: "p1".into(),
-            path: path.into(),
-            title: "标题".into(),
-            created_at: "0".into(),
+            id: "p1".boxed(),
+            path: path.boxed(),
+            title: "标题".boxed(),
+            created_at: "0".boxed(),
             repository,
             opened: true,
         };
         let repo = |root: &str, linked: bool| {
             Some(RepositorySummary {
-                root: root.into(),
-                default_branch: "main".into(),
-                current_branch: "main".into(),
+                root: root.boxed(),
+                default_branch: "main".boxed(),
+                current_branch: "main".boxed(),
                 is_linked_worktree: linked,
             })
         };
@@ -1530,14 +1529,14 @@ mod tests {
         app.projects
             .list
             .push(test_project("p1", "tmp-project", Some("main")));
-        app.projects.current = Some("p1".into());
+        app.projects.current = Some("p1".boxed());
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".into()),
+            crate::threads::Message::NewThreadInProject("p1".boxed()),
         ));
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeHover));
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(
-            "main".into(),
+            "main".boxed(),
         )));
 
         // 空名字：报错但弹层留着，方便接着输入。
@@ -1547,7 +1546,7 @@ mod tests {
 
         // 有名字但没有 server：同样留在弹层里报错（路径只能在 server 侧解释）。
         let _ = app.update(AppMessage::Overlays(Message::WorktreeNameChanged(
-            "nimble-sky".into(),
+            "nimble-sky".boxed(),
         )));
         {
             // 目标目录提示跟着输入变化（`<仓库父目录>/worktrees/<仓库名>/<name>`）。
@@ -1573,7 +1572,7 @@ mod tests {
             .push(test_project("p1", "plain-project", None));
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".into()),
+            crate::threads::Message::NewThreadInProject("p1".boxed()),
         ));
 
         {

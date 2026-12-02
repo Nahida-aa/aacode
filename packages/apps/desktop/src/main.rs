@@ -3,6 +3,7 @@
 //! 这里只留进程入口、iced `Program` 适配与设置文件路径；应用状态与消息分发在
 //! [`app`]，窗口壳在 [`chrome`]，各业务模块各自持有自己的状态。
 
+use iced::widget::Widget;
 use iced::{Element, Task, window};
 
 mod app;

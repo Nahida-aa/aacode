@@ -5,6 +5,7 @@
 //! 拉起子进程时通过 `AACODE_HOME` 传下去，两端共用同一份 settings / server_id / 引导文件。
 //! 同一个 home 只允许一个 server：由 server 侧的 flock 保证，这里只负责给出处置提示。
 
+use iced::widget::Widget;
 use std::path::PathBuf;
 
 use aacode_contracts::LocalBootstrap;

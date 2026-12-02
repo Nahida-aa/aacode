@@ -9,6 +9,7 @@
 //! Delta 里文件、diff、子会话都是"在对话旁边打开的标签页"，可再 split；
 //! 第一版只引入这个区域与打开/关闭状态，不塞未经确认的 UI 内容。
 
+use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{IconButton, IconSize};
 use iced::{Element, Length};

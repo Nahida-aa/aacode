@@ -11,6 +11,7 @@ use aa_ui_iced::{
     model_picker,
 };
 use iced::widget::text_editor;
+use iced::widget::Widget;
 use iced::{Element, Length};
 
 /// 上下文用量（UI 层简单结构，由宿主从 ThreadEntry::Usage 转换而来）。
@@ -900,7 +901,7 @@ impl AgentPanel {
                             bottom: 0.0,
                             left: viewport_width * 0.2,
                         })
-                        .into()
+                        .boxed()
                 }
                 ChatEntry::Assistant(text) => iced::widget::container(
                     iced::widget::text(text.clone())
@@ -916,7 +917,7 @@ impl AgentPanel {
                     left: 4.0,
                 })
                 .id(iced::widget::Id::from("aacode-assistant-message"))
-                .into(),
+                .boxed(),
                 ChatEntry::ToolCall { title, status } => iced::widget::container(
                     iced::widget::row![
                         iced::widget::text("⚙").size(12).color(colors.icon_muted),
@@ -933,7 +934,7 @@ impl AgentPanel {
                     bottom: 2.0,
                     left: 16.0,
                 })
-                .into(),
+                .boxed(),
                 ChatEntry::System(text) => iced::widget::container(
                     iced::widget::text(text.clone()).size(12).color(colors.text_muted),
                 )
@@ -944,7 +945,7 @@ impl AgentPanel {
                     bottom: 2.0,
                     left: 16.0,
                 })
-                .into(),
+                .boxed(),
             }))
             .spacing(12)
             .padding([16, 20]),
@@ -1012,7 +1013,7 @@ impl AgentPanel {
                 .on_enter(Message::HoverExpand(true))
                 .on_exit(Message::HoverExpand(false)),
             )
-            .id("aacode-expand"),
+            .id("aacode-expand").boxed(),
         ]
         .align_y(iced::Alignment::Start);
 
@@ -1042,7 +1043,7 @@ impl AgentPanel {
                 )
                 .into_element(theme)
             )
-            .id("aacode-plus"),
+            .id("aacode-plus").boxed(),
             iced::widget::container({
                 let follow = IconButton::new(
                     aa_icons::IconName::Crosshair,
@@ -1071,7 +1072,7 @@ impl AgentPanel {
                         .into_element(theme)
                 }
             })
-            .id("aacode-follow"),
+            .id("aacode-follow").boxed(),
         ];
         // Zed 左组 response controls 顺序：Fast Mode → Thought Level。
         // Fast Mode 来自 ACP category=speed 的 boolean option；只有 agent 声明了才渲染。
@@ -1102,7 +1103,7 @@ impl AgentPanel {
                     )
                     .into_element(theme),
                 )
-                .id("aacode-fast-mode"),
+                .id("aacode-fast-mode").boxed(),
             );
         }
         // Zed 的 thought_level 是左组 response control：仅当前模型声明了档位时才渲染。
@@ -1135,7 +1136,7 @@ impl AgentPanel {
                     )
                     .into_element(theme),
                 )
-                .id("aacode-thought-level"),
+                .id("aacode-thought-level").boxed(),
             );
         }
         // Mode selector：agent 声明了 category=mode 的 select option 才渲染。
@@ -1167,7 +1168,7 @@ impl AgentPanel {
                     )
                     .into_element(theme),
                 )
-                .id("aacode-mode"),
+                .id("aacode-mode").boxed(),
             );
         }
         let left_actions = left_actions.spacing(2);
@@ -1185,7 +1186,7 @@ impl AgentPanel {
                     right: 4.0,
                     ..Default::default()
                 })
-                .id("aacode-activity"),
+                .id("aacode-activity").boxed(),
             );
         }
         if let Some(usage) = &self.usage {
@@ -1216,7 +1217,7 @@ impl AgentPanel {
             );
             right_actions = right_actions.push(
                 iced::widget::container(Tooltip::new(ring, tip).into_element(theme))
-                    .id("aacode-usage"),
+                    .id("aacode-usage").boxed(),
             );
         }
         // overflow：agent 上报了未被 4 类专用控件识别的 Boolean/Select option 才显示。
@@ -1236,7 +1237,7 @@ impl AgentPanel {
                     )
                     .into_element(theme),
                 )
-                .id("aacode-overflow"),
+                .id("aacode-overflow").boxed(),
             );
         }
         // 模型按钮始终显示：未连上 server / 没有模型信息时 self.model 保持初值
@@ -1261,7 +1262,7 @@ impl AgentPanel {
                 )
                 .into_element(theme),
             )
-            .id("aacode-model"),
+            .id("aacode-model").boxed(),
         );
         let send_icon = if stop_generation {
             aa_icons::IconName::Stop
@@ -1295,7 +1296,7 @@ impl AgentPanel {
                 .key_binding("Enter")
                 .into_element(theme)
             )
-            .id("aacode-send"),
+            .id("aacode-send").boxed(),
         );
         let right_actions = right_actions
             // Zed 动作行右组 gap_1 = 4px（模型按钮 ↔ 发送按钮）。
@@ -1307,10 +1308,10 @@ impl AgentPanel {
         ];
         let editor_row = iced::widget::container(editor_row)
             .width(Length::Fill)
-            .id("aacode-editor-row");
+            .id("aacode-editor-row").boxed();
         let action_row = iced::widget::container(action_row)
             .width(Length::Fill)
-            .id("aacode-action-row");
+            .id("aacode-action-row").boxed();
         let composer_strip = iced::widget::container(
             iced::widget::container(
                 // 展开按钮在编辑器行右上，发送在动作行右下——同一右边缘；
@@ -1361,7 +1362,7 @@ impl AgentPanel {
             background: Some(iced::Background::Color(colors.panel_background)),
             ..iced::widget::container::Style::default()
         })
-        .into();
+        .boxed();
 
         let mut layers: Vec<Element<'a, Message>> = vec![content];
         // Zed 的 PopoverMenu(ContextMenu)：自定义 Overlay 在布局阶段测量内容
@@ -1425,7 +1426,7 @@ impl AgentPanel {
         if layers.len() == 1 {
             layers.pop().unwrap()
         } else {
-            iced::widget::Stack::with_children(layers).into()
+            iced::widget::Stack::with_children(layers).boxed()
         }
     }
 }

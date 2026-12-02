@@ -9,6 +9,7 @@
 use aa_theme_iced::Theme as AppTheme;
 
 use iced::{Element, Length};
+use iced::widget::Widget;
 
 /// 侧边栏与主区之间拖拽手柄的宽度（Zed `SIDEBAR_RESIZE_HANDLE_SIZE` 同值）。
 pub const SIDEBAR_RESIZE_HANDLE_SIZE: f32 = 6.0;
@@ -141,7 +142,7 @@ pub struct SidebarViews<'a, Message> {
 impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
     /// 只渲染两侧侧边栏（不拼主区），让宿主决定标题栏与它们的层级。
     #[allow(clippy::too_many_arguments)]
-    pub fn sidebar_views<'a, Message: Clone + 'a>(
+    pub fn sidebar_views<'a, Message: Clone + 'a + 'static>(
         &'a self,
         theme: &'a AppTheme,
         button_layout: &'a aa_ui_iced::WindowButtonLayout,
@@ -149,7 +150,11 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         map_right: impl Fn(R::Message) -> Message + 'a,
         map_left_controls: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> L::Message>,
         map_right_controls: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> R::Message>,
-    ) -> SidebarViews<'a, Message> {
+    ) -> SidebarViews<'a, Message>
+    where
+        L::Message: 'a,
+        R::Message: 'a,
+    {
         let left = if self.is_open(SidebarSide::Left) {
             let sidebar = self.left.as_ref().expect("is_open 已确认存在");
             let content = sidebar
@@ -159,7 +164,7 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
                 iced::widget::container(content)
                     .width(sidebar.width())
                     .height(Length::Fill)
-                    .into(),
+                    .boxed(),
             )
         } else {
             None
@@ -173,7 +178,7 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
                 iced::widget::container(content)
                     .width(sidebar.width())
                     .height(Length::Fill)
-                    .into(),
+                    .boxed(),
             )
         } else {
             None

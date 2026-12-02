@@ -4,6 +4,7 @@
 //! 和 [`Chrome::button_layout`](crate::chrome::Chrome)。设置界面只读它们、只发消息，
 //! 不再各存一份。
 
+use iced::widget::Widget;
 use iced::{Task, window};
 
 use crate::app::{App, Message as AppMessage};

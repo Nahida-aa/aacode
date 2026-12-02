@@ -5,6 +5,7 @@
 //! （guest 消息）和 `limited`（用量限额）暂时没有数据源，但枚举保留，
 //! 方便后续接上。
 
+use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use iced::Color;
 use std::time::SystemTime;
