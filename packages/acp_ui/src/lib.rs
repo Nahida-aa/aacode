@@ -13,6 +13,7 @@ use aa_ui_iced::{
 use iced::widget::text_editor;
 use iced::widget::Widget;
 use iced::{Element, Length};
+use std::path::PathBuf;
 
 /// 菜单 trigger 的 tooltip：菜单打开时不挂，对齐 Zed
 /// `PopoverMenu::trigger_with_tooltip` 的 `.when(!open, |t| t.tooltip(...))`
@@ -265,6 +266,8 @@ pub struct AgentPanel {
     /// 当前 agent 的名字与图标，显示在模型按钮左侧 / 分组菜单里。
     agent_name: Option<String>,
     agent_icon: Option<aa_icons::IconName>,
+    /// ACP Registry 品牌图标的本地 SVG 路径（有值时优先于 agent_icon）。
+    agent_icon_svg: Option<PathBuf>,
     /// 当前选中的模型 id，用于发送 ConfigOptionSelect。
     selected_model_id: Option<String>,
     /// 跨 agent 的待定选择（仅客户端草稿）：选中不通知 server，发送时由宿主新建线程。
@@ -322,6 +325,7 @@ impl AgentPanel {
             model: "Select a Model".to_owned(),
             agent_name: None,
             agent_icon: None,
+            agent_icon_svg: None,
             selected_model_id: None,
             pending_agent: None,
             pending_model: None,
@@ -373,9 +377,20 @@ impl AgentPanel {
         self.rebuild_picker();
     }
 
+    /// 当前 agent 名字（宿主按此匹配下载完成的品牌图标）。
+    pub fn agent_name(&self) -> Option<&str> {
+        self.agent_name.as_deref()
+    }
+
     /// 设置当前 agent 的图标（模型按钮左侧显示）。
     pub fn set_agent_icon(&mut self, icon: Option<aa_icons::IconName>) {
         self.agent_icon = icon;
+        self.rebuild_picker();
+    }
+
+    /// 设置 ACP Registry 品牌图标的本地 SVG 路径；Some 时优先于 agent_icon。
+    pub fn set_agent_icon_svg(&mut self, path: Option<PathBuf>) {
+        self.agent_icon_svg = path;
         self.rebuild_picker();
     }
 
@@ -1293,11 +1308,15 @@ impl AgentPanel {
                         Some(Message::ToggleModelMenu),
                     )
                     .end_icon(aa_icons::IconName::ChevronDown);
-                    // 模型按钮左侧显示当前 agent 图标（品牌图标或通用 fallback）。
-                    match self.agent_icon {
-                        Some(icon) => button.start_icon(icon).into_element(theme),
-                        None => button.into_element(theme),
-                    }
+                    // 模型按钮左侧：ACP Registry 品牌 SVG 优先，其次内嵌 IconName。
+                    let button = if let Some(path) = &self.agent_icon_svg {
+                        button.start_svg(iced::widget::svg::Handle::from_path(path))
+                    } else if let Some(icon) = self.agent_icon {
+                        button.start_icon(icon)
+                    } else {
+                        button
+                    };
+                    button.into_element(theme)
                 },
                 "Change Model",
                 model_menu_open,
