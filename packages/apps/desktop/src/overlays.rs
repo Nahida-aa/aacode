@@ -582,6 +582,14 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 // Zed render_match：列表项显示 file_name（项目名）+ 搜索命中高亮；
                 // 完整路径只在 tooltip meta。ListItem.inset(true) + Sparse =
                 // 左右 6px、上下 4px，所以 padding([4,6]) + height 28。
+                //
+                // 不画 Zed 的项目位置图标（Screen/Server/Linux/Box）：Zed 的
+                // `icon_for_remote_connection` 依赖 SerializedWorkspaceLocation
+                // （Local/Ssh/Wsl/Docker），而 aacode 的一个连接对应一台 server，
+                // Project 结构没有 location 字段，所有项目都在那台 server 的文件
+                // 系统上；本地/远程只体现在「怎么连到 server」（ConnectionTarget），
+                // 不是 per-project 属性。因此这里没有图标可显示，是刻意的省略。
+                //
                 // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
                 // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
                 // 是 iced 内置 tooltip 锚在元素上方的另一套。
