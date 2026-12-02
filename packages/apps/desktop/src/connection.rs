@@ -458,13 +458,15 @@ impl App {
             }
             Outcome::ThreadEvent { thread_id, event } => self.apply_thread_event(thread_id, event),
             Outcome::ServerConfigChanged { agents, settings } => {
+                let mut icon_task = Task::none();
                 if agents {
                     self.apply_agents();
+                    icon_task = self.agent_icon_download_task();
                 }
                 if settings {
                     self.apply_settings();
                 }
-                self.persist_server_config_cache()
+                Task::batch([self.persist_server_config_cache(), icon_task])
             }
         }
     }
@@ -846,6 +848,31 @@ impl App {
                 self.sessions.selected_agent.as_deref().unwrap_or("无")
             )
         };
+    }
+
+    /// 给所有 registry agent 补下载品牌图标（已缓存跳过）；下载完成走
+    /// [`Message::AgentIconDownloaded`]，设置页/线程按钮随即从本地 SVG 渲染。
+    pub(crate) fn agent_icon_download_task(&self) -> Task<AppMessage> {
+        let mut tasks = Vec::new();
+        for agent in self.projection.server_config().agents() {
+            if agent.source != acp_types::AgentSource::Registry || agent.agent_id.is_empty() {
+                continue;
+            }
+            if crate::acp_registry_icon::cached_icon(&agent.agent_id).is_some() {
+                continue;
+            }
+            let name = agent.name.clone();
+            tasks.push(Task::perform(
+                crate::acp_registry_icon::download_icon(agent.agent_id.clone()),
+                move |path| {
+                    AppMessage::Connection(Message::AgentIconDownloaded {
+                        agent: name.clone(),
+                        path,
+                    })
+                },
+            ));
+        }
+        Task::batch(tasks)
     }
 
     /// 能力探测结果：模型列表 + 每个模型专属的思考等级。

@@ -583,19 +583,31 @@ fn settings_page<'a>(
                     if let Some(detail) = &agent.status_detail {
                         description = format!("{description}  ·  {detail}");
                     }
+                    let mut item = SettingItem::new(
+                        agent.label.clone().unwrap_or_else(|| agent.name.clone()),
+                        description,
+                        Label::new(agent_status_label(agent.status))
+                            .size(LabelSize::Small)
+                            .color(colors.text_muted)
+                            .into_element(palette)
+                            .boxed(),
+                    );
+                    // registry agent：已下载的真实 SVG 优先，未下载/失败回退品牌或通用 glyph；
+                    // 自定义 ACP 一律通用 glyph（与 t3code/Zed 一致，不猜品牌）。
+                    item = match (
+                        agent.source,
+                        crate::acp_registry_icon::cached_icon(&agent.agent_id),
+                    ) {
+                        (acp_types::AgentSource::Registry, Some(path)) => {
+                            item.icon_svg(iced::widget::svg::Handle::from_path(path))
+                        }
+                        _ => item.icon(crate::thread_status::agent_descriptor_icon(agent)),
+                    };
                     items = items.push(
-                        SettingItem::new(
-                            agent.label.clone().unwrap_or_else(|| agent.name.clone()),
-                            description,
-                            Label::new(agent_status_label(agent.status))
-                                .size(LabelSize::Small)
-                                .color(colors.text_muted)
-                                .into_element(palette).boxed(),
-                        )
-                        .icon(crate::thread_status::agent_descriptor_icon(agent))
-                        .divider(index != last_index)
-                        .last_in_section(index == last_index)
-                        .into_element(palette).boxed(),
+                        item.divider(index != last_index)
+                            .last_in_section(index == last_index)
+                            .into_element(palette)
+                            .boxed(),
                     );
                 }
             }

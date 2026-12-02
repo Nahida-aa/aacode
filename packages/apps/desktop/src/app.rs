@@ -291,8 +291,8 @@ impl App {
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
         let mut restore = Task::none();
         if app.projection.shell().is_loaded() {
-            restore = app.sync_shell_ui();
             app.apply_agents();
+            restore = Task::batch([app.sync_shell_ui(), app.agent_icon_download_task()]);
             app.connection.status = format!(
                 "显示本地缓存 · {}",
                 app.connection.connected_host
