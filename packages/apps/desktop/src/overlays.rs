@@ -542,6 +542,11 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         .map(|project| project.id.as_str())
         .collect();
     let query = search.trim().to_lowercase();
+    let has_candidates = app
+        .projects
+        .recent
+        .iter()
+        .any(|project| !open_ids.contains(project.id.as_str()));
     let recent: Vec<&aacode_contracts::Project> = app
         .projects
         .recent
@@ -558,26 +563,27 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         // 这里直接说清楚原因，别让用户点开目录框才被拒。
         recent_hint("Connect to a server to open projects", theme)
     } else if recent.is_empty() {
-        recent_hint("Recently opened projects will show up here", theme)
+        // Zed `no_matches_text`：有候选但搜索无结果显示 "No matches"；
+        // 完全没有 recent 项目时才显示 "Recently opened projects will show up here"。
+        if has_candidates && !query.is_empty() {
+            recent_hint("No matches", theme)
+        } else {
+            recent_hint("Recently opened projects will show up here", theme)
+        }
     } else {
         let mut rows = column![].spacing(0);
         for project in recent {
             rows = rows.push(
-                // 一行一个项目：标题 + 路径（path 提示是 server 设备上的绝对路径）。
-                ButtonLike::new(
-                    column![
-                        text(project.title.clone()).size(14.0),
-                        text(project.path.clone())
-                            .size(11.0)
-                            .color(colors.text_muted),
-                    ]
-                    .spacing(1),
-                )
-                .on_press(AppMessage::Overlays(Message::OpenRecentProject(
-                    project.path.clone(),
-                )))
-                .width(Length::Fill)
-                .into_element(theme),
+                // Zed render_match：单行路径 + 搜索命中高亮；ListItem.inset(true)
+                // + Sparse = 左右 6px、上下 4px，所以 padding([4,6]) + height 28。
+                ButtonLike::new(highlighted_path(&project.path, &query, colors))
+                    .on_press(AppMessage::Overlays(Message::OpenRecentProject(
+                        project.path.clone(),
+                    )))
+                    .width(Length::Fill)
+                    .padding([4.0, 6.0])
+                    .height(Length::Fixed(28.0))
+                    .into_element(theme),
             );
         }
         container(scrollable(rows))
@@ -641,6 +647,43 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
 
     column![search_box, divider, recent, rule, buttons]
         .spacing(0)
+        .into()
+}
+
+/// 单行路径 + 搜索命中高亮 —— 对应 Zed `HighlightedLabel`
+///（`picker/src/highlighted_label.rs:219-237`：只把命中字符改 `text_accent` 前景色，
+/// 无背景/加粗，单行截断）。
+///
+/// `match_indices` 给出 UTF-8 字节下标；这里按小写后的 path 匹配，
+/// 再用同样的字节区间切原 path（路径为 ASCII 时字节长度不变）。
+fn highlighted_path<'a>(
+    path: &str,
+    query: &str,
+    colors: &aa_theme_iced::Colors,
+) -> Element<'a, AppMessage> {
+    let query = query.trim();
+    if query.is_empty() {
+        return text(path.to_owned()).size(14.0).into();
+    }
+    let lower_path = path.to_lowercase();
+    let lower_query = query.to_lowercase();
+    let mut spans: Vec<iced::widget::text::Span<'a>> = Vec::new();
+    let mut cursor = 0usize;
+    for (start, _) in lower_path.match_indices(&lower_query) {
+        if start > cursor {
+            spans.push(iced::widget::text::Span::new(path[cursor..start].to_owned()));
+        }
+        spans.push(
+            iced::widget::text::Span::new(path[start..start + lower_query.len()].to_owned())
+                .color(colors.text_accent),
+        );
+        cursor = start + lower_query.len();
+    }
+    if cursor < path.len() {
+        spans.push(iced::widget::text::Span::new(path[cursor..].to_owned()));
+    }
+    iced::widget::text::Rich::with_spans(spans)
+        .size(14.0)
         .into()
 }
 
