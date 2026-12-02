@@ -7,7 +7,7 @@
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     ModelPickerMessage, ModelPickerRow, ModelPickerState, ModelPickerTab,
-    ModelPickerTabItem, PopoverAnchor, PopoverMenuBase, Tooltip, model_picker,
+    ModelPickerTabItem, PopoverAnchor, PopoverMenu, Tooltip, model_picker,
 };
 use iced::Point;
 
@@ -123,41 +123,30 @@ impl ModelSelectorPopover {
         }
     }
 
-    /// 包装 trigger：菜单打开时不挂 tooltip（光标仍在按钮上，CursorTooltip
-    /// 会保持 Open），与 Zed `trigger_with_tooltip` 的 when(!open) 一致。
-    /// 按钮本身（label/icon/SVG/on_press）由宿主构造后传入。
-    pub fn view_trigger<'a, Message: Clone + 'a>(
+    /// 渲染 trigger + 元素锚定浮层（单一 Element）。
+    /// `build_trigger` 由宿主构造按钮本体（label/icon/SVG/on_press），
+    /// 这里负责 tooltip（菜单打开时不挂）与浮层定位。
+    pub fn view<'a, Message: Clone + 'a>(
         &'a self,
-        trigger: impl Into<iced::Element<'a, Message>>,
+        build_trigger: impl FnOnce() -> iced::Element<'a, Message>,
         label: &'static str,
-        theme: &'a AppTheme,
-    ) -> iced::Element<'a, Message> {
-        let trigger = trigger.into();
-        if self.is_open() {
-            trigger
-        } else {
-            Tooltip::new(trigger, label).into_element(theme)
-        }
-    }
-
-    /// 渲染覆盖层（菜单打开时）；`on_message` 把 ModelPickerMessage 转成宿主 Message。
-    pub fn view_overlay<'a, Message: Clone + 'a>(
-        &'a self,
         theme: &'a AppTheme,
         on_message: impl Fn(ModelPickerMessage) -> Message + 'a,
         on_dismiss: Message,
-    ) -> Option<iced::Element<'a, Message>> {
-        let state = self.state.as_ref()?;
-        // PopoverMenuBase::widget_chrome 提供浮层外观（背景/边框/阴影），
-        // 对齐 Zed Picker 的 elevation_3。
-        Some(
-            PopoverMenuBase::new(
-                self.anchor,
-                model_picker(state, &self.tabs, &self.rows, theme, on_message),
-            )
+    ) -> iced::Element<'a, Message> {
+        // tooltip 必须包在 trigger 内侧（CursorTooltip 非 hover 不转发子 overlay）。
+        let trigger = build_trigger();
+        let trigger = if self.is_open() {
+            trigger
+        } else {
+            Tooltip::new(trigger, label).into_element(theme)
+        };
+        let menu_content = self.state.as_ref().map(|state| {
+            model_picker(state, &self.tabs, &self.rows, theme, on_message)
+        });
+        PopoverMenu::new_optional(trigger, menu_content)
             .anchor(PopoverAnchor::BottomRight)
             .offset(iced::Vector::new(0.0, -2.0))
-            .widget_chrome(theme, on_dismiss),
-        )
+            .widget_chrome(theme, on_dismiss)
     }
 }

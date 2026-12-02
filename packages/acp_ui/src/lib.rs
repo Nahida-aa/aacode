@@ -734,7 +734,7 @@ impl AgentPanel {
                     .find(|m| Some(&m.value) == self.selected_model_id.as_ref())
                     .map(|m| m.thought_levels.clone())
                     .unwrap_or_default();
-                let mut menu = ContextMenu::new(self.menu_anchor).header("Change Thinking Effort");
+                let mut menu = ContextMenu::new(iced::Point::ORIGIN).header("Change Thinking Effort");
                 for level in &levels {
                     menu = menu.entry(
                         ContextMenuEntry::new(level.clone())
@@ -759,7 +759,7 @@ impl AgentPanel {
                     self.mode_menu = None;
                     return None;
                 }
-                let mut menu = ContextMenu::new(self.menu_anchor);
+                let mut menu = ContextMenu::new(iced::Point::ORIGIN);
                 for (value, name) in self.modes.clone() {
                     menu = menu.entry(
                         ContextMenuEntry::new(name)
@@ -790,7 +790,7 @@ impl AgentPanel {
                     self.overflow_menu = None;
                     return None;
                 }
-                let mut menu = ContextMenu::new(self.menu_anchor).header("Agent Options");
+                let mut menu = ContextMenu::new(iced::Point::ORIGIN).header("Agent Options");
                 for option in &self.unknown_options {
                     let entry = match option.kind {
                         UiConfigOptionKind::Boolean if option.current_bool.is_some() => {
@@ -1208,17 +1208,24 @@ impl AgentPanel {
             } else {
                 aa_icons::IconName::ChevronDown
             };
+            let menu_content = self.mode_menu.as_ref().map(|menu| menu.element(theme));
+            let trigger = menu_trigger_tooltip(
+                Button::new(label, Some(Message::ToggleModeMenu))
+                    .end_icon(chevron)
+                    .selected(menu_open)
+                    .into_element(theme),
+                "Change Mode",
+                menu_open,
+                theme,
+            );
+            let popover = aa_ui_iced::PopoverMenu::new_optional(trigger, menu_content)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .widget(Message::DismissModeMenu);
             left_actions = left_actions.push(
-                iced::widget::container(menu_trigger_tooltip(
-                    Button::new(label, Some(Message::ToggleModeMenu))
-                        .end_icon(chevron)
-                        .selected(menu_open)
-                        .into_element(theme),
-                    "Change Mode",
-                    menu_open,
-                    theme,
-                ))
-                .id("aacode-mode").boxed(),
+                iced::widget::container(popover)
+                    .id("aacode-mode")
+                    .boxed(),
             );
         }
         let left_actions = left_actions.spacing(2);
@@ -1276,50 +1283,75 @@ impl AgentPanel {
                 || (option.kind == UiConfigOptionKind::Select
                     && !option.select_values.is_empty())
         }) {
+            let menu_content = self
+                .overflow_menu
+                .as_ref()
+                .map(|menu| menu.element(theme));
+            let trigger = menu_trigger_tooltip(
+                IconButton::new(aa_icons::IconName::Filter, Some(Message::ToggleOverflowMenu))
+                    .icon_size(IconSize::Small)
+                    .icon_color(colors.text_muted)
+                    .into_element(theme),
+                "Agent Options",
+                self.overflow_menu.is_some(),
+                theme,
+            );
+            let popover = aa_ui_iced::PopoverMenu::new_optional(trigger, menu_content)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomRight)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .widget(Message::DismissOverflowMenu);
             right_actions = right_actions.push(
-                iced::widget::container(menu_trigger_tooltip(
-                    IconButton::new(aa_icons::IconName::Filter, Some(Message::ToggleOverflowMenu))
-                        .icon_size(IconSize::Small)
-                        .icon_color(colors.text_muted)
-                        .into_element(theme),
-                    "Agent Options",
-                    self.overflow_menu.is_some(),
-                    theme,
-                ))
-                .id("aacode-overflow").boxed(),
+                iced::widget::container(popover)
+                    .id("aacode-overflow")
+                    .boxed(),
             );
         }
         // 模型按钮始终显示：未连上 server / 没有模型信息时 self.model 保持初值
         // "Select a Model"（对齐 t3code ComposerModelControl 的 "Choose model"），
         // 点开菜单显示 "No models reported"。
         let model_menu_open = self.model_selector.is_open();
-        right_actions = right_actions.push(
-            iced::widget::container(self.model_selector.view_trigger(
-                {
-                    let button = Button::new(
-                        self.model.clone(),
-                        Some(Message::ToggleModelMenu),
-                    );
-                    // 展开时 ChevronUp / 收起时 ChevronDown，对齐 Zed。
-                    let button = button.end_icon(if model_menu_open {
-                        aa_icons::IconName::ChevronUp
-                    } else {
-                        aa_icons::IconName::ChevronDown
-                    });
-                    // 模型按钮左侧：ACP Registry 品牌 SVG 优先，其次内嵌 IconName。
-                    let button = if let Some(path) = &self.agent_icon_svg {
-                        button.start_svg(iced::widget::svg::Handle::from_path(path))
-                    } else if let Some(icon) = self.agent_icon {
-                        button.start_icon(icon)
-                    } else {
-                        button
-                    };
-                    button.into_element(theme)
+        // 先克隆按钮所需字段，避免与 self.model_selector 的借用冲突。
+        let model_label = self.model.clone();
+        let agent_icon_svg = self.agent_icon_svg.clone();
+        let agent_icon = self.agent_icon;
+        let model_view = self.model_selector.view(
+            || {
+                let button = Button::new(model_label, Some(Message::ToggleModelMenu));
+                // 展开时 ChevronUp / 收起时 ChevronDown，对齐 Zed。
+                let button = button.end_icon(if model_menu_open {
+                    aa_icons::IconName::ChevronUp
+                } else {
+                    aa_icons::IconName::ChevronDown
+                });
+                // 模型按钮左侧：ACP Registry 品牌 SVG 优先，其次内嵌 IconName。
+                let button = if let Some(path) = &agent_icon_svg {
+                    button.start_svg(iced::widget::svg::Handle::from_path(path))
+                } else if let Some(icon) = agent_icon {
+                    button.start_icon(icon)
+                } else {
+                    button
+                };
+                button.into_element(theme)
+            },
+            "Change Model",
+            theme,
+            |message| match message {
+                ModelPickerMessage::Search(query) => Message::ModelSearchChanged(query),
+                ModelPickerMessage::SelectTab(tab) => Message::SelectModelTab(tab),
+                ModelPickerMessage::SelectModel { agent, model } => Message::SelectModel {
+                    agent: Some(agent),
+                    model,
                 },
-                "Change Model",
-                theme,
-            ))
-            .id("aacode-model").boxed(),
+                ModelPickerMessage::ToggleFavorite { agent, model } => {
+                    Message::ToggleFavorite { agent, model }
+                }
+            },
+            Message::DismissModelMenu,
+        );
+        right_actions = right_actions.push(
+            iced::widget::container(model_view)
+                .id("aacode-model")
+                .boxed(),
         );
         let send_icon = if stop_generation {
             aa_icons::IconName::Stop
@@ -1422,44 +1454,14 @@ impl AgentPanel {
         .boxed();
 
         let mut layers: Vec<Element<'a, Message>> = vec![content];
-        // Zed 的 PopoverMenu(ContextMenu)：自定义 Overlay 在布局阶段测量内容
-        // 真实尺寸，按 trigger 位置精确决定上/下翻转（贴边不会被裁剪）。
-        // 用 PopoverMenu::widget() 而不是 ContextMenu::overlay —— 后者定位基准
-        // 是所在 Stack（panel 内容区），且靠锚点启发式猜翻转方向。
-        if let Some(overlay) = self.model_selector.view_overlay(
-            theme,
-            |message| match message {
-                ModelPickerMessage::Search(query) => Message::ModelSearchChanged(query),
-                ModelPickerMessage::SelectTab(tab) => Message::SelectModelTab(tab),
-                ModelPickerMessage::SelectModel { agent, model } => Message::SelectModel {
-                    agent: Some(agent),
-                    model,
-                },
-                ModelPickerMessage::ToggleFavorite { agent, model } => {
-                    Message::ToggleFavorite { agent, model }
-                }
-            },
-            Message::DismissModelMenu,
-        ) {
-            layers.push(overlay);
-        }
-        if let Some(menu) = &self.mode_menu {
-            let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
-                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
-                .offset(iced::Vector::new(0.0, -2.0));
-            layers.push(popover.widget(Message::DismissModeMenu));
-        }
+        // @mention / slash 菜单跟随光标（锚点由宿主从 last_cursor 注入），
+        // 用点锚定的 PopoverMenuBase。response control 那几个按钮菜单则走
+        // 元素锚定的 PopoverMenu（贴按钮 bounds）。
         if let Some(menu) = &self.mention_menu {
             let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
                 .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
                 .offset(iced::Vector::new(0.0, -2.0));
             layers.push(popover.widget(Message::DismissMention));
-        }
-        if let Some(menu) = &self.overflow_menu {
-            let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
-                .anchor(aa_ui_iced::PopoverAnchor::BottomRight)
-                .offset(iced::Vector::new(0.0, -2.0));
-            layers.push(popover.widget(Message::DismissOverflowMenu));
         }
         if layers.len() == 1 {
             layers.pop().unwrap()
@@ -1509,26 +1511,6 @@ mod bounds_tests {
         assert!(
             bounds.width <= width * 0.8 + 1.0,
             "用户消息最长占 4/5 宽: {bounds:?}"
-        );
-    }
-
-    /// 菜单锚点跟随宿主注入的坐标，不再写死 (400,700)。
-    #[test]
-    fn menu_position_follows_injected_anchor() {
-        let mut panel = AgentPanel::new("test");
-        panel.set_models(vec![UiModel {
-            value: "m1".into(),
-            name: "Model 1".into(),
-            current: true,
-            thought_levels: vec!["low".into(), "high".into()],
-            default_thought_level: None,
-        }]);
-        let anchor = iced::Point::new(123.0, 456.0);
-        panel.set_menu_anchor(anchor);
-        let _ = panel.update(Message::ToggleThoughtLevelMenu);
-        assert_eq!(
-            panel.thought_level_menu.as_ref().unwrap().position(),
-            anchor,
         );
     }
 
@@ -1606,6 +1588,43 @@ mod bounds_tests {
                 .find(iced_test::selector::id("aacode-mode"))
                 .is_ok(),
             "agent 声明 mode option 后应渲染 mode 按钮"
+        );
+    }
+
+    #[test]
+    fn mode_menu_open_renders_items_with_element_anchor() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        panel.set_modes(
+            vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
+            Some("agent".into()),
+        );
+        let _ = panel.update(Message::ToggleModeMenu);
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let mut simulator = iced_test::simulator(element);
+        assert!(
+            simulator.find("Ask").is_ok(),
+            "元素锚定的 mode 菜单浮层应渲染菜单项",
+        );
+    }
+
+    #[test]
+    fn model_menu_open_renders_items_with_element_anchor() {
+        let theme = aa_theme_iced::Theme::dark();
+        let mut panel = AgentPanel::new("test");
+        panel.set_models(vec![UiModel {
+            value: "m1".into(),
+            name: "Model 1".into(),
+            current: true,
+            thought_levels: Vec::new(),
+            default_thought_level: None,
+        }]);
+        let _ = panel.update(Message::ToggleModelMenu);
+        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let mut simulator = iced_test::simulator(element);
+        assert!(
+            simulator.find("Model 1").is_ok(),
+            "元素锚定的 model 菜单浮层应渲染模型行",
         );
     }
 
@@ -1914,12 +1933,19 @@ mod bounds_tests {
         let _ = panel.update(Message::ToggleOverflowMenu);
         assert!(panel.overflow_menu.is_some(), "菜单应打开");
         let element = panel.view(&theme, None, 4, None, 1024.0);
-        assert!(
-            iced_test::simulator(element)
-                .find(iced_test::selector::id("aacode-overflow"))
-                .is_ok(),
-            "菜单展开态下溢出按钮仍应可渲染（Filter 图标需随 aa_icons 内嵌）"
-        );
+        {
+            let mut simulator = iced_test::simulator(element);
+            assert!(
+                simulator
+                    .find(iced_test::selector::id("aacode-overflow"))
+                    .is_ok(),
+                "菜单展开态下溢出按钮仍应可渲染（Filter 图标需随 aa_icons 内嵌）"
+            );
+            assert!(
+                simulator.find("Verbose Logging").is_ok(),
+                "元素锚定的溢出菜单浮层应渲染菜单项",
+            );
+        }
         let id = "unknown.toggle".to_owned();
         let _ = panel.update(Message::BooleanToggled(id.clone()));
         let _ = panel.update(Message::DismissOverflowMenu);
