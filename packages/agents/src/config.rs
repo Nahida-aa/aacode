@@ -76,7 +76,7 @@ pub fn save_instances(path: &Path, instances: &[AgentProviderInstance]) -> Resul
     aacode_util::set_json_value(path, SECTION, &value).map_err(|error| error.to_string())
 }
 
-/// 配置合法性：id 唯一非空；local 必须有 command，registry 必须有 agent_id。
+/// 配置合法性：id 唯一非空；custom 必须有 command，registry 必须有 agent_id。
 ///
 /// 已停用（`enabled = false`）的条目也要合法：它的配置会被保留下来。
 pub fn validate_instances(instances: &[AgentProviderInstance]) -> Result<(), String> {
@@ -89,7 +89,7 @@ pub fn validate_instances(instances: &[AgentProviderInstance]) -> Result<(), Str
             return Err(format!("重复的 agent id: {}", instance.id));
         }
         match instance.source {
-            AgentSource::Local => {
+            AgentSource::Custom => {
                 if instance.command.trim().is_empty() {
                     return Err(format!("agent {} 缺少 command", instance.id));
                 }
@@ -113,14 +113,14 @@ pub fn discover_local() -> Vec<AgentProviderInstance> {
     let mut found = Vec::new();
     for (command, args, registry_id) in CANDIDATES {
         if let Some(path) = find_in_path(command) {
-            let mut instance = AgentProviderInstance::local(
-                *command,
-                path.to_string_lossy().into_owned(),
-                args.iter().map(|arg| (*arg).to_owned()).collect(),
-            );
-            instance.source = AgentSource::Registry;
-            instance.agent_id = (*registry_id).to_owned();
-            found.push(instance);
+            found.push(AgentProviderInstance {
+                id: (*command).to_owned(),
+                command: path.to_string_lossy().into_owned(),
+                args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                source: AgentSource::Registry,
+                agent_id: (*registry_id).to_owned(),
+                ..AgentProviderInstance::default()
+            });
         }
     }
     found
@@ -196,7 +196,7 @@ mod tests {
         let (_dir, path) = temp_path();
         std::fs::write(&path, "{\n  // 主题\n  \"theme\": { \"mode\": \"dark\" }\n}\n").unwrap();
         let instances = vec![
-            AgentProviderInstance::local("opencode", "opencode", vec!["acp".into()]),
+            AgentProviderInstance::custom("opencode", "opencode", vec!["acp".into()]),
             serde_json::from_str(r#"{"id":"devin","source":"registry","agent_id":"devin"}"#)
                 .unwrap(),
         ];
@@ -212,9 +212,9 @@ mod tests {
         assert_eq!(load_instances(&path).unwrap(), instances);
     }
 
-    /// 旧写法只有 id / command / args，必须仍然可读，并按 local 处理。
+    /// 旧写法只有 id / command / args，必须仍然可读，并按 custom 处理。
     #[test]
-    fn legacy_entry_defaults_to_local_and_enabled() {
+    fn legacy_entry_defaults_to_custom_and_enabled() {
         let (_dir, path) = temp_path();
         std::fs::write(
             &path,
@@ -223,7 +223,7 @@ mod tests {
         .unwrap();
         let instances = load_instances(&path).unwrap();
         assert_eq!(instances.len(), 1);
-        assert_eq!(instances[0].source, AgentSource::Local);
+        assert_eq!(instances[0].source, AgentSource::Custom);
         assert!(instances[0].enabled);
         assert_eq!(instances[0].args, ["acp"]);
     }
@@ -254,8 +254,8 @@ mod tests {
         };
         assert!(validate_instances(&[missing_id]).is_err());
         let duplicated = vec![
-            AgentProviderInstance::local("a", "a", vec![]),
-            AgentProviderInstance::local("a", "b", vec![]),
+            AgentProviderInstance::custom("a", "a", vec![]),
+            AgentProviderInstance::custom("a", "b", vec![]),
         ];
         assert!(validate_instances(&duplicated).is_err());
     }

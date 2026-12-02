@@ -462,7 +462,7 @@ mod tests {
         use acp_types::AgentDescriptor;
 
         let mut state = ClientState::new();
-        let agent = |name: &str| AgentDescriptor::local(name, name, Vec::new());
+        let agent = |name: &str| AgentDescriptor::custom(name, name, Vec::new());
         let snapshot = |agents: Vec<AgentDescriptor>| {
             StreamItem::ServerConfig(ServerConfigItem::Snapshot {
                 config: aacode_contracts::ServerConfig {
@@ -619,7 +619,7 @@ mod tests {
         use acp_types::AgentDescriptor;
 
         let config = aacode_contracts::ServerConfig {
-            agents: vec![AgentDescriptor::local("a", "a", Vec::new())],
+            agents: vec![AgentDescriptor::custom("a", "a", Vec::new())],
             ..Default::default()
         };
         let mut state = ClientState::new();

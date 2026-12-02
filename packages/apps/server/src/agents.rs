@@ -88,7 +88,7 @@ impl AgentRegistry {
     /// 运行时添加一个未注册的 ACP agent（CLI `/agent add`、GUI 的 Add agent）。
     ///
     /// 只追加到用户配置：PATH 探测出来的条目永远不会因为一次 Add 被写进设置。
-    pub fn add_local(
+    pub fn add_custom(
         &self,
         command: String,
         args: Vec<String>,
@@ -105,7 +105,7 @@ impl AgentRegistry {
             .lock()
             .expect("agents 配置锁被污染")
             .clone();
-        configured.push(AgentProviderInstance::local(id, command, args));
+        configured.push(AgentProviderInstance::custom(id, command, args));
         self.set(configured)
     }
 
@@ -292,7 +292,7 @@ impl AgentRegistry {
 impl AgentRegistry {
     /// 测试用：只装一个本地 agent，不读设置、不扫 PATH。
     pub(crate) fn for_tests(name: &str, command: &str) -> Self {
-        let instances = vec![AgentProviderInstance::local(name, command, Vec::new())];
+        let instances = vec![AgentProviderInstance::custom(name, command, Vec::new())];
         let agents = merge(&instances, &[], None);
         Self {
             configured: Mutex::new(instances),
@@ -377,8 +377,8 @@ mod tests {
     /// 用户配置已经指定了同一个可执行文件：PATH 探测的重复条目不出现。
     #[test]
     fn discovered_duplicate_of_configured_is_hidden() {
-        let configured = vec![AgentProviderInstance::local("my-shell", "/bin/sh", vec![])];
-        let discovered = vec![AgentProviderInstance::local("sh", "/bin/sh", vec![])];
+        let configured = vec![AgentProviderInstance::custom("my-shell", "/bin/sh", vec![])];
+        let discovered = vec![AgentProviderInstance::custom("sh", "/bin/sh", vec![])];
         let agents = merge(&configured, &discovered, None);
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].name, "my-shell");
@@ -388,7 +388,7 @@ mod tests {
     /// 同 id 也不同重复；探测到的条目带 discovered 标记。
     #[test]
     fn discovered_entries_are_marked() {
-        let discovered = vec![AgentProviderInstance::local("sh", "/bin/sh", vec![])];
+        let discovered = vec![AgentProviderInstance::custom("sh", "/bin/sh", vec![])];
         let agents = merge(&[], &discovered, None);
         assert_eq!(agents.len(), 1);
         assert!(agents[0].discovered);
@@ -406,7 +406,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut instance = AgentProviderInstance::local(
+        let mut instance = AgentProviderInstance::custom(
             "opencode",
             script.to_string_lossy().into_owned(),
             vec!["acp".into()],
@@ -427,7 +427,7 @@ mod tests {
     /// 停用的配置不解析、不上报。
     #[test]
     fn disabled_configured_instances_are_skipped() {
-        let mut instance = AgentProviderInstance::local("sh", "/bin/sh", vec![]);
+        let mut instance = AgentProviderInstance::custom("sh", "/bin/sh", vec![]);
         instance.enabled = false;
         assert!(merge(&[instance], &[], None).is_empty());
     }

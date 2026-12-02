@@ -331,7 +331,7 @@ async fn dispatch(
             args,
             name,
         }) => {
-            match state.agents.add_local(command, args, name) {
+            match state.agents.add_custom(command, args, name) {
                 Ok(changed) => {
                     publish_agents(state, changed);
                     spawn_agent_refresh(state);

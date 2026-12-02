@@ -37,7 +37,7 @@ pub fn resolve(config: &AgentProviderInstance, registry: Option<&RegistryIndex>)
         discovered: false,
     };
     let failure = match config.source {
-        AgentSource::Local => resolve_local(&mut descriptor, config),
+        AgentSource::Custom => resolve_custom(&mut descriptor, config),
         AgentSource::Registry => resolve_registry(&mut descriptor, config, registry),
     };
     if let Some((status, detail)) = failure {
@@ -47,7 +47,7 @@ pub fn resolve(config: &AgentProviderInstance, registry: Option<&RegistryIndex>)
     descriptor
 }
 
-fn resolve_local(
+fn resolve_custom(
     descriptor: &mut AgentDescriptor,
     config: &AgentProviderInstance,
 ) -> Option<(AgentStatus, String)> {
@@ -272,15 +272,15 @@ mod tests {
     }
 
     #[test]
-    fn local_agent_outside_path_is_not_found() {
-        let config = AgentProviderInstance::local("ghost", "definitely-not-an-agent-xyz", vec![]);
+    fn custom_agent_outside_path_is_not_found() {
+        let config = AgentProviderInstance::custom("ghost", "definitely-not-an-agent-xyz", vec![]);
         let descriptor = resolve(&config, None);
         assert_eq!(descriptor.status, AgentStatus::NotFound);
         assert!(descriptor.status_detail.is_some());
     }
 
     #[test]
-    fn local_agent_uses_absolute_path() {
+    fn custom_agent_uses_absolute_path() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("my-agent");
         std::fs::write(&script, "#!/bin/sh\n").unwrap();
@@ -289,7 +289,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let config = AgentProviderInstance::local("mine", script.to_string_lossy().into_owned(), vec!["acp".into()]);
+        let config = AgentProviderInstance::custom("mine", script.to_string_lossy().into_owned(), vec!["acp".into()]);
         let descriptor = resolve(&config, None);
         assert_eq!(descriptor.status, AgentStatus::Ready);
         assert_eq!(descriptor.command, script.to_string_lossy());
