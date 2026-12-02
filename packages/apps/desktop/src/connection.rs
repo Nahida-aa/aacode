@@ -1147,7 +1147,7 @@ impl App {
                 self.projects.current = Some(project_id.clone());
                 self.rebuild_thread_groups();
                 if let Some(left) = self.workspace.left_mut() {
-                    left.deactivate();
+                    left.activate(thread_id.clone());
                     left.expand(&project_id);
                 }
                 return Task::none();

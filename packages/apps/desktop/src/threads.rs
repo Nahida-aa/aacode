@@ -582,6 +582,8 @@ mod tests {
             });
         }
         let _ = app.new_thread("p1".into());
+        // 新建的线程立刻在侧边栏高亮（对齐 Zed active_thread_id）。
+        assert!(app.workspace.left().unwrap().active().unwrap().starts_with("draft:"));
         let insert = iced::widget::text_editor::Action::Edit(
             iced::widget::text_editor::Edit::Insert('A'),
         );
