@@ -88,6 +88,8 @@ auth 查询不允许阻塞 `session/new`，进一步证明 `session/new` 是建 
 - 首条消息：`useComposerSend.ts` → `commands.ts:812-862` 的 `launchThread` →
   `ThreadLaunchService.ts` 的 `defer_start` → `ProviderSessionManager` 真正 `openSession`/spawn：
   `docs/compare/t3-model-latest-findings.md:63-67`。
+- 草稿本身的持久化、侧边栏可见性与 promotion 细节见
+  [`t3code-draft-thread-lifecycle.md`](t3code-draft-thread-lifecycle.md)。
 - 决策记录：`docs/decisions/0005-t3-style-provider-refactor.md:162-164,196`。
 
 ## 三、aacode 现状（与 T3 对齐）

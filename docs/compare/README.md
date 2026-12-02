@@ -46,6 +46,7 @@ ADE 事实也记在这里。不要因为「Zed 是个 app」就把它的 wire/IR
 | [`plan/remote-access-staging.md`](../plan/remote-access-staging.md) | 远程功能分层：先「另一客户端连桌面端」，后「一客户端连多设备」 |
 | [`plan/remote-minimal-design.md`](../plan/remote-minimal-design.md) | 远程最小版设计：host 在桌面端、WebSocket + 配对码、复用 acp_client 领域类型 |
 | [`t3code-remote-access-and-routing.md`](t3code-remote-access-and-routing.md) | t3code 配对入口（Authorized clients → Create link）、`t3` CLI 独立安装、LAN/T3 Connect 路由优先级（LAN 优先、relay 兜底）与 aacode 最小版对照 |
+| [`t3code-draft-thread-lifecycle.md`](t3code-draft-thread-lifecycle.md) | t3code 草稿线程的完整生命周期：Add Project 之后进 `/draft/$draftId`、zustand persist 到 localStorage 的字段与裁剪规则、侧边栏「有内容且已离开该草稿才列出」的冻结快照、发送时的原地 promotion；附 aacode 现状 |
 
 ## 待补（还没写的对比）
 
