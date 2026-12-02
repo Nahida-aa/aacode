@@ -381,6 +381,16 @@ mod tests {
         assert!(agents[0].discovered);
     }
 
+    /// 自动发现的条目自带 registry agent_id 时会带进 descriptor（用于品牌图标）。
+    #[test]
+    fn discovered_registry_id_reaches_descriptor() {
+        let mut instance = AgentProviderInstance::local("opencode", "/bin/opencode", vec![]);
+        instance.agent_id = "opencode".into();
+        let agents = merge(&[], &[instance], None);
+        assert_eq!(agents[0].agent_id, "opencode");
+        assert!(agents[0].discovered);
+    }
+
     /// 停用的配置不解析、不上报。
     #[test]
     fn disabled_configured_instances_are_skipped() {

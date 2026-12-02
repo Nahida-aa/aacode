@@ -11,16 +11,20 @@ use acp_types::{AgentProviderInstance, AgentSource};
 /// 设置文件里的顶层段名。
 pub const SECTION: &str = "agent_provider_instances";
 
-/// PATH 里常见 ACP agent 的启动参数。只是启动配置，不是能力特判。
-const CANDIDATES: &[(&str, &[&str])] = &[
-    ("opencode", &["acp"]),
-    ("glm-acp-agent", &[]),
-    ("codex-acp", &[]),
-    ("claude-acp", &[]),
-    ("gemini-acp", &[]),
-    ("auggie", &["acp"]),
-    ("pi-acp", &[]),
-    ("codebuddy-code", &["--acp"]),
+/// PATH 里常见 ACP agent：`(可执行文件, 启动参数, ACP Registry agent id)`。
+///
+/// 三个字段都是启动/展示配置，不是能力特判。第三个字段让自动发现的 agent
+/// 直接带上 registry 身份（显示真实品牌图标）；命令名和 registry id 不一致时
+/// 以这里为准（如 `gemini-acp` → registry 的 `gemini`）。
+const CANDIDATES: &[(&str, &[&str], &str)] = &[
+    ("opencode", &["acp"], "opencode"),
+    ("glm-acp-agent", &[], "glm-acp-agent"),
+    ("codex-acp", &[], "codex-acp"),
+    ("claude-acp", &[], "claude-acp"),
+    ("gemini-acp", &[], "gemini"),
+    ("auggie", &["acp"], "auggie"),
+    ("pi-acp", &[], "pi-acp"),
+    ("codebuddy-code", &["--acp"], "codebuddy-code"),
 ];
 
 /// 设置文件路径：`$AACODE_SETTINGS`，否则 `{config_dir}/aacode/settings.jsonc`。
@@ -101,15 +105,20 @@ pub fn validate_instances(instances: &[AgentProviderInstance]) -> Result<(), Str
 }
 
 /// 从 PATH 探测本机已有的 ACP agent；设置里没有 `agent_provider_instances` 时用它兜底。
+///
+/// 探测到的实例是 `source = Local`（按找到的可执行文件启动），但同时带上
+/// registry `agent_id`，让 UI 知道它对应哪个 registry agent（可显示真实品牌图标）。
 pub fn discover_local() -> Vec<AgentProviderInstance> {
     let mut found = Vec::new();
-    for (command, args) in CANDIDATES {
+    for (command, args, registry_id) in CANDIDATES {
         if let Some(path) = find_in_path(command) {
-            found.push(AgentProviderInstance::local(
+            let mut instance = AgentProviderInstance::local(
                 *command,
                 path.to_string_lossy().into_owned(),
                 args.iter().map(|arg| (*arg).to_owned()).collect(),
-            ));
+            );
+            instance.agent_id = (*registry_id).to_owned();
+            found.push(instance);
         }
     }
     found

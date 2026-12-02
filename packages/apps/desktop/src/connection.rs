@@ -855,7 +855,7 @@ impl App {
     pub(crate) fn agent_icon_download_task(&self) -> Task<AppMessage> {
         let mut tasks = Vec::new();
         for agent in self.projection.server_config().agents() {
-            if agent.source != acp_types::AgentSource::Registry || agent.agent_id.is_empty() {
+            if agent.agent_id.is_empty() {
                 continue;
             }
             if crate::acp_registry_icon::cached_icon(&agent.agent_id).is_some() {

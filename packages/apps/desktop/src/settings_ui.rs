@@ -592,13 +592,10 @@ fn settings_page<'a>(
                             .into_element(palette)
                             .boxed(),
                     );
-                    // registry agent：已下载的真实 SVG 优先，未下载/失败回退品牌或通用 glyph；
-                    // 自定义 ACP 一律通用 glyph（与 t3code/Zed 一致，不猜品牌）。
-                    item = match (
-                        agent.source,
-                        crate::acp_registry_icon::cached_icon(&agent.agent_id),
-                    ) {
-                        (acp_types::AgentSource::Registry, Some(path)) => {
+                    // registry agent（有 agent_id，含自动发现）：已下载的真实 SVG 优先，
+                    // 未下载/失败回退品牌或通用 glyph；用户自定义 ACP 一律通用 glyph。
+                    item = match crate::acp_registry_icon::cached_icon(&agent.agent_id) {
+                        Some(path) if !agent.agent_id.is_empty() => {
                             item.icon_svg(iced::widget::svg::Handle::from_path(path))
                         }
                         _ => item.icon(crate::thread_status::agent_descriptor_icon(agent)),

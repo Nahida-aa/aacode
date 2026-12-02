@@ -55,7 +55,8 @@ pub struct AgentProviderInstance {
     pub enabled: bool,
     #[serde(default)]
     pub source: AgentSource,
-    /// registry 的 agent id（`source` 为 registry 时必填）。
+    /// 对应的 ACP Registry agent id：registry 来源必填；PATH 自动发现的 local
+    /// 条目也会带上（用于品牌图标）。用户自定义 local 条目为空。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent_id: String,
     /// local 的启动命令；registry 时作为可执行文件覆盖（保留 registry 的 args / env）。
@@ -116,7 +117,9 @@ pub struct AgentDescriptor {
     pub label: Option<String>,
     #[serde(default)]
     pub source: AgentSource,
-    /// registry agent id；local 为空。
+    /// 对应的 ACP Registry agent id（用于品牌图标与元数据）。
+    /// 空 = 不在 registry 里的用户自定义 ACP；非空 = registry agent
+    /// （含 PATH 自动发现、用本地可执行文件启动的条目）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent_id: String,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
