@@ -6,6 +6,7 @@
 use iced::widget::Widget;
 use iced::{Task, window};
 
+mod acp_registry_icon;
 mod app;
 mod chrome;
 mod connection;

@@ -13,6 +13,8 @@ aacode_transport.workspace = true
 aacode_storage.workspace = true
 aacode_connection.workspace = true
 aacode_client_state.workspace = true
+aa_http_client.workspace = true
+aa_reqwest_client.workspace = true
 rfd.workspace = true
 tokio = { workspace = true, features = ["time", "process"] }
 aa_theme_iced.workspace = true

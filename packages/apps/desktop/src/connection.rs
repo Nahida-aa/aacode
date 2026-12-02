@@ -103,6 +103,11 @@ pub enum Message {
     LocalServerRecovered(Result<crate::local_server::StartedServer, String>),
     /// 环境缓存写回的结果：缓存是优化，失败只记日志，不打扰用户。
     CacheSaved(Result<(), String>),
+    /// ACP Registry agent 图标下载完成（None = 失败，回退通用 glyph）。
+    AgentIconDownloaded {
+        agent: String,
+        path: Option<std::path::PathBuf>,
+    },
     Event(server_client::Event),
 }
 
@@ -182,6 +187,24 @@ impl App {
                         )
                     }
                 }
+            }
+            Message::AgentIconDownloaded { agent, path } => {
+                // 下载完成：按 agent 名给所有属于它的面板设外部 SVG；
+                // 失败（path=None）时回退通用 IconName，不打扰用户。
+                let fallback = crate::thread_status::agent_button_icon(&agent);
+                for panel in self.sessions.panels.values_mut() {
+                    if panel.agent_name().is_some_and(|name| name == agent) {
+                        panel.set_agent_icon_svg(path.clone());
+                        panel.set_agent_icon(Some(fallback));
+                    }
+                }
+                if self.sessions.selected_agent.as_deref() == Some(agent.as_str()) {
+                    self.sessions.fallback_panel.set_agent_icon_svg(path);
+                    self.sessions
+                        .fallback_panel
+                        .set_agent_icon(Some(fallback));
+                }
+                Task::none()
             }
             Message::CacheSaved(result) => {
                 if let Err(error) = result {
@@ -546,8 +569,7 @@ impl App {
                 self.show_status_toast(aa_ui_iced::Toast::new(text))
             }
             ResponseValue::Capabilities(capabilities) => {
-                self.apply_agent_capabilities(capabilities.agent, capabilities.capabilities);
-                Task::none()
+                self.apply_agent_capabilities(capabilities.agent, capabilities.capabilities)
             }
             // 设置页 Sharing & Access 的列表（`ClientList` / `ClientRevoke` 的应答）：
             // 整份替换，撤销后 `revoked_at` 有值。
@@ -831,7 +853,7 @@ impl App {
         &mut self,
         agent: String,
         capabilities: acp_types::AcpConfigurationProbeResult,
-    ) {
+    ) -> Task<AppMessage> {
         // 模型列表来自 agent 的 configOptions（capability probe）；
         // thought_levels 来自每个模型专属的 thought_level 选项。
         // (候选显示名, 默认档位显示名)。Zed 用 LanguageModelEffortLevel::is_default
@@ -929,6 +951,40 @@ impl App {
                 .fallback_panel
                 .set_agent_icon(Some(crate::thread_status::agent_button_icon(owner)));
         }
+
+        // ACP Registry 品牌图标：按 agent_id（registry agent）拼官方 CDN URL，
+        // 已有缓存直接用，否则后台下载；失败时保留上面的通用 glyph fallback。
+        let registry_id = self
+            .projection
+            .server_config()
+            .agents()
+            .iter()
+            .find(|descriptor| descriptor.name == agent)
+            .map(|descriptor| descriptor.agent_id.clone())
+            .filter(|id| !id.is_empty());
+        let Some(agent_id) = registry_id else {
+            return Task::none();
+        };
+        if let Some(path) = crate::acp_registry_icon::cached_icon(&agent_id) {
+            for panel in self.sessions.panels.values_mut() {
+                if panel.agent_name().is_some_and(|name| name == agent) {
+                    panel.set_agent_icon_svg(Some(path.clone()));
+                }
+            }
+            if self.sessions.selected_agent.as_deref() == Some(agent.as_str()) {
+                self.sessions.fallback_panel.set_agent_icon_svg(Some(path));
+            }
+            return Task::none();
+        }
+        Task::perform(
+            crate::acp_registry_icon::download_icon(agent_id.clone()),
+            move |path| {
+                AppMessage::Connection(Message::AgentIconDownloaded {
+                    agent: agent.clone(),
+                    path,
+                })
+            },
+        )
     }
 
     fn apply_config_options(&mut self, thread_id: String, options: Vec<acp_types::ConfigOption>) {
