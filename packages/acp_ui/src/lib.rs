@@ -484,7 +484,9 @@ impl AgentPanel {
                     rows.push(ModelPickerRow {
                         agent: agent.clone(),
                         model: model.value.clone(),
-                        label: model.name.clone(),
+                        // value 是协议要求唯一的 id；name 可能重复（CodeBuddy
+                        // 的 hy4flash-free / hy4flash 都叫 "Hy4 flash"）。
+                        label: model.value.clone(),
                         hint,
                         selected,
                         favorite: self.is_favorite(agent, &model.value),
