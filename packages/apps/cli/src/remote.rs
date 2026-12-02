@@ -720,6 +720,17 @@ fn apply_thread_event(
                             .collect::<Vec<_>>()
                             .join(", ")
                     );
+                    // 打印每个模型的完整协议字段，便于核对 agent 下发的
+                    // description / _meta（ACP select option 原生字段）。
+                    for item in options {
+                        eprintln!(
+                            "  - value={} name={} description={:?} meta={}",
+                            item.value,
+                            item.name,
+                            item.description,
+                            serde_json::to_string(&item.meta).unwrap_or_else(|_| "?".into()),
+                        );
+                    }
                 }
             }
         }
