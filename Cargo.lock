@@ -115,6 +115,7 @@ dependencies = [
  "aa_icons",
  "aa_theme_iced",
  "iced 0.15.0-dev",
+ "iced_core 0.15.0-dev",
 ]
 
 [[package]]
