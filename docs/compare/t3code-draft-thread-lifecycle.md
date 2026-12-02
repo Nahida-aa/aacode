@@ -102,7 +102,8 @@
 
 - 丢弃：`discardComposerDraft`（`apps/web/src/lib/discardComposerDraft.ts:18-44`）清
   draft/session，带 undo；
-- 发送：`bootstrap.createThread` 的首条消息建 thread（`useComposerSend.ts:1587-1617`），
+- 发送：`bootstrap.createThread` 的首条消息建 thread
+  （`apps/web/src/components/chat/useComposerSend.ts:1587-1617`），
   成功后 finalize（`:1706-1713`）→ `finalizePromotedDraftThread` 删除草稿并记录
   redirect（`composerDraftStore.ts:3238-3255`）；
 - 发送失败：`restoreFailedDraftThread` 把 `promotedTo` 置回 `null`，`threadId` 不变
@@ -182,8 +183,14 @@ New Thread 和 Add Project 之后的新建草稿走同一条路径：`handleNewT
 - [`0008`](../decisions/0008-draft-thread-client-side-with-zed-timing.md) 已决定：草稿纯客户端、
   预分配 `threadId`、首条消息 create + spawn、失败回滚 `promotedTo`、删除时机照搬 Zed；
 - 截至 2026-12-02，桌面端仍走 `ClientMethod::ThreadNew`
-  （`packages/apps/desktop/src/threads.rs:211-230`），输入框草稿还只是文本；
-  server 侧 `ThreadSlot::Pending` 仍在（`packages/apps/server/src/thread_store.rs`）；
+  （`packages/apps/desktop/src/threads.rs:211-234`），输入框草稿还只是文本；
+  server 侧 `ThreadStore::create()` 现在只登记 `ThreadMetadata`（不 spawn、
+  不建会话，`packages/apps/server/src/thread_store.rs:388-411`），会话在首次交互时
+  懒打开；
+  > 核实订正（2026-12-02）：本文与 [`0008`](../decisions/0008-draft-thread-client-side-with-zed-timing.md)
+  > 早前写的「server 侧 `ThreadSlot::Pending` 仍在」**已被推翻**——全仓已无
+  > `ThreadSlot` 类型，`thread_store.rs` 只剩 `ThreadHandle` / `ThreadSession` /
+  > `ThreadMetadata` 与 `meta` 表；新建线程不再插入 pending 槽位。
 - 也就是说：**T3 的 draft store / 侧边栏行 / promotion 三段都还没有对应实现**。
 
 ## 6. 未跟踪的边界
