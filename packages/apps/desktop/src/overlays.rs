@@ -752,11 +752,7 @@ fn recent_hint<'a>(message: &'a str, theme: &'a AppTheme) -> Element<'a, AppMess
             })
             .width(Length::Fill),
     )
-    .padding(iced::Padding {
-        top: aa_ui_iced::px(2.0),
-        bottom: aa_ui_iced::px(2.0),
-        ..iced::Padding::ZERO
-    })
+    .padding(aa_ui_iced::px(2.0)) // 外层四边各 8px
     .width(Length::Fill)
     .boxed()
 }
