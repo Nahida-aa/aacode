@@ -625,11 +625,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         // 内容内缩、hover 背景覆盖，不是留白）。
         container(scrollable(rows).height(aa_ui_iced::max_h(aa_ui_iced::px(70.0))))
             .width(Length::Fill)
-            .padding(iced::Padding {
-                top: aa_ui_iced::px(1.0),
-                bottom: aa_ui_iced::px(1.0),
-                ..iced::Padding::ZERO
-            })
+            .padding(aa_ui_iced::px(1.0)) // 四边各 4px
             .boxed()
     };
 
@@ -741,18 +737,28 @@ fn highlighted_project_name<'a>(
 /// picker 的提示行（空列表 / 未连接）：样式与 Zed 的空列表一致
 ///（左右各 8px，`Label::color(Muted)`）。
 fn recent_hint<'a>(message: &'a str, theme: &'a AppTheme) -> Element<'a, AppMessage> {
-    // Zed render_results 的空态：`v_flex().flex_grow_1().py_2()` 包一个
-    // `ListItem.inset(true).Sparse` —— 上下 8px（py_2），左右 6px（ListItem inset）。
-    // LabelSize::Default = text_ui = 14px（typography.rs:139）。
-    container(text(message).size(14.0).color(theme.colors().text_muted))
-        .padding(iced::Padding {
-            top: aa_ui_iced::px(2.0),
-            right: aa_ui_iced::px(1.5),
-            bottom: aa_ui_iced::px(2.0),
-            left: aa_ui_iced::px(1.5),
-        })
-        .width(Length::Fill)
-        .boxed()
+    // Zed render_results 空态元素树（两层）：
+    //   v_flex().flex_grow_1().py_2()           ← 上下 8px 留白
+    //   └─ ListItem.inset(true).Sparse.disabled ← px(6).py(4) 内容内缩
+    //      └─ Label::new(text).color(Muted)     ← 14px
+    // 所以上层 padding 只给上下 8px；内缩（上下4/左右6）由内层提供。
+    container(
+        container(text(message).size(14.0).color(theme.colors().text_muted))
+            .padding(iced::Padding {
+                top: aa_ui_iced::px(1.0),
+                right: aa_ui_iced::px(1.5),
+                bottom: aa_ui_iced::px(1.0),
+                left: aa_ui_iced::px(1.5),
+            })
+            .width(Length::Fill),
+    )
+    .padding(iced::Padding {
+        top: aa_ui_iced::px(2.0),
+        bottom: aa_ui_iced::px(2.0),
+        ..iced::Padding::ZERO
+    })
+    .width(Length::Fill)
+    .boxed()
 }
 
 /// Import Threads 浮层内容：左栏竖直 tabs（每行一个 provider）+ 右栏该 provider 的会话。
