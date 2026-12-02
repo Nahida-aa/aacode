@@ -583,8 +583,8 @@ impl App {
             SidebarMessage::CloneRepository => {
                 self.show_status_toast(aa_ui_iced::Toast::new("Clone Repository: 尚未接入"))
             }
-            SidebarMessage::ActivateThread(id) => {
-                self.update_sessions(threads::Message::ActivateThread(id))
+            SidebarMessage::OpenThread(id) => {
+                self.update_sessions(threads::Message::OpenThread(id))
             }
             SidebarMessage::ActivateProject(id) => {
                 self.update_projects(projects::Message::ActivateProject(id))
@@ -1390,7 +1390,7 @@ mod tests {
                 .and_then(|right| right.root().map(|path| path.to_path_buf()))
         };
 
-        let _ = app.update(Message::Threads(threads::Message::ActivateThread("s1".into())));
+        let _ = app.update(Message::Threads(threads::Message::OpenThread("s1".into())));
         let _ = app.update(Message::Projects(projects::Message::EntriesLoaded {
             path: alpha.clone(),
             entries: Vec::new(),
@@ -1398,7 +1398,7 @@ mod tests {
         assert_eq!(root(&mut app).as_deref(), Some(alpha.as_path()));
 
         // 切到别的项目的会话：右栏项目树跟着换成那个项目的根目录。
-        let _ = app.update(Message::Threads(threads::Message::ActivateThread("s2".into())));
+        let _ = app.update(Message::Threads(threads::Message::OpenThread("s2".into())));
         let _ = app.update(Message::Projects(projects::Message::EntriesLoaded {
             path: beta.clone(),
             entries: Vec::new(),

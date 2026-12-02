@@ -147,8 +147,8 @@ impl App {
             .map(|thread| thread.thread_id.clone());
         match latest {
             Some(thread_id) => {
-                let task = self.activate_thread(thread_id);
-                // 项目高亮跟着切（activate_thread 只改 `projects.current`）。
+                let task = self.open_thread(thread_id);
+                // 项目高亮跟着切（open_thread 只改 `projects.current`）。
                 self.rebuild_thread_groups();
                 task
             }

@@ -511,7 +511,7 @@ impl App {
                 self.upsert_thread_shell(created.thread);
                 self.set_thread_status(thread_id.clone(), ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
-                let task = self.activate_thread(thread_id.clone());
+                let task = self.open_thread(thread_id.clone());
                 // 跨 agent / 草稿发送时带过来的首条消息：切过去后补发 Prompt；
                 // 交接上下文由 server 在该线程首次 prompt 时构建。
                 if let Some(text) = self.sessions.pending_continue_text.take() {
@@ -644,7 +644,7 @@ impl App {
         if self.sessions.current.is_none()
             && let Some(thread_id) = first_active
         {
-            return self.activate_thread(thread_id);
+            return self.open_thread(thread_id);
         }
         Task::none()
     }
@@ -1122,7 +1122,7 @@ impl App {
     /// 面板（右栏项目树、当前项目）一起跟着线程所属项目走——Zed 里线程挂在
     /// workspace 上，切线程等于切 workspace，项目面板自然跟着变；我们只是把
     /// 「多个 workspace」压成了同一个窗口里的一组项目状态。
-    pub(crate) fn activate_thread(&mut self, thread_id: String) -> Task<AppMessage> {
+    pub(crate) fn open_thread(&mut self, thread_id: String) -> Task<AppMessage> {
         if let Some(left) = self.workspace.left_mut() {
             left.activate(thread_id.clone());
         }

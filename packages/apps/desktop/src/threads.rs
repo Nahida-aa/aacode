@@ -69,7 +69,7 @@ impl Default for Threads {
 #[derive(Debug, Clone)]
 pub enum Message {
     /// 打开某条线程。
-    ActivateThread(String),
+    OpenThread(String),
     /// 项目头的 `+`：弹出 "New Thread In…" 菜单（Zed `Start New Agent Thread`）。
     NewThreadInProject(String),
     /// 编辑器文本动作。
@@ -240,7 +240,7 @@ impl App {
 
     pub(crate) fn update_sessions(&mut self, message: Message) -> Task<AppMessage> {
         match message {
-            Message::ActivateThread(id) => self.activate_thread(id),
+            Message::OpenThread(id) => self.open_thread(id),
             Message::NewThreadInProject(project_id) => {
                 // Zed：`+` 先弹 "New Thread In…"（单 workspace 也弹），
                 // 选中菜单里的 workspace 行才进入该项目草稿；发送时才建会话。
@@ -520,7 +520,7 @@ mod tests {
             app.active_panel().draft_text().is_empty(),
             "初始是 fallback 面板"
         );
-        let _ = app.update(AppMessage::Threads(Message::ActivateThread("b".into())));
+        let _ = app.update(AppMessage::Threads(Message::OpenThread("b".into())));
 
         assert_eq!(app.sessions.current.as_deref(), Some("b"));
         assert_eq!(app.workspace.left().unwrap().active(), Some("b"));

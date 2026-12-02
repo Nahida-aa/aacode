@@ -144,7 +144,7 @@ pub enum Message {
     /// 空侧边栏里的 Clone Repository（尚无克隆能力，给明确反馈）。
     CloneRepository,
     /// 打开某条线程。
-    ActivateThread(String),
+    OpenThread(String),
     /// 选中/折叠一个项目分组（会话归在对应项目下）。
     ActivateProject(String),
     /// 项目头的 `+`：弹出 "New Thread In…" 菜单（Zed `Start New Agent Thread`）。
@@ -359,7 +359,7 @@ pub fn view<'a, Message: Clone + 'a>(
                         left: 6.0,
                     })
                     .selected(selected)
-                    .on_click(move || on_click(self::Message::ActivateThread(id.clone())));
+                    .on_click(move || on_click(self::Message::OpenThread(id.clone())));
                 list = list.push(item.into_element());
             }
         }
