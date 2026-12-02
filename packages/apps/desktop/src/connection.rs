@@ -921,8 +921,10 @@ impl App {
                     thought_levels,
                     default_thought_level,
                     value: model.value,
-                name: model.name,
+                    name: model.name,
                     current: model.current,
+                    description: model.description,
+                    meta: model.meta,
                 }
             })
             .collect();

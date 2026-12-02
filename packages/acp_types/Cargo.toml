@@ -8,6 +8,7 @@ edition = "2024"
 # 只依赖这一层，agent 进程相关的一切在 acp_runtime。
 
 [dependencies]
+serde_json.workspace = true
 # 只依赖 wire 类型（schema crate），不经过 agent-client-protocol：
 # SDK 的 unstable_protocol_v2 会强制打开 schema 的 uuid feature，而 uuid 的 v4
 # 在 wasm32-unknown-unknown 上需要显式随机源。纯类型层不该为此付出代价。

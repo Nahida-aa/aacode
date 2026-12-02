@@ -2,13 +2,15 @@
 
 use crate::discovery::DiscoveredSession;
 
-/// agent 的来源：`local` = 本机命令（未在 ACP Registry 登记），
-/// `registry` = ACP Registry 里登记的 agent。对齐 t3code 的 `source`。
+/// agent 的来源，只有两种：
+/// - `registry`：ACP Registry 里登记的 agent（含 PATH 自动发现的本地安装）；
+/// - `custom`：用户自己写的、不在 Registry 里的 ACP。
+/// 对齐 t3code 的 `source`（那边的无品牌自定义端点是另一回事）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentSource {
     #[default]
-    Local,
+    Custom,
     Registry,
 }
 
@@ -42,7 +44,7 @@ pub enum DistributionPreference {
 /// server 侧的唯一来源。
 ///
 /// 只放用户显式配置的实例；PATH 探测 / 默认值只是运行态兜底，不落盘。
-/// 兼容旧写法（只有 `id` / `command` / `args`）：字段缺省时按 `local` 处理。
+/// 兼容旧写法（只有 `id` / `command` / `args`）：字段缺省时按 `custom` 处理。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentProviderInstance {
     /// 稳定标识（会话与协议里都记它）。
@@ -56,10 +58,10 @@ pub struct AgentProviderInstance {
     #[serde(default)]
     pub source: AgentSource,
     /// 对应的 ACP Registry agent id：registry 来源（含 PATH 自动发现的条目）必填；
-    /// 用户自定义 local 条目为空。
+    /// 用户自定义 custom 条目为空。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent_id: String,
-    /// 启动命令：local 必填；registry 条目填了就走本机可执行文件（如 PATH 自动发现）。
+    /// 启动命令：custom 必填；registry 条目填了就走本机可执行文件（如 PATH 自动发现）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub command: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -80,7 +82,7 @@ impl Default for AgentProviderInstance {
             id: String::new(),
             label: None,
             enabled: true,
-            source: AgentSource::Local,
+            source: AgentSource::Custom,
             agent_id: String::new(),
             command: String::new(),
             args: Vec::new(),
@@ -91,8 +93,8 @@ impl Default for AgentProviderInstance {
 }
 
 impl AgentProviderInstance {
-    /// 未注册的 ACP：一条命令 + 参数。
-    pub fn local(
+    /// 用户自定义 ACP：一条命令 + 参数。
+    pub fn custom(
         id: impl Into<String>,
         command: impl Into<String>,
         args: Vec<String>,
@@ -135,8 +137,8 @@ pub struct AgentDescriptor {
 }
 
 impl AgentDescriptor {
-    /// 未注册的 ACP（状态默认 ready）。
-    pub fn local(
+    /// 用户自定义 ACP（状态默认 ready）。
+    pub fn custom(
         name: impl Into<String>,
         command: impl Into<String>,
         args: Vec<String>,
@@ -146,7 +148,7 @@ impl AgentDescriptor {
             command: command.into(),
             args,
             label: None,
-            source: AgentSource::Local,
+            source: AgentSource::Custom,
             agent_id: String::new(),
             env: std::collections::BTreeMap::new(),
             status: AgentStatus::Ready,
@@ -252,6 +254,10 @@ pub struct AgentModelInfo {
     pub name: String,
     /// 当前模型（session/new 响应里的 currentValue）。
     pub current: bool,
+    /// ACP select option 的 description（agent 下发的模型说明）。
+    pub description: Option<String>,
+    /// ACP `_meta`：agent 附带的额外元数据，原样保留不解释。
+    pub meta: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// 一次 probe 拿到的 initialize 响应原文，按协议版本区分。

@@ -87,6 +87,8 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                                 current: current.as_deref() == Some(item.value.as_str()),
                                 value: item.value.clone(),
                                 name: item.name.clone(),
+                                description: item.description.clone(),
+                                meta: item.meta.clone(),
                             }).collect();
                             result.models = models.clone();
                             result.models_discovered_from_select = true;
@@ -179,6 +181,8 @@ fn models_from_v1(
                     value: item.value.to_string(),
                     name: item.name.clone(),
                     current: item.value.to_string() == current,
+                    description: item.description.clone(),
+                    meta: item.meta.clone(),
                 })
                 .collect();
             return (models, Some(current));

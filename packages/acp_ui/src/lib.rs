@@ -80,6 +80,10 @@ pub struct UiModel {
     pub value: String,
     pub name: String,
     pub current: bool,
+    /// ACP select option 的 description（agent 下发的模型说明）。
+    pub description: Option<String>,
+    /// ACP `_meta`：agent 附带元数据，原样保留。
+    pub meta: Option<serde_json::Map<String, serde_json::Value>>,
     /// 该模型专属的 thought_level 候选（ACP `SessionConfigOptionCategory::ThoughtLevel`）。
     /// 空表示 agent 没为这个模型声明思考档位选项。
     pub thought_levels: Vec<String>,
@@ -456,22 +460,8 @@ impl AgentPanel {
                     if self.is_favorite(agent, &model.value) != favorite_first {
                         continue;
                     }
-                    let hint = if is_current {
-                        let mut parts = Vec::new();
-                        if self.default_model.as_deref() == Some(model.value.as_str()) {
-                            parts.push("默认".to_owned());
-                        }
-                        if !model.thought_levels.is_empty() {
-                            parts.push(if model.thought_levels.len() <= 3 {
-                                model.thought_levels.join(" · ")
-                            } else {
-                                format!("{} 档", model.thought_levels.len())
-                            });
-                        }
-                        (!parts.is_empty()).then(|| parts.join(" · "))
-                    } else {
-                        Some("新线程继续".to_owned())
-                    };
+                    // 只用 agent 下发的 description，不再伪造「新线程继续」等提示。
+                    let hint = model.description.clone();
                     let selected = if is_current {
                         model.current
                             || self.selected_model_id.as_deref() == Some(model.value.as_str())
@@ -1518,6 +1508,8 @@ mod bounds_tests {
             current: true,
             thought_levels: vec!["low".into(), "high".into()],
             default_thought_level: None,
+            description: None,
+            meta: None,
         }]);
         let _ = panel.update(Message::SelectThoughtLevel("high".into()));
         let _ = panel.update(Message::ToggleThoughtLevelMenu);
@@ -1545,6 +1537,8 @@ mod bounds_tests {
             current: true,
             thought_levels: vec!["low".into(), "high".into()],
             default_thought_level: None,
+            description: None,
+            meta: None,
         }]);
         let _ = panel.update(Message::ToggleThoughtLevelMenu);
         let element = panel.view(&theme, 4, None, 1024.0);
@@ -1611,6 +1605,8 @@ mod bounds_tests {
             current: true,
             thought_levels: Vec::new(),
             default_thought_level: None,
+            description: None,
+            meta: None,
         }]);
         let _ = panel.update(Message::ToggleModelMenu);
         let element = panel.view(&theme, 4, None, 1024.0);
@@ -1654,6 +1650,8 @@ mod bounds_tests {
                 current: true,
                 thought_levels: Vec::new(),
                 default_thought_level: None,
+                description: None,
+                meta: None,
             }],
         }]);
         panel.set_favorites(vec![UiFavorite {
@@ -1678,6 +1676,29 @@ mod bounds_tests {
         );
     }
 
+    #[test]
+    fn model_description_from_agent_is_used_as_hint() {
+        let mut panel = AgentPanel::new("test");
+        panel.set_agent_name(Some("codebuddy".into()));
+        panel.set_models(vec![UiModel {
+            value: "hy4std".into(),
+            name: "Hy4".into(),
+            current: true,
+            description: Some("新线程继续 · 标准模式".into()),
+            meta: None,
+            thought_levels: Vec::new(),
+            default_thought_level: None,
+        }]);
+        let _ = panel.update(Message::ToggleModelMenu);
+        let hint = panel
+            .model_selector
+            .rows()
+            .iter()
+            .find(|row| row.model == "hy4std")
+            .and_then(|row| row.hint.clone());
+        assert_eq!(hint.as_deref(), Some("新线程继续 · 标准模式"));
+    }
+
     /// 多 agent 模型选择器按 agent 分栏：打开后能选中当前 / 跨 agent 的模型。
     #[test]
     fn model_picker_groups_agents_and_selects_current_agent_model() {
@@ -1688,6 +1709,8 @@ mod bounds_tests {
             current: false,
             thought_levels: Vec::new(),
             default_thought_level: None,
+            description: None,
+            meta: None,
         };
         panel.set_agent_name(Some("opencode".to_owned()));
         panel.set_model_groups(vec![
@@ -1720,7 +1743,7 @@ mod bounds_tests {
         });
         assert_eq!(panel.pending_agent(), Some("codex"));
         assert_eq!(panel.selected_model_id(), Some("codex-model"));
-        // 跨 agent 的行带「新线程继续」提示。
+        // 跨 agent 的行不再伪造「新线程继续」提示；hint 只来自 agent 下发的 description。
         assert_eq!(
             panel
                 .model_selector
@@ -1729,7 +1752,7 @@ mod bounds_tests {
                 .find(|row| row.model == "codex-model")
                 .and_then(|row| row.hint.clone())
                 .as_deref(),
-            Some("新线程继续")
+            None,
         );
         // 再选回当前 agent 的模型：草稿清掉。
         let _ = panel.update(Message::SelectModel {
@@ -1755,6 +1778,8 @@ mod bounds_tests {
             current: false,
             thought_levels: Vec::new(),
             default_thought_level: None,
+            description: None,
+            meta: None,
         };
         panel.set_agent_name(Some("opencode".to_owned()));
         panel.set_model_groups(vec![
@@ -1959,6 +1984,8 @@ mod bounds_tests {
                 current: true,
                 thought_levels: vec!["low".into(), "high".into()],
                 default_thought_level: None,
+                description: None,
+                meta: None,
             }]);
             let element = panel.view(&theme, 4, None, width);
             let mut simulator = iced_test::Simulator::with_size(

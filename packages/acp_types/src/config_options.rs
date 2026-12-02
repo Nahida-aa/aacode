@@ -10,6 +10,8 @@ pub struct ConfigOptionValue {
     pub value: String,
     pub name: String,
     pub description: Option<String>,
+    /// ACP `_meta`：agent 附带的额外元数据，原样保留不解释。
+    pub meta: Option<serde_json::Map<String, serde_json::Value>>,
     /// 来自 grouped options 的组名；平铺列表为 None。
     pub group: Option<String>,
 }
@@ -79,6 +81,7 @@ impl From<&acp::SessionConfigOption> for ConfigOption {
                                 value: item.value.to_string(),
                                 name: item.name.clone(),
                                 description: item.description.clone(),
+                                meta: item.meta.clone(),
                                 group: None,
                             });
                         }
@@ -90,6 +93,7 @@ impl From<&acp::SessionConfigOption> for ConfigOption {
                                     value: item.value.to_string(),
                                     name: item.name.clone(),
                                     description: item.description.clone(),
+                                    meta: item.meta.clone(),
                                     group: Some(group.name.clone()),
                                 });
                             }
@@ -140,6 +144,7 @@ pub fn from_v1(options: &[agent_client_protocol_schema::v1::SessionConfigOption]
                                     value: item.value.to_string(),
                                     name: item.name.clone(),
                                     description: item.description.clone(),
+                                    meta: item.meta.clone(),
                                     group: None,
                                 });
                             }
@@ -151,6 +156,7 @@ pub fn from_v1(options: &[agent_client_protocol_schema::v1::SessionConfigOption]
                                         value: item.value.to_string(),
                                         name: item.name.clone(),
                                         description: item.description.clone(),
+                                        meta: item.meta.clone(),
                                         group: Some(group.name.clone()),
                                     });
                                 }
