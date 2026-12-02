@@ -250,7 +250,7 @@ impl App {
             }
             Message::NewThreadMenuCreate => match self.overlays.new_thread_menu.take() {
                 // `+` New Thread：选中项目后进草稿，首条消息发送时才建线程。
-                Some(menu) => self.enter_draft(menu.project_id),
+                Some(menu) => self.new_thread(menu.project_id),
                 None => Task::none(),
             },
             Message::NewThreadMenuWorktreeHover => {

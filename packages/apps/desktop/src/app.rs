@@ -1135,7 +1135,7 @@ mod tests {
         ))));
         while rx.try_recv().is_ok() {}
 
-        let _ = app.enter_draft("p1".into());
+        let _ = app.new_thread("p1".into());
         let _ = app.send_prompt_text("你好".into());
         match rx.try_recv().expect("草稿发送应先建线程") {
             aacode_contracts::ClientMethod::ThreadNew(

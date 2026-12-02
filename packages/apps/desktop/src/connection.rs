@@ -1112,7 +1112,7 @@ impl App {
         let project_id = project.id.clone();
         self.upsert_project(project);
         self.rebuild_thread_groups();
-        let task = self.enter_draft(project_id.clone());
+        let task = self.new_thread(project_id.clone());
         self.connection.status = format!("已创建 worktree {project_id}");
         task
     }

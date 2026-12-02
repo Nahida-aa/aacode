@@ -152,12 +152,12 @@ impl App {
                 self.rebuild_thread_groups();
                 task
             }
-            None => self.enter_draft(project_id),
+            None => self.new_thread(project_id),
         }
     }
 
-    /// 进入项目草稿：零 RPC，发送首条消息时才 `ThreadNew`（见 `send_prompt_text`）。
-    pub(crate) fn enter_draft(&mut self, project_id: String) -> Task<AppMessage> {
+    /// 在指定项目下新建一个线程：零 RPC，发送首条消息时才 `ThreadNew`（见 `send_prompt_text`）。
+    pub(crate) fn new_thread(&mut self, project_id: String) -> Task<AppMessage> {
         self.sessions.current = None;
         self.sessions.pending_continue_text = None;
         self.sessions.fallback_panel.reset_draft();
