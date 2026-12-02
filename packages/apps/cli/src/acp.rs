@@ -6,7 +6,8 @@ use acp_runtime::{
     AcpAgentSpec, AgentConnectionStore, ConnectionRequest, SessionCallbacks, SessionInput,
     SessionRequest, elicitation_channels, permission_channels,
 };
-use acp_types::{
+use acp_types::{ConfigOptionKind,
+
     AcpThread, ElicitationDecision, ElicitationFieldKind, ElicitationMode, ElicitationPrompt,
     PermissionDecision, PermissionPrompt, ThreadEntry, ThreadState, ToolStatus,
 };
@@ -148,7 +149,27 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
                 println!("{}", render(entry));
             }),
             on_subagent: None,
-            on_config_options: None,
+            on_config_options: Some(std::sync::Arc::new(|options| {
+                // 打印 agent 下发的 model select 完整字段（description / _meta），
+                // 便于核对 codebuddy acp 实际提供什么信息。
+                for option in &options {
+                    if option.category != "model" {
+                        continue;
+                    }
+                    if let ConfigOptionKind::Select { current_value, options } = &option.kind {
+                        eprintln!("模型 {} 当前 {:?}:", option.name, current_value);
+                        for item in options {
+                            eprintln!(
+                                "  - value={} name={} description={:?} meta={}",
+                                item.value,
+                                item.name,
+                                item.description,
+                                serde_json::to_string(&item.meta).unwrap_or_else(|_| "?".into()),
+                            );
+                        }
+                    }
+                }
+            })),
         },
     )
     .await;
