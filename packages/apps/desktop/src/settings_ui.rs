@@ -592,6 +592,7 @@ fn settings_page<'a>(
                                 .color(colors.text_muted)
                                 .into_element(palette).boxed(),
                         )
+                        .icon(crate::thread_status::agent_descriptor_icon(agent))
                         .divider(index != last_index)
                         .last_in_section(index == last_index)
                         .into_element(palette).boxed(),
