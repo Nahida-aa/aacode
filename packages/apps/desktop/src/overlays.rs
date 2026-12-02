@@ -615,7 +615,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         }
         // Zed `render_results`：`max_h(results_max_height)` —— 内容少时按内容高度，
         // 多时最多 280px 并滚动。iced 0.15 用 Length::Bounded{Max, Fit} 表达上限。
-        container(scrollable(rows).height(aa_ui_iced::max_height(aa_ui_iced::px(70.0))))
+        container(scrollable(rows).height(aa_ui_iced::max_h(aa_ui_iced::px(70.0))))
             .width(Length::Fill)
             .boxed()
     };
