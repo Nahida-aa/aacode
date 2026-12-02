@@ -628,14 +628,14 @@ mod tests {
 
         // 双击带当前标题进入编辑态，并返回聚焦输入框的 Task。
         let task = app.update(AppMessage::Chrome(Message::TitleBeginEdit(
-            "原 标题".boxed(),
+            "原 标题".to_owned(),
         )));
         assert!(app.chrome.title_editing);
         assert_eq!(app.chrome.title_buffer, "原 标题");
         assert!(task.units() > 0, "进入编辑态应聚焦输入框");
 
         // 输入只改 buffer，不退出编辑态。
-        let _ = app.update(AppMessage::Chrome(Message::TitleEdit("新标题".boxed())));
+        let _ = app.update(AppMessage::Chrome(Message::TitleEdit("新标题".to_owned())));
         assert!(app.chrome.title_editing);
         assert_eq!(app.chrome.title_buffer, "新标题");
 
@@ -644,7 +644,7 @@ mod tests {
         assert!(!app.chrome.title_editing);
 
         // 再进一次，Esc 取消也退出编辑态。
-        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("x".boxed())));
+        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("x".to_owned())));
         assert!(app.chrome.title_editing);
         let _ = app.update(AppMessage::Chrome(Message::TitleEscapePressed));
         assert!(!app.chrome.title_editing);
@@ -729,7 +729,7 @@ mod tests {
         }
 
         // 编辑态：标题位置渲染出输入框。
-        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("标题".boxed())));
+        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("标题".to_owned())));
         {
             let mut ui = iced_test::simulator(app.view_title_bar(id));
             assert!(ui.find(iced_test::selector::id(title_input_id())).is_ok());

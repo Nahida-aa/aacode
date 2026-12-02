@@ -400,13 +400,18 @@ impl App {
             }
             Outcome::ShellSnapshot => self.sync_shell_ui(),
             Outcome::ShellProjectUpdated(project) => {
-                // 自己刚加的项目：切过去（v4 的应答只有 `Ack`，靠路径认领）。
-                if self.projects.adding.as_deref() == Some(project.path.as_str()) {
+                // 自己刚加的项目（Add Project 选目录 / 重新打开最近项目）：切过去。
+                // 有会话就进最近一个，没有才停在草稿（t3code 的打开项目行为）。
+                let opened = self.projects.adding.as_deref() == Some(project.path.as_str());
+                if opened {
                     self.projects.adding = None;
-                    self.projects.current = Some(project.id.clone());
                 }
+                let project_id = project.id.clone();
                 self.upsert_project(project);
                 self.rebuild_thread_groups();
+                if opened {
+                    return self.open_project(project_id);
+                }
                 Task::none()
             }
             Outcome::ShellProjectRemoved(project_id) => {
@@ -482,7 +487,7 @@ impl App {
                 self.set_thread_status(thread_id.clone(), ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
                 let task = self.activate_thread(thread_id.clone());
-                // 跨 agent 发送时带过来的首条消息：切过去后补发 Prompt；
+                // 跨 agent / 草稿发送时带过来的首条消息：切过去后补发 Prompt；
                 // 交接上下文由 server 在该线程首次 prompt 时构建。
                 if let Some(text) = self.sessions.pending_continue_text.take() {
                     self.active_panel_mut().push_user(text.clone());
@@ -1004,35 +1009,14 @@ impl App {
         self.sessions.config_options.insert(thread_id, options);
     }
 
-    /// worktree 建好（只发给发起方）：切到新项目并在当前 agent 下起一条新会话。
+    /// worktree 建好（只发给发起方）：切到新项目并进入草稿，发送时才建会话。
     fn open_created_worktree(&mut self, project: Project) -> Task<AppMessage> {
         let project_id = project.id.clone();
-        let path = std::path::PathBuf::from(&project.path);
         self.upsert_project(project);
-        self.projects.current = Some(project_id.clone());
-        self.projects.path = Some(path.clone());
         self.rebuild_thread_groups();
+        let task = self.enter_draft(project_id.clone());
         self.connection.status = format!("已创建 worktree {project_id}");
-        let load_path = path.clone();
-        Task::batch([
-            self.start_new_thread(project_id),
-            // 右栏项目面板跟着切到新 worktree。
-            Task::perform(
-                async move {
-                    tokio::task::spawn_blocking(move || {
-                        crate::right_sidebar::load_entries(&load_path)
-                    })
-                    .await
-                    .unwrap_or_default()
-                },
-                move |entries| {
-                    AppMessage::Projects(crate::projects::Message::EntriesLoaded {
-                        path,
-                        entries,
-                    })
-                },
-            ),
-        ])
+        task
     }
 
     /// 打开一个会话：切高亮、建面板（快照到达前先有归属），再订阅它的流。

@@ -119,6 +119,11 @@ impl ThreadSidebar {
         self.active = Some(id);
     }
 
+    /// 清除高亮（进入项目草稿：还没有对应的会话行）。
+    pub fn deactivate(&mut self) {
+        self.active = None;
+    }
+
     #[cfg(test)]
     pub fn active(&self) -> Option<&str> {
         self.active.as_deref()

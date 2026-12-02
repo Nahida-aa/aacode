@@ -12,6 +12,10 @@
 > 当前 `ThreadStore::create()` 只写 `ThreadMetadata`，会话在首次交互
 > （`handle()` → `open()`）时才打开。下文凡写 `ThreadSlot::Pending` 之处均为**当时事实**，
 > 受影响的实现约束与影响清单已按当前代码更新。
+>
+> 落地进度（2026-12-02）：桌面端先做了**阶段 1**——打开项目即进入该项目的草稿 UI
+> （无会话时），首条消息才发 `ThreadNew`；草稿阶段零 RPC，侧栏不出草稿行。
+> 决策正文的「客户端预分配 thread id + 草稿 store + retained LRU」仍未实现。
 
 ## 背景与问题
 

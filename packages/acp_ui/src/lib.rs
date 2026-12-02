@@ -536,6 +536,21 @@ impl AgentPanel {
         self.entries.clear();
     }
 
+    /// 进入新的空草稿：清空对话与输入、收起所有菜单与待定选择。
+    /// 模型（`selected_model_id` / 显示名）保留，草稿切换项目时沿用。
+    pub fn reset_draft(&mut self) {
+        self.entries.clear();
+        self.draft = text_editor::Content::new();
+        self.mention_menu = None;
+        self.model_picker = None;
+        self.thought_level_menu = None;
+        self.mode_menu = None;
+        self.overflow_menu = None;
+        self.pending_agent = None;
+        self.pending_model = None;
+        self.expand_hovered = false;
+    }
+
     pub fn draft_text(&self) -> String {
         self.draft.text()
     }

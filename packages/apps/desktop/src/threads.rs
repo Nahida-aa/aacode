@@ -43,7 +43,7 @@ pub struct Threads {
     pub since: HashMap<String, SystemTime>,
     /// 等用户决策的请求：有值就显示 Approval / Input，处理完才发回 server。
     pub pending: HashMap<String, PendingRequest>,
-    /// 跨 agent 发送时暂存的用户文本：新线程建好后补发 Prompt。
+    /// 跨 agent / 草稿发送时暂存的用户文本：新线程建好后补发 Prompt。
     pub pending_continue_text: Option<String>,
 }
 
@@ -149,9 +149,13 @@ impl App {
     }
 
     pub(crate) fn send_prompt_text(&mut self, text: String) -> Task<AppMessage> {
-        if self.connection.server.is_none() || self.sessions.current.is_none() {
-            self.connection.status = "没有当前会话：先在左侧选择一个会话".to_owned();
+        if self.connection.server.is_none() {
+            self.connection.status = "未连接 server：无法发送".to_owned();
             return Task::none();
+        }
+        // 项目草稿：还没有线程，首条消息负责建线程（t3code 的草稿线程）。
+        if self.sessions.current.is_none() {
+            return self.send_draft_prompt(text);
         }
         let parent_thread_id = self.sessions.current.clone().unwrap();
         // 两种草稿都在发送时才提交：跨 agent 用 handoff 新建线程（新线程的
@@ -208,30 +212,31 @@ impl App {
         Task::none()
     }
 
-    /// 用当前 agent 在指定项目下新建会话（原 `+` 的直接行为，现在由菜单行触发）。
-    pub(crate) fn start_new_thread(&mut self, project_id: String) -> Task<AppMessage> {
-        self.projects.current = Some(project_id.clone());
-        match (
-            self.sessions.selected_agent.clone(),
-            &self.connection.server,
-        ) {
-            (Some(agent), Some(session)) => {
-                // 会话建好后 server 只把 `ThreadCreated` 回给发起方，切过去并订阅在
-                // `connection` 里做；这里只负责发起。
-                let _ = session
-                    .outgoing
-                    .send(aacode_contracts::ClientMethod::ThreadNew(
-                        aacode_contracts::ThreadNewRequest {
-                            agent,
-                            project_id,
-                            model: None,
-                        },
-                    ));
-            }
-            _ => {
-                self.connection.status = "需要先连接 server 才能新建会话".to_owned();
-            }
-        }
+    /// 草稿首条消息：先 `ThreadNew`，线程建好后由 `ThreadCreated` 补发这条 prompt。
+    fn send_draft_prompt(&mut self, text: String) -> Task<AppMessage> {
+        let Some(project_id) = self.projects.current.clone() else {
+            self.connection.status = "没有打开的项目：先在左侧打开一个项目".to_owned();
+            return Task::none();
+        };
+        let Some(agent) = self.sessions.selected_agent.clone() else {
+            self.connection.status = "没有可用的 agent：先选择一个 agent".to_owned();
+            return Task::none();
+        };
+        // 草稿没有父线程：跨 agent 的待定选择不适用，取掉以免被误当成线程内交接。
+        let _ = self.sessions.fallback_panel.take_pending_agent();
+        let model = self
+            .sessions
+            .fallback_panel
+            .take_pending_model()
+            .or_else(|| self.sessions.fallback_panel.selected_model_id().map(str::to_owned));
+        self.sessions.pending_continue_text = Some(text);
+        self.send_method(aacode_contracts::ClientMethod::ThreadNew(
+            aacode_contracts::ThreadNewRequest {
+                agent,
+                project_id,
+                model,
+            },
+        ));
         Task::none()
     }
 
@@ -240,7 +245,7 @@ impl App {
             Message::ActivateThread(id) => self.activate_thread(id),
             Message::NewThreadInProject(project_id) => {
                 // Zed：`+` 先弹 "New Thread In…"（单 workspace 也弹），
-                // 选中菜单里的 workspace 行才真正新建会话。
+                // 选中菜单里的 workspace 行才进入该项目草稿；发送时才建会话。
                 self.open_new_thread_menu(project_id);
                 Task::none()
             }

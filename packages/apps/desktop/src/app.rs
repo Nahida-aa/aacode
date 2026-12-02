@@ -1039,6 +1039,158 @@ mod tests {
         }
     }
 
+    /// 打开已有项目（Add Project → Recently Opened）：有会话就进最近一个。
+    #[test]
+    fn opening_recent_project_activates_latest_session() {
+        let (mut app, _rx) = connected_app();
+        let project = crate::overlays::test_project("p1", "tmp-project", None);
+        app.projects.recent = vec![project.clone()];
+        // 壳里的会话按 agent 报告的最近活跃时间排序（这里直接放两条）。
+        let thread = |id: &str, updated_at: &str| acp_types::ThreadMetadata {
+            thread_id: id.into(),
+            project_id: Some("p1".into()),
+            agent_session_id: None,
+            agent: "fake".into(),
+            cwd: "/tmp/aacode-p1".into(),
+            title: None,
+            updated_at: Some(updated_at.into()),
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
+        };
+        app.sessions.server_sessions = vec![
+            thread("old", "2027-01-01T00:00:00Z"),
+            thread("new", "2027-06-01T00:00:00Z"),
+        ];
+
+        let _ = app.update(Message::Overlays(overlays::Message::OpenRecentProject(
+            project.path.clone(),
+        )));
+        // 壳流认领 `ProjectAdd` 的路径后打开项目。
+        let _ = app.update(Message::Connection(connection::Message::Event(shell_item(
+            aacode_contracts::ShellStreamItem::ProjectUpdated {
+                sequence: 2,
+                project,
+            },
+        ))));
+
+        assert_eq!(
+            app.sessions.current.as_deref(),
+            Some("new"),
+            "应打开最近的会话"
+        );
+        assert_eq!(app.projects.current.as_deref(), Some("p1"));
+        assert_eq!(
+            app.workspace.left().expect("左栏存在").active(),
+            Some("new"),
+            "左栏应高亮打开的会话"
+        );
+        assert!(
+            app.workspace.left().expect("左栏存在").groups()[0].active,
+            "项目分组也应高亮"
+        );
+        assert!(app.projects.adding.is_none(), "路径认领后应清掉");
+    }
+
+    /// 打开没有会话的项目：停在草稿（不建线程、不发 RPC）。
+    #[test]
+    fn opening_recent_project_without_sessions_enters_draft() {
+        let (mut app, mut rx) = connected_app();
+        let project = crate::overlays::test_project("p1", "tmp-project", None);
+        app.projects.recent = vec![project.clone()];
+        while rx.try_recv().is_ok() {}
+
+        let _ = app.update(Message::Overlays(overlays::Message::OpenRecentProject(
+            project.path.clone(),
+        )));
+        while rx.try_recv().is_ok() {}
+        let _ = app.update(Message::Connection(connection::Message::Event(shell_item(
+            aacode_contracts::ShellStreamItem::ProjectUpdated {
+                sequence: 2,
+                project,
+            },
+        ))));
+
+        assert!(app.sessions.current.is_none(), "没有会话就停在草稿");
+        assert_eq!(app.projects.current.as_deref(), Some("p1"));
+        assert_eq!(
+            app.projects.path.as_deref(),
+            Some(std::path::Path::new("/tmp/aacode-p1")),
+            "右栏项目面板应指向该项目"
+        );
+        while let Ok(message) = rx.try_recv() {
+            assert!(
+                !matches!(message, aacode_contracts::ClientMethod::ThreadNew(_)),
+                "进草稿不应发 ThreadNew"
+            );
+        }
+    }
+
+    /// 草稿里点发送：先 `ThreadNew`，线程建好后补发首条 prompt。
+    #[test]
+    fn draft_prompt_creates_thread_then_sends_prompt() {
+        let (mut app, mut rx) = connected_app();
+        let project = crate::overlays::test_project("p1", "tmp-project", None);
+        let _ = app.update(Message::Connection(connection::Message::Event(shell_item(
+            aacode_contracts::ShellStreamItem::ProjectUpdated {
+                sequence: 2,
+                project,
+            },
+        ))));
+        while rx.try_recv().is_ok() {}
+
+        let _ = app.enter_draft("p1".into());
+        let _ = app.send_prompt_text("你好".into());
+        match rx.try_recv().expect("草稿发送应先建线程") {
+            aacode_contracts::ClientMethod::ThreadNew(
+                aacode_contracts::ThreadNewRequest { agent, project_id, .. },
+            ) => {
+                assert_eq!(agent, "fake");
+                assert_eq!(project_id, "p1");
+            }
+            other => panic!("期望 ThreadNew，实际 {other:?}"),
+        }
+        assert_eq!(app.sessions.pending_continue_text.as_deref(), Some("你好"));
+
+        // 线程建好（应答只回发起方）：切过去并补发首条 prompt。
+        let _ = app.update(Message::Connection(connection::Message::Event(response(
+            aacode_contracts::ResponseValue::ThreadCreated(aacode_contracts::ThreadCreated {
+                thread_id: "s1".into(),
+                thread: acp_types::ThreadMetadata {
+                    thread_id: "s1".into(),
+                    project_id: Some("p1".into()),
+                    agent_session_id: None,
+                    agent: "fake".into(),
+                    cwd: "/tmp/aacode-p1".into(),
+                    title: None,
+                    updated_at: None,
+                    archived: false,
+                    agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+                    parent: None,
+                },
+            }),
+        ))));
+        match rx.try_recv().expect("应订阅新线程") {
+            aacode_contracts::ClientMethod::SubscribeThread(request) => {
+                assert_eq!(request.thread_id, "s1");
+            }
+            other => panic!("期望 SubscribeThread，实际 {other:?}"),
+        }
+        match rx.try_recv().expect("应补发 Prompt") {
+            aacode_contracts::ClientMethod::Prompt(
+                aacode_contracts::PromptRequest {
+                    thread_id, text, ..
+                },
+            ) => {
+                assert_eq!(thread_id, "s1");
+                assert_eq!(text, "你好");
+            }
+            other => panic!("期望 Prompt，实际 {other:?}"),
+        }
+        assert_eq!(app.sessions.current.as_deref(), Some("s1"), "应切到新线程");
+        assert!(app.sessions.pending_continue_text.is_none());
+    }
+
     /// 项目行 `···`：弹出菜单；点「Remove Project」发 `ProjectRemove`（不乐观删本地）。
     #[test]
     fn project_more_menu_sends_remove_project() {
@@ -1268,7 +1420,7 @@ mod tests {
     }
 
     #[test]
-    fn gui_renders_server_projects_and_new_thread_uses_current_agent() {
+    fn gui_renders_server_projects_and_new_thread_enters_draft() {
         let (mut app, mut rx) = connected_app();
         let project = crate::overlays::test_project("p1", "tmp-project", Some("main"));
         let _ = app.update(Message::Connection(connection::Message::Event(
@@ -1307,27 +1459,22 @@ mod tests {
             );
         }
 
-        // 选中菜单里的 workspace 行后，用当前 agent 在该项目下新建会话。
+        // 选中菜单里的 workspace 行：进入该项目的草稿，不立刻建线程。
         let _ = app.update(Message::Overlays(overlays::Message::NewThreadMenuCreate));
         assert!(app.overlays.new_thread_menu.is_none(), "选择后菜单应关闭");
-        let mut found = false;
+        assert_eq!(app.projects.current.as_deref(), Some("p1"), "应切到该项目");
+        assert!(app.sessions.current.is_none(), "草稿阶段还没有线程");
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMethod::ThreadNew(
-                aacode_contracts::ThreadNewRequest { agent, project_id, .. },
-            ) = message
-            {
-                assert_eq!(agent, "fake");
-                assert_eq!(project_id, "p1");
-                found = true;
-                break;
-            }
+            assert!(
+                !matches!(message, aacode_contracts::ClientMethod::ThreadNew(_)),
+                "进草稿不应立刻发 ThreadNew"
+            );
         }
-        assert!(found, "应发出 ThreadNew");
     }
 
-    /// server 建好 worktree 后（应答只回发起方）：切到新项目，并在当前 agent 下起一条新会话。
+    /// server 建好 worktree 后（应答只回发起方）：切到新项目并进入草稿。
     #[test]
-    fn worktree_created_switches_project_and_starts_thread() {
+    fn worktree_created_switches_project_and_enters_draft() {
         let (mut app, mut rx) = connected_app();
         let _ = app.update(Message::Connection(connection::Message::Event(
             response(aacode_contracts::ResponseValue::WorktreeCreated(
@@ -1352,19 +1499,13 @@ mod tests {
             "新项目应进列表"
         );
 
-        let mut found = false;
+        assert!(app.sessions.current.is_none(), "worktree 建好后进草稿，不立刻建线程");
         while let Ok(message) = rx.try_recv() {
-            if let aacode_contracts::ClientMethod::ThreadNew(
-                aacode_contracts::ThreadNewRequest { agent, project_id, .. },
-            ) = message
-            {
-                assert_eq!(agent, "fake");
-                assert_eq!(project_id, "p2");
-                found = true;
-                break;
-            }
+            assert!(
+                !matches!(message, aacode_contracts::ClientMethod::ThreadNew(_)),
+                "进草稿不应立刻发 ThreadNew"
+            );
         }
-        assert!(found, "应在 worktree 项目下发出 ThreadNew");
     }
 
     #[test]

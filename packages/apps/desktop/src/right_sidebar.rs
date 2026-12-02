@@ -471,11 +471,11 @@ mod tests {
     fn toggle_expanded_flips_only_target() {
         let mut entries = vec![Entry {
             path: PathBuf::from("/a"),
-            name: "a".boxed(),
+            name: "a".to_owned(),
             is_dir: true,
             children: vec![Entry {
                 path: PathBuf::from("/a/b"),
-                name: "b".boxed(),
+                name: "b".to_owned(),
                 is_dir: true,
                 children: Vec::new(),
                 expanded: false,

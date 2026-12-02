@@ -775,24 +775,24 @@ mod tests {
         assert_eq!(NAV[2].0, Category::Agents);
         assert_eq!(NAV[2].2, ["Providers", "Threads"]);
         // 每个分类都占 `expanded` 的一个槽位。
-        assert_eq!(NAV.len(), SettingsUi::new("standard".boxed(), String::new()).expanded.len());
+        assert_eq!(NAV.len(), SettingsUi::new("standard".to_owned(), String::new()).expanded.len());
     }
 
     #[test]
     fn toggle_category_expands_and_search_forces_expanded() {
-        let mut ui = SettingsUi::new("standard".boxed(), String::new());
+        let mut ui = SettingsUi::new("standard".to_owned(), String::new());
         assert!(!ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(ui.is_expanded(Category::General));
         ui.toggle_expanded(Category::General);
         assert!(!ui.is_expanded(Category::General));
-        ui.search = "Theme".boxed();
+        ui.search = "Theme".to_owned();
         assert!(ui.is_expanded(Category::Appearance));
     }
 
     #[test]
     fn connections_category_uses_its_own_nav_slot() {
-        let mut ui = SettingsUi::new("standard".boxed(), String::new());
+        let mut ui = SettingsUi::new("standard".to_owned(), String::new());
         ui.select_section(Category::Connections, 1);
         assert_eq!(ui.category, Category::Connections);
         assert!(matches!(
@@ -807,7 +807,7 @@ mod tests {
 
     #[test]
     fn selecting_section_does_not_select_root() {
-        let mut ui = SettingsUi::new("standard".boxed(), String::new());
+        let mut ui = SettingsUi::new("standard".to_owned(), String::new());
         ui.select_section(Category::Appearance, 0);
         assert_eq!(ui.category, Category::Appearance);
         assert!(matches!(

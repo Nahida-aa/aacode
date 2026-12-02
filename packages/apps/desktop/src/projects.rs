@@ -121,22 +121,81 @@ impl App {
                     right.set_project(&path, entries);
                 }
                 Task::none()
-            }            Message::ActivateProject(id) => {
-                self.projects.current = Some(id.clone());
+            }
+            Message::ActivateProject(id) => {
+                // 只做展开/折叠：打开项目（切当前项目 / 进草稿）走 Add Project
+                // 与项目头的 `+`，这里不改变草稿要建到哪个项目。
                 if let Some(left) = self.workspace.left_mut() {
                     left.toggle_project(id);
                 }
-                let title = self
-                    .projects
-                    .list
-                    .iter()
-                    .find(|project| Some(project.id.as_str()) == self.projects.current.as_deref())
-                    .map(|project| project.title.as_str())
-                    .unwrap_or("?");
-                self.connection.status = format!("当前项目: {title}");
                 Task::none()
             }
         }
+    }
+
+    /// 打开项目（t3code 式）：有会话就进最近一个，没有才停在草稿。
+    pub(crate) fn open_project(&mut self, project_id: String) -> Task<AppMessage> {
+        // 归档（导入的既有会话）不算「最近打开过」。
+        let latest = self
+            .sessions
+            .server_sessions
+            .iter()
+            .filter(|thread| {
+                thread.project_id.as_deref() == Some(project_id.as_str()) && !thread.archived
+            })
+            .max_by(|left, right| left.updated_at.cmp(&right.updated_at))
+            .map(|thread| thread.thread_id.clone());
+        match latest {
+            Some(thread_id) => {
+                let task = self.activate_thread(thread_id);
+                // 项目高亮跟着切（activate_thread 只改 `projects.current`）。
+                self.rebuild_thread_groups();
+                task
+            }
+            None => self.enter_draft(project_id),
+        }
+    }
+
+    /// 进入项目草稿：零 RPC，发送首条消息时才 `ThreadNew`（见 `send_prompt_text`）。
+    pub(crate) fn enter_draft(&mut self, project_id: String) -> Task<AppMessage> {
+        self.sessions.current = None;
+        self.sessions.pending_continue_text = None;
+        self.sessions.fallback_panel.reset_draft();
+        if let Some(left) = self.workspace.left_mut() {
+            left.deactivate();
+            // 草稿属于这个项目：折叠着就看不见它了。
+            left.expand(&project_id);
+        }
+        self.projects.current = Some(project_id.clone());
+        self.rebuild_thread_groups();
+        let path = self
+            .projects
+            .list
+            .iter()
+            .find(|project| project.id == project_id)
+            .map(|project| PathBuf::from(&project.path));
+        self.projects.path = path.clone();
+        let title = self
+            .projects
+            .list
+            .iter()
+            .find(|project| project.id == project_id)
+            .map(|project| project.title.as_str())
+            .unwrap_or("?");
+        self.connection.status = format!("当前项目: {title}");
+        let Some(path) = path else {
+            return Task::none();
+        };
+        // 右栏项目面板跟着切到刚打开的项目。
+        let load_path = path.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || load_entries(&load_path))
+                    .await
+                    .unwrap_or_default()
+            },
+            move |entries| AppMessage::Projects(Message::EntriesLoaded { path, entries }),
+        )
     }
 
     /// 追加/更新项目：同 id 或同路径的 local 占位被 server 项目替换。
