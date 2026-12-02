@@ -1277,15 +1277,20 @@ impl AgentPanel {
         // 模型按钮始终显示：未连上 server / 没有模型信息时 self.model 保持初值
         // "Select a Model"（对齐 t3code ComposerModelControl 的 "Choose model"），
         // 点开菜单显示 "No models reported"。
-        let model_menu_open = self.model_picker.is_some();
+        let model_menu_open = self.model_selector.is_open();
         right_actions = right_actions.push(
-            iced::widget::container(menu_trigger_tooltip(
+            iced::widget::container(self.model_selector.view_trigger(
                 {
                     let button = Button::new(
                         self.model.clone(),
                         Some(Message::ToggleModelMenu),
-                    )
-                    .end_icon(aa_icons::IconName::ChevronDown);
+                    );
+                    // 展开时 ChevronUp / 收起时 ChevronDown，对齐 Zed。
+                    let button = button.end_icon(if model_menu_open {
+                        aa_icons::IconName::ChevronUp
+                    } else {
+                        aa_icons::IconName::ChevronDown
+                    });
                     // 模型按钮左侧：ACP Registry 品牌 SVG 优先，其次内嵌 IconName。
                     let button = if let Some(path) = &self.agent_icon_svg {
                         button.start_svg(iced::widget::svg::Handle::from_path(path))
@@ -1297,7 +1302,6 @@ impl AgentPanel {
                     button.into_element(theme)
                 },
                 "Change Model",
-                model_menu_open,
                 theme,
             ))
             .id("aacode-model").boxed(),
