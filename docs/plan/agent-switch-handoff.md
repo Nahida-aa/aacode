@@ -80,7 +80,7 @@
 | `switch_model_in_session` | 已有：`ConfigOptionSelect` | 同 agent 换模型，现成 |
 | `create_with_handoff` | 本计划：新线程 + handoff | 跨 agent：原线程不动，新线程继续 |
 | `restart_and_resume` | 不需要（同一 agent 的 resume 已有） | 我们的 resume 在重连/导入时用 |
-| Handoff 持久化记录 | **简化：一次性 pending 文本** | 见 §4.1 |
+| Handoff 持久化记录 | **简化：一次性 pending（父线程 id）** | 见 §4.1 |
 | `alreadyDeliveredItemIds` | **简化：一次性消费即清** | 见 §4.2 |
 | `handoffBudget` + `selectHistory` + `renderHistory` | 照搬核心算法 | 已写于 `server/src/handoff.rs`（6 测试） |
 
@@ -144,24 +144,25 @@ pub struct ParentThread {
    原因：建线程时还不知道用户的下一句话，用户文本在第一次 prompt 时才拼上
    （对齐 t3code `composePrompt`：`${context}\n\nUser message:\n${userText}`）。
 3. `thread_store.rs`：
-   - 加 `pending_handoffs: Mutex<HashMap<String, String>>`（新线程 id → 交接上下文）；
+   - 加 `pending_handoffs: Mutex<HashMap<String, String>>`（新线程 id → **父线程 id**）；
      `ThreadClose` 时清掉
    - `create_continued(parent_id, agent, model)`：
      - 校验 agent 可用（`agents.spec`）
      - 读父线程 summary，复制 `project_id` / `cwd`；标题沿用父标题并加 agent 后缀（可调）
      - `create(agent, project_id, cwd, model)` 建**惰性**线程（不立刻起 agent 进程），
        并记 `parent = { thread_id: 父线程 id, relation: Handoff }`
-     - `handle(parent_id).await` 确保父会话已打开（订阅本身就会打开，见 `ws.rs:814`），
-       再 `snapshot(parent_id)` 取历史 → `build_context(cap)` → 存 pending；
-       父历史为空（从未聊过）就不存
-     - 持久化 + 发布壳；**父线程的 meta / session / 条目一律不动**
+     - 只登记 `pending = 父线程 id`，**不读父线程条目**；持久化 + 发布壳；
+       **父线程的 meta / session / 条目一律不动**
    - `prompt` 路径（`ws.rs` 的 `ClientMethod::Prompt`）：若该线程有 pending，
-     取出 context，`text = format!("{context}\n\nUser message:\n{user_text}")`，
-     消费即清，然后走正常 `SessionInput`
+     `handle(parent_id).await` 确保父会话已打开（订阅本身就会打开，见 `ws.rs:814`），
+     再 `snapshot(parent_id)` 取历史 → `build_context(cap)`，拼成
+     `text = format!("{context}\n\nUser message:\n{user_text}")`，消费即清，然后走正常
+     `SessionInput`。父历史为空（从未聊过 / 打不开）就不注入
+     —— **时机对齐 t3code**：交接在接手的那一回合开始时构建，只覆盖已结束的回合
 4. `ws.rs`：分发 `ThreadContinue`
 5. server 测试：新线程记 `parent = Handoff` 且惰性、父线程元数据不变、pending 只消费一次、
    fork 记 `parent = Fork` 且标题用父标题（`continue_records…` / `fork_records…` /
-   `pending_context_is_consumed_once…`）
+   `pending_context_is_lazy_consumed_once…`）
 
 ### 阶段 C：客户端接线——**已实现**
 
@@ -183,11 +184,12 @@ pub struct ParentThread {
 ### 4.1 不做持久化 handoff 记录，只留一次性 pending 文本
 
 **t3code**：handoff 是持久化实体，追踪覆盖哪些 run、投递状态、可重试。
-**提案**：`pending_handoffs: HashMap<thread_id, String>`，下次 prompt 取出即删。
+**提案**：`pending_handoffs: HashMap<new_thread_id, parent_thread_id>`，首次 prompt 时
+现读父线程历史渲染、取出即删（时机对齐 t3code：交接在下一回合开始时构建）。
 
 理由：我们没有显式持久化的 run/attempt 实体，切换触发点唯一（用户点菜单），一次消费就够。
-风险：如果客户端发了 `ThreadContinue` 但崩溃、没发 prompt，pending handoff 会留着——
-下次任意 prompt 会带上旧 handoff（仍是旧历史，语义正确，只是时机延后）。可接受。
+风险：如果客户端发了 `ThreadContinue` 但崩溃、没发 prompt，pending 会留着——
+下次任意 prompt 会带上当时的旧历史（语义正确，只是时机延后）。可接受。
 若要精确追踪覆盖范围，可用 `AcpThread.revision` / 条目序号范围替代 t3code 的 `coveredRunOrdinals`
 （见 §2.1）——但一次性消费的简化方案下不需要。
 
@@ -255,10 +257,11 @@ project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
    这是有意的（对齐 t3code），但要让用户知道"新 agent 不记得工具做了什么"。
 3. **原线程不受影响**：跨 agent 改成新建线程后，旧线程的 agent / session id / 条目都不动，
    切回旧 agent 就是切回旧线程（§4.5 的问题消失）。
-4. **并发**：新建线程要读父线程条目，两者可能并发；`create_continued` 里先 `handle(parent)`
-   再 `snapshot`，取到的是当时的快照。
-5. **父线程正在跑回合**：读到的历史是中间态（缺最后一段输出）。可接受——交接是尽力而为；
-   若想更稳，可在 `ThreadState::Running` 时给客户端提示「等这一轮结束再切换」。
+4. **并发**：交接在首次 prompt 时读取父线程条目，可能撞上父线程同时写入；
+   `take_pending_context` 里先 `handle(parent)` 再 `snapshot`，取到的是那一刻的快照。
+5. **父线程仍在跑回合**：若用户在新线程首条 prompt 时父线程还没跑完，快照会缺当前回合
+   尾部。可接受——交接是尽力而为；t3code 靠「切换消息排队到回合后」消除这个窗口，
+   我们不排队、不碰原线程，只把构建时机推迟到首条 prompt，已把窗口缩到最小。
 6. **链式交接会重复**：A→B→C 时，B 的条目里第一条 user 文本就是 A 的交接块，C 的交接会
    再把它带上。预算选择是「新的优先」，旧块会被先挤掉，所以不会无限膨胀；有了 §2.3 的
    `parent.relation == Handoff`，后续可以据此跳过父线程的首条交接。

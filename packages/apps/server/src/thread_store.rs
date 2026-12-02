@@ -117,7 +117,8 @@ pub struct ThreadStore {
     imported: Mutex<HashMap<String, String>>,
     /// 用户选中的模型（内部 id → agent 模型 id），落盘后重启仍生效。
     models: Mutex<HashMap<String, String>>,
-    /// 待注入的 handoff 上下文：新线程 id → 文本。只活到第一次 prompt。
+    /// 待注入的 handoff：新线程 id → 父线程 id。首次 prompt 时才读父线程历史
+    /// 渲染（对齐 t3code：交接在接手的那一回合开始时构建，不提前拍快照）。
     pending_handoffs: Mutex<HashMap<String, String>>,
     next_id: Mutex<u64>,
 }
@@ -446,8 +447,9 @@ impl ThreadStore {
         Ok(id)
     }
 
-    /// 跨 agent 继续：新建一条线程，把父线程的历史渲染成交接上下文，
-    /// 等这条线程的第一次 prompt 拼上（原线程的元数据 / 会话 / 条目都不动）。
+    /// 跨 agent 继续：新建一条线程，并登记它的父线程。
+    /// 交接上下文不在这里构建——等这条线程第一次 prompt 时再读父线程历史渲染，
+    /// 这样父线程正在跑的回合（如果那时已结束）也能被带上（原线程一律不动）。
     ///
     /// 新线程是惰性的：不 spawn agent，第一次交互才连。
     pub async fn create_continued(
@@ -476,28 +478,27 @@ impl ThreadStore {
         if let Some(model) = model {
             self.models.lock().expect("model 锁被污染").insert(id.clone(), model);
         }
-        // 父会话通常已经打开（订阅线程就会连上）；万一没打开，这里补一次，
-        // 否则拿不到可交接的历史。失败不阻止建线程——新线程从空白开始。
-        if self.handle(parent_id).await.is_none() {
-            eprintln!("warning: 打开父线程 {parent_id} 失败，handoff 无历史可注入");
-        }
-        let (entries, _) = self.snapshot(parent_id);
-        if let Some(context) = build_context(&entries, DEFAULT_HANDOFF_TOKEN_CAP) {
-            self.pending_handoffs
-                .lock()
-                .expect("handoff 锁被污染")
-                .insert(id.clone(), context);
-        }
+        self.pending_handoffs
+            .lock()
+            .expect("handoff 锁被污染")
+            .insert(id.clone(), parent_id.to_owned());
         self.persist_or_warn();
         Ok(id)
     }
 
-    /// 取走待注入的 handoff 上下文（只消费一次）。
-    pub fn take_pending_context(&self, id: &str) -> Option<String> {
-        self.pending_handoffs
+    /// 消费待注入的交接：取出父线程 id，现读它的历史并渲染成上下文（只消费一次）。
+    ///
+    /// 父线程没有任何历史（从未聊过 / 打不开）时返回 `None`，新线程从空白开始。
+    pub async fn take_pending_context(self: &Arc<Self>, id: &str) -> Option<String> {
+        let parent_id = self
+            .pending_handoffs
             .lock()
             .expect("handoff 锁被污染")
-            .remove(id)
+            .remove(id)?;
+        // 父会话通常已经打开（订阅线程就会连上）；万一没打开，这里补一次。
+        self.handle(&parent_id).await?;
+        let (entries, _) = self.snapshot(&parent_id);
+        build_context(&entries, DEFAULT_HANDOFF_TOKEN_CAP)
     }
 
     /// 导入 = 惰性登记元数据，不启动 agent 进程。
@@ -1215,29 +1216,40 @@ mod tests {
         assert_eq!(store.summary(&parent), Some(before), "父线程不变");
     }
 
-    /// handoff 上下文只消费一次；线程关闭时也会清掉。
+    /// handoff 是惰性的：建线程只登记父线程 id，首次 prompt 时才渲染；只消费一次，
+    /// 线程关闭时也会清掉。
     #[tokio::test]
-    async fn pending_context_is_consumed_once_and_cleared_on_close() {
-        let store = test_store(AgentConnectionStore::new());
-        let id = store
-            .create("fake", "p1", PathBuf::from("/tmp/pending"), None)
+    async fn pending_context_is_lazy_consumed_once_and_cleared_on_close() {
+        let store = test_store(fake_connections(Arc::new(AtomicUsize::new(0))));
+        let parent = store
+            .create("fake", "p1", PathBuf::from("/tmp/parent"), None)
             .await
-            .expect("建线程");
-        store
-            .pending_handoffs
-            .lock()
-            .expect("handoff 锁被污染")
-            .insert(id.clone(), "上下文".to_owned());
-        assert_eq!(store.take_pending_context(&id).as_deref(), Some("上下文"));
-        assert_eq!(store.take_pending_context(&id), None, "只能注入一次");
+            .expect("建父线程");
+        let child = store
+            .create_continued(&parent, "fake", None)
+            .await
+            .expect("建继续线程");
+        assert_eq!(
+            store
+                .pending_handoffs
+                .lock()
+                .expect("handoff 锁被污染")
+                .get(&child),
+            Some(&parent),
+            "先只登记父线程，不提前渲染交接文本"
+        );
+
+        // 父线程没有历史：不注入，但待办已被消费。
+        assert_eq!(store.take_pending_context(&child).await, None);
+        assert_eq!(store.take_pending_context(&child).await, None, "只能注入一次");
 
         store
             .pending_handoffs
             .lock()
             .expect("handoff 锁被污染")
-            .insert(id.clone(), "上下文".to_owned());
-        store.remove(&id).await;
-        assert_eq!(store.take_pending_context(&id), None, "关闭线程要清掉");
+            .insert(child.clone(), parent);
+        store.remove(&child).await;
+        assert_eq!(store.take_pending_context(&child).await, None, "关闭线程要清掉");
     }
 
     /// 文件不存在是空列表，不是错误（首次启动）。
