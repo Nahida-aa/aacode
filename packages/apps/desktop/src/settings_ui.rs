@@ -439,7 +439,8 @@ fn settings_page<'a>(
             right: 32.0,
             bottom: 12.0,
             left: 32.0,
-        }),
+        })
+        .boxed(),
     );
 
     match state.category {
@@ -608,7 +609,7 @@ fn settings_page<'a>(
                 colors,
                 palette,
             ));
-            column = column.push(thread_items);
+            column = column.push(thread_items.boxed());
         }
         Category::Connections => {
             let mut items = iced::widget::column![].spacing(0);
@@ -632,7 +633,8 @@ fn settings_page<'a>(
                         right: 32.0,
                         bottom: 40.0,
                         left: 32.0,
-                    }),
+                    })
+                    .boxed(),
                 );
             } else {
                 let last_index = servers.len() - 1;
@@ -725,7 +727,7 @@ fn settings_page<'a>(
                     );
                 }
             }
-            column = column.push(sharing_items);
+            column = column.push(sharing_items.boxed());
 
             // Zed network_page 的 Network 分组：Proxy（顶层 `proxy` 设置）。
             // 这个标题同时是 Connections 左侧树里的第三个子项。
@@ -746,11 +748,11 @@ fn settings_page<'a>(
                 .last_in_section(true)
                 .into_element(palette).boxed(),
             );
-            column = column.push(network_items);
+            column = column.push(network_items.boxed());
         }
     }
 
-    Scrollable::new(column).into_element(palette).boxed()
+    Scrollable::new(column.boxed()).into_element(palette).boxed()
 }
 
 #[cfg(test)]

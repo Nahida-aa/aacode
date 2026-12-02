@@ -3,6 +3,7 @@
 //! 统一归属：菜单的位置、搜索文本、子菜单展开态都是宿主状态；菜单内容在
 //! `view` 里由这些数据构造。组件只发「打开/关闭/选中」意图。
 
+use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     ButtonLike, ContextMenu, ContextMenuEntry, KeybindingHint, PopoverAnchor, PopoverMenu,
@@ -489,7 +490,8 @@ impl App {
             stack = stack.push(
                 menu.menu
                     .overlay(&self.theme_palette, Message::DismissProjectMore)
-                    .map(AppMessage::Overlays),
+                    .map(AppMessage::Overlays)
+                    .boxed(),
             );
         }
         stack.boxed()
@@ -791,13 +793,16 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
                 border: iced::Border::default(),
                 shadow: iced::Shadow::default(),
                 snap: false,
-            }),
+            })
+            .boxed(),
         );
     }
     let agents_empty = app.projection.server_config().agents().is_empty();
     if agents_empty {
         tabs = tabs.push(
-            container(text("No providers").size(12.).color(colors.text_muted)).padding([6, 8]),
+            container(text("No providers").size(12.).color(colors.text_muted))
+                .padding([6, 8])
+                .boxed(),
         );
     }
     let left = container(iced::widget::scrollable(tabs).height(260.))
@@ -815,7 +820,8 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
     if loading {
         rows = rows.push(
             container(text("Loading sessions…").size(12.).color(colors.text_muted))
-                .padding([8, 10]),
+                .padding([8, 10])
+                .boxed(),
         );
     } else if sessions.is_empty() {
         rows = rows.push(
@@ -824,7 +830,8 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
                     .size(12.)
                     .color(colors.text_muted),
             )
-            .padding([8, 10]),
+            .padding([8, 10])
+            .boxed(),
         );
     } else {
         for session in &sessions {
@@ -846,7 +853,8 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
                     .spacing(1),
                 )
                 .width(Length::Fill)
-                .padding([6, 10]),
+                .padding([6, 10])
+                .boxed(),
             );
         }
     }
@@ -1066,7 +1074,7 @@ fn new_thread_menu_content<'a>(
     // （`project.is_via_collab() || project.repositories(cx).is_empty()`）。
     let mut items = column![header, workspace].spacing(0);
     if repository.is_some() {
-        items = items.push(separator).push(worktree);
+        items = items.push(separator.boxed()).push(worktree.boxed());
     }
     items.boxed()
 }
@@ -1264,7 +1272,7 @@ fn new_thread_menu_custom_entry<'a>(
             background: hovered.then(|| iced::Background::Color(colors.ghost_element_hover)),
             text_color: colors.text,
             border: iced::Border {
-                radius: 4.0.boxed(),
+                radius: 4.0.into(),
                 ..iced::Border::default()
             },
             shadow: iced::Shadow::default(),
@@ -1290,7 +1298,7 @@ fn new_thread_menu_surface<'a>(
             border: iced::Border {
                 color: colors.border_variant,
                 width: 1.0,
-                radius: 6.0.boxed(),
+                radius: 6.0.into(),
             },
             shadow: iced::Shadow {
                 offset: iced::Vector::new(0.0, 4.0),

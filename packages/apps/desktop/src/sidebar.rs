@@ -270,7 +270,8 @@ pub fn view<'a, Message: Clone + 'a>(
                         right: 8.0,
                         bottom: 8.0,
                         left: 8.0,
-                    }),
+                    })
+                    .boxed(),
                 );
                 continue;
             }
@@ -288,29 +289,31 @@ pub fn view<'a, Message: Clone + 'a>(
                         .into_element::<Message>(theme),
                 );
                 if let Some(label) = &thread.server_label {
-                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted));
+                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
                 }
-                meta = meta.push(text("/").size(11).color(colors.icon_placeholder));
+                meta = meta.push(text("/").size(11).color(colors.icon_placeholder).boxed());
                 meta = match thread_status::agent_icon(&thread.agent) {
                     Some(icon) => meta.push(
                         Icon::new(icon)
                             .size(IconSize::XSmall)
                             .color(colors.text_accent)
-                            .into_element::<Message>(theme),
+                            .into_element::<Message>(theme)
+                            .boxed(),
                     ),
                     // t3code 的无品牌 fallback：名字首字母（最多两个词）。
                     None => meta.push(
                         text(thread_status::agent_initials(&thread.agent))
                             .size(11)
-                            .color(colors.text_accent),
+                            .color(colors.text_accent)
+                            .boxed(),
                     ),
                 };
                 // 来源标记：父线程也在列表里才显示（父线程已移除就不显示）。
                 if let Some(label) = &thread.parent_label {
-                    meta = meta.push(Space::new().width(4.0));
-                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted));
+                    meta = meta.push(Space::new().width(4.0).boxed());
+                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
                 }
-                meta = meta.push(Space::new().width(Length::Fill));
+                meta = meta.push(Space::new().width(Length::Fill).boxed());
                 // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
                 let (connection_glyph, connection_color) = match thread.connection {
                     acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
@@ -319,24 +322,25 @@ pub fn view<'a, Message: Clone + 'a>(
                         ("○", colors.icon_placeholder)
                     }
                 };
-                meta = meta.push(text(connection_glyph).size(8).color(connection_color));
+                meta = meta.push(text(connection_glyph).size(8).color(connection_color).boxed());
                 let status_color = thread.status.color(theme);
                 // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
                 // 我们不做未读追踪，统一显示空闲时长。
                 if !thread.status.glyph().is_empty() {
-                    meta = meta.push(text(thread.status.glyph()).size(11).color(status_color));
+                    meta = meta.push(text(thread.status.glyph()).size(11).color(status_color).boxed());
                 }
                 if !thread.status.label().is_empty() {
-                    meta = meta.push(text(thread.status.label()).size(11).color(status_color));
+                    meta = meta.push(text(thread.status.label()).size(11).color(status_color).boxed());
                 }
                 if thread.status.shows_duration() {
                     meta = meta.push(
                         text(thread_status::format_duration_since(thread.since))
                             .size(11)
-                            .color(colors.text_muted),
+                            .color(colors.text_muted)
+                            .boxed(),
                     );
                 }
-                let meta: Element<'_, Message> = meta.into();
+                let meta: Element<'_, Message> = meta.boxed();
 
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
                 // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
@@ -374,7 +378,7 @@ pub fn view<'a, Message: Clone + 'a>(
     row![body, separator]
         .width(Length::Fill)
         .height(Length::Fill)
-        .into()
+        .boxed()
 }
 
 impl Sidebar for ThreadSidebar {

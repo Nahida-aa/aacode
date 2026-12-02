@@ -87,22 +87,22 @@ pub fn view<'a, Message: Clone + 'a>(
 
     if !side.is_right() {
         if let Some(controls) = controls {
-            header = header.push(controls);
+            header = header.push(controls.boxed());
         }
         for element in leading {
-            header = header.push(element);
+            header = header.push(element.boxed());
         }
-        header = header.push(Space::new().width(Length::Fill));
+        header = header.push(Space::new().width(Length::Fill).boxed());
         for element in trailing {
-            header = header.push(element);
+            header = header.push(element.boxed());
         }
     } else {
-        header = header.push(Space::new().width(Length::Fill));
+        header = header.push(Space::new().width(Length::Fill).boxed());
         for element in trailing {
-            header = header.push(element);
+            header = header.push(element.boxed());
         }
         if let Some(controls) = controls {
-            header = header.push(controls);
+            header = header.push(controls.boxed());
         }
     }
 
@@ -110,5 +110,5 @@ pub fn view<'a, Message: Clone + 'a>(
     iced::widget::mouse_area(header)
         .on_press(on_drag)
         .on_double_click(on_double_click)
-        .into()
+        .boxed()
 }

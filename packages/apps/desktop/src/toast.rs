@@ -64,7 +64,7 @@ impl App {
                 }
                 Task::none()
             }
-            Message::Copy(text) => iced::clipboard::write(text),
+            Message::Copy(text) => iced::clipboard::write(text).discard(),
         }
     }
 

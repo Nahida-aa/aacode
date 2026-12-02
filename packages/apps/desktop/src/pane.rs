@@ -99,13 +99,15 @@ impl Pane {
         header = header.push(
             iced::widget::text(tab.label())
                 .size(13.0)
-                .color(colors.text),
+                .color(colors.text)
+                .boxed(),
         );
-        header = header.push(iced::widget::Space::new().width(Length::Fill));
+        header = header.push(iced::widget::Space::new().width(Length::Fill).boxed());
         header = header.push(
             IconButton::new(aa_icons::IconName::Close, Some(Message::Close))
                 .icon_size(IconSize::Small)
-                .into_element(theme),
+                .into_element(theme)
+                .boxed(),
         );
 
         let content = iced::widget::column![
@@ -131,7 +133,7 @@ impl Pane {
             iced::widget::container(content)
                 .width(self.width)
                 .height(Length::Fill)
-                .into(),
+                .boxed(),
         )
     }
 }

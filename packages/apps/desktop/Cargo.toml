@@ -16,7 +16,7 @@ aacode_client_state.workspace = true
 rfd.workspace = true
 tokio = { workspace = true, features = ["time", "process"] }
 aa_theme_iced.workspace = true
-iced_winit = "0.14.1"
+iced_winit = { git = "ssh://git@github.com/iced-rs/iced.git", rev = "98bd48fe0" }
 aa_ui_iced.workspace = true
 aa_icons.workspace = true
 iced.workspace = true

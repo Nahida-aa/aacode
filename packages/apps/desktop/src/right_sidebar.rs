@@ -221,7 +221,7 @@ fn render_entries<'a, Message: Clone + 'a>(
             .align_y(iced::Alignment::Center);
         if entry.is_dir {
             if entry.children.is_empty() {
-                line = line.push(iced::widget::Space::new().width(12.0));
+                line = line.push(iced::widget::Space::new().width(12.0).boxed());
             } else {
                 line = line.push(
                     aa_ui_iced::Icon::new(if entry.expanded {
@@ -231,19 +231,21 @@ fn render_entries<'a, Message: Clone + 'a>(
                     })
                     .size(IconSize::XSmall)
                     .color(colors.icon_muted)
-                    .into_element(theme),
+                    .into_element(theme)
+                    .boxed(),
                 );
             }
             line = line.push(
                 aa_ui_iced::Icon::new(aa_icons::IconName::Folder)
                     .size(IconSize::XSmall)
                     .color(colors.text)
-                    .into_element(theme),
+                    .into_element(theme)
+                    .boxed(),
             );
         } else {
-            line = line.push(iced::widget::Space::new().width(12.0));
+            line = line.push(iced::widget::Space::new().width(12.0).boxed());
         }
-        line = line.push(text(&entry.name).size(13.).color(label_color));
+        line = line.push(text(&entry.name).size(13.).color(label_color).boxed());
         let message = on_message(self::Message::ToggleEntry(entry.path.clone()));
         rows.push(
             button(line)
@@ -262,7 +264,7 @@ fn render_entries<'a, Message: Clone + 'a>(
                     shadow: iced::Shadow::default(),
                     snap: false,
                 })
-                .into(),
+                .boxed(),
         );
         if entry.expanded {
             rows.extend(render_entries(
@@ -363,7 +365,7 @@ pub fn view<'a, Message: Clone + 'a>(
             for (index, row) in rows.into_iter().enumerate() {
                 // 根节点挂 Id：iced_test 可以断言空目录也真的有一行布局。
                 let row = if index == 0 {
-                    container(row).id("aacode-project-root").into()
+                    container(row).id("aacode-project-root").boxed()
                 } else {
                     row
                 };
@@ -372,12 +374,12 @@ pub fn view<'a, Message: Clone + 'a>(
             container(column)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .into()
+                .boxed()
         } else {
             container(text("Changes Panel（待接入）").color(colors.text_muted))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .into()
+                .boxed()
         };
 
     // 背景必须包住整列（含 header），否则 header 露出窗口底色。
@@ -401,7 +403,7 @@ pub fn view<'a, Message: Clone + 'a>(
     row![separator, content]
         .width(Length::Fill)
         .height(Length::Fill)
-        .into()
+        .boxed()
 }
 
 impl Sidebar for RightSidebar {
@@ -469,11 +471,11 @@ mod tests {
     fn toggle_expanded_flips_only_target() {
         let mut entries = vec![Entry {
             path: PathBuf::from("/a"),
-            name: "a".into(),
+            name: "a".boxed(),
             is_dir: true,
             children: vec![Entry {
                 path: PathBuf::from("/a/b"),
-                name: "b".into(),
+                name: "b".boxed(),
                 is_dir: true,
                 children: Vec::new(),
                 expanded: false,

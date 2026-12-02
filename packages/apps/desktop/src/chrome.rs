@@ -251,12 +251,11 @@ impl App {
                         width: 1.0,
                         radius: 4.0.into(),
                     },
-                    icon: colors.text_muted,
                     placeholder: colors.text_placeholder,
                     value: colors.text,
                     selection: colors.text_accent,
                 })
-                .into()
+                .boxed()
         } else {
             // 直接复用 aa_ui_iced::Button：高度/padding/圆角/hover/垂直居中
             // 都由组件提供（与侧边栏切换按钮同款），不再手搓裸 iced button。
@@ -274,7 +273,7 @@ impl App {
                 .into_element(&self.theme_palette),
             )
             .id(title_label_id())
-            .into()
+            .boxed()
         }
     }
 
@@ -319,7 +318,7 @@ impl App {
         // 在两者之间插入一个 Space（与右侧 IconButton 的 4px padding 同款）。
         let left_gap: Option<Element<'_, AppMessage>> = left_toggle
             .as_ref()
-            .map(|_| iced::widget::Space::new().width(4.0).into());
+            .map(|_| iced::widget::Space::new().width(4.0).boxed());
         let mut title_bar = aa_ui_iced::TitleBar::new(&self.theme_palette)
             .focused(self.chrome.main_focused)
             .left(maybe_element(left_toggle))
@@ -387,13 +386,13 @@ impl App {
                 .height(Length::Fill),
             );
         }
-        stack.into()
+        stack.boxed()
     }
 }
 
 /// Option<Element> 转成 TitleBar 插槽需要的 Element（None 用空占位）。
 fn maybe_element<'a>(element: Option<Element<'a, AppMessage>>) -> Element<'a, AppMessage> {
-    element.unwrap_or_else(|| iced::widget::text("").into())
+    element.unwrap_or_else(|| iced::widget::text("").boxed())
 }
 
 /// 缩放热区 id（测试用来确认四边/四角都在）。
@@ -508,10 +507,10 @@ pub fn resize_handles(window_id: window::Id) -> Element<'static, AppMessage> {
     .width(Length::Fill)
     .height(Length::Fill);
 
-    iced::widget::Stack::with_children(vec![vertical.into(), horizontal.into(), corners.into()])
+    iced::widget::Stack::with_children(vec![vertical.boxed(), horizontal.boxed(), corners.boxed()])
         .width(Length::Fill)
         .height(Length::Fill)
-        .into()
+        .boxed()
 }
 
 /// 把设置里的 button_layout 字符串解析成布局（Zed 同款三种取值）。
@@ -629,14 +628,14 @@ mod tests {
 
         // 双击带当前标题进入编辑态，并返回聚焦输入框的 Task。
         let task = app.update(AppMessage::Chrome(Message::TitleBeginEdit(
-            "原 标题".into(),
+            "原 标题".boxed(),
         )));
         assert!(app.chrome.title_editing);
         assert_eq!(app.chrome.title_buffer, "原 标题");
         assert!(task.units() > 0, "进入编辑态应聚焦输入框");
 
         // 输入只改 buffer，不退出编辑态。
-        let _ = app.update(AppMessage::Chrome(Message::TitleEdit("新标题".into())));
+        let _ = app.update(AppMessage::Chrome(Message::TitleEdit("新标题".boxed())));
         assert!(app.chrome.title_editing);
         assert_eq!(app.chrome.title_buffer, "新标题");
 
@@ -645,7 +644,7 @@ mod tests {
         assert!(!app.chrome.title_editing);
 
         // 再进一次，Esc 取消也退出编辑态。
-        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("x".into())));
+        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("x".boxed())));
         assert!(app.chrome.title_editing);
         let _ = app.update(AppMessage::Chrome(Message::TitleEscapePressed));
         assert!(!app.chrome.title_editing);
@@ -730,7 +729,7 @@ mod tests {
         }
 
         // 编辑态：标题位置渲染出输入框。
-        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("标题".into())));
+        let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("标题".boxed())));
         {
             let mut ui = iced_test::simulator(app.view_title_bar(id));
             assert!(ui.find(iced_test::selector::id(title_input_id())).is_ok());

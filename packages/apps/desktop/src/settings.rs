@@ -487,10 +487,10 @@ impl App {
         )
         .map(AppMessage::Settings);
         // 设置窗口同样关掉了系统装饰，需要自绘缩放热区。
-        iced::widget::Stack::with_children(vec![content, crate::chrome::resize_handles(window_id)])
+        iced::widget::Stack::with_children(vec![content.boxed(), crate::chrome::resize_handles(window_id).boxed()])
             .width(iced::Length::Fill)
             .height(iced::Length::Fill)
-            .into()
+            .boxed()
     }
 }
 

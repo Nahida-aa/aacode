@@ -824,7 +824,7 @@ impl App {
         let mut stack = iced::widget::Stack::new()
             .width(Length::Fill)
             .height(Length::Fill)
-            .push(base);
+            .push(base.boxed());
         stack = stack.push(self.view_sidebar_handles().boxed());
         stack = stack.push(self.view_overlays().boxed());
         stack = stack.push(aa_ui_iced::toast_layer(
@@ -844,7 +844,7 @@ impl App {
         ));
         // 最上层：自绘窗口的边/角缩放热区，保证任何浮层都不会挡住边框。
         stack = stack.push(chrome::resize_handles(window_id));
-        stack.into()
+        stack.boxed()
     }
 }
 

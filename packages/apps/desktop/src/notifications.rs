@@ -42,7 +42,7 @@ impl App {
                 self.notifications.items.retain(|n| n.id != id);
                 Task::none()
             }
-            Message::Copy(text) => iced::clipboard::write(text),
+            Message::Copy(text) => iced::clipboard::write(text).discard(),
         }
     }
 
