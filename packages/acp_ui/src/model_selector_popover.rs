@@ -150,6 +150,9 @@ impl ModelSelectorPopover {
             // Zed Picker 默认最大高度 Rems(24) ≈ 384px；超过则滚动，
             // 避免 Length::Fill 的内容在浮层布局时撑到整个窗口高。
             .max_height(384.0)
+            // 浮层 chrome 默认 py(4)/px(0)：Length::Fill 的竖线只填到 padding
+            // 内部，上下各留 4px。Picker 布局贴边，故把 padding 清零。
+            .p(0.0)
             .widget_chrome(theme, on_dismiss)
     }
 }
