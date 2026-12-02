@@ -53,6 +53,28 @@
   自己不管完整线程落盘，消息由 agent 持有，重连时通过 `session/resume` 回放。
 - 这和我们 aacode 的外部 ACP 路径一致（条目归 agent、只存元数据）。
 
+### 2.2.1 `ThreadMetadata` 与 `DbThreadMetadata` 的关系：新旧存储 + 一次性迁移
+
+两者不是同一个类型的两层，而是**历史演进的产物**：
+
+- `DbThreadMetadata`（[db.rs:32](/home/aa/repos/ide_ls/learn_ls/zed/crates/agent/src/db.rs:32)）
+  是**旧版**原生 agent 线程元数据（agent DB 行），由 `agent::ThreadStore` 管理：
+  `id`(SessionId) / `parent_session_id` / `title` / `updated_at` / `created_at` / `folder_paths`。
+- `ThreadMetadata`（[thread_metadata_store.rs:350](/home/aa/repos/ide_ls/learn_ls/zed/crates/agent_ui/src/thread_metadata_store.rs:350)）
+  是**新版**统一 sidebar 元数据（11 字段，含 `thread_id`:UUID / `agent_id` /
+  `title_override` / `interacted_at` / `remote_connection` / `archived`），
+  由 `ThreadMetadataStore` 存自己的 SQLite 表，注释明确 "for any thread (native or ACP)"。
+- 迁移函数 `migrate_thread_metadata()`（[thread_metadata_store.rs:105](/home/aa/repos/ide_ls/learn_ls/zed/crates/agent_ui/src/thread_metadata_store.rs:105)）：
+  读 `thread_store.entries()`（返回 `DbThreadMetadata`），对尚未迁移的每条构造
+  `ThreadMetadata`（`agent_id: ZED_AGENT_ID`、`archived: true` 等）。
+  注释："Migrate existing thread metadata from native agent thread store to **the new metadata storage**"，
+  并带 `TODO: Remove this after N weeks of shipping the sidebar`——明确是过渡迁移。
+- 迁移完成后 sidebar 只读 `ThreadMetadata`，`DbThreadMetadata` 不再是 sidebar 数据源。
+- 另有独立的一条转换：`From<&DbThreadMetadata> for AgentSessionInfo`（[db.rs:43](/home/aa/repos/ide_ls/learn_ls/zed/crates/agent/src/db.rs:43)）
+  生成 v2 wire 视图——与迁移无关，是另一条路径。
+- **对照我们**：aacode 从一开始就是多 agent 的，只有一份 `ThreadMetadata`（原名 `ThreadSummary`），
+  没有"先为原生 agent 建一套、再统一"的迁移历史。Zed 有两个类型是演进产物，不是设计上的两层。
+
 ### 2.3 外部 ACP 重开后怎么知道模型
 
 **不是从本地存储读，而是 agent 在恢复时上报的 config option `currentValue`**：
