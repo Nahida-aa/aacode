@@ -663,8 +663,11 @@ impl App {
             .padding([6, 10]);
         match pending {
             threads::PendingRequest::Approval(prompt) => {
-                line =
-                    line.push(iced::widget::text(format!("需要批准: {}", prompt.title)).size(13));
+                line = line.push(
+                    iced::widget::text(format!("需要批准: {}", prompt.title))
+                        .size(13)
+                        .boxed(),
+                );
                 for option in &prompt.options {
                     let id = option.id.clone();
                     line = line.push(
@@ -672,16 +675,17 @@ impl App {
                             .on_press(Message::Threads(threads::Message::PermissionDecision {
                                 thread_id: thread_id.clone(),
                                 option_id: Some(id),
-                            })),
+                            }))
+                            .boxed(),
                     );
                 }
                 line = line.push(
-                    iced::widget::button(iced::widget::text("拒绝").size(12)).on_press(
-                        Message::Threads(threads::Message::PermissionDecision {
+                    iced::widget::button(iced::widget::text("拒绝").size(12))
+                        .on_press(Message::Threads(threads::Message::PermissionDecision {
                             thread_id: thread_id.clone(),
                             option_id: None,
-                        }),
-                    ),
+                        }))
+                        .boxed(),
                 );
             }
             threads::PendingRequest::Input(prompt) => {
@@ -690,23 +694,27 @@ impl App {
                     ElicitationMode::Form { message, .. }
                     | ElicitationMode::Url { message, .. } => message.as_str(),
                 };
-                line = line.push(iced::widget::text(format!("需要输入: {message}")).size(13));
+                line = line.push(
+                    iced::widget::text(format!("需要输入: {message}"))
+                        .size(13)
+                        .boxed(),
+                );
                 line = line
                     .push(
-                        iced::widget::button(iced::widget::text("取消").size(12)).on_press(
-                            Message::Threads(threads::Message::ElicitationDecision {
+                        iced::widget::button(iced::widget::text("取消").size(12))
+                            .on_press(Message::Threads(threads::Message::ElicitationDecision {
                                 thread_id: thread_id.clone(),
                                 cancel: true,
-                            }),
-                        ),
+                            }))
+                            .boxed(),
                     )
                     .push(
-                        iced::widget::button(iced::widget::text("拒绝").size(12)).on_press(
-                            Message::Threads(threads::Message::ElicitationDecision {
+                        iced::widget::button(iced::widget::text("拒绝").size(12))
+                            .on_press(Message::Threads(threads::Message::ElicitationDecision {
                                 thread_id,
                                 cancel: false,
-                            }),
-                        ),
+                            }))
+                            .boxed(),
                     );
             }
         }
@@ -723,7 +731,7 @@ impl App {
                     },
                     ..Default::default()
                 })
-                .into(),
+                .boxed(),
         )
     }
 
@@ -778,7 +786,7 @@ impl App {
             main_column = main_column.push(pending);
         }
         let main = main_column
-            .push(main_content)
+            .push(main_content.boxed())
             .width(Length::Fill)
             .height(Length::Fill);
 
@@ -801,24 +809,24 @@ impl App {
         // iced 没有 absolute，用 Stack：底层 [sidebar, main, right]，上层叠透明手柄。
         let mut base = iced::widget::row![].height(Length::Fill);
         if let Some(left) = sidebars.left {
-            base = base.push(left);
+            base = base.push(left.boxed());
         }
-        base = base.push(main);
+        base = base.push(main.boxed());
         // Pane 在主区与右侧边栏之间；默认空（宽度 0、不渲染）。
         // 右侧边栏仍显示项目面板，两者互不替代。
         if let Some(pane) = self.pane.view(&self.theme_palette).map(|e| e.map(Message::Pane)) {
-            base = base.push(pane);
+            base = base.push(pane.boxed());
         }
         if let Some(right) = sidebars.right {
-            base = base.push(right);
+            base = base.push(right.boxed());
         }
 
         let mut stack = iced::widget::Stack::new()
             .width(Length::Fill)
             .height(Length::Fill)
             .push(base);
-        stack = stack.push(self.view_sidebar_handles());
-        stack = stack.push(self.view_overlays());
+        stack = stack.push(self.view_sidebar_handles().boxed());
+        stack = stack.push(self.view_overlays().boxed());
         stack = stack.push(aa_ui_iced::toast_layer(
             &self.theme_palette,
             self.toast.toast.as_ref(),
