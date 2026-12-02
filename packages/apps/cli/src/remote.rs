@@ -181,9 +181,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             }
                             ResponseValue::Capabilities(found) => {
                                 let agent = &found.agent;
-                                let capabilities = &found.capabilities;
+                                let acp_probe_result = &found.capabilities;
                                 let yes = |value: bool| if value { "是" } else { "否" };
-                                let init = &capabilities.initialize_response;
+                                let init = &acp_probe_result.initialize_response;
                                 let sessions = init.capabilities().session();
                                 eprintln!(
                                     "{agent} 能力: protocol={} load={} list={} resume={} close={} delete={} fork={} models={}",
@@ -194,7 +194,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     yes(sessions.close()),
                                     yes(sessions.delete()),
                                     yes(sessions.fork()),
-                                    capabilities.models.options.len(),
+                                    acp_probe_result.models.options.len(),
                                 );
                             }
                             ResponseValue::AgentSessions(sessions) => {
