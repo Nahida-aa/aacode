@@ -594,10 +594,10 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
                 // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
                 // 是 iced 内置 tooltip 锚在元素上方的另一套。
-                // Zed ListItem.inset(true).Sparse：.px(6).py(4) 与 hover(bg) 在
-                // 同一个 div 上——按 gpui/CSS 盒模型，hover 背景填充整个 border box
-                // （含 padding），所以背景占满整行、与相邻 item 相贴。
-                // padding 因此加在按钮自身，不套外层 container。
+                // Zed ListItem.inset(true).Sparse：.px(6).py(4) 是**内容内缩**，
+                // hover 背景填充整个 border box（含 padding），因此不产生留白。
+                // 这里按钮自身的 padding 只负责文字内缩；列表四周的留白由
+                // 外层 container 的 padding 提供（见下方 recent 容器）。
                 aa_ui_iced::Tooltip::new(
                     ButtonLike::new(highlighted_project_name(
                         &project_name(project),
@@ -621,6 +621,15 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         // 多时最多 280px 并滚动。iced 0.15 用 Length::Bounded{Max, Fit} 表达上限。
         container(scrollable(rows).height(aa_ui_iced::max_h(aa_ui_iced::px(70.0))))
             .width(Length::Fill)
+            // 列表整体留白（父级 padding，不是 item 自身 padding）：hover 背景
+            // 在 scrollable 内部，覆盖不到这层，所以这里才产生真正的间距。
+            // 上下左一致（px_1p5=6），右侧略小（px_1=4）——滚动条占位视觉。
+            .padding(iced::Padding {
+                top: aa_ui_iced::px(1.5),
+                right: aa_ui_iced::px(1.0),
+                bottom: aa_ui_iced::px(1.5),
+                left: aa_ui_iced::px(1.5),
+            })
             .boxed()
     };
 
