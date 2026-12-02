@@ -577,8 +577,8 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 // Zed render_match：单行路径 + 搜索命中高亮；ListItem.inset(true)
                 // + Sparse = 左右 6px、上下 4px，所以 padding([4,6]) + height 28。
                 // Zed 每行 tooltip：title "Open Project in This Window" + meta 为路径。
-                // 不调 anchor_to_target()——默认 CursorTooltip 才是照搬 Zed gpui
-                // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_target()
+                // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
+                // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
                 // 是 iced 内置 tooltip 锚在元素上方的另一套。
                 aa_ui_iced::Tooltip::new(
                     ButtonLike::new(highlighted_path(&project.path, &query, colors))
