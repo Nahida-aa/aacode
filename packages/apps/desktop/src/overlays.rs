@@ -433,6 +433,9 @@ impl App {
                 .anchor(PopoverAnchor::TopRight)
                 .offset(iced::Vector::new(-4.0, 4.0))
                 .content(content)
+                // Zed Picker 的 elevation_3 容器无 padding，分隔线贴边全宽；
+                // 普通 Popover 则是 py(4)/px(0)，故这里显式清零。
+                .padding(iced::Padding::ZERO)
                 .min_width(288.0);
             stack = stack.push(popover.overlay(
                 &self.theme_palette,
@@ -523,6 +526,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             selection: colors.text,
         });
     let search_box = container(search_box)
+        .id(iced::widget::Id::new("project-search-box"))
         .height(36.0)
         .align_y(Alignment::Center);
 
@@ -629,6 +633,13 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         ButtonLike::new(content)
             .on_press(message)
             .width(Length::Fill)
+            // Zed footer `p_1p5`(6px) 的内缩：popover padding 已清零，
+            // 这里补上按钮左右 6px（上下由外层 buttons 的 padding(top:6) 处理）。
+            .padding(iced::Padding {
+                left: 6.0,
+                right: 6.0,
+                ..iced::Padding::ZERO
+            })
             .into_element(theme)
     };
     let buttons = column![
@@ -1334,6 +1345,27 @@ pub(crate) fn test_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 元素树对齐：Zed Picker 的 elevation_3 容器无 padding，分隔线贴边全宽。
+    /// Add Project 菜单显式 `.padding(Padding::ZERO)`，故搜索框/分隔线从 x=0
+    /// 起、宽 288px（popover min_width），而不是被旧版 4px padding 缩进。
+    #[test]
+    fn add_project_popover_content_is_flush_with_popover_edge() {
+        let (app, _) = App::boot();
+        let body = container(project_popover_content(&app))
+            .padding(iced::Padding::ZERO)
+            .width(Length::Fixed(288.0));
+        let mut ui = iced_test::simulator(body);
+        let search = ui
+            .find(iced::widget::Id::new("project-search-box"))
+            .expect("应找到搜索框");
+        let bounds = search.bounds();
+        assert_eq!(
+            (bounds.x, bounds.width),
+            (0.0, 288.0),
+            "Add Project 菜单 padding 清零后内容应贴边全宽（对齐 Zed Picker）",
+        );
+    }
 
     #[test]
     fn add_project_menu_opens_at_button_corner() {
