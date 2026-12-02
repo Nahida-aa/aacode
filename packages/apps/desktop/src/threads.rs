@@ -48,8 +48,8 @@ pub struct Threads {
     /// 有内容但未发送的新线程（对齐 Zed `retained_threads` 里的 draft）：
     /// id → (panel, 所属项目)。切走时保留，侧边栏可见，点回可继续编辑。
     pub retained_new_threads: HashMap<String, (acp_ui::AgentPanel, String)>,
-    /// 当前 fallback 面板里是否有活跃的新线程（`current` 仍是 None）。
-    pub has_active_new_thread: bool,
+    /// 当前 fallback 面板里活跃的新线程 id（`current` 仍是 None）。
+    pub active_new_thread: Option<String>,
     /// park 草稿时递增的 id 后缀。
     pub(crate) next_new_thread_id: u64,
 }
@@ -70,7 +70,7 @@ impl Default for Threads {
             pending: HashMap::new(),
             pending_continue_text: None,
             retained_new_threads: HashMap::new(),
-            has_active_new_thread: false,
+            active_new_thread: None,
             next_new_thread_id: 0,
         }
     }
@@ -129,24 +129,21 @@ impl App {
     /// 把当前 fallback 面板里有内容的新线程 park 起来（对齐 Zed
     /// `retain_running_thread`）：空草稿直接丢弃。返回 park 后的 id。
     pub(crate) fn park_current_new_thread(&mut self) -> Option<String> {
-        if self.sessions.current.is_some() || !self.sessions.has_active_new_thread {
+        if self.sessions.current.is_some() {
             return None;
         }
+        let Some(id) = self.sessions.active_new_thread.take() else {
+            return None;
+        };
         if self.sessions.fallback_panel.draft_text().trim().is_empty() {
-            self.sessions.has_active_new_thread = false;
+            // 空草稿不保留（Zed：drop empty draft）。
+            self.sessions.retained_new_threads.remove(&id);
             return None;
         }
-        self.sessions.next_new_thread_id += 1;
-        let id = format!("draft:{}", self.sessions.next_new_thread_id);
-        let project_id = self.projects.current.clone().unwrap_or_default();
-        let panel = std::mem::replace(
-            &mut self.sessions.fallback_panel,
-            acp_ui::AgentPanel::new(&id),
-        );
-        self.sessions
-            .retained_new_threads
-            .insert(id.clone(), (panel, project_id));
-        self.sessions.has_active_new_thread = false;
+        if let Some((panel, _)) = self.sessions.retained_new_threads.get_mut(&id) {
+            // 把前台的 panel 换回 park 区，侧边栏条目始终保留。
+            std::mem::swap(&mut self.sessions.fallback_panel, panel);
+        }
         Some(id)
     }
     /// 当前会话的面板实例（每会话一份状态，Zed ConversationView 同款）。
@@ -265,7 +262,7 @@ impl App {
         self.sessions.pending_continue_text = Some(text);
         // 发送即转正：正在编辑的新线程不再是草稿，从 park 区移除并清空面板，
         // 这样随后 ThreadCreated → open_thread 不会把它再 park 一遍。
-        self.sessions.has_active_new_thread = false;
+        self.sessions.active_new_thread = None;
         self.sessions.fallback_panel = acp_ui::AgentPanel::new("none");
         self.send_method(aacode_contracts::ClientMethod::ThreadNew(
             aacode_contracts::ThreadNewRequest {
@@ -290,6 +287,10 @@ impl App {
                 self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::PromptEdit(action));
+                // 草稿标题跟输入内容实时同步（侧边栏分组要重建）。
+                if self.sessions.current.is_none() {
+                    self.rebuild_thread_groups();
+                }
                 Task::none()
             }
             Message::PromptEnter(newline, window_id) => {
@@ -587,22 +588,34 @@ mod tests {
         let _ = app.update(AppMessage::Threads(Message::PromptEdit(insert)));
         assert_eq!(app.active_panel().draft_text(), "A");
 
-        // 切到另一个项目的新线程：有内容的草稿被 park。
+        // 切到另一个项目的新线程：有内容的草稿被 park，新线程也预置条目。
         let _ = app.new_thread("p2".into());
-        assert_eq!(app.sessions.retained_new_threads.len(), 1);
+        assert_eq!(app.sessions.retained_new_threads.len(), 2);
         assert!(app.active_panel().draft_text().is_empty(), "新线程是空的");
-        // 侧边栏里能看到 park 的草稿条目。
+        // 侧边栏里能看到 park 的草稿条目；标题取草稿首行。
         let left = app.workspace.left().unwrap();
-        assert!(
-            left.groups().iter().any(|g| g.threads.iter().any(|t| t.id.starts_with("draft:"))),
-            "park 的草稿应出现在侧边栏"
-        );
+        let draft_row = left
+            .groups()
+            .iter()
+            .flat_map(|g| g.threads.iter())
+            .find(|t| t.id.starts_with("draft:"))
+            .expect("park 的草稿应出现在侧边栏");
+        assert_eq!(draft_row.title, "A");
 
-        // 点回草稿：文本恢复。
-        let draft_id = app.sessions.retained_new_threads.keys().next().unwrap().clone();
+        // 点回草稿：文本恢复，侧边栏条目不消失。
+        let draft_id = draft_row.id.clone();
         let _ = app.update(AppMessage::Threads(Message::OpenThread(draft_id.clone())));
         assert_eq!(app.active_panel().draft_text(), "A");
-        assert!(app.sessions.retained_new_threads.is_empty());
+        assert!(app.sessions.retained_new_threads.contains_key(&draft_id));
+
+        // 打开后继续输入：侧边栏标题实时同步。
+        let insert_b = iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Insert('B'),
+        );
+        let _ = app.update(AppMessage::Threads(Message::PromptEdit(insert_b)));
+        let left = app.workspace.left().unwrap();
+        assert!(left.groups().iter().flat_map(|g| g.threads.iter())
+            .any(|t| t.id == draft_id && t.title == "AB"));
     }
 
     #[test]

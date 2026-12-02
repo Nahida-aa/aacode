@@ -1128,13 +1128,16 @@ impl App {
         // 点侧边栏的草稿条目（`draft:<n>`）：把 park 的 panel 取回前台。
         if let Some(id) = thread_id.strip_prefix("draft:") {
             let n: u64 = id.parse().unwrap_or(0);
-            if let Some((panel, project_id)) = self.sessions.retained_new_threads.remove(&thread_id) {
-                // 先把当前正编辑的新线程 park 掉（如果有的话）。
-                let _ = self.park_current_new_thread();
+            // 先把当前正编辑的新线程 park 掉（如果有的话）。
+            let _ = self.park_current_new_thread();
+            if let Some((panel, project_id)) = self.sessions.retained_new_threads.get_mut(&thread_id) {
+                // 用swap 把 park 的 panel 换到前台，retained 里留空 panel 占位：
+                // 侧边栏条目始终在，内容随切走换回。
+                std::mem::swap(&mut self.sessions.fallback_panel, panel);
                 self.sessions.current = None;
-                self.sessions.fallback_panel = panel;
-                self.sessions.has_active_new_thread = true;
+                self.sessions.active_new_thread = Some(thread_id.clone());
                 self.sessions.next_new_thread_id = n.max(self.sessions.next_new_thread_id);
+                let project_id = project_id.clone();
                 self.projects.current = Some(project_id.clone());
                 self.rebuild_thread_groups();
                 if let Some(left) = self.workspace.left_mut() {

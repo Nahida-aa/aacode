@@ -389,6 +389,7 @@ dependencies = [
  "agent-client-protocol-schema",
  "indexmap 2.14.2",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -400,6 +401,7 @@ dependencies = [
  "aa_ui_iced",
  "iced 0.15.0-dev",
  "iced_test",
+ "serde_json",
 ]
 
 [[package]]

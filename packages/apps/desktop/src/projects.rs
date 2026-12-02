@@ -40,6 +40,23 @@ pub enum Message {
     ActivateProject(String),
 }
 
+/// 草稿在侧边栏的标题：取文本第一行、折叠空白、截断（对齐 Zed
+/// `draft_prompt_store::truncate_draft_label`）。空内容显示 "New Thread"。
+fn draft_label(raw: &str) -> String {
+    const MAX_CHARS: usize = 80;
+    let first = raw.lines().next().unwrap_or("");
+    let collapsed: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return "New Thread".to_owned();
+    }
+    let truncated: String = collapsed.chars().take(MAX_CHARS).collect();
+    if collapsed.chars().count() > MAX_CHARS {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
+
 impl App {
     /// 拉一次登记过的全部项目（picker 用；项目表归 server 管）。
     pub(crate) fn refresh_project_picker(&mut self) {
@@ -163,7 +180,13 @@ impl App {
         self.sessions.current = None;
         self.sessions.pending_continue_text = None;
         self.sessions.fallback_panel.reset_draft();
-        self.sessions.has_active_new_thread = true;
+        // 预置 park 条目：切走时把内容换回来，侧边栏条目始终在。
+        self.sessions.next_new_thread_id += 1;
+        let id = format!("draft:{}", self.sessions.next_new_thread_id);
+        self.sessions
+            .retained_new_threads
+            .insert(id.clone(), (acp_ui::AgentPanel::new(&id), project_id.clone()));
+        self.sessions.active_new_thread = Some(id);
         if let Some(left) = self.workspace.left_mut() {
             left.deactivate();
             // 草稿属于这个项目：折叠着就看不见它了。
@@ -209,7 +232,7 @@ impl App {
         self.projects.list.push(project);
     }
 
-    /// 按项目 server 元数据把会话分进对应项目，交给左栏渲染。
+/// 按项目 server 元数据把会话分进对应项目，交给左栏渲染。
     pub(crate) fn rebuild_thread_groups(&mut self) {
         let groups: Vec<ProjectGroupInfo> = self
             .projects
@@ -283,7 +306,16 @@ impl App {
                         .retained_new_threads
                         .iter()
                         .filter(|(_, (_, project_id))| project_id == &project.id)
-                        .map(|(id, _)| ThreadInfo::new(id.clone(), "New Thread")),
+                        .map(|(id, (panel, _))| {
+                            // 标题跟草稿内容实时同步（对齐 Zed
+                            // draft_prompt_store::truncate_draft_label）。
+                            let text = if self.sessions.active_new_thread.as_deref() == Some(id.as_str()) {
+                                self.sessions.fallback_panel.draft_text()
+                            } else {
+                                panel.draft_text()
+                            };
+                            ThreadInfo::new(id.clone(), draft_label(&text))
+                        }),
                 );
                 ProjectGroupInfo {
                     id: project.id.clone(),
