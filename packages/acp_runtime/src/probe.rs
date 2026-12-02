@@ -7,7 +7,7 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
 use acp_types::{
-    AcpProbeResult, AcpInitializeResponse, AgentModelInfo, ModelSelect,
+    AcpNewSessionResponse, AcpProbeResult, AcpInitializeResponse, AgentModelInfo, ModelSelect,
     ConfigOption, config_options_from_v1, config_options_from_v2,
 };
 
@@ -79,6 +79,8 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
                 // 这是模型列表的唯一协议来源（initialize 不声明模型）。
                 if let Ok(cwd) = std::env::current_dir() {
                     if let Ok(setup) = connection.build_session(&cwd).start_session().block_task().await {
+                        // session/new 响应原文（协议 typed 类型，显式 V1/V2 区分）。
+                        result.new_session_response = AcpNewSessionResponse::V2(setup.response.clone());
                         let options = config_options_from_v2(&setup.response.config_options);
                         let (model_option, other_options) = split_options(options);
                         if let Some((config_id, choices, current_value)) = model_option {
@@ -145,6 +147,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
                                 .send_request(acp_v2::CloseSessionRequest::new(sid))
                                 .block_task().await;
                         }
+
                     }
                 }
             }
@@ -219,6 +222,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
                     .block_task().await
                 {
                     let sid = opened.session_id.clone();
+                    result.new_session_response = AcpNewSessionResponse::V1(opened.clone());
                     if let Some(raw_options) = &opened.config_options {
                         let (models, current) = models_from_v1(raw_options);
                         // model select 的 config id，用于逐模型切换。

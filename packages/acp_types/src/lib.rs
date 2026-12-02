@@ -15,12 +15,15 @@ pub mod permission;
 // 但不该各自直接依赖 agent-client-protocol。
 pub use agent_client_protocol_schema::MaybeUndefined;
 pub use agent_client_protocol_schema::v1::InitializeResponse as V1InitializeResponse;
+pub use agent_client_protocol_schema::v1::NewSessionResponse as NewSessionResponseV1;
 pub use agent_client_protocol_schema::v2::AvailableCommand as V2AvailableCommand;
 pub use agent_client_protocol_schema::v2::AgentCapabilities as V2AgentCapabilities;
 pub use agent_client_protocol_schema::v2::ElicitationContentValue;
 pub use agent_client_protocol_schema::v2::SessionConfigValueId as SessionConfigValueIdV2;
 pub use agent_client_protocol_schema::v2::Implementation as V2Implementation;
 pub use agent_client_protocol_schema::v2::InitializeResponse as V2InitializeResponse;
+pub use agent_client_protocol_schema::v2::NewSessionResponse as NewSessionResponseV2;
+pub use agent_client_protocol_schema::v2::SessionId as V2SessionId;
 /// `_meta` 的协议原生类型；v1/v2 同型（`serde_json::Map<String, serde_json::Value>`）。
 pub use agent_client_protocol_schema::v2::Meta;
 pub use agent_client_protocol_schema::v2::ProvidersCapabilities as V2ProvidersCapabilities;
@@ -32,7 +35,8 @@ pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2Session
 pub use agent_info::{
     AcpAgentCapabilitiesView, AcpProbeResult, AcpInitializeResponse,
     AcpSessionCapabilitiesView, AgentConnectionStatus, AgentDescriptor, AgentModelInfo,
-    AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession, ModelSelect,
+    AcpNewSessionResponse, AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
+    ModelSelect,
     DistributionPreference, ImportedThread, ImportSelection, ParentThread, ThreadRelation,
     ThreadMetadata,
 };

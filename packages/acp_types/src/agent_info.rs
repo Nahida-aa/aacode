@@ -285,6 +285,20 @@ pub enum AcpInitializeResponse {
     V2(crate::V2InitializeResponse),
 }
 
+/// 一次 probe 拿到的 session/new 响应原文，按协议版本区分（ACP 原生类型）。
+/// 显式 tag 而非 untagged：v1/v2 字段高度重叠，避免误判版本。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AcpNewSessionResponse {
+    V1(crate::NewSessionResponseV1),
+    V2(crate::NewSessionResponseV2),
+}
+
+impl Default for AcpNewSessionResponse {
+    fn default() -> Self {
+        Self::V2(crate::NewSessionResponseV2::new(crate::V2SessionId::new("")))
+    }
+}
+
 /// session 级能力视图：只持有 initialize 响应引用，直接读协议原生字段。
 #[derive(Debug, Clone, Copy)]
 pub struct AcpSessionCapabilitiesView<'a>(&'a AcpInitializeResponse);
@@ -435,6 +449,9 @@ pub struct AcpProbeResult {
     /// 只记录协议原始列表，不按 `$` 前缀等私有约定拆分 slash commands / skills。
     #[serde(default)]
     pub available_commands: Vec<crate::V2AvailableCommand>,
+    /// session/new 响应原文（raw JSON，保留 agent 私有扩展字段）。
+    #[serde(default)]
+    pub new_session_response: crate::AcpNewSessionResponse,
 }
 
 impl Default for AcpProbeResult {
@@ -452,6 +469,7 @@ impl Default for AcpProbeResult {
             models_discovered_from_select: false,
             model_options: std::collections::BTreeMap::new(),
             available_commands: Vec::new(),
+            new_session_response: crate::AcpNewSessionResponse::default(),
         }
     }
 }
@@ -478,5 +496,28 @@ mod model_select_tests {
         assert_eq!(json["options"][0]["value"], "hy4std");
         // current 不在项内（已上移到 select 级）。
         assert!(json["options"][0].get("current").is_none());
+    }
+}
+
+#[cfg(test)]
+mod new_session_response_tests {
+    use super::*;
+
+    #[test]
+    fn v1_v2_variants_serialize_with_explicit_tag() {
+        let v2 = AcpNewSessionResponse::V2(crate::NewSessionResponseV2::new(
+            crate::V2SessionId::new("s-1"),
+        ));
+        let json = serde_json::to_value(&v2).unwrap();
+        assert!(json.get("V2").is_some(), "显式 tag 应为 V2");
+        assert_eq!(json["V2"]["sessionId"], "s-1");
+        let back: AcpNewSessionResponse = serde_json::from_value(json).unwrap();
+        assert_eq!(back, v2);
+    }
+
+    #[test]
+    fn probe_result_default_has_new_session_response() {
+        let result = AcpProbeResult::default();
+        assert!(result.new_session_response == AcpNewSessionResponse::default());
     }
 }
