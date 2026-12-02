@@ -1162,17 +1162,32 @@ impl AgentPanel {
             } else {
                 aa_icons::IconName::ChevronDown
             };
+            // 元素锚定：trigger 与菜单内容交给同一个 PopoverMenu widget，
+            // 浮层贴着按钮的真实 bounds 展开（对齐 Zed），不再跟随鼠标。
+            // 菜单关闭时 new_optional(None) 只渲染 trigger、不挂浮层。
+            let menu_content = self
+                .thought_level_menu
+                .as_ref()
+                .map(|menu| menu.element(theme));
+            // tooltip 必须包在 trigger 内侧：CursorTooltip 在非 hover 时
+            // 不转发子 overlay，若包在整个 PopoverMenu 外侧会吞掉菜单浮层。
+            let trigger = menu_trigger_tooltip(
+                Button::new(label, Some(Message::ToggleThoughtLevelMenu))
+                    .end_icon(chevron)
+                    .selected(menu_open)
+                    .into_element(theme),
+                "Change Thinking Effort",
+                menu_open,
+                theme,
+            );
+            let popover = aa_ui_iced::PopoverMenu::new_optional(trigger, menu_content)
+                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
+                .offset(iced::Vector::new(0.0, -2.0))
+                .widget(Message::DismissThoughtLevelMenu);
             left_actions = left_actions.push(
-                iced::widget::container(menu_trigger_tooltip(
-                    Button::new(label, Some(Message::ToggleThoughtLevelMenu))
-                        .end_icon(chevron)
-                        .selected(menu_open)
-                        .into_element(theme),
-                    "Change Thinking Effort",
-                    menu_open,
-                    theme,
-                ))
-                .id("aacode-thought-level").boxed(),
+                iced::widget::container(popover)
+                    .id("aacode-thought-level")
+                    .boxed(),
             );
         }
         // Mode selector：agent 声明了 category=mode 的 select option 才渲染。
@@ -1428,12 +1443,6 @@ impl AgentPanel {
         ) {
             layers.push(overlay);
         }
-        if let Some(menu) = &self.thought_level_menu {
-            let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
-                .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
-                .offset(iced::Vector::new(0.0, -2.0));
-            layers.push(popover.widget(Message::DismissThoughtLevelMenu));
-        }
         if let Some(menu) = &self.mode_menu {
             let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
                 .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
@@ -1568,6 +1577,10 @@ mod bounds_tests {
         assert!(
             simulator.find(iced_test::selector::id("aacode-thought-level")).is_ok(),
             "展开态的思考档位按钮应可渲染",
+        );
+        assert!(
+            simulator.find("low").is_ok(),
+            "元素锚定的浮层应渲染菜单项",
         );
     }
 
