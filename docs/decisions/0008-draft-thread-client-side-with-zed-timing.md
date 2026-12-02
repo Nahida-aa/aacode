@@ -5,13 +5,20 @@
 > 关联：[`0001-pure-acp-client.md`](0001-pure-acp-client.md)、
 > [`0005-t3-style-provider-refactor.md`](0005-t3-style-provider-refactor.md)、
 > [`../compare/new-thread-creation-t3-vs-zed.md`](../compare/new-thread-creation-t3-vs-zed.md)
+>
+> 核实订正（2026-12-02）：正文保留决策当时的背景描述。此后
+> `agent-connection-refactor` P3 已删除 `ThreadSlot` / `PendingThread` / `Live` 状态机
+> （[`agent-connection-refactor.md:55,324`](../plan/agent-connection-refactor.md)）；
+> 当前 `ThreadStore::create()` 只写 `ThreadMetadata`，会话在首次交互
+> （`handle()` → `open()`）时才打开。下文凡写 `ThreadSlot::Pending` 之处均为**当时事实**，
+> 受影响的实现约束与影响清单已按当前代码更新。
 
 ## 背景与问题
 
-当前点 New Thread 会走 `ClientMessage::ThreadNew`，server 插入 `ThreadSlot::Pending`
-（`thread_store.rs:106-129`），thread id 由 server 分配并广播。也就是说，**连一个还没输入任何
-内容的空草稿都在服务端占一条会话记录**，这与 0005 定下的 deferred session 方向只走了一半：
-副作用推迟到了首条消息，但占位状态仍在服务端。
+（当时，2026-12-01）点 New Thread 会走 `ClientMessage::ThreadNew`，server 插入
+`ThreadSlot::Pending`（`thread_store.rs:106-129`），thread id 由 server 分配并广播。
+也就是说，**连一个还没输入任何内容的空草稿都在服务端占一条会话记录**，这与 0005 定下的
+deferred session 方向只走了一半：副作用推迟到了首条消息，但占位状态仍在服务端。
 
 两个问题：
 
@@ -33,8 +40,9 @@
 - T3 纯客户端状态：`draftId` 与预分配 `threadId` 都是 `randomUUID`，草稿存 zustand persist
   的 localStorage，首条消息用预分配 id，发送失败 `restoreFailedDraftThread` 把
   `promotedTo` 置回 null。证据：`learn_ls/t3code`。
-- aacode 现状：`ThreadNew → ThreadSlot::Pending → (首条 Prompt) handle() 升 Live`
-  （`thread_store.rs:39-42,106-129,196-216`、`ws.rs:481-511`）。
+- aacode 当时现状：`ThreadNew → ThreadSlot::Pending → (首条 Prompt) handle() 升 Live`
+  （`thread_store.rs:39-42,106-129,196-216`、`ws.rs:481-511`）。该状态机现已删除，
+  当前实现见文首订正。
 
 ## 当时的想法（选项）
 
@@ -60,9 +68,10 @@
 - 一个关键澄清：Zed 的 `is_draft_thread()` = `entries().is_empty()`，即**已经有 ACP session、
   只是没发过 prompt**；T3/aacode 的草稿是**没有 agent、没有 session 的客户端占位**。
   同名不同物，移植的只能是 UI 生命周期规则，不是 session 生命周期规则；
-- 一个实现约束：`ThreadSlot::Pending` 同时服务于「导入后的惰性会话」（`thread_store.rs:153-193`，
-  带 `resume_id`/`imported_key`）。本决策只移除**新建草稿**这条路径上的 Pending，
-  惰性导入仍需一个 deferred slot，不能一刀切删掉整个变体。
+- 一个实现约束（**已被后续重构推翻**）：当时 `ThreadSlot::Pending` 同时服务于「导入后的
+  惰性会话」（`thread_store.rs:153-193`，带 `resume_id`/`imported_key`），所以要保留该变体。
+  `agent-connection-refactor` P3 之后 `ThreadSlot` 整体删除，导入改为 `imported` 映射 +
+  元数据（`thread_store.rs:509` 起），本约束不再存在。
 
 ## 决策
 
@@ -71,7 +80,7 @@
 server 当场 create + spawn。**
 
 术语：统一用「草稿线程 / DraftThread」，**不再用 Pending 指代草稿**；
-`Pending` 一词若仍存在，仅限服务端「惰性导入会话」的内部实现，与草稿无关。
+`Pending` 现在只用于 UI 状态（如权限请求未决），与服务端槽位无关。
 
 规则 / 不变量：
 
@@ -176,12 +185,13 @@ Zed 的 retained 线程也是已 detach 的 view（session 未必还在活动）
   首次出现且消息携带足够信息（agent/project/model），改为 `create(...)` + `handle(...)`
   当场 create + spawn，再广播 `ThreadCreated`。
 - `thread_store.rs`：
-  - 新建路径不再插入 `ThreadSlot::Pending`；`create()` 改为接受**指定 id**（客户端预分配），
-    而不是 `next_id()` 自增；
-  - **保留** `PendingThread` / `ThreadSlot::Pending` 用于 `import()` 的惰性导入（:153-193），
-    建议重命名为明确区分惰性导入的名字，避免与草稿混淆；
-  - `handle()`（:196-216）仍需保留惰性导入的提升逻辑，但不再是草稿提升路径；
-  - `next_id()`（:97-101）仅服务 fork / import；需处理客户端 id 与自增 id 的命名空间冲突
+  - ~~新建路径不再插入 `ThreadSlot::Pending`~~：`ThreadSlot` 已整体删除，`create()`
+    现在只写 `ThreadMetadata`（`:388-411`），不再有槽位可插；本决策落地时只需让它接受
+    **指定 id**（客户端预分配），而不是 `next_id()` 自增（`next_id()` 见 `:379`）；
+  - `import()` 的惰性导入不再依赖 Pending 槽位（`imported` 映射 + 元数据，`:509` 起），
+    无需保留任何变体；
+  - `handle()`（`:544` 起）仍负责按需打开会话（含导入），但不再有「草稿提升」语义；
+  - `next_id()` 仅服务 fork / import；需处理客户端 id 与自增 id 的命名空间冲突
     （如统一 UUID 或加前缀）。
 
 ### desktop 客户端（`packages/apps/desktop/src/`）

@@ -9,12 +9,18 @@
 - T3 Code：`/home/aa/repos/ade_ls/learn_ls/t3code`
 - aacode：本仓库（已完成 deferred session，见 `../decisions/0005-t3-style-provider-refactor.md:162,196`）
 
+> 订正（2026-12-02）：aacode 的 `ThreadSlot` / `PendingThread` / `Live` 状态机已在
+> agent-connection-refactor P3 删除（`agent-connection-refactor.md:55,324`）。现在
+> `ThreadStore::create()` 只写 `ThreadMetadata`，是否 spawn 由首次交互（`handle()` →
+> `open()`）决定。文中 §三、§四、§五里以 `ThreadSlot` 描述 aacode 现状的句子已按当前代码更新；
+> 其余小节只描述 T3 / Zed 事实，不受影响。
+
 ## 结论速览
 
 | | T3 Code | Zed（外部 ACP agent） | Zed（内置 agent） | aacode 现状 |
 |---|---|---|---|---|
-| 点 New Thread 时 | 纯客户端 draft，导航 `/draft/$draftId` | 立即发 ACP `session/new`，拿到 `session_id` 后建 thread | 立即在进程内 `Thread::new` + 注册 | `ThreadSlot::Pending`，只登记元信息不 spawn |
-| 首条消息时 | 才 `launchThread → openSession → spawn` | 只发 `session/prompt`，session 早已存在 | 只发 prompt，thread 早已存在 | 经 `handle()` 提升为 `Live` 并 spawn |
+| 点 New Thread 时 | 纯客户端 draft，导航 `/draft/$draftId` | 立即发 ACP `session/new`，拿到 `session_id` 后建 thread | 立即在进程内 `Thread::new` + 注册 | `ThreadNew` 只写 `ThreadMetadata`，不 spawn、不建 ACP session |
+| 首条消息时 | 才 `launchThread → openSession → spawn` | 只发 `session/prompt`，session 早已存在 | 只发 prompt，thread 早已存在 | 首次交互（`handle()` → `open()`）时才连 agent、建 session |
 | 创建时零服务端/Agent 副作用 | 是 | 否（有 `session/new`；可能还有 auth preflight） | 否（进程内建 thread） | 是（对齐 T3） |
 
 ## 一、Zed：点 New Thread 就创建 agent 会话
@@ -85,7 +91,8 @@ auth 查询不允许阻塞 `session/new`，进一步证明 `session/new` 是建 
   **不发 launch/session RPC**（唯一异步是后台读 `t3.json`，不等待）：
   `apps/web/src/hooks/useHandleNewThread.ts:399-430`（见本仓库总结
   `docs/compare/t3-model-latest-findings.md:58-62`）。
-- 首条消息：`useComposerSend.ts` → `commands.ts:812-862` 的 `launchThread` →
+- 首条消息：`apps/web/src/components/chat/useComposerSend.ts` → `commands.ts:812-862`
+  的 `launchThread` →
   `ThreadLaunchService.ts` 的 `defer_start` → `ProviderSessionManager` 真正 `openSession`/spawn：
   `docs/compare/t3-model-latest-findings.md:63-67`。
 - 草稿本身的持久化、侧边栏可见性与 promotion 细节见
@@ -94,10 +101,12 @@ auth 查询不允许阻塞 `session/new`，进一步证明 `session/new` 是建 
 
 ## 三、aacode 现状（与 T3 对齐）
 
-- `ThreadStore::create()` 只插入 `ThreadSlot::Pending(PendingThread { spec, cwd, model, ... })`
-  和元信息，注释明确「不 spawn agent」，首次交互经 `handle()` 提升为 `Live`：
-  `packages/apps/server/src/thread_store.rs:103-129`（enum 见 `:39-42`）。
-- `ThreadSlot::Live(ThreadHandle)` 才持有真实 agent 句柄：`thread_store.rs:39-40,139`。
+- `ThreadStore::create()` 只写 `ThreadMetadata`（`packages/apps/server/src/thread_store.rs:388-411`），
+  **不 spawn agent、不建 ACP session**；`ThreadNew` 收到的 model 也先记进 `models` 表。
+- 真正连 agent 发生在首次交互：`SubscribeThread` → `handle()`（`thread_store.rs:544-566`，
+  每线程一把打开锁）→ `open()`（`:568` 起）从连接池取该 agent 的连接、建 session；
+  句柄是 `ThreadSession` / `ThreadHandle`。没打开过的线程只有元数据。
+- 也就是说：aacode 的 deferred 是「元数据先登记、会话懒打开」，没有 Pending → Live 状态机。
 
 ## 四、为什么不同
 
@@ -107,7 +116,7 @@ auth 查询不允许阻塞 `session/new`，进一步证明 `session/new` 是建 
    提前做 auth preflight。T3/aacode 是跨进程 ACP 客户端，spawn agent + `session/new` 成本高，
    且要在首条消息时才知道 model 等输入，所以用 deferred session 把副作用推迟。
 2. **模型/配置输入时机不同。** T3 把 model 作为 `ThreadNew` 输入，session 起来后再应用；
-   aacode 的 `PendingThread.model` 同理（`thread_store.rs:35-36,116`）。
+   aacode 的 `ThreadStore.models` 同理（`thread_store.rs:118-119,406-408`）。
    Zed 在 `new_session` 请求里就带上 initial config options（`acp/v2.rs:1391-1398`），
    所以无需等待首条消息。
 3. **概念命名易混淆。** 两边都有 "draft"，但 Zed 的 draft 是「无消息的 live thread」，
@@ -119,9 +128,11 @@ auth 查询不允许阻塞 `session/new`，进一步证明 `session/new` 是建 
   Zed 的前提是原生集成 + 连接常驻 + 请求里就能带 config options，aacode 不具备。
 - 如果未来要做「预热」（提前连 agent），可借鉴 Zed 的 auth preflight 与
   `session/new` 失败后的 `CloseSessionRequest` 回收（`acp/v1.rs:1437-1456`），
-  但必须保持 `Pending` → `Live` 的显式状态机，避免空会话泄漏。
-- 术语上建议文档统一：aacode 的 draft 称「pending/deferred session」，
-  避免和 Zed 的 `is_draft_thread()` 混为一谈。
+  但必须守住「会话在唯一入口创建」的约束（目前是首次交互 `handle()` → `open()`），
+  并保证释放路径存在，避免预连之后没人回收。
+- 术语以 [`0008`](../decisions/0008-draft-thread-client-side-with-zed-timing.md) 为准：
+  aacode 的草稿叫「草稿线程 / DraftThread」；`deferred session` 只描述 server
+  「先登记元数据、会话懒打开」的机制，**不再用 `pending` 指代草稿**。
 
 ## 六、Zed 的空 session 与回收
 
