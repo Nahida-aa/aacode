@@ -188,7 +188,7 @@ impl App {
         }
         // 项目草稿：还没有线程，首条消息负责建线程（t3code 的草稿线程）。
         if self.sessions.current.is_none() {
-            return self.send_draft_prompt(text);
+            return self.new_and_prompt(text);
         }
         let parent_thread_id = self.sessions.current.clone().unwrap();
         // 两种草稿都在发送时才提交：跨 agent 用 handoff 新建线程（新线程的
@@ -246,7 +246,7 @@ impl App {
     }
 
     /// 草稿首条消息：先 `ThreadNew`，线程建好后由 `ThreadCreated` 补发这条 prompt。
-    fn send_draft_prompt(&mut self, text: String) -> Task<AppMessage> {
+    fn new_and_prompt(&mut self, text: String) -> Task<AppMessage> {
         let Some(project_id) = self.projects.current.clone() else {
             self.connection.status = "没有打开的项目：先在左侧打开一个项目".to_owned();
             return Task::none();
