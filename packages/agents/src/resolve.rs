@@ -69,6 +69,24 @@ fn resolve_registry(
     config: &AgentProviderInstance,
     registry: Option<&RegistryIndex>,
 ) -> Option<(AgentStatus, String)> {
+    // 已经装好的可执行文件（PATH 自动发现的 registry agent，或用户显式配了
+    // `command`）：直接用本机可执行文件启动，不依赖 registry 索引与分发方式。
+    // 这样自动发现的 agent 即使离线、索引没缓存也能启动。
+    if !config.command.is_empty()
+        && let Some(path) = executable(&config.command)
+    {
+        descriptor.command = path.to_string_lossy().into_owned();
+        descriptor.args = config.args.clone();
+        // 展示名尽量取 registry 的（索引可用时），否则留给调用方用 id。
+        if descriptor.label.is_none()
+            && let Some(agent) = registry.and_then(|index| index.find(&config.agent_id))
+            && !agent.name.is_empty()
+        {
+            descriptor.label = Some(agent.name.clone());
+        }
+        return None;
+    }
+
     let Some(index) = registry else {
         return Some((
             AgentStatus::NotFound,

@@ -120,15 +120,14 @@ pub fn agent_icon(id: &str) -> Option<aa_icons::IconName> {
     }
 }
 
-/// 设置列表里的 agent provider 图标，按「是否属于 registry」区分：
-/// - 有 registry agent id（含 registry 来源与 PATH 自动发现）：按 id 取品牌图标，
-///   未知品牌用通用 ACP glyph；
-/// - 没有（用户自定义 ACP）：一律通用 ACP glyph（不按名字或命令猜品牌）。
+/// 设置列表里的 agent provider 图标，按来源只分两种：
+/// - Registry（含 PATH 自动发现）：按 registry agent id 取品牌图标，未知品牌用通用 ACP glyph；
+/// - 用户自定义 ACP（Local）：一律通用 ACP glyph（不按名字或命令猜品牌）。
 pub fn agent_descriptor_icon(agent: &acp_types::AgentDescriptor) -> aa_icons::IconName {
-    if agent.agent_id.is_empty() {
-        aa_icons::IconName::AcpRegistry
-    } else {
+    if agent.source == acp_types::AgentSource::Registry {
         agent_icon(&agent.agent_id).unwrap_or(aa_icons::IconName::AcpRegistry)
+    } else {
+        aa_icons::IconName::AcpRegistry
     }
 }
 

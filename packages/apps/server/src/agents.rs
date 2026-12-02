@@ -254,11 +254,15 @@ impl AgentRegistry {
     }
 
     fn has_registry_instances(&self) -> bool {
+        let is_registry = |instance: &AgentProviderInstance| {
+            instance.enabled && instance.source == acp_types::AgentSource::Registry
+        };
         self.configured
             .lock()
             .expect("agents 配置锁被污染")
             .iter()
-            .any(|instance| instance.enabled && instance.source == acp_types::AgentSource::Registry)
+            .chain(self.discovered.lock().expect("探测锁被污染").iter())
+            .any(is_registry)
     }
 
     /// 用当前配置 + 探测 + 索引重算列表；内容没变就返回 `None`。
@@ -324,6 +328,11 @@ fn merge(
         .map(|instance| resolve(instance, index))
         .collect();
     let mut names: HashSet<String> = agents.iter().map(|agent| agent.name.clone()).collect();
+    let mut agent_ids: HashSet<String> = agents
+        .iter()
+        .filter(|agent| !agent.agent_id.is_empty())
+        .map(|agent| agent.agent_id.clone())
+        .collect();
     let mut executables: HashSet<String> = agents
         .iter()
         .filter(|agent| !agent.command.is_empty())
@@ -333,12 +342,16 @@ fn merge(
     for instance in discovered {
         let mut descriptor = resolve(instance, index);
         if names.contains(&descriptor.name)
+            || (!descriptor.agent_id.is_empty() && agent_ids.contains(&descriptor.agent_id))
             || (!descriptor.command.is_empty() && executables.contains(&descriptor.command))
         {
             continue;
         }
         descriptor.discovered = true;
         names.insert(descriptor.name.clone());
+        if !descriptor.agent_id.is_empty() {
+            agent_ids.insert(descriptor.agent_id.clone());
+        }
         if !descriptor.command.is_empty() {
             executables.insert(descriptor.command.clone());
         }
@@ -381,14 +394,34 @@ mod tests {
         assert!(agents[0].discovered);
     }
 
-    /// 自动发现的条目自带 registry agent_id 时会带进 descriptor（用于品牌图标）。
+    /// 自动发现的条目是 Registry 来源、带 registry agent_id，且按本地可执行文件启动
+    /// （无需 registry 索引）。用于品牌图标与离线启动。
     #[test]
-    fn discovered_registry_id_reaches_descriptor() {
-        let mut instance = AgentProviderInstance::local("opencode", "/bin/opencode", vec![]);
+    fn discovered_registry_agent_launches_local_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("opencode");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut instance = AgentProviderInstance::local(
+            "opencode",
+            script.to_string_lossy().into_owned(),
+            vec!["acp".into()],
+        );
+        instance.source = acp_types::AgentSource::Registry;
         instance.agent_id = "opencode".into();
+        // 不传索引：自动发现的 registry agent 也必须能解析并启动。
         let agents = merge(&[], &[instance], None);
-        assert_eq!(agents[0].agent_id, "opencode");
+        assert_eq!(agents.len(), 1);
         assert!(agents[0].discovered);
+        assert_eq!(agents[0].source, acp_types::AgentSource::Registry);
+        assert_eq!(agents[0].agent_id, "opencode");
+        assert_eq!(agents[0].status, acp_types::AgentStatus::Ready);
+        assert_eq!(agents[0].command, script.to_string_lossy());
+        assert_eq!(agents[0].args, ["acp"]);
     }
 
     /// 停用的配置不解析、不上报。

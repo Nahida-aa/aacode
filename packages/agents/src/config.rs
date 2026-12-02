@@ -106,8 +106,9 @@ pub fn validate_instances(instances: &[AgentProviderInstance]) -> Result<(), Str
 
 /// 从 PATH 探测本机已有的 ACP agent；设置里没有 `agent_provider_instances` 时用它兜底。
 ///
-/// 探测到的实例是 `source = Local`（按找到的可执行文件启动），但同时带上
-/// registry `agent_id`，让 UI 知道它对应哪个 registry agent（可显示真实品牌图标）。
+/// 能被自动发现的只有 registry 里登记过的 agent（`CANDIDATES` 全是），所以探测
+/// 出来的条目就是 `Registry` 来源：`agent_id` 填 registry id，`command` 填找到的
+/// 本地可执行文件。它按本机已装的可执行文件启动，不需要走 npx/uvx 分发。
 pub fn discover_local() -> Vec<AgentProviderInstance> {
     let mut found = Vec::new();
     for (command, args, registry_id) in CANDIDATES {
@@ -117,6 +118,7 @@ pub fn discover_local() -> Vec<AgentProviderInstance> {
                 path.to_string_lossy().into_owned(),
                 args.iter().map(|arg| (*arg).to_owned()).collect(),
             );
+            instance.source = AgentSource::Registry;
             instance.agent_id = (*registry_id).to_owned();
             found.push(instance);
         }
