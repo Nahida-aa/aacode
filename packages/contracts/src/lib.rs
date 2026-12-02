@@ -2,7 +2,7 @@
 //! 载荷直接复用 acp_types 领域类型；server / CLI / GUI 共用这一份，两端都依赖它。
 
 use acp_types::{
-    AcpConfigurationProbeResult, AgentDescriptor, AgentProviderInstance, ConfigOption,
+    AcpProbeResult, AgentDescriptor, AgentProviderInstance, ConfigOption,
     ConfigOptionChoice, DiscoveredAgentSession, ElicitationDecision, ElicitationPrompt,
     ImportedThread, ImportSelection, PermissionDecision, PermissionPrompt, ThreadEntry,
     ThreadMetadata,
@@ -843,7 +843,7 @@ impl std::fmt::Display for ResponseError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentCapabilities {
     pub agent: String,
-    pub capabilities: AcpConfigurationProbeResult,
+    pub capabilities: AcpProbeResult,
 }
 
 /// 新建 / 分叉出来的线程。只有发起方收到，用来切过去并订阅。
@@ -1059,7 +1059,7 @@ impl AuthPolicy {
 /// 未认证的 server 描述（GET /environment）。
 ///
 /// 不声明「server 支持哪些能力」：fork / 导入 / steering 都由具体 agent 决定，
-/// 客户端按 `AcpConfigurationProbeResult` 逐 agent 降级。
+/// 客户端按 `AcpProbeResult` 逐 agent 降级。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerDescriptor {
     pub server_id: String,

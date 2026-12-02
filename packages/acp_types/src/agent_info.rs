@@ -418,7 +418,7 @@ impl AcpInitializeResponse {
 /// agent 只上报当前模型的选项，所以要逐个切换读取；与模型列表分开存储，
 /// 因为两者可能独立成功/失败（对齐 t3code 的 inventory/modelOptions 拆分）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AcpConfigurationProbeResult {
+pub struct AcpProbeResult {
     /// initialize 响应原文（ACP 原生类型，保真；协议升级自动跟进）。
     /// 这是能力的唯一来源：布尔能力位通过 `AcpInitializeResponse` 上的 helper 读取。
     /// V1/V2 显式区分；initialize 探测失败时整个 probe 失败，故此处必填。
@@ -437,7 +437,7 @@ pub struct AcpConfigurationProbeResult {
     pub available_commands: Vec<crate::V2AvailableCommand>,
 }
 
-impl Default for AcpConfigurationProbeResult {
+impl Default for AcpProbeResult {
     fn default() -> Self {
         Self {
             // 真实结果由 probe 写入 initialize 原文；这里的占位仅满足 `..Default::default()`

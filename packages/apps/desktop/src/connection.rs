@@ -879,7 +879,7 @@ impl App {
     fn apply_agent_capabilities(
         &mut self,
         agent: String,
-        capabilities: acp_types::AcpConfigurationProbeResult,
+        capabilities: acp_types::AcpProbeResult,
     ) -> Task<AppMessage> {
         // 模型列表来自 agent 的 configOptions（capability probe）；
         // thought_levels 来自每个模型专属的 thought_level 选项。

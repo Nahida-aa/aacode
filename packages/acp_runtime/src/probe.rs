@@ -7,7 +7,7 @@ use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
 use agent_client_protocol::{Client, schema};
 
 use acp_types::{
-    AcpConfigurationProbeResult, AcpInitializeResponse, AgentModelInfo, ModelSelect,
+    AcpProbeResult, AcpInitializeResponse, AgentModelInfo, ModelSelect,
     ConfigOption, config_options_from_v1, config_options_from_v2,
 };
 
@@ -32,7 +32,7 @@ fn split_options(options: Vec<ConfigOption>) -> (Option<(String, Vec<acp_types::
 }
 
 /// 连上 agent 只做 initialize，读出它声明的能力后断开。
-pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, SessionError> {
+pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
     match probe_v2(spec).await {
         Ok(result) => Ok(result),
         Err(error) if is_v1_only(&error) => probe_v1(spec).await,
@@ -40,7 +40,7 @@ pub async fn probe_capabilities(spec: &AcpAgentSpec) -> Result<AcpConfigurationP
     }
 }
 
-async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, SessionError> {
+async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
     use agent_client_protocol::v2::schema as acp_v2;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
@@ -67,7 +67,7 @@ async fn probe_v2(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
                 schema::ProtocolVersion::V2,
                 acp_v2::Implementation::new("aacode-acp-client", env!("CARGO_PKG_VERSION")),
             )).block_task().await?;
-            let mut result = AcpConfigurationProbeResult {
+            let mut result = AcpProbeResult {
                 initialize_response: AcpInitializeResponse::V2(init.clone()),
                 ..Default::default()
             };
@@ -196,7 +196,7 @@ fn models_from_v1(
 
 /// v1 agent：initialize 后读顶层 loadSession 与 sessionCapabilities 子能力；
 /// 再开一个临时 session 读模型目录。
-async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, SessionError> {
+async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpProbeResult, SessionError> {
     use agent_client_protocol::v1::schema as acp_v1;
 
     let agent = SpawnedAgent::spawn(spec).map_err(|error| SessionError::Spawn(error.to_string()))?;
@@ -207,7 +207,7 @@ async fn probe_v1(spec: &AcpAgentSpec) -> Result<AcpConfigurationProbeResult, Se
             let init = connection.send_request(acp_v1::InitializeRequest::new(
                 schema::ProtocolVersion::V1,
             )).block_task().await?;
-            let mut result = AcpConfigurationProbeResult {
+            let mut result = AcpProbeResult {
                 initialize_response: AcpInitializeResponse::V1(init.clone()),
                 ..Default::default()
             };

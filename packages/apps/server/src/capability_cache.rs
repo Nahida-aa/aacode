@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use acp_runtime::{AcpAgentSpec, probe_capabilities};
-use acp_types::AcpConfigurationProbeResult;
+use acp_types::AcpProbeResult;
 
 /// 缓存有效期。能力随 agent 版本变，但版本不会每分钟变；
 /// 10 分钟足够避免重复 spawn，又不会长期用旧能力。
@@ -26,7 +26,7 @@ struct CacheEntry {
     /// 探测时的 spec 签名；变了就重新 probe。
     signature: String,
     /// probe 的配置/目录结果（能力从 result.initialize_response 读取）。
-    result: AcpConfigurationProbeResult,
+    result: AcpProbeResult,
 }
 
 /// 每模型 options 的独立缓存，对应 T3 Code 的 `AcpRegistryLearnedModelOptions`
@@ -87,7 +87,7 @@ fn signature(spec: &AcpAgentSpec) -> String {
     parts.join("\n")
 }
 
-type Notify = Arc<dyn Fn(&str, &AcpConfigurationProbeResult) + Send + Sync>;
+type Notify = Arc<dyn Fn(&str, &AcpProbeResult) + Send + Sync>;
 
 pub struct AcpEnrichmentCache {
     entries: Mutex<HashMap<String, (CacheEntry, Instant)>>,
@@ -115,7 +115,7 @@ impl AcpEnrichmentCache {
         &self,
         name: &str,
         spec: &AcpAgentSpec,
-    ) -> Result<AcpConfigurationProbeResult, String> {
+    ) -> Result<AcpProbeResult, String> {
         let sig = signature(spec);
         if let Some(hit) = self.cached(name, &sig) {
             return Ok(hit);
@@ -145,7 +145,7 @@ impl AcpEnrichmentCache {
     }
 
     /// 读主缓存 + 独立的每模型 options 缓存。
-    fn cached(&self, name: &str, sig: &str) -> Option<AcpConfigurationProbeResult> {
+    fn cached(&self, name: &str, sig: &str) -> Option<AcpProbeResult> {
         let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut capabilities = if let Some((cached, checked)) = entries.get(name) {
             if cached.signature != sig || checked.elapsed() >= TTL {
@@ -211,7 +211,7 @@ impl AcpEnrichmentCache {
     }
 
     /// 写两个文件：主缓存（能力+模型列表）和每模型 options（独立失效）。
-    fn put(&self, name: &str, sig: &str, capabilities: &AcpConfigurationProbeResult) {
+    fn put(&self, name: &str, sig: &str, capabilities: &AcpProbeResult) {
         // 主文件不重复存 model_options。
         let mut main_caps = capabilities.clone();
         main_caps.model_options.clear();
@@ -326,7 +326,7 @@ mod tests {
         init.agent_capabilities.session_capabilities.list = Some(Default::default());
         let cached = CacheEntry {
             signature: sig.clone(),
-            result: AcpConfigurationProbeResult {
+            result: AcpProbeResult {
                 initialize_response: acp_types::AcpInitializeResponse::V1(init),
                 ..Default::default()
             },
