@@ -14,6 +14,24 @@ use iced::widget::text_editor;
 use iced::widget::Widget;
 use iced::{Element, Length};
 
+/// 菜单 trigger 的 tooltip：菜单打开时不挂，对齐 Zed
+/// `PopoverMenu::trigger_with_tooltip` 的 `.when(!open, |t| t.tooltip(...))`
+/// （`ui/src/components/popover_menu.rs:211-213`）。
+/// 否则点击弹出菜单后光标仍在按钮上，CursorTooltip 状态仍是 Open，气泡会继续显示。
+fn menu_trigger_tooltip<'a>(
+    trigger: impl Into<Element<'a, Message>>,
+    label: &'static str,
+    menu_open: bool,
+    theme: &'a AppTheme,
+) -> Element<'a, Message> {
+    let trigger = trigger.into();
+    if menu_open {
+        trigger
+    } else {
+        Tooltip::new(trigger, label).into_element(theme)
+    }
+}
+
 /// 上下文用量（UI 层简单结构，由宿主从 ThreadEntry::Usage 转换而来）。
 #[derive(Debug, Clone)]
 pub struct UiUsage {
@@ -1141,16 +1159,15 @@ impl AgentPanel {
                 aa_icons::IconName::ChevronDown
             };
             left_actions = left_actions.push(
-                iced::widget::container(
-                    Tooltip::new(
-                        Button::new(label, Some(Message::ToggleThoughtLevelMenu))
-                            .end_icon(chevron)
-                            .selected(menu_open)
-                            .into_element(theme),
-                        "Change Thinking Effort",
-                    )
-                    .into_element(theme),
-                )
+                iced::widget::container(menu_trigger_tooltip(
+                    Button::new(label, Some(Message::ToggleThoughtLevelMenu))
+                        .end_icon(chevron)
+                        .selected(menu_open)
+                        .into_element(theme),
+                    "Change Thinking Effort",
+                    menu_open,
+                    theme,
+                ))
                 .id("aacode-thought-level").boxed(),
             );
         }
@@ -1173,16 +1190,15 @@ impl AgentPanel {
                 aa_icons::IconName::ChevronDown
             };
             left_actions = left_actions.push(
-                iced::widget::container(
-                    Tooltip::new(
-                        Button::new(label, Some(Message::ToggleModeMenu))
-                            .end_icon(chevron)
-                            .selected(menu_open)
-                            .into_element(theme),
-                        "Change Mode",
-                    )
-                    .into_element(theme),
-                )
+                iced::widget::container(menu_trigger_tooltip(
+                    Button::new(label, Some(Message::ToggleModeMenu))
+                        .end_icon(chevron)
+                        .selected(menu_open)
+                        .into_element(theme),
+                    "Change Mode",
+                    menu_open,
+                    theme,
+                ))
                 .id("aacode-mode").boxed(),
             );
         }
@@ -1242,41 +1258,40 @@ impl AgentPanel {
                     && !option.select_values.is_empty())
         }) {
             right_actions = right_actions.push(
-                iced::widget::container(
-                    Tooltip::new(
-                        IconButton::new(aa_icons::IconName::Filter, Some(Message::ToggleOverflowMenu))
-                            .icon_size(IconSize::Small)
-                            .icon_color(colors.text_muted)
-                            .into_element(theme),
-                        "Agent Options",
-                    )
-                    .into_element(theme),
-                )
+                iced::widget::container(menu_trigger_tooltip(
+                    IconButton::new(aa_icons::IconName::Filter, Some(Message::ToggleOverflowMenu))
+                        .icon_size(IconSize::Small)
+                        .icon_color(colors.text_muted)
+                        .into_element(theme),
+                    "Agent Options",
+                    self.overflow_menu.is_some(),
+                    theme,
+                ))
                 .id("aacode-overflow").boxed(),
             );
         }
         // 模型按钮始终显示：未连上 server / 没有模型信息时 self.model 保持初值
         // "Select a Model"（对齐 t3code ComposerModelControl 的 "Choose model"），
         // 点开菜单显示 "No models reported"。
+        let model_menu_open = self.model_picker.is_some();
         right_actions = right_actions.push(
-            iced::widget::container(
-                Tooltip::new(
-                    {
-                        let button = Button::new(
-                            self.model.clone(),
-                            Some(Message::ToggleModelMenu),
-                        )
-                        .end_icon(aa_icons::IconName::ChevronDown);
-                        // 模型按钮左侧显示当前 agent 图标（品牌图标或通用 fallback）。
-                        match self.agent_icon {
-                            Some(icon) => button.start_icon(icon).into_element(theme),
-                            None => button.into_element(theme),
-                        }
-                    },
-                    "Change Model",
-                )
-                .into_element(theme),
-            )
+            iced::widget::container(menu_trigger_tooltip(
+                {
+                    let button = Button::new(
+                        self.model.clone(),
+                        Some(Message::ToggleModelMenu),
+                    )
+                    .end_icon(aa_icons::IconName::ChevronDown);
+                    // 模型按钮左侧显示当前 agent 图标（品牌图标或通用 fallback）。
+                    match self.agent_icon {
+                        Some(icon) => button.start_icon(icon).into_element(theme),
+                        None => button.into_element(theme),
+                    }
+                },
+                "Change Model",
+                model_menu_open,
+                theme,
+            ))
             .id("aacode-model").boxed(),
         );
         let send_icon = if stop_generation {
