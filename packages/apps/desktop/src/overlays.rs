@@ -647,7 +647,8 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
 /// picker 的提示行（空列表 / 未连接）：样式与 Zed 的空列表一致
 ///（左右各 8px，`Label::color(Muted)`）。
 fn recent_hint<'a>(message: &'a str, theme: &'a AppTheme) -> Element<'a, AppMessage> {
-    container(text(message).color(theme.colors().text_muted))
+    // Zed LabelSize::Default = text_ui = 14px（typography.rs:139）。
+    container(text(message).size(14.0).color(theme.colors().text_muted))
         .padding(iced::Padding {
             top: 8.0,
             right: 8.0,
