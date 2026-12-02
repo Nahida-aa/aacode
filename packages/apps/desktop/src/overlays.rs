@@ -574,24 +574,28 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         let mut rows = column![].spacing(0);
         for project in recent {
             rows = rows.push(
-                // Zed render_match：单行路径 + 搜索命中高亮；ListItem.inset(true)
-                // + Sparse = 左右 6px、上下 4px，所以 padding([4,6]) + height 28。
-                // Zed 每行 tooltip：title "Open Project in This Window" + meta 为路径。
+                // Zed render_match：列表项显示 file_name（项目名）+ 搜索命中高亮；
+                // 完整路径只在 tooltip meta。ListItem.inset(true) + Sparse =
+                // 左右 6px、上下 4px，所以 padding([4,6]) + height 28。
                 // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
                 // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
                 // 是 iced 内置 tooltip 锚在元素上方的另一套。
                 aa_ui_iced::Tooltip::new(
-                    ButtonLike::new(highlighted_path(&project.path, &query, colors))
-                        .on_press(AppMessage::Overlays(Message::OpenRecentProject(
-                            project.path.clone(),
-                        )))
-                        .width(Length::Fill)
-                        .padding([4.0, 6.0])
-                        .height(Length::Fixed(28.0))
-                        .into_element(theme),
+                    ButtonLike::new(highlighted_project_name(
+                        &project_name(project),
+                        &query,
+                        colors,
+                    ))
+                    .on_press(AppMessage::Overlays(Message::OpenRecentProject(
+                        project.path.clone(),
+                    )))
+                    .width(Length::Fill)
+                    .padding([4.0, 6.0])
+                    .height(Length::Fixed(28.0))
+                    .into_element(theme),
                     "Open Project in This Window",
                 )
-                .meta(project.path.clone())
+                .meta(compact_path(&project.path))
                 .into_element(theme),
             );
         }
@@ -659,37 +663,57 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         .into()
 }
 
-/// 单行路径 + 搜索命中高亮 —— 对应 Zed `HighlightedLabel`
-///（`picker/src/highlighted_label.rs:219-237`：只把命中字符改 `text_accent` 前景色，
-/// 无背景/加粗，单行截断）。
+/// 项目显示名（Zed `highlights_for_path` 的 file_name）：路径最后一段。
+fn project_name(project: &aacode_contracts::Project) -> String {
+    std::path::Path::new(&project.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| project.title.clone())
+}
+
+/// 路径压缩显示（Zed `Path::compact()`）：home 前缀换成 `~`，如 `~/repos/foo`。
+/// 只用于展示（tooltip），不影响真实路径。
+fn compact_path(path: &str) -> String {
+    if let Ok(home) = std::env::var("HOME") {
+        if let Some(rest) = path.strip_prefix(&home) {
+            return format!("~{rest}");
+        }
+    }
+    path.to_owned()
+}
+
+/// 单行项目名 + 搜索命中高亮 —— 对应 Zed `highlights_for_path` 的第一个返回值
+///（`recent_projects.rs:1950-1972`）：列表项只显示 file_name，完整路径只在 tooltip。
+/// 高亮样式对应 Zed `HighlightedLabel`：只把命中字符改 `text_accent` 前景色，
+/// 无背景/加粗，单行截断。
 ///
-/// `match_indices` 给出 UTF-8 字节下标；这里按小写后的 path 匹配，
-/// 再用同样的字节区间切原 path（路径为 ASCII 时字节长度不变）。
-fn highlighted_path<'a>(
-    path: &str,
+/// `match_indices` 给出 UTF-8 字节下标；按小写后的名称匹配，再用同样字节区间
+/// 切原名称（项目名为 ASCII 时字节长度不变）。
+fn highlighted_project_name<'a>(
+    name: &str,
     query: &str,
     colors: &aa_theme_iced::Colors,
 ) -> Element<'a, AppMessage> {
     let query = query.trim();
     if query.is_empty() {
-        return text(path.to_owned()).size(14.0).into();
+        return text(name.to_owned()).size(14.0).into();
     }
-    let lower_path = path.to_lowercase();
+    let lower_name = name.to_lowercase();
     let lower_query = query.to_lowercase();
     let mut spans: Vec<iced::widget::text::Span<'a>> = Vec::new();
     let mut cursor = 0usize;
-    for (start, _) in lower_path.match_indices(&lower_query) {
+    for (start, _) in lower_name.match_indices(&lower_query) {
         if start > cursor {
-            spans.push(iced::widget::text::Span::new(path[cursor..start].to_owned()));
+            spans.push(iced::widget::text::Span::new(name[cursor..start].to_owned()));
         }
         spans.push(
-            iced::widget::text::Span::new(path[start..start + lower_query.len()].to_owned())
+            iced::widget::text::Span::new(name[start..start + lower_query.len()].to_owned())
                 .color(colors.text_accent),
         );
         cursor = start + lower_query.len();
     }
-    if cursor < path.len() {
-        spans.push(iced::widget::text::Span::new(path[cursor..].to_owned()));
+    if cursor < name.len() {
+        spans.push(iced::widget::text::Span::new(name[cursor..].to_owned()));
     }
     iced::widget::text::Rich::with_spans(spans)
         .size(14.0)
