@@ -728,13 +728,15 @@ fn highlighted_project_name<'a>(
 /// picker 的提示行（空列表 / 未连接）：样式与 Zed 的空列表一致
 ///（左右各 8px，`Label::color(Muted)`）。
 fn recent_hint<'a>(message: &'a str, theme: &'a AppTheme) -> Element<'a, AppMessage> {
-    // Zed LabelSize::Default = text_ui = 14px（typography.rs:139）。
+    // Zed render_results 的空态：`v_flex().flex_grow_1().py_2()` 包一个
+    // `ListItem.inset(true).Sparse` —— 上下 8px（py_2），左右 6px（ListItem inset）。
+    // LabelSize::Default = text_ui = 14px（typography.rs:139）。
     container(text(message).size(14.0).color(theme.colors().text_muted))
         .padding(iced::Padding {
-            top: 8.0,
-            right: 8.0,
-            bottom: 8.0,
-            left: 8.0,
+            top: aa_ui_iced::px(2.0),
+            right: aa_ui_iced::px(1.5),
+            bottom: aa_ui_iced::px(2.0),
+            left: aa_ui_iced::px(1.5),
         })
         .width(Length::Fill)
         .boxed()
