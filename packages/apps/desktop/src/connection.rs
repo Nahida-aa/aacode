@@ -834,32 +834,47 @@ impl App {
     ) {
         // 模型列表来自 agent 的 configOptions（capability probe）；
         // thought_levels 来自每个模型专属的 thought_level 选项。
-        let reasoning = |model_id: &str| -> Vec<String> {
-            capabilities
+        // (候选显示名, 默认档位显示名)。Zed 用 LanguageModelEffortLevel::is_default
+        // 在按钮上回退显示默认档；ACP 没有 is_default，用 capability probe 阶段
+        // 的 `current_value`（agent 的初始选择）映射到 name 来等效。
+        let reasoning = |model_id: &str| -> (Vec<String>, Option<String>) {
+            let option = capabilities
                 .model_options
                 .get(model_id)
                 .and_then(|options| {
                     options.iter().find(|option| option.category == "thought_level")
-                })
-                .and_then(|option| match &option.kind {
-                    acp_types::ConfigOptionKind::Select { options, .. } => Some(
+                });
+            let Some(option) = option else {
+                return (Vec::new(), None);
+            };
+            match &option.kind {
+                acp_types::ConfigOptionKind::Select { current_value, options } => {
+                    let default = current_value.as_ref().and_then(|value| {
                         options
                             .iter()
-                            .map(|value| value.name.clone())
-                            .collect::<Vec<_>>(),
-                    ),
-                    _ => None,
-                })
-                .unwrap_or_default()
+                            .find(|candidate| &candidate.value == value)
+                            .map(|candidate| candidate.name.clone())
+                    });
+                    (
+                        options.iter().map(|value| value.name.clone()).collect(),
+                        default,
+                    )
+                }
+                _ => (Vec::new(), None),
+            }
         };
         let models: Vec<acp_ui::UiModel> = capabilities
             .models
             .into_iter()
-            .map(|model| acp_ui::UiModel {
-                thought_levels: reasoning(&model.value),
-                value: model.value,
+            .map(|model| {
+                let (thought_levels, default_thought_level) = reasoning(&model.value);
+                acp_ui::UiModel {
+                    thought_levels,
+                    default_thought_level,
+                    value: model.value,
                 name: model.name,
-                current: model.current,
+                    current: model.current,
+                }
             })
             .collect();
         // 已打开的面板立即更新模型菜单；「默认」标注来自设置（按 agent）。

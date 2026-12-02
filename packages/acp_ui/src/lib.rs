@@ -80,6 +80,9 @@ pub struct UiModel {
     /// 该模型专属的 thought_level 候选（ACP `SessionConfigOptionCategory::ThoughtLevel`）。
     /// 空表示 agent 没为这个模型声明思考档位选项。
     pub thought_levels: Vec<String>,
+    /// agent 为该模型声明的默认档位显示名（capability probe 阶段 option 的
+    /// `current_value` 映射到的 name）。Zed 的 `LanguageModelEffortLevel::is_default`。
+    pub default_thought_level: Option<String>,
 }
 
 /// 一个 agent 的模型分组（模型菜单按 agent 分组，对齐 t3code groupByProvider）。
@@ -1146,9 +1149,17 @@ impl AgentPanel {
             .find(|m| Some(&m.value) == self.selected_model_id.as_ref())
             .is_some_and(|m| !m.thought_levels.is_empty());
         if current_has_thought_levels {
+            // Zed：selected 优先，没有则回退到 agent 声明的默认档位名，
+            // 都没有才显示占位 "Select Effort"（我们用 "Thought Level"）。
             let label = self
                 .selected_thought_level
                 .clone()
+                .or_else(|| {
+                    self.models
+                        .iter()
+                        .find(|m| Some(&m.value) == self.selected_model_id.as_ref())
+                        .and_then(|m| m.default_thought_level.clone())
+                })
                 .unwrap_or_else(|| "Thought Level".to_owned());
             // Zed thinking_effort_trigger（agent_ui/src/ui.rs）：菜单展开时
             // label 从 muted 切到 accent、chevron 由 Down 翻成 Up。
@@ -1513,6 +1524,7 @@ mod bounds_tests {
             name: "Model 1".into(),
             current: true,
             thought_levels: vec!["low".into(), "high".into()],
+            default_thought_level: None,
         }]);
         let anchor = iced::Point::new(123.0, 456.0);
         panel.set_menu_anchor(anchor);
@@ -1533,6 +1545,7 @@ mod bounds_tests {
             name: "Model 1".into(),
             current: true,
             thought_levels: vec!["low".into(), "high".into()],
+            default_thought_level: None,
         }]);
         let _ = panel.update(Message::SelectThoughtLevel("high".into()));
         let _ = panel.update(Message::ToggleThoughtLevelMenu);
@@ -1559,6 +1572,7 @@ mod bounds_tests {
             name: "Model 1".into(),
             current: true,
             thought_levels: vec!["low".into(), "high".into()],
+            default_thought_level: None,
         }]);
         let _ = panel.update(Message::ToggleThoughtLevelMenu);
         let element = panel.view(&theme, None, 4, None, 1024.0);
@@ -1626,6 +1640,7 @@ mod bounds_tests {
                 name: "gpt-5".to_owned(),
                 current: true,
                 thought_levels: Vec::new(),
+                default_thought_level: None,
             }],
         }]);
         panel.set_favorites(vec![UiFavorite {
@@ -1659,6 +1674,7 @@ mod bounds_tests {
             name: name.to_owned(),
             current: false,
             thought_levels: Vec::new(),
+            default_thought_level: None,
         };
         panel.set_agent_name(Some("opencode".to_owned()));
         panel.set_model_groups(vec![
@@ -1724,6 +1740,7 @@ mod bounds_tests {
             name: name.to_owned(),
             current: false,
             thought_levels: Vec::new(),
+            default_thought_level: None,
         };
         panel.set_agent_name(Some("opencode".to_owned()));
         panel.set_model_groups(vec![
@@ -1919,6 +1936,7 @@ mod bounds_tests {
                 name: "Model 1".into(),
                 current: true,
                 thought_levels: vec!["low".into(), "high".into()],
+                default_thought_level: None,
             }]);
             let element = panel.view(&theme, None, 4, None, width);
             let mut simulator = iced_test::Simulator::with_size(
