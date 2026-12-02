@@ -640,16 +640,11 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         ]
         .width(Length::Fill)
         .align_y(Alignment::Center);
+        // Zed footer 的 6px 内缩在容器级 `p_1p5()` 上，按钮自身无 padding；
+        // 这里也不设 padding，由外层 buttons 列统一给四边 6px。
         ButtonLike::new(content.boxed())
             .on_press(message)
             .width(Length::Fill)
-            // Zed footer `p_1p5`(6px) 的内缩：popover padding 已清零，
-            // 这里补上按钮左右 6px（上下由外层 buttons 的 padding(top:6) 处理）。
-            .padding(iced::Padding {
-                left: 6.0,
-                right: 6.0,
-                ..iced::Padding::ZERO
-            })
             .into_element(theme)
     };
     let buttons = column![
@@ -671,13 +666,10 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
     ]
     // Zed footer 用 `gap_1`（4px），不是旧版的 2px。
     .spacing(4)
-    // Zed 的分割线是 footer 容器自己的 border_t_1，下面紧跟 `p_1p5`(6px)
-    // 内边距。aacode 把分割线做成了独立元素，所以要在这里补上那 6px，
-    // 否则分割线和第一个按钮贴在一起。
-    .padding(iced::Padding {
-        top: 6.0,
-        ..iced::Padding::ZERO
-    });
+    // Zed 的分割线是 footer 容器自己的 border_t_1，容器再 `p_1p5`（上下左右
+    // 各 6px）。aacode 把分割线做成了独立元素，所以在 buttons 列上按容器级
+    // 语义给四边各 6px（不再由每个按钮自己补左右，避免叠加成 12px）。
+    .padding(aa_ui_iced::px(1.5)); // Zed footer `p_1p5`：四边各 6px
 
     column![search_box, divider, recent, rule, buttons]
         .spacing(0)
