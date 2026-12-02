@@ -435,8 +435,8 @@ impl App {
                 .offset(iced::Vector::new(-4.0, 4.0))
                 .content(content)
                 // Zed Picker 的 elevation_3 容器无 padding，分隔线贴边全宽；
-                // 普通 Popover 则是 py(4)/px(0)，故这里显式清零。
-                .padding(iced::Padding::ZERO)
+                // 普通 Popover 默认 py(4)/px(0)，故这里显式清零。
+                .p(0.0)
                 .min_width(288.0);
             stack = stack.push(popover.overlay(
                 &self.theme_palette,
