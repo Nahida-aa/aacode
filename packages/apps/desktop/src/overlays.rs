@@ -662,8 +662,8 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             AppMessage::Overlays(Message::ImportThreads)
         ),
     ]
-    // Zed footer 用 `gap_1`（4px），不是旧版的 2px。
-    .spacing(4)
+    // Zed footer 的按钮之间无间距：hover 背景上下贴合（按实际渲染效果）。
+    .spacing(0)
     // Zed 的分割线是 footer 容器自己的 border_t_1，容器再 `p_1p5`（上下左右
     // 各 6px）。aacode 把分割线做成了独立元素，所以在 buttons 列上按容器级
     // 语义给四边各 6px（不再由每个按钮自己补左右，避免叠加成 12px）。
