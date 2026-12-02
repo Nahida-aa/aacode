@@ -249,7 +249,8 @@ impl App {
                 Task::none()
             }
             Message::NewThreadMenuCreate => match self.overlays.new_thread_menu.take() {
-                Some(menu) => self.start_new_thread(menu.project_id),
+                // `+` New Thread：选中项目后进草稿，首条消息发送时才建线程。
+                Some(menu) => self.enter_draft(menu.project_id),
                 None => Task::none(),
             },
             Message::NewThreadMenuWorktreeHover => {
@@ -1346,7 +1347,7 @@ pub(crate) fn test_project(
         id: id.to_owned(),
         path: root.clone(),
         title: title.to_owned(),
-        created_at: "0".boxed(),
+        created_at: "0".into(),
         repository: repository.map(|branch| aacode_contracts::RepositorySummary {
             root: root.clone(),
             default_branch: branch.to_owned(),
@@ -1402,7 +1403,7 @@ mod tests {
         let (mut app, _) = App::boot();
         app.chrome.last_cursor = Some(iced::Point::new(40.0, 50.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".boxed()),
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
         let menu = app.overlays.new_thread_menu.as_ref().expect("菜单应打开");
         assert_eq!(menu.project_id, "p1");
@@ -1432,10 +1433,10 @@ mod tests {
         app.projects
             .list
             .push(test_project("p1", "tmp-project", Some("main")));
-        app.projects.current = Some("p1".boxed());
+        app.projects.current = Some("p1".into());
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".boxed()),
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
         assert!(
             app.overlays
@@ -1470,7 +1471,7 @@ mod tests {
 
         // 点 `Based on main`：关菜单、打开命名弹层。
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(
-            "main".boxed(),
+            "main".into(),
         )));
         assert!(app.overlays.new_thread_menu.is_none(), "选完 base 应关菜单");
         let dialog = app
@@ -1494,18 +1495,18 @@ mod tests {
         use aacode_contracts::{Project, RepositorySummary};
 
         let project = |path: &str, repository: Option<RepositorySummary>| Project {
-            id: "p1".boxed(),
-            path: path.boxed(),
-            title: "标题".boxed(),
-            created_at: "0".boxed(),
+            id: "p1".into(),
+            path: path.into(),
+            title: "标题".into(),
+            created_at: "0".into(),
             repository,
             opened: true,
         };
         let repo = |root: &str, linked: bool| {
             Some(RepositorySummary {
-                root: root.boxed(),
-                default_branch: "main".boxed(),
-                current_branch: "main".boxed(),
+                root: root.into(),
+                default_branch: "main".into(),
+                current_branch: "main".into(),
                 is_linked_worktree: linked,
             })
         };
@@ -1545,14 +1546,14 @@ mod tests {
         app.projects
             .list
             .push(test_project("p1", "tmp-project", Some("main")));
-        app.projects.current = Some("p1".boxed());
+        app.projects.current = Some("p1".into());
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".boxed()),
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeHover));
         let _ = app.update(AppMessage::Overlays(Message::NewThreadMenuWorktreeTarget(
-            "main".boxed(),
+            "main".into(),
         )));
 
         // 空名字：报错但弹层留着，方便接着输入。
@@ -1562,7 +1563,7 @@ mod tests {
 
         // 有名字但没有 server：同样留在弹层里报错（路径只能在 server 侧解释）。
         let _ = app.update(AppMessage::Overlays(Message::WorktreeNameChanged(
-            "nimble-sky".boxed(),
+            "nimble-sky".into(),
         )));
         {
             // 目标目录提示跟着输入变化（`<仓库父目录>/worktrees/<仓库名>/<name>`）。
@@ -1588,7 +1589,7 @@ mod tests {
             .push(test_project("p1", "plain-project", None));
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Threads(
-            crate::threads::Message::NewThreadInProject("p1".boxed()),
+            crate::threads::Message::NewThreadInProject("p1".into()),
         ));
 
         {
