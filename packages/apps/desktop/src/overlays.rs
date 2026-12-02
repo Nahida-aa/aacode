@@ -594,25 +594,22 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
                 // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
                 // 是 iced 内置 tooltip 锚在元素上方的另一套。
-                // Zed ListItem.inset(true)：内缩加在**列表项容器**上（hover 背景也内缩），
-                // 不是按钮内部文字 padding。这里用外层 container 提供 py_1/px_1p5，
-                // 按钮自身不再 padding，否则 hover 背景会贴着 popover 边缘。
+                // Zed ListItem.inset(true)：内缩是**内容**内缩（py_1/px_1p5），
+                // hover 背景仍占满整行——相邻 item 的 hover 背景上下贴合。
+                // 所以 padding 加在按钮自身，而不是外层 container。
                 aa_ui_iced::Tooltip::new(
-                    container(
-                        ButtonLike::new(highlighted_project_name(
-                            &project_name(project),
-                            &query,
-                            colors,
-                        ))
-                        .on_press(AppMessage::Overlays(Message::OpenRecentProject(
-                            project.path.clone(),
-                        )))
-                        .width(Length::Fill)
-                        .height(Length::Fixed(aa_ui_iced::px(7.0)))
-                        .into_element(theme),
-                    )
+                    ButtonLike::new(highlighted_project_name(
+                        &project_name(project),
+                        &query,
+                        colors,
+                    ))
+                    .on_press(AppMessage::Overlays(Message::OpenRecentProject(
+                        project.path.clone(),
+                    )))
+                    .width(Length::Fill)
                     .padding([aa_ui_iced::px(1.0), aa_ui_iced::px(1.5)]) // Zed Sparse: py_1 / px_1p5
-                    .boxed(),
+                    .height(Length::Fixed(aa_ui_iced::px(7.0)))
+                    .into_element(theme),
                     "Open Project in This Window",
                 )
                 .meta(compact_path(&project.path))
@@ -662,8 +659,8 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             AppMessage::Overlays(Message::ImportThreads)
         ),
     ]
-    // Zed footer 的按钮之间无间距：hover 背景上下贴合（按实际渲染效果）。
-    .spacing(0)
+    // Zed footer `gap_1` = 4px（sidebar_recent_projects.rs:395）。
+    .spacing(aa_ui_iced::px(1.0))
     // Zed 的分割线是 footer 容器自己的 border_t_1，容器再 `p_1p5`（上下左右
     // 各 6px）。aacode 把分割线做成了独立元素，所以在 buttons 列上按容器级
     // 语义给四边各 6px（不再由每个按钮自己补左右，避免叠加成 12px）。
