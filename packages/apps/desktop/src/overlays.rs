@@ -594,22 +594,26 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
                 // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
                 // 是 iced 内置 tooltip 锚在元素上方的另一套。
-                // Zed ListItem.inset(true)：内缩是**内容**内缩（py_1/px_1p5），
-                // hover 背景仍占满整行——相邻 item 的 hover 背景上下贴合。
-                // 所以 padding 加在按钮自身，而不是外层 container。
+                // Zed 列表项视觉：hover 背景左右各留 6px（不贴 popover 边缘），
+                // 上下相邻 item 的背景贴合；文字上下有 4px 行内留白。
+                // 左右边距放外层 container，上下留白放按钮自身（背景仍上下占满）。
                 aa_ui_iced::Tooltip::new(
-                    ButtonLike::new(highlighted_project_name(
-                        &project_name(project),
-                        &query,
-                        colors,
-                    ))
-                    .on_press(AppMessage::Overlays(Message::OpenRecentProject(
-                        project.path.clone(),
-                    )))
-                    .width(Length::Fill)
-                    .padding([aa_ui_iced::px(1.0), aa_ui_iced::px(1.5)]) // Zed Sparse: py_1 / px_1p5
-                    .height(Length::Fixed(aa_ui_iced::px(7.0)))
-                    .into_element(theme),
+                    container(
+                        ButtonLike::new(highlighted_project_name(
+                            &project_name(project),
+                            &query,
+                            colors,
+                        ))
+                        .on_press(AppMessage::Overlays(Message::OpenRecentProject(
+                            project.path.clone(),
+                        )))
+                        .width(Length::Fill)
+                        .padding([aa_ui_iced::px(1.0), 0.0]) // 仅上下 4px；背景上下占满
+                        .height(Length::Fixed(aa_ui_iced::px(7.0)))
+                        .into_element(theme),
+                    )
+                    .padding([0.0, aa_ui_iced::px(1.5)]) // 左右 6px；hover 背景内缩
+                    .boxed(),
                     "Open Project in This Window",
                 )
                 .meta(compact_path(&project.path))
@@ -620,6 +624,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         // 多时最多 280px 并滚动。iced 0.15 用 Length::Bounded{Max, Fit} 表达上限。
         container(scrollable(rows).height(aa_ui_iced::max_h(aa_ui_iced::px(70.0))))
             .width(Length::Fill)
+            .padding([aa_ui_iced::px(1.0), 0.0]) // 最上/最下 item 与分隔线之间留 4px
             .boxed()
     };
 
