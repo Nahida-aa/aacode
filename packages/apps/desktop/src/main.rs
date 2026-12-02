@@ -64,7 +64,11 @@ impl iced::Program for AacodeProgram {
         &self,
         state: &'a Self::State,
         window_id: window::Id,
-    ) -> Element<'a, Self::Message> {
+    ) -> impl iced::advanced::Widget<
+        <Self as iced::Program>::Message,
+        <Self as iced::Program>::Theme,
+        <Self as iced::Program>::Renderer,
+    > + 'a {
         if state.settings.window == Some(window_id) {
             state.view_settings_window(window_id)
         } else {
