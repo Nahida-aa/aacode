@@ -147,6 +147,9 @@ impl ModelSelectorPopover {
         PopoverMenu::new_optional(trigger, menu_content)
             .anchor(PopoverAnchor::BottomRight)
             .offset(iced::Vector::new(0.0, -2.0))
+            // Zed Picker 默认最大高度 Rems(24) ≈ 384px；超过则滚动，
+            // 避免 Length::Fill 的内容在浮层布局时撑到整个窗口高。
+            .max_height(384.0)
             .widget_chrome(theme, on_dismiss)
     }
 }
