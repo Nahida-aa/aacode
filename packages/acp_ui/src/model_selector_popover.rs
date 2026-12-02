@@ -7,7 +7,7 @@
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     ModelPickerMessage, ModelPickerRow, ModelPickerState, ModelPickerTab,
-    ModelPickerTabItem, PopoverAnchor, PopoverMenu, Tooltip, model_picker,
+    ModelPickerTabItem, PopoverAnchor, PopoverMenuBase, Tooltip, model_picker,
 };
 use iced::Point;
 
@@ -148,13 +148,16 @@ impl ModelSelectorPopover {
         on_dismiss: Message,
     ) -> Option<iced::Element<'a, Message>> {
         let state = self.state.as_ref()?;
-        let content = model_picker(state, &self.tabs, &self.rows, theme, on_message);
+        // PopoverMenuBase::widget_chrome 提供浮层外观（背景/边框/阴影），
+        // 对齐 Zed Picker 的 elevation_3。
         Some(
-            PopoverMenu::new(self.anchor)
-                .anchor(PopoverAnchor::BottomRight)
-                .offset(iced::Vector::new(0.0, -2.0))
-                .content(content)
-                .widget(on_dismiss),
+            PopoverMenuBase::new(
+                self.anchor,
+                model_picker(state, &self.tabs, &self.rows, theme, on_message),
+            )
+            .anchor(PopoverAnchor::BottomRight)
+            .offset(iced::Vector::new(0.0, -2.0))
+            .widget_chrome(theme, on_dismiss),
         )
     }
 }

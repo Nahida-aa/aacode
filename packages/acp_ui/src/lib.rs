@@ -1429,31 +1429,27 @@ impl AgentPanel {
             layers.push(overlay);
         }
         if let Some(menu) = &self.thought_level_menu {
-            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+            let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
                 .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
-                .offset(iced::Vector::new(0.0, -2.0))
-                .content(menu.element(theme));
+                .offset(iced::Vector::new(0.0, -2.0));
             layers.push(popover.widget(Message::DismissThoughtLevelMenu));
         }
         if let Some(menu) = &self.mode_menu {
-            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+            let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
                 .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
-                .offset(iced::Vector::new(0.0, -2.0))
-                .content(menu.element(theme));
+                .offset(iced::Vector::new(0.0, -2.0));
             layers.push(popover.widget(Message::DismissModeMenu));
         }
         if let Some(menu) = &self.mention_menu {
-            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+            let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
                 .anchor(aa_ui_iced::PopoverAnchor::BottomLeft)
-                .offset(iced::Vector::new(0.0, -2.0))
-                .content(menu.element(theme));
+                .offset(iced::Vector::new(0.0, -2.0));
             layers.push(popover.widget(Message::DismissMention));
         }
         if let Some(menu) = &self.overflow_menu {
-            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
+            let popover = aa_ui_iced::PopoverMenuBase::new(self.menu_anchor, menu.element(theme))
                 .anchor(aa_ui_iced::PopoverAnchor::BottomRight)
-                .offset(iced::Vector::new(0.0, -2.0))
-                .content(menu.element(theme));
+                .offset(iced::Vector::new(0.0, -2.0));
             layers.push(popover.widget(Message::DismissOverflowMenu));
         }
         if layers.len() == 1 {

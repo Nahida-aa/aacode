@@ -6,7 +6,7 @@
 use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    ButtonLike, ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenu,
+    ButtonLike, ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenuBase,
 };
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task};
@@ -412,65 +412,67 @@ impl App {
             .height(Length::Fill);
 
         if let Some(position) = self.overlays.connect_menu {
-            let popover = PopoverMenu::new(position)
+            stack = stack.push(
+                PopoverMenuBase::new(
+                    position,
+                    connect_popover_content(
+                        &self.connection.remote_host,
+                        &self.connection.remote_code,
+                    ),
+                )
                 .anchor(PopoverAnchor::TopRight)
                 .offset(iced::Vector::new(-4.0, 4.0))
-                .content(connect_popover_content(
-                    &self.connection.remote_host,
-                    &self.connection.remote_code,
-                ))
-                .min_width(300.0);
-            stack = stack.push(popover.overlay(
-                &self.theme_palette,
-                self.chrome.viewport,
-                AppMessage::Overlays(Message::DismissConnectMenu),
-            ));
+                .min_width(300.0)
+                .widget_chrome(
+                    &self.theme_palette,
+                    AppMessage::Overlays(Message::DismissConnectMenu),
+                ),
+            );
         }
         if let Some(position) = self.overlays.project_menu {
             let content = project_popover_content(self);
             // Zed Add Project：浮层 TopRight 贴在按钮 BottomRight 的 (-4,+4) 处。
             // 按钮在窗口下半屏时 PopoverMenu 会自动沿垂直轴翻成 BottomRight，
             // 向上弹出（对应 Zed anchored 的顶部溢出翻转）。
-            let popover = PopoverMenu::new(position)
-                .anchor(PopoverAnchor::TopRight)
-                .offset(iced::Vector::new(-4.0, 4.0))
-                .content(content)
-                // Zed Picker 的 elevation_3 容器无 padding，分隔线贴边全宽；
-                // 普通 Popover 默认 py(4)/px(0)，故这里显式清零。
-                .p(0.0)
-                .min_width(288.0);
-            stack = stack.push(popover.overlay(
-                &self.theme_palette,
-                self.chrome.viewport,
-                AppMessage::Overlays(Message::DismissProjectMenu),
-            ));
+            stack = stack.push(
+                PopoverMenuBase::new(position, content)
+                    .anchor(PopoverAnchor::TopRight)
+                    .offset(iced::Vector::new(-4.0, 4.0))
+                    // Zed Picker 的 elevation_3 容器无 padding，分隔线贴边全宽。
+                    .p(0.0)
+                    .min_width(288.0)
+                    .widget_chrome(
+                        &self.theme_palette,
+                        AppMessage::Overlays(Message::DismissProjectMenu),
+                    ),
+            );
         }
         if let Some(menu) = &self.overlays.import_menu {
-            let popover = PopoverMenu::new(menu.anchor)
-                .anchor(PopoverAnchor::TopRight)
-                .offset(iced::Vector::new(-4.0, 4.0))
-                .content(import_menu_content(self, menu))
-                .min_width(560.0);
-            stack = stack.push(popover.overlay(
-                &self.theme_palette,
-                self.chrome.viewport,
-                AppMessage::Overlays(Message::DismissImportMenu),
-            ));
+            stack = stack.push(
+                PopoverMenuBase::new(menu.anchor, import_menu_content(self, menu))
+                    .anchor(PopoverAnchor::TopRight)
+                    .offset(iced::Vector::new(-4.0, 4.0))
+                    .min_width(560.0)
+                    .widget_chrome(
+                        &self.theme_palette,
+                        AppMessage::Overlays(Message::DismissImportMenu),
+                    ),
+            );
         }
         if let Some(dialog) = &self.overlays.worktree_dialog {
-            let popover = PopoverMenu::new(dialog.anchor)
+            stack = stack.push(
+                PopoverMenuBase::new(
+                    dialog.anchor,
+                    worktree_dialog_content(&self.theme_palette, dialog),
+                )
                 .anchor(PopoverAnchor::TopRight)
                 .offset(iced::Vector::new(0.0, 1.0))
-                .content(worktree_dialog_content(
+                .min_width(300.0)
+                .widget_chrome(
                     &self.theme_palette,
-                    dialog,
-                ))
-                .min_width(300.0);
-            stack = stack.push(popover.overlay(
-                &self.theme_palette,
-                self.chrome.viewport,
-                AppMessage::Overlays(Message::DismissWorktreeDialog),
-            ));
+                    AppMessage::Overlays(Message::DismissWorktreeDialog),
+                ),
+            );
         }
         if let Some(menu) = &self.overlays.new_thread_menu {
             let project = self
