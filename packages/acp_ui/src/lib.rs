@@ -4,11 +4,13 @@
 //! 自己持有聊天记录、草稿、编辑器 id 和补全菜单；把用户意图作为 [`Message`]
 //! 抛给宿主。外观对齐 Zed 的 agent panel：细 header + 消息气泡 + 底部输入容器。
 
+mod model_selector_popover;
+pub use model_selector_popover::{Event as ModelSelectorEvent, ModelSelectorPopover};
+
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, ModelPickerMessage,
-    ModelPickerRow, ModelPickerState, ModelPickerTab, ModelPickerTabItem, Tooltip, message_editor,
-    model_picker,
+    ModelPickerRow, ModelPickerTab, ModelPickerTabItem, Tooltip, message_editor,
 };
 use iced::widget::text_editor;
 use iced::widget::Widget;
@@ -282,12 +284,9 @@ pub struct AgentPanel {
     favorites: Vec<UiFavorite>,
     /// 设置里该 agent 的默认模型 id；菜单里据此标注「默认」（None = 没配）。
     default_model: Option<String>,
-    /// 模型选择器状态；`Some` = 打开（对齐 t3code 的两栏 picker）。
-    model_picker: Option<ModelPickerState>,
-    /// 选择器左栏 / 右栏的渲染数据：视图每帧借用它们（`view` 只有 `&self`，
-    /// 不能临时构造再传引用），所以数据变化时由 [`Self::rebuild_picker`] 重算。
-    picker_tabs: Vec<ModelPickerTabItem>,
-    picker_rows: Vec<ModelPickerRow>,
+    /// 模型选择器浮层（trigger + popover 的 UI 状态与渲染，对齐 Zed
+    /// `ModelSelectorPopover`）。分栏/行数据由 `rebuild_picker` 重算后喂入。
+    model_selector: ModelSelectorPopover,
     /// 当前思考档位与菜单（Zed thought_level response control）。
     selected_thought_level: Option<String>,
     thought_level_menu: Option<ContextMenu<Message>>,
@@ -333,9 +332,7 @@ impl AgentPanel {
             model_groups: Vec::new(),
             favorites: Vec::new(),
             default_model: None,
-            model_picker: None,
-            picker_tabs: Vec::new(),
-            picker_rows: Vec::new(),
+            model_selector: ModelSelectorPopover::new(),
             selected_thought_level: None,
             thought_level_menu: None,
             modes: Vec::new(),
@@ -355,6 +352,7 @@ impl AgentPanel {
     /// 宿主在触发菜单时注入锚点（窗口坐标，通常是 `chrome.last_cursor`）。
     pub fn set_menu_anchor(&mut self, position: iced::Point) {
         self.menu_anchor = position;
+        self.model_selector.set_anchor(position);
     }
 
     /// server 下发 capabilities / config options 后更新可选模型与思考档位。
@@ -494,8 +492,7 @@ impl AgentPanel {
                 }
             }
         }
-        self.picker_tabs = tabs;
-        self.picker_rows = rows;
+        self.model_selector.set_data(tabs, rows);
     }
 
     /// 跨 agent 的待定选择（仅客户端草稿）：宿主在发送时取走并新建线程。
@@ -578,7 +575,7 @@ impl AgentPanel {
         self.entries.clear();
         self.draft = text_editor::Content::new();
         self.mention_menu = None;
-        self.model_picker = None;
+        let _ = self.model_selector.update(ModelSelectorEvent::Dismiss);
         self.thought_level_menu = None;
         self.mode_menu = None;
         self.overflow_menu = None;
@@ -661,40 +658,21 @@ impl AgentPanel {
                 None
             }
             Message::ToggleModelMenu => {
-                if self.model_picker.is_some() {
-                    self.model_picker = None;
-                    return None;
-                }
-                // 打开时重置查询；有收藏就先落在收藏分栏，否则落在当前 agent
-                // （对齐 t3code：初始化时若收藏里有可选项就默认打开 Favorites）。
-                let tab = if self.favorites.is_empty() {
-                    self.agent_name
-                        .clone()
-                        .map_or(ModelPickerTab::Favorites, ModelPickerTab::Agent)
-                } else {
-                    ModelPickerTab::Favorites
-                };
-                self.model_picker = Some(ModelPickerState {
-                    query: String::new(),
-                    tab,
+                let _ = self.model_selector.update(ModelSelectorEvent::Toggle {
+                    prefer_favorites: !self.favorites.is_empty(),
                 });
                 None
             }
             Message::DismissModelMenu => {
-                self.model_picker = None;
+                let _ = self.model_selector.update(ModelSelectorEvent::Dismiss);
                 None
             }
             Message::ModelSearchChanged(query) => {
-                if let Some(state) = &mut self.model_picker {
-                    state.query = query;
-                }
+                let _ = self.model_selector.update(ModelSelectorEvent::Search(query));
                 None
             }
             Message::SelectModelTab(tab) => {
-                if let Some(state) = &mut self.model_picker {
-                    state.tab = tab;
-                    state.query.clear();
-                }
+                let _ = self.model_selector.update(ModelSelectorEvent::SelectTab(tab));
                 None
             }
             // 收藏写回由宿主发 `FavoriteModelsSet`；这里只等 server 广播回来。
@@ -742,7 +720,7 @@ impl AgentPanel {
                     self.pending_agent = agent;
                 }
                 self.rebuild_picker();
-                self.model_picker = None;
+                let _ = self.model_selector.update(ModelSelectorEvent::Dismiss);
                 None
             }
             Message::ToggleThoughtLevelMenu => {
@@ -1429,31 +1407,22 @@ impl AgentPanel {
         // 真实尺寸，按 trigger 位置精确决定上/下翻转（贴边不会被裁剪）。
         // 用 PopoverMenu::widget() 而不是 ContextMenu::overlay —— 后者定位基准
         // 是所在 Stack（panel 内容区），且靠锚点启发式猜翻转方向。
-        if let Some(state) = &self.model_picker {
-            // 两栏选择器（t3code ModelPickerContent）：比静态 ContextMenu 宽得多，
-            // 锚在按钮右下并右对齐，贴边时由 PopoverMenu 自己翻/clamp。
-            let content = model_picker(
-                state,
-                &self.picker_tabs,
-                &self.picker_rows,
-                theme,
-                |message| match message {
-                    ModelPickerMessage::Search(query) => Message::ModelSearchChanged(query),
-                    ModelPickerMessage::SelectTab(tab) => Message::SelectModelTab(tab),
-                    ModelPickerMessage::SelectModel { agent, model } => Message::SelectModel {
-                        agent: Some(agent),
-                        model,
-                    },
-                    ModelPickerMessage::ToggleFavorite { agent, model } => {
-                        Message::ToggleFavorite { agent, model }
-                    }
+        if let Some(overlay) = self.model_selector.view_overlay(
+            theme,
+            |message| match message {
+                ModelPickerMessage::Search(query) => Message::ModelSearchChanged(query),
+                ModelPickerMessage::SelectTab(tab) => Message::SelectModelTab(tab),
+                ModelPickerMessage::SelectModel { agent, model } => Message::SelectModel {
+                    agent: Some(agent),
+                    model,
                 },
-            );
-            let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
-                .anchor(aa_ui_iced::PopoverAnchor::BottomRight)
-                .offset(iced::Vector::new(0.0, -2.0))
-                .content(content);
-            layers.push(popover.widget(Message::DismissModelMenu));
+                ModelPickerMessage::ToggleFavorite { agent, model } => {
+                    Message::ToggleFavorite { agent, model }
+                }
+            },
+            Message::DismissModelMenu,
+        ) {
+            layers.push(overlay);
         }
         if let Some(menu) = &self.thought_level_menu {
             let popover = aa_ui_iced::PopoverMenu::new(self.menu_anchor)
@@ -1709,10 +1678,10 @@ mod bounds_tests {
             },
         ]);
         let _ = panel.update(Message::ToggleModelMenu);
-        assert!(panel.model_picker.is_some(), "分组选择器应能打开");
+        assert!(panel.model_selector.is_open(), "分组选择器应能打开");
         // 左栏 = 收藏 + 每个 agent 一栏；右栏 = 两个 agent 的模型。
-        assert_eq!(panel.picker_tabs.len(), 3);
-        assert_eq!(panel.picker_rows.len(), 2);
+        assert_eq!(panel.model_selector.tabs().len(), 3);
+        assert_eq!(panel.model_selector.rows().len(), 2);
         // 当前 agent 的模型可选：直接切换本面板的模型。
         let _ = panel.update(Message::SelectModel {
             agent: Some("opencode".to_owned()),
@@ -1729,7 +1698,8 @@ mod bounds_tests {
         // 跨 agent 的行带「新线程继续」提示。
         assert_eq!(
             panel
-                .picker_rows
+                .model_selector
+                .rows()
                 .iter()
                 .find(|row| row.model == "codex-model")
                 .and_then(|row| row.hint.clone())
@@ -1781,12 +1751,13 @@ mod bounds_tests {
         let _ = panel.update(Message::ToggleModelMenu);
         // 有收藏时默认打开收藏分栏。
         assert_eq!(
-            panel.model_picker.as_ref().map(|state| state.tab.clone()),
+            panel.model_selector.state().map(|state| state.tab.clone()),
             Some(ModelPickerTab::Favorites)
         );
         assert!(
             panel
-                .picker_rows
+                .model_selector
+                .rows()
                 .iter()
                 .find(|row| row.model == "gpt-5-mini")
                 .is_some_and(|row| row.favorite),
@@ -1795,7 +1766,7 @@ mod bounds_tests {
         // 搜索跨全部分栏。
         let _ = panel.update(Message::ModelSearchChanged("o3".to_owned()));
         assert!(
-            panel.picker_rows.iter().any(|row| row.model == "o3"),
+            panel.model_selector.rows().iter().any(|row| row.model == "o3"),
             "搜索应在所有 agent 里过滤，而不是只看当前分栏"
         );
     }
