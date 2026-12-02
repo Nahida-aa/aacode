@@ -619,17 +619,12 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         }
         // Zed `render_results`：`max_h(results_max_height)` —— 内容少时按内容高度，
         // 多时最多 280px 并滚动。iced 0.15 用 Length::Bounded{Max, Fit} 表达上限。
+        // iced 没有通用 margin API，外边距用「父容器 padding」实现：
+        // scrollable 的 bounds 在 padding 内部，列表与上下分隔线/左右边缘
+        // 之间由此产生间距。先统一 4px（px_1），再对照 Zed 调整。
         container(scrollable(rows).height(aa_ui_iced::max_h(aa_ui_iced::px(70.0))))
             .width(Length::Fill)
-            // 列表整体留白（父级 padding，不是 item 自身 padding）：hover 背景
-            // 在 scrollable 内部，覆盖不到这层，所以这里才产生真正的间距。
-            // 上下左一致（px_1p5=6），右侧略小（px_1=4）——滚动条占位视觉。
-            .padding(iced::Padding {
-                top: aa_ui_iced::px(1.5),
-                right: aa_ui_iced::px(1.0),
-                bottom: aa_ui_iced::px(1.5),
-                left: aa_ui_iced::px(1.5),
-            })
+            .padding(aa_ui_iced::px(1.0))
             .boxed()
     };
 
