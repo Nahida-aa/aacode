@@ -1313,7 +1313,11 @@ impl AgentPanel {
         // 点开菜单显示 "No models reported"。
         let model_menu_open = self.model_selector.is_open();
         // 先克隆按钮所需字段，避免与 self.model_selector 的借用冲突。
-        let model_label = self.model.clone();
+        // 显示用 selected_model_id（协议要求唯一的 value），未选中时保持占位。
+        let model_label = self
+            .selected_model_id
+            .clone()
+            .unwrap_or_else(|| self.model.clone());
         let agent_icon_svg = self.agent_icon_svg.clone();
         let agent_icon = self.agent_icon;
         let model_view = self.model_selector.view(
@@ -1625,8 +1629,8 @@ mod bounds_tests {
         let element = panel.view(&theme, None, 4, None, 1024.0);
         let mut simulator = iced_test::simulator(element);
         assert!(
-            simulator.find("Model 1").is_ok(),
-            "元素锚定的 model 菜单浮层应渲染模型行",
+            simulator.find("m1").is_ok(),
+            "元素锚定的 model 菜单浮层应渲染模型行（显示 value，协议保证唯一）",
         );
     }
 

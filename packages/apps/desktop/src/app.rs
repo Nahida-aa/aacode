@@ -762,7 +762,10 @@ impl App {
             .active_panel()
             .view(
                 &self.theme_palette,
-                self.projects.path.as_deref(),
+                // Zed 的消息编辑器顶部没有项目 context chip——它是空的。
+                // 项目归属由 projects.current 决定（发送/文件提到都用得到），
+                // 不往编辑器里塞 @项目名。
+                None,
                 self.message_editor_min_lines,
                 self.max_content_width,
                 self.chrome.viewport.width,
