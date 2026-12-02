@@ -72,8 +72,6 @@ pub enum Message {
     ActivateThread(String),
     /// 项目头的 `+`：弹出 "New Thread In…" 菜单（Zed `Start New Agent Thread`）。
     NewThreadInProject(String),
-    /// 移除当前项目上下文芯片。
-    ClearProjectContext,
     /// 编辑器文本动作。
     PromptEdit(iced::widget::text_editor::Action),
     /// 键盘 Enter：普通=发送，Ctrl/Cmd=换行。
@@ -247,10 +245,6 @@ impl App {
                 // Zed：`+` 先弹 "New Thread In…"（单 workspace 也弹），
                 // 选中菜单里的 workspace 行才进入该项目草稿；发送时才建会话。
                 self.open_new_thread_menu(project_id);
-                Task::none()
-            }
-            Message::ClearProjectContext => {
-                self.projects.path = None;
                 Task::none()
             }
             Message::PromptEdit(action) => {

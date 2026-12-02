@@ -419,9 +419,6 @@ impl App {
             // Enter 由全局键盘事件处理，这里不会收到。
             acp_ui::Message::PromptEnter(_) => Task::none(),
             acp_ui::Message::SendPrompt => self.update_sessions(SessionsMessage::SendPrompt),
-            acp_ui::Message::ClearProjectContext => {
-                self.update_sessions(SessionsMessage::ClearProjectContext)
-            }
             acp_ui::Message::OpenFileMention => {
                 self.update_sessions(SessionsMessage::OpenFileMention)
             }
@@ -762,10 +759,6 @@ impl App {
             .active_panel()
             .view(
                 &self.theme_palette,
-                // Zed 的消息编辑器顶部没有项目 context chip——它是空的。
-                // 项目归属由 projects.current 决定（发送/文件提到都用得到），
-                // 不往编辑器里塞 @项目名。
-                None,
                 self.message_editor_min_lines,
                 self.max_content_width,
                 self.chrome.viewport.width,

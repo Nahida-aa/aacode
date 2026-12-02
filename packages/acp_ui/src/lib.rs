@@ -112,8 +112,6 @@ pub enum Message {
     PromptEnter(bool),
     /// 点发送按钮。
     SendPrompt,
-    /// 移除上下文芯片（宿主决定移除什么上下文）。
-    ClearProjectContext,
     /// 选中 `@` → Files & Directories 后请宿主列文件。
     OpenFileMention,
     /// 把补全项插回当前草稿。
@@ -634,7 +632,6 @@ impl AgentPanel {
                 }
             }
             Message::SendPrompt => self.take_draft(),
-            Message::ClearProjectContext => None,
             Message::OpenFileMention => {
                 self.mention_menu = None;
                 None
@@ -887,7 +884,6 @@ impl AgentPanel {
     pub fn view<'a>(
         &'a self,
         theme: &'a AppTheme,
-        project_path: Option<&'a std::path::Path>,
         min_lines: usize,
         max_content_width: Option<usize>,
         viewport_width: f32,
@@ -997,17 +993,8 @@ impl AgentPanel {
                 left: 0.0,
             })
             .spacing(4);
-        if let Some(path) = project_path {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            editor_lines = editor_lines.push(
-                aa_ui_iced::ContextChip::new(name)
-                    .on_remove(Message::ClearProjectContext)
-                    .into_element(theme),
-            );
-        }
+        // Zed 的消息编辑器顶部是空的：项目由 workspace/sidebar 体现，
+        // 不在编辑器里塞 @项目名 chip。
         editor_lines = editor_lines.push(message_editor(
             self.editor_id.clone(),
             &self.draft,
@@ -1503,7 +1490,7 @@ mod bounds_tests {
         let mut panel = AgentPanel::new("test");
         panel.push_user("hello");
         let width = 1000.0_f32;
-        let element = panel.view(&theme, None, 4, None, width);
+        let element = panel.view(&theme, 4, None, width);
         let mut simulator = iced_test::Simulator::with_size(
             iced_test::core::Settings::default(),
             iced::Size::new(width, 768.0),
@@ -1560,7 +1547,7 @@ mod bounds_tests {
             default_thought_level: None,
         }]);
         let _ = panel.update(Message::ToggleThoughtLevelMenu);
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         let mut simulator = iced_test::simulator(element);
         assert!(
             simulator.find(iced_test::selector::id("aacode-thought-level")).is_ok(),
@@ -1576,7 +1563,7 @@ mod bounds_tests {
     fn mode_selector_renders_only_when_agent_declares_mode_option() {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = AgentPanel::new("test");
-        let absent = panel.view(&theme, None, 4, None, 1024.0);
+        let absent = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(absent)
                 .find(iced_test::selector::id("aacode-mode"))
@@ -1588,7 +1575,7 @@ mod bounds_tests {
             vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
             Some("agent".into()),
         );
-        let present = panel.view(&theme, None, 4, None, 1024.0);
+        let present = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(present)
                 .find(iced_test::selector::id("aacode-mode"))
@@ -1606,7 +1593,7 @@ mod bounds_tests {
             Some("agent".into()),
         );
         let _ = panel.update(Message::ToggleModeMenu);
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         let mut simulator = iced_test::simulator(element);
         assert!(
             simulator.find("Ask").is_ok(),
@@ -1626,7 +1613,7 @@ mod bounds_tests {
             default_thought_level: None,
         }]);
         let _ = panel.update(Message::ToggleModelMenu);
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         let mut simulator = iced_test::simulator(element);
         assert!(
             simulator.find("m1").is_ok(),
@@ -1641,7 +1628,7 @@ mod bounds_tests {
         let theme = aa_theme_iced::Theme::dark();
         let panel = AgentPanel::new("test");
         assert_eq!(panel.model, "Select a Model");
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-model"))
@@ -1674,7 +1661,7 @@ mod bounds_tests {
             model: "gpt-5".to_owned(),
         }]);
         let _ = panel.update(Message::ToggleModelMenu);
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-model"))
@@ -1683,7 +1670,7 @@ mod bounds_tests {
         );
         // 有查询串时搜索框右侧出现清空按钮（GenericClose 图标）。
         let _ = panel.update(Message::ModelSearchChanged("gpt".to_owned()));
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-model"))
@@ -1855,7 +1842,7 @@ mod bounds_tests {
     fn overflow_button_only_when_boolean_option_present() {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = AgentPanel::new("test");
-        let absent = panel.view(&theme, None, 4, None, 1024.0);
+        let absent = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(absent)
                 .find(iced_test::selector::id("aacode-overflow"))
@@ -1863,7 +1850,7 @@ mod bounds_tests {
             "没有未知 Boolean option 时不应渲染 overflow 按钮"
         );
         panel.set_unknown_options(vec![sample_bool_option()]);
-        let present = panel.view(&theme, None, 4, None, 1024.0);
+        let present = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(present)
                 .find(iced_test::selector::id("aacode-overflow"))
@@ -1877,7 +1864,7 @@ mod bounds_tests {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = AgentPanel::new("test");
         panel.set_unknown_options(vec![sample_select_option()]);
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-overflow"))
@@ -1938,7 +1925,7 @@ mod bounds_tests {
         panel.set_unknown_options(vec![sample_bool_option()]);
         let _ = panel.update(Message::ToggleOverflowMenu);
         assert!(panel.overflow_menu.is_some(), "菜单应打开");
-        let element = panel.view(&theme, None, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0);
         {
             let mut simulator = iced_test::simulator(element);
             assert!(
@@ -1973,7 +1960,7 @@ mod bounds_tests {
                 thought_levels: vec!["low".into(), "high".into()],
                 default_thought_level: None,
             }]);
-            let element = panel.view(&theme, None, 4, None, width);
+            let element = panel.view(&theme, 4, None, width);
             let mut simulator = iced_test::Simulator::with_size(
                 iced_test::core::Settings::default(),
                 iced::Size::new(width, 768.0),
