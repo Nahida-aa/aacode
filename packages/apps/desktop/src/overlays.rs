@@ -594,19 +594,25 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                 // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
                 // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
                 // 是 iced 内置 tooltip 锚在元素上方的另一套。
+                // Zed ListItem.inset(true)：内缩加在**列表项容器**上（hover 背景也内缩），
+                // 不是按钮内部文字 padding。这里用外层 container 提供 py_1/px_1p5，
+                // 按钮自身不再 padding，否则 hover 背景会贴着 popover 边缘。
                 aa_ui_iced::Tooltip::new(
-                    ButtonLike::new(highlighted_project_name(
-                        &project_name(project),
-                        &query,
-                        colors,
-                    ))
-                    .on_press(AppMessage::Overlays(Message::OpenRecentProject(
-                        project.path.clone(),
-                    )))
-                    .width(Length::Fill)
+                    container(
+                        ButtonLike::new(highlighted_project_name(
+                            &project_name(project),
+                            &query,
+                            colors,
+                        ))
+                        .on_press(AppMessage::Overlays(Message::OpenRecentProject(
+                            project.path.clone(),
+                        )))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(aa_ui_iced::px(7.0)))
+                        .into_element(theme),
+                    )
                     .padding([aa_ui_iced::px(1.0), aa_ui_iced::px(1.5)]) // Zed Sparse: py_1 / px_1p5
-                    .height(Length::Fixed(aa_ui_iced::px(7.0)))
-                    .into_element(theme),
+                    .boxed(),
                     "Open Project in This Window",
                 )
                 .meta(compact_path(&project.path))
