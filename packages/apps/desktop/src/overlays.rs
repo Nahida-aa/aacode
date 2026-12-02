@@ -6,7 +6,7 @@
 use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    ButtonLike, ContextMenu, ContextMenuEntry, KeybindingHint, PopoverAnchor, PopoverMenu,
+    ButtonLike, ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenu,
 };
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task};
@@ -512,10 +512,10 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         .on_input(|value| AppMessage::Overlays(Message::ProjectSearch(value)))
         .size(14.0)
         .padding(iced::Padding {
-            top: 8.0,
-            right: 10.0,
-            bottom: 8.0,
-            left: 10.0,
+            top: aa_ui_iced::px(2.0),    // Zed h_9 内垂直留白
+            right: aa_ui_iced::px(2.5),  // Zed px_2p5
+            bottom: aa_ui_iced::px(2.0),
+            left: aa_ui_iced::px(2.5),
         })
         .style(move |_theme, _status| iced::widget::text_input::Style {
             background: iced::Background::Color(iced::Color::TRANSPARENT),
@@ -529,7 +529,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         });
     let search_box = container(search_box)
         .id(iced::widget::Id::new("project-search-box"))
-        .height(36.0)
+        .height(aa_ui_iced::px(9.0)) // Zed h_9
         .align_y(Alignment::Center);
 
     // Zed `render_editor`（picker/render.rs:96）：editor 在 Start 位置时，
@@ -604,8 +604,8 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
                         project.path.clone(),
                     )))
                     .width(Length::Fill)
-                    .padding([4.0, 6.0])
-                    .height(Length::Fixed(28.0))
+                    .padding([aa_ui_iced::px(1.0), aa_ui_iced::px(1.5)]) // Zed Sparse: py_1 / px_1p5
+                    .height(Length::Fixed(aa_ui_iced::px(7.0)))
                     .into_element(theme),
                     "Open Project in This Window",
                 )
@@ -615,7 +615,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         }
         container(scrollable(rows))
             .width(Length::Fill)
-            .height(280.0)
+            .height(aa_ui_iced::px(70.0))
             .boxed()
     };
 
@@ -626,20 +626,14 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
     let rule = aa_ui_iced::Divider::horizontal()
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
-    // Zed sidebar_recent_projects.rs:401：ButtonLike 本身不设宽度，内部
-    // `h_flex().w_full().justify_between()` 撑满并左文字右快捷键。
-    // iced 等价写法：row![文字, Space(Fill), KeybindingHint] + ButtonLike.width(Fill)，
-    // 这样整个按钮条都可点击，而不是只有文字区域。
-    // 快捷键目前是占位（aacode 暂无 keymap 数据源），集中在此便于后续替换。
-    let footer_button = |label: &'static str, hint: &'static str, message: AppMessage| {
-        let hint = KeybindingHint::new(hint).into_element::<AppMessage>(theme);
-        let content = iced::widget::row![
-            text(label).size(14.0),
-            iced::widget::Space::new().width(Length::Fill),
-            hint,
-        ]
-        .width(Length::Fill)
-        .align_y(Alignment::Center);
+    // Zed sidebar_recent_projects.rs:401：ButtonLike 内是 `h_flex().w_full()`，
+    // 只有一个 Label。源码里虽有 `KeyBinding::for_action`，但 aacode 的这些
+    // action 没有 keymap 绑定（Zed 默认 keymap 下也不显示），所以不画占位快捷键，
+    // 避免显示 ⌘O/⌘⇧O 这类按下去没有任何效果的假提示。
+    let footer_button = |label: &'static str, message: AppMessage| {
+        let content = iced::widget::row![text(label).size(14.0)]
+            .width(Length::Fill)
+            .align_y(Alignment::Center);
         // Zed footer 的 6px 内缩在容器级 `p_1p5()` 上，按钮自身无 padding；
         // 这里也不设 padding，由外层 buttons 列统一给四边 6px。
         ButtonLike::new(content.boxed())
@@ -650,17 +644,14 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
     let buttons = column![
         footer_button(
             "Open Local Folders",
-            "⌘O",
             AppMessage::Projects(crate::projects::Message::OpenLocalFolder)
         ),
         footer_button(
             "Open Remote Folder",
-            "⌘⇧O",
             AppMessage::Overlays(Message::OpenConnectMenu)
         ),
         footer_button(
             "Import Threads",
-            "⌘I",
             AppMessage::Overlays(Message::ImportThreads)
         ),
     ]

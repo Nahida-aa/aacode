@@ -4,7 +4,7 @@
 //! [`app`]，窗口壳在 [`chrome`]，各业务模块各自持有自己的状态。
 
 use iced::widget::Widget;
-use iced::{Element, Task, window};
+use iced::{Task, window};
 
 mod app;
 mod chrome;
