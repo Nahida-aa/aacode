@@ -1123,6 +1123,27 @@ impl App {
     /// workspace 上，切线程等于切 workspace，项目面板自然跟着变；我们只是把
     /// 「多个 workspace」压成了同一个窗口里的一组项目状态。
     pub(crate) fn open_thread(&mut self, thread_id: String) -> Task<AppMessage> {
+        // 点侧边栏的草稿条目（`draft:<n>`）：把 park 的 panel 取回前台。
+        if let Some(id) = thread_id.strip_prefix("draft:") {
+            let n: u64 = id.parse().unwrap_or(0);
+            if let Some((panel, project_id)) = self.sessions.retained_new_threads.remove(&thread_id) {
+                // 先把当前正编辑的新线程 park 掉（如果有的话）。
+                let _ = self.park_current_new_thread();
+                self.sessions.current = None;
+                self.sessions.fallback_panel = panel;
+                self.sessions.has_active_new_thread = true;
+                self.sessions.next_new_thread_id = n.max(self.sessions.next_new_thread_id);
+                self.projects.current = Some(project_id.clone());
+                self.rebuild_thread_groups();
+                if let Some(left) = self.workspace.left_mut() {
+                    left.deactivate();
+                    left.expand(&project_id);
+                }
+                return Task::none();
+            }
+        }
+        // 切走当前有内容的新线程时 park 起来。
+        let _ = self.park_current_new_thread();
         if let Some(left) = self.workspace.left_mut() {
             left.activate(thread_id.clone());
         }

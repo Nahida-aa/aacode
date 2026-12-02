@@ -158,9 +158,12 @@ impl App {
 
     /// 在指定项目下新建一个线程：零 RPC，发送首条消息时才 `ThreadNew`（见 `send_prompt_text`）。
     pub(crate) fn new_thread(&mut self, project_id: String) -> Task<AppMessage> {
+        // 切走当前有内容的新线程时把它 park 起来（Zed retain_running_thread）。
+        let _ = self.park_current_new_thread();
         self.sessions.current = None;
         self.sessions.pending_continue_text = None;
         self.sessions.fallback_panel.reset_draft();
+        self.sessions.has_active_new_thread = true;
         if let Some(left) = self.workspace.left_mut() {
             left.deactivate();
             // 草稿属于这个项目：折叠着就看不见它了。
@@ -213,7 +216,7 @@ impl App {
             .list
             .iter()
             .map(|project| {
-                let threads = self
+                let mut threads: Vec<crate::sidebar::ThreadInfo> = self
                     .sessions
                     .server_sessions
                     .iter()
@@ -274,6 +277,14 @@ impl App {
                         info
                     })
                     .collect();
+                // 有内容的未发送新线程也显示在侧边栏（对齐 Zed retained draft）。
+                threads.extend(
+                    self.sessions
+                        .retained_new_threads
+                        .iter()
+                        .filter(|(_, (_, project_id))| project_id == &project.id)
+                        .map(|(id, _)| ThreadInfo::new(id.clone(), "New Thread")),
+                );
                 ProjectGroupInfo {
                     id: project.id.clone(),
                     title: project.title.clone(),
