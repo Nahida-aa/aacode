@@ -101,80 +101,35 @@ pub fn server_icon(machine: Option<&str>) -> aa_icons::IconName {
     }
 }
 
-/// ACP agent 名 / registry id / 启动命令 → 品牌图标。
+/// ACP Registry 的 agent id → 品牌图标。
 ///
-/// 先精确匹配稳定 id（registry 的 `claude-acp`、本地命令 `claude` 等），
-/// 再按包含关系匹配用户自定义名（`work-codex`）；都没有品牌时返回 `None`，
-/// 由调用方决定走 initials 还是通用 ACP glyph。
-pub fn agent_icon(name: &str) -> Option<aa_icons::IconName> {
+/// 只认 registry 的稳定 id；用户自定义 agent 的名字/命令不参与猜品牌。
+pub fn agent_icon(id: &str) -> Option<aa_icons::IconName> {
     use aa_icons::IconName;
-
-    let name = name.to_ascii_lowercase();
-    let exact = match name.as_str() {
+    match id.to_ascii_lowercase().as_str() {
         "zed" => Some(IconName::AiZed),
-        "opencode" | "open-code" | "opencode-v2" => Some(IconName::AiOpenCode),
-        "claude" | "claude-code" | "claude-acp" | "anthropic" => Some(IconName::AiClaude),
-        "codex" | "codex-acp" | "openai" | "gpt" | "chatgpt" => Some(IconName::AiOpenAi),
-        "gemini" | "gemini-cli" => Some(IconName::AiGemini),
-        "google" | "antigravity-acp" => Some(IconName::AiGoogle),
-        "copilot" | "github-copilot" | "github-copilot-cli" => Some(IconName::Copilot),
-        "mistral" | "mistral-vibe" => Some(IconName::AiMistral),
-        "deepseek" | "deep-seek" => Some(IconName::AiDeepSeek),
-        "ollama" => Some(IconName::AiOllama),
-        "lmstudio" | "lm-studio" => Some(IconName::AiLmStudio),
-        "llama.cpp" | "llama-cpp" | "llamacpp" => Some(IconName::AiLlamaCpp),
-        "openrouter" | "open-router" => Some(IconName::AiOpenRouter),
-        "vercel" | "v0" => Some(IconName::AiVercel),
-        "grok" | "xai" | "x-ai" | "grok-build" => Some(IconName::AiXAi),
-        "bedrock" | "aws-bedrock" => Some(IconName::AiBedrock),
-        "openai-compatible" | "openai_compat" => Some(IconName::AiOpenAiCompat),
-        "anthropic-compatible" | "anthropic_compat" => Some(IconName::AiAnthropicCompat),
+        "opencode" | "opencode-v2" => Some(IconName::AiOpenCode),
+        "claude-acp" => Some(IconName::AiClaude),
+        "codex-acp" => Some(IconName::AiOpenAi),
+        "gemini" => Some(IconName::AiGemini),
+        "antigravity-acp" => Some(IconName::AiGoogle),
+        "github-copilot-cli" => Some(IconName::Copilot),
+        "mistral-vibe" => Some(IconName::AiMistral),
+        "grok-build" => Some(IconName::AiXAi),
         _ => None,
-    };
-    exact.or_else(|| {
-        // 用户自定义名/命令里带品牌词时也能匹配（如 "work-codex"）。
-        const BRANDS: &[(&str, IconName)] = &[
-            ("claude", IconName::AiClaude),
-            ("codex", IconName::AiOpenAi),
-            ("opencode", IconName::AiOpenCode),
-            ("gemini", IconName::AiGemini),
-            ("google", IconName::AiGoogle),
-            ("copilot", IconName::Copilot),
-            ("anthropic", IconName::AiAnthropic),
-            ("openai", IconName::AiOpenAi),
-            ("mistral", IconName::AiMistral),
-            ("deepseek", IconName::AiDeepSeek),
-            ("ollama", IconName::AiOllama),
-            ("lmstudio", IconName::AiLmStudio),
-            ("llama", IconName::AiLlamaCpp),
-            ("openrouter", IconName::AiOpenRouter),
-            ("grok", IconName::AiXAi),
-            ("bedrock", IconName::AiBedrock),
-            ("vercel", IconName::AiVercel),
-        ];
-        BRANDS
-            .iter()
-            .find(|(token, _)| name.contains(token))
-            .map(|(_, icon)| *icon)
-    })
+    }
 }
 
-/// `AgentDescriptor` → 设置列表/线程行用的品牌图标；无品牌时回退通用 ACP glyph。
-///
-/// 依次看 registry id、实例名、启动命令、展示名：registry agent 的 id 最可靠，
-/// 本地 agent 则通常能从命令（`claude` / `gemini` …）认出来。
+/// 设置列表里的 agent provider 图标，按来源只分两种：
+/// - ACP Registry：按 registry agent id 取品牌图标，未知品牌用通用 ACP glyph；
+/// - 用户自定义 ACP：一律用通用 ACP glyph（不按名字或命令猜品牌）。
 pub fn agent_descriptor_icon(agent: &acp_types::AgentDescriptor) -> aa_icons::IconName {
-    [
-        Some(agent.agent_id.as_str()),
-        Some(agent.name.as_str()),
-        Some(agent.command.as_str()),
-        agent.label.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|value| !value.is_empty())
-    .find_map(agent_icon)
-    .unwrap_or(aa_icons::IconName::AcpRegistry)
+    match agent.source {
+        acp_types::AgentSource::Registry => {
+            agent_icon(&agent.agent_id).unwrap_or(aa_icons::IconName::AcpRegistry)
+        }
+        acp_types::AgentSource::Local => aa_icons::IconName::AcpRegistry,
+    }
 }
 
 /// 模型按钮左侧图标：有品牌用品牌图标，无品牌用 ACP 通用 glyph
@@ -234,11 +189,9 @@ mod tests {
         assert!(agent_icon("opencode").is_some());
         assert_eq!(agent_icon("claude-acp"), Some(aa_icons::IconName::AiClaude));
         assert_eq!(agent_icon("gemini"), Some(aa_icons::IconName::AiGemini));
-        assert_eq!(agent_icon("work-codex"), Some(aa_icons::IconName::AiOpenAi));
-        assert_eq!(
-            agent_icon("google-antigravity"),
-            Some(aa_icons::IconName::AiGoogle)
-        );
+        assert_eq!(agent_icon("antigravity-acp"), Some(aa_icons::IconName::AiGoogle));
+        // 自定义 agent 不按名字/命令猜品牌。
+        assert!(agent_icon("work-codex").is_none());
         assert!(agent_icon("custom-agent").is_none());
         // 模型按钮用通用 glyph 兜底（t3code ProviderIcon fallback），必须已内嵌。
         assert_eq!(
@@ -248,6 +201,30 @@ mod tests {
         assert!(agent_button_icon("custom-agent").svg_bytes().is_some());
         assert_eq!(agent_initials("Codex (hub)"), "CH");
         assert_eq!(agent_initials("work_codex"), "WC");
+    }
+
+    #[test]
+    fn descriptor_icon_only_brands_registry_agents() {
+        // 用户自定义 ACP：命令恰好叫 claude 也不认品牌。
+        let custom = acp_types::AgentDescriptor::local("my-claude", "claude", vec![]);
+        assert_eq!(
+            agent_descriptor_icon(&custom),
+            aa_icons::IconName::AcpRegistry
+        );
+
+        let mut registry = acp_types::AgentDescriptor::local("claude", "npx", vec![]);
+        registry.source = acp_types::AgentSource::Registry;
+        registry.agent_id = "claude-acp".into();
+        assert_eq!(
+            agent_descriptor_icon(&registry),
+            aa_icons::IconName::AiClaude
+        );
+
+        registry.agent_id = "unknown-agent".into();
+        assert_eq!(
+            agent_descriptor_icon(&registry),
+            aa_icons::IconName::AcpRegistry
+        );
     }
 
     #[test]
