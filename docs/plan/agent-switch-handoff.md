@@ -167,12 +167,14 @@ pub struct ParentThread {
 ### 阶段 C：客户端接线——**已实现**
 
 1. `acp_ui`：跨 agent 的模型项不再 disabled，改为可点并标明「在新线程中继续」；
-   `SelectModel` 携带 agent（或新增 `SelectModelInAgent { agent, value }`），
-   让上层区分「同 agent 换模型」和「跨 agent 新开线程」
-2. `desktop`：同 agent → 现有 `ConfigOptionSet`；跨 agent → 发 `ThreadContinue`，
-   收到 `ThreadCreated` 后订阅并切到新线程（原线程保持原位、仍在侧边栏）
-3. 测试：跨 agent 选择发出 `ThreadContinue`，新线程出现并成为当前
-4. 来源标记：按 `ThreadMetadata.parent` 显示「fork of X」/「handoff from X」；
+   `SelectModel` 携带 agent，让宿主区分「同 agent 换模型」和「跨 agent 草稿」
+2. **跨 agent 的选择只是客户端草稿**（仅存于面板，不通知 server）：只更新模型显示，
+   等用户点发送时才建线程——对齐 t3code 把跨 provider 选择写进 composer draft 的做法
+3. `desktop` 发送路径：同 agent → 现有 `Prompt`；跨 agent → 发 `ThreadContinue`
+   （携带草稿里的 agent/model），暂存本条用户文本，收到 `ThreadCreated` 后
+   订阅、切到新线程并补发 `Prompt`（原线程保持原位、仍在侧边栏）
+4. 测试：跨 agent 选中不发请求，发送才发 `ThreadContinue`；`ThreadCreated` 后补发 `Prompt`
+5. 来源标记：按 `ThreadMetadata.parent` 显示「fork of X」/「handoff from X」；
    父线程不在列表里就不显示
 
 ---
@@ -277,6 +279,7 @@ project / cwd 和交接文本。上面三个选项里 2、3 都不再需要。
 - [x] 阶段 B：contracts `ThreadContinue` + `ParentThread` + `create_continued` + prompt 注入 + server 测试
 - [x] 阶段 B 附带：fork 记录 `parent` 并把标题从 agent session id 改成父标题
 - [x] 阶段 C：acp_ui 跨 agent 项可点并标明「新线程继续」+ desktop 接线 + 测试
+- [x] 阶段 C 修正：跨 agent 选择改为纯客户端草稿，点发送时才 `ThreadContinue` 建线程并补发 `Prompt`
 - [x] 来源标记：侧边栏按 `ThreadMetadata.parent` 显示 fork / handoff
 - [x] 更新 `docs/compare/communication-architecture-and-default-model.md` 的对应段落
 - [ ] （可选）引入 handoff token cap 配置项

@@ -451,7 +451,8 @@ impl App {
                 self.update_sessions(SessionsMessage::DismissModeMenu)
             }
             acp_ui::Message::SelectModel { agent, model } => {
-                // 跨 agent：用 handoff 新建线程并切过去，原线程原样保留。
+                // 跨 agent 的选择只是客户端草稿（发送时才新建线程），不通知 server；
+                // 同 agent 才是真正改当前会话的 config option。
                 let current_agent = self
                     .sessions
                     .current
@@ -463,17 +464,17 @@ impl App {
                             .find(|thread| &thread.thread_id == id)
                     })
                     .map(|thread| thread.agent.clone());
-                if let (Some(target), Some(current)) =
-                    (agent.as_deref(), current_agent.as_deref())
-                    && target != current
-                {
-                    return self.continue_thread_in_agent(target, model);
-                }
+                let same_agent = !matches!(
+                    (agent.as_deref(), current_agent.as_deref()),
+                    (Some(target), Some(current)) if target != current
+                );
                 let task = self.update_sessions(SessionsMessage::SelectModel {
                     agent,
                     model: model.clone(),
                 });
-                self.send_config_select("model", model);
+                if same_agent {
+                    self.send_config_select("model", model);
+                }
                 task
             }
             acp_ui::Message::SelectThoughtLevel(level) => {
@@ -1668,10 +1669,9 @@ mod tests {
         }
     }
 
-    /// 跨 agent 选模型：不发 ConfigOptionSet，改发 ThreadContinue（父线程 = 当前线程），
-    /// 由 server 用 handoff 新建线程，原线程不动。
+    /// 跨 agent 选模型只是客户端草稿：选中不发请求，点发送才建线程并投递首条消息。
     #[test]
-    fn cross_agent_model_selection_continues_in_new_thread() {
+    fn cross_agent_model_selection_is_draft_until_sent() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
         app.sessions.server_sessions = vec![acp_types::ThreadMetadata {
@@ -1690,6 +1690,13 @@ mod tests {
             agent: Some("other".into()),
             model: "other-model".into(),
         }));
+        assert!(
+            outgoing.try_recv().is_err(),
+            "选中跨 agent 模型只是草稿，不应通知 server"
+        );
+
+        // 点发送：才建线程，父线程 = 当前线程，模型 = 草稿里的。
+        let _ = app.send_prompt_text("问题".into());
         match outgoing.try_recv().expect("应发出 ThreadContinue") {
             aacode_contracts::ClientMethod::ThreadContinue(
                 aacode_contracts::ThreadContinueRequest {
@@ -1704,10 +1711,46 @@ mod tests {
             }
             other => panic!("期望 ThreadContinue，实际 {other:?}"),
         }
-        assert!(
-            outgoing.try_recv().is_err(),
-            "跨 agent 不应再发 ConfigOptionSet"
-        );
+        assert_eq!(app.sessions.pending_continue_text.as_deref(), Some("问题"));
+
+        // 新线程的应答到达：切过去并补发 Prompt（交接上下文由 server 首次 prompt 时构建）。
+        let _ = app.update(Message::Connection(connection::Message::Event(response(
+            aacode_contracts::ResponseValue::ThreadCreated(aacode_contracts::ThreadCreated {
+                thread_id: "s2".into(),
+                thread: acp_types::ThreadMetadata {
+                    thread_id: "s2".into(),
+                    project_id: Some("p1".into()),
+                    agent_session_id: None,
+                    agent: "other".into(),
+                    cwd: "/tmp/project".into(),
+                    title: None,
+                    updated_at: None,
+                    archived: false,
+                    agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+                    parent: None,
+                },
+            }),
+        ))));
+        // 先订阅新线程，再补发 Prompt（交接上下文由 server 首次 prompt 时构建）。
+        match outgoing.try_recv().expect("应订阅新线程") {
+            aacode_contracts::ClientMethod::SubscribeThread(request) => {
+                assert_eq!(request.thread_id, "s2");
+            }
+            other => panic!("期望 SubscribeThread，实际 {other:?}"),
+        }
+        match outgoing.try_recv().expect("应补发 Prompt") {
+            aacode_contracts::ClientMethod::Prompt(
+                aacode_contracts::PromptRequest {
+                    thread_id, text, ..
+                },
+            ) => {
+                assert_eq!(thread_id, "s2");
+                assert_eq!(text, "问题");
+            }
+            other => panic!("期望 Prompt，实际 {other:?}"),
+        }
+        assert_eq!(app.sessions.current.as_deref(), Some("s2"), "应切到新线程");
+        assert!(app.sessions.pending_continue_text.is_none());
     }
 
     /// 同 agent 选模型：保持旧行为，发 ConfigOptionSet 切模型，不新建线程。

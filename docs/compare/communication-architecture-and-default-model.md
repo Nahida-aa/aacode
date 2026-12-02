@@ -208,17 +208,19 @@ enum ServerConfigItem { Snapshot { config }, AgentProviderStatuses { agents }, S
   [thread_store.rs:612](/home/aa/repos/ide_ls/aacode/packages/apps/server/src/thread_store.rs:612)）；
 - 客户端投影侧按「`agents` / `settings` 两类变化分开报告」处理：agent 列表变了才
   重新探测能力，设置变了只重算菜单标注；
-- 跨 agent 选模型不走 `ConfigOptionSet`：客户端发 `ThreadContinue`（协议 v7），server
-  用父线程历史做 handoff 新建线程，并把选中的模型写入新线程的 `model` 初值；
-  原线程的模型 / 会话 / 条目一律不动（见 `docs/plan/agent-switch-handoff.md`）。
+- 跨 agent 选模型不走 `ConfigOptionSet`，也不在选中时通知 server：该项只是客户端
+  **草稿**（对齐 t3code 把跨 provider 选择写进 composer draft）。用户点发送时，客户端发
+  `ThreadContinue`（协议 v7），server 用父线程历史做 handoff 新建线程，并把草稿里的模型
+  写入新线程的 `model` 初值；原线程的模型 / 会话 / 条目一律不动
+  （见 `docs/plan/agent-switch-handoff.md`）。
 
 ### 3.5 UI（`acp_ui`）
 
 - 模型按钮旁不做「Default」徽章（ACP option 无默认标记）；在模型菜单里给默认项
   标「默认」（`set_default_model`，数据来自 `ServerConfig.settings.default_models`）；
 - 模型菜单按 agent 分组：当前 agent 的模型直接切换；其它 agent 的项可点，标注
-  「新线程继续」，选择结果带 `agent` 抛给宿主（`SelectModel { agent, model }`），
-  由宿主决定切模型还是新开线程；
+  「新线程继续」，选择只记在面板里作为草稿（`SelectModel { agent, model }` →
+  `pending_agent`），发送时由宿主取走（`take_pending_agent`）决定新开线程；
 - acp_ui 仍只抛消息，不持有业务解析逻辑（见架构分层）。
 
 ---

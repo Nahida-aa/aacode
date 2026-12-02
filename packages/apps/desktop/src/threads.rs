@@ -42,6 +42,8 @@ pub struct Threads {
     pub since: HashMap<String, SystemTime>,
     /// 等用户决策的请求：有值就显示 Approval / Input，处理完才发回 server。
     pub pending: HashMap<String, PendingRequest>,
+    /// 跨 agent 发送时暂存的用户文本：新线程建好后补发 Prompt。
+    pub pending_continue_text: Option<String>,
 }
 
 impl Default for Threads {
@@ -58,6 +60,7 @@ impl Default for Threads {
             statuses: HashMap::new(),
             since: HashMap::new(),
             pending: HashMap::new(),
+            pending_continue_text: None,
         }
     }
 }
@@ -145,48 +148,38 @@ impl App {
     }
 
     pub(crate) fn send_prompt_text(&mut self, text: String) -> Task<AppMessage> {
-        if self.connection.server.is_some() && self.sessions.current.is_some() {
-            self.active_panel_mut().push_user(text.clone());
-            let session = self.connection.server.as_ref().unwrap();
-            let id = self.sessions.current.clone().unwrap();
-            let _ = session
-                .outgoing
-                .send(aacode_contracts::ClientMethod::Prompt(
-                    aacode_contracts::PromptRequest {
-                        thread_id: id,
-                        text,
-                        steer: true,
+        if self.connection.server.is_none() || self.sessions.current.is_none() {
+            self.connection.status = "没有当前会话：先在左侧选择一个会话".to_owned();
+            return Task::none();
+        }
+        let parent_thread_id = self.sessions.current.clone().unwrap();
+        // 跨 agent 的选择只是草稿：发送时才用 handoff 新建线程，并把这条消息投进去。
+        // 新线程的 `ThreadCreated` 应答到达后再补发 Prompt。
+        if let Some(agent) = self.active_panel_mut().take_pending_agent() {
+            let model = self.active_panel().selected_model_id().map(str::to_owned);
+            self.sessions.pending_continue_text = Some(text);
+            if let Some(session) = &self.connection.server {
+                let _ = session.outgoing.send(aacode_contracts::ClientMethod::ThreadContinue(
+                    aacode_contracts::ThreadContinueRequest {
+                        parent_thread_id,
+                        agent,
+                        model,
                     },
                 ));
-        } else {
-            self.connection.status = "没有当前会话：先在左侧选择一个会话".to_owned();
-        }
-        Task::none()
-    }
-
-    /// 跨 agent 继续：用当前线程的历史，在目标 agent 下新建线程（server 做 handoff）。
-    /// 原线程不动；新线程的 `ThreadCreated` 应答会在 `connection` 里切过去。
-    pub(crate) fn continue_thread_in_agent(
-        &mut self,
-        agent: &str,
-        model: String,
-    ) -> Task<AppMessage> {
-        match (self.sessions.current.clone(), &self.connection.server) {
-            (Some(parent_thread_id), Some(session)) => {
-                let _ = session
-                    .outgoing
-                    .send(aacode_contracts::ClientMethod::ThreadContinue(
-                        aacode_contracts::ThreadContinueRequest {
-                            parent_thread_id,
-                            agent: agent.to_owned(),
-                            model: Some(model),
-                        },
-                    ));
             }
-            _ => {
-                self.connection.status = "需要先连接 server 才能切换 agent".to_owned();
-            }
+            return Task::none();
         }
+        self.active_panel_mut().push_user(text.clone());
+        let session = self.connection.server.as_ref().unwrap();
+        let _ = session
+            .outgoing
+            .send(aacode_contracts::ClientMethod::Prompt(
+                aacode_contracts::PromptRequest {
+                    thread_id: parent_thread_id,
+                    text,
+                    steer: true,
+                },
+            ));
         Task::none()
     }
 

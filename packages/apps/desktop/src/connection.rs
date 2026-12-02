@@ -448,6 +448,8 @@ impl App {
             // 请求失败只影响发起方。按 `kind` 分流：改名回滚 / 能力不支持只是提示
             // （标题与状态由壳流纠正），其它错误把失败落到当前线程上。
             ResponseResult::Error(error) => {
+                // 跨 agent 的发送失败：丢掉待补发的文本，避免它被下一条新线程误领。
+                self.sessions.pending_continue_text = None;
                 // 导入浮层在等列表：清掉在飞标记，否则右栏会一直停在「Loading」。
                 // 错误帧不带 agent 归属，只能整批放掉（下次切 tab 会重新请求）。
                 if let Some(menu) = self.overlays.import_menu.as_mut() {
@@ -478,7 +480,22 @@ impl App {
                 self.upsert_thread_shell(created.thread);
                 self.set_thread_status(thread_id.clone(), ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
-                self.activate_thread(thread_id)
+                let task = self.activate_thread(thread_id.clone());
+                // 跨 agent 发送时带过来的首条消息：切过去后补发 Prompt；
+                // 交接上下文由 server 在该线程首次 prompt 时构建。
+                if let Some(text) = self.sessions.pending_continue_text.take() {
+                    self.active_panel_mut().push_user(text.clone());
+                    if let Some(session) = &self.connection.server {
+                        let _ = session.outgoing.send(ClientMethod::Prompt(
+                            aacode_contracts::PromptRequest {
+                                thread_id,
+                                text,
+                                steer: true,
+                            },
+                        ));
+                    }
+                }
+                task
             }
             // worktree 同样只回给发起方：切到新项目，再在当前 agent 下起一条新会话
             // （Zed `create_worktree_workspace` 也是打开新 workspace 后新建线程）。

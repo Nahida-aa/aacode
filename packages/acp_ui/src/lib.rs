@@ -230,6 +230,8 @@ pub struct AgentPanel {
     agent_icon: Option<aa_icons::IconName>,
     /// 当前选中的模型 id，用于发送 ConfigOptionSelect。
     selected_model_id: Option<String>,
+    /// 跨 agent 的待定选择（仅客户端草稿）：选中不通知 server，发送时由宿主新建线程。
+    pending_agent: Option<String>,
     /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
     models: Vec<UiModel>,
     /// 所有 agent 的模型分组（按 agent 分组展示，跨 agent 切换待阶段 2）。
@@ -275,6 +277,7 @@ impl AgentPanel {
             agent_name: None,
             agent_icon: None,
             selected_model_id: None,
+            pending_agent: None,
             models: Vec::new(),
             model_groups: Vec::new(),
             default_model: None,
@@ -328,6 +331,20 @@ impl AgentPanel {
     /// 设置所有 agent 的模型分组，供模型菜单按 agent 分组展示。
     pub fn set_model_groups(&mut self, groups: Vec<UiModelGroup>) {
         self.model_groups = groups;
+    }
+
+    /// 跨 agent 的待定选择（仅客户端草稿）：宿主在发送时取走并新建线程。
+    pub fn pending_agent(&self) -> Option<&str> {
+        self.pending_agent.as_deref()
+    }
+
+    pub fn take_pending_agent(&mut self) -> Option<String> {
+        self.pending_agent.take()
+    }
+
+    /// 当前显示的模型 id（可能来自跨 agent 草稿）。
+    pub fn selected_model_id(&self) -> Option<&str> {
+        self.selected_model_id.as_deref()
     }
 
     /// 更新当前思考档位（候选从当前模型的 UiModel.thought_levels 读）。
@@ -536,12 +553,12 @@ impl AgentPanel {
                 None
             }
             Message::SelectModel { agent, model } => {
-                // 跨 agent 的选择不改本面板的模型：宿主会用 handoff 新建线程。
                 let is_current = agent
                     .as_deref()
                     .map_or(true, |agent| self.agent_name.as_deref() == Some(agent));
                 if is_current {
-                    // 从当前 agent 的模型列表查显示名，避免把 id 当显示名。
+                    // 同 agent：真正切换本会话的模型（宿主随后发 ConfigOptionSet）。
+                    self.pending_agent = None;
                     let found = self
                         .models
                         .iter()
@@ -561,6 +578,19 @@ impl AgentPanel {
                         // 切换模型后思考档位候选会变，清掉旧档位。
                         self.selected_thought_level = None;
                     }
+                } else {
+                    // 跨 agent：只是客户端草稿——只更新显示，不通知 server；
+                    // 用户点发送时才由宿主用 handoff 新建线程。
+                    self.selected_thought_level = None;
+                    self.selected_model_id = Some(model.clone());
+                    self.model = self
+                        .model_groups
+                        .iter()
+                        .filter(|group| Some(group.agent.as_str()) == agent.as_deref())
+                        .flat_map(|group| group.models.iter())
+                        .find(|m| m.value == model)
+                        .map_or(model, |found| found.name.clone());
+                    self.pending_agent = agent;
                 }
                 self.model_menu = None;
                 None
@@ -1463,16 +1493,20 @@ mod bounds_tests {
             model: "opencode-model".to_owned(),
         });
         assert_eq!(panel.selected_model_id.as_deref(), Some("opencode-model"));
-        // 跨 agent 的模型也可选，但不改本面板的模型（宿主新开线程交接）。
+        // 跨 agent 的模型只是客户端草稿：显示跟着变，但不改本会话的模型选择。
         let _ = panel.update(Message::SelectModel {
             agent: Some("codex".to_owned()),
             model: "codex-model".to_owned(),
         });
-        assert_eq!(
-            panel.selected_model_id.as_deref(),
-            Some("opencode-model"),
-            "跨 agent 选择不应改写当前面板的模型"
-        );
+        assert_eq!(panel.pending_agent(), Some("codex"));
+        assert_eq!(panel.selected_model_id(), Some("codex-model"));
+        // 再选回当前 agent 的模型：草稿清掉。
+        let _ = panel.update(Message::SelectModel {
+            agent: Some("opencode".to_owned()),
+            model: "opencode-model".to_owned(),
+        });
+        assert_eq!(panel.pending_agent(), None);
+        assert_eq!(panel.selected_model_id(), Some("opencode-model"));
     }
 
     #[test]
