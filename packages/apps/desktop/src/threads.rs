@@ -21,6 +21,24 @@ pub enum PendingRequest {
     Input(acp_types::ElicitationPrompt),
 }
 
+/// 环境线程同步状态：客户端对某条线程的数据同步到哪了。
+/// 对齐 t3code `EnvironmentThreadStatus`（per-thread，不是整个环境共享）。
+/// 与 `acp_types::ThreadStatus`（线程工作态，server 权威）是两个不同维度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EnvironmentThreadSyncStatus {
+    /// 没打开过、没有缓存。
+    #[default]
+    Empty,
+    /// 有本地缓存但未订阅实时流。
+    Cached,
+    /// 已发订阅，等待 server 回快照。
+    Synchronizing,
+    /// 已拿到快照并跟随实时流。
+    Live,
+    /// server 确认线程已删除。
+    Deleted,
+}
+
 /// 应用状态：会话与 agent。
 pub struct Threads {
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
@@ -35,6 +53,8 @@ pub struct Threads {
     pub panels: HashMap<String, acp_ui::ThreadPanel>,
     /// 无选中会话时用的面板实例。
     pub fallback_panel: acp_ui::ThreadPanel,
+    /// 每条线程的环境线程同步状态（aacode 单环境，thread_id 即键）。
+    pub thread_sync_statuses: HashMap<String, EnvironmentThreadSyncStatus>,
     /// 当前打开的会话。
     pub current: Option<String>,
     /// 等用户决策的请求：有值就显示 Approval / Input，处理完才发回 server。
@@ -60,6 +80,7 @@ impl Default for Threads {
             selected_agent: None,
             panels: HashMap::new(),
             fallback_panel: acp_ui::ThreadPanel::new("none"),
+            thread_sync_statuses: HashMap::new(),
             current: None,
             pending: HashMap::new(),
             pending_continue_text: None,

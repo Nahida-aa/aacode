@@ -24,7 +24,7 @@ use aacode_storage::FileStorage;
 use crate::app::{App, Message as AppMessage};
 use crate::events;
 use crate::server_client;
-use crate::threads::PendingRequest;
+use crate::threads::{EnvironmentThreadSyncStatus, PendingRequest};
 use crate::thread_status::ThreadStatus;
 
 /// 桌面端的连接目标：路由 + 凭据 + 自报身份（server 端「谁连过」列表用）。
@@ -356,7 +356,10 @@ impl App {
     }
 
     /// 订阅一个线程：`after_sequence` 为本地游标；没有游标时 server 回快照。
-    fn subscribe_thread(&self, thread_id: String) {
+    fn subscribe_thread(&mut self, thread_id: String) {
+        self.sessions
+            .thread_sync_statuses
+            .insert(thread_id.clone(), EnvironmentThreadSyncStatus::Synchronizing);
         self.send_method(self.projection.thread_subscription(&thread_id).to_method());
     }
 
@@ -653,6 +656,9 @@ impl App {
 
     /// 线程快照：条目历史是权威内容，整体替换面板（游标由投影维护）。
     fn apply_thread_snapshot(&mut self, thread_id: String, snapshot: ThreadSnapshot) {
+        self.sessions
+            .thread_sync_statuses
+            .insert(thread_id.clone(), EnvironmentThreadSyncStatus::Live);
         let panel = self
             .sessions
             .panels
@@ -1273,6 +1279,9 @@ impl App {
         if self.sessions.current.as_deref() == Some(thread_id) {
             self.sessions.current = None;
         }
+        self.sessions
+            .thread_sync_statuses
+            .insert(thread_id.to_owned(), EnvironmentThreadSyncStatus::Deleted);
         self.forget_thread(thread_id);
         self.rebuild_thread_groups();
     }

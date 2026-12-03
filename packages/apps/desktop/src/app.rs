@@ -1124,6 +1124,40 @@ mod tests {
         }
     }
 
+    /// 环境线程同步状态：订阅时 Synchronizing，快照到达 Live，删除 Deleted。
+    #[test]
+    fn thread_sync_status_transitions() {
+        use crate::threads::EnvironmentThreadSyncStatus as S;
+        let (mut app, _) = connected_app();
+        let project = crate::overlays::test_project("p1", "tmp-project", None);
+        let _ = app.update(Message::Connection(connection::Message::Event(shell_item(
+            aacode_contracts::ShellStreamItem::ProjectUpdated { sequence: 2, project },
+        ))));
+        // 打开线程 → 发订阅 → Synchronizing
+        let _ = app.update(Message::Threads(threads::Message::OpenThread("s1".into())));
+        assert_eq!(app.sessions.thread_sync_statuses.get("s1"), Some(&S::Synchronizing));
+        // 快照到达 → Live
+        let _ = app.update(Message::Connection(connection::Message::Event(thread_item(
+            "s1".into(),
+            aacode_contracts::ThreadStreamItem::Snapshot {
+                snapshot: aacode_contracts::ThreadSnapshot {
+                    snapshot_sequence: 1,
+                    entries: Vec::new(),
+                },
+            },
+        ))));
+        assert_eq!(app.sessions.thread_sync_statuses.get("s1"), Some(&S::Live));
+        // 删除 → Deleted
+        let _ = app.update(Message::Connection(connection::Message::Event(shell_item(
+            aacode_contracts::ShellStreamItem::ThreadRemoved {
+                location: aacode_contracts::ThreadLocation::Active,
+                sequence: 3,
+                thread_id: "s1".into(),
+            },
+        ))));
+        assert_eq!(app.sessions.thread_sync_statuses.get("s1"), Some(&S::Deleted));
+    }
+
     /// 草稿里跨 agent 选模型：发送时新线程用选中的 agent，而不是全局默认。
     #[test]
     fn draft_cross_agent_model_select_uses_selected_agent() {
