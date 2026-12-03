@@ -591,12 +591,13 @@ async fn dispatch(
             }
         }
         ClientMethod::NewThreadAndPrompt(NewThreadAndPromptRequest {
-            new_thread,
-            prompt,
+            agent,
+            project_id,
+            model,
+            text,
         }) => {
             // new_and_prompt 是一个动作（对齐 t3code launchThread）：server 从首条 prompt
-            // 派生标题，建线程并提交它——prompt.thread_id 用新建的 id 替代。
-            let ThreadNewRequest { agent, project_id, model } = new_thread;
+            // 派生标题，建线程并提交它。
             let Some(project) = state.projects.get(&project_id) else {
                 return not_found(ResourceKind::Project, project_id);
             };
@@ -610,7 +611,7 @@ async fn dispatch(
                     .map(str::to_owned);
                 model.or(default)
             };
-            let title = crate::thread_store::title_seed_from_prompt(&prompt.text);
+            let title = crate::thread_store::title_seed_from_prompt(&text);
             let id = match state
                 .threads
                 .create(&agent, &project.id, cwd, model, title)
@@ -626,19 +627,9 @@ async fn dispatch(
                 })),
             };
             publish_thread_shell(state, thread.clone());
+            // 首条消息固定 steer；model 已随建线程应用，不再单独 set_config_option。
             if let Some(handle) = state.threads.handle(&id).await {
-                let mut input = if prompt.steer {
-                    SessionInput::steer(prompt.text)
-                } else {
-                    SessionInput::follow_up(prompt.text)
-                };
-                if let Some(value) = prompt.model {
-                    input = input.with_model(acp_types::ConfigOptionChoice {
-                        config_id: "model".to_owned(),
-                        value: acp_types::ConfigOptionValueChoice::Id { value },
-                    });
-                }
-                let _ = handle.input_tx.send(input);
+                let _ = handle.input_tx.send(SessionInput::steer(text));
             }
             OkResponse {
                 value: ResponseValue::ThreadCreated(ThreadCreated {

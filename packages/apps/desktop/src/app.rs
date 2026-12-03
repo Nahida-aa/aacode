@@ -1183,11 +1183,11 @@ mod tests {
         let _ = app.send_prompt_text("你好".into());
         match rx.try_recv().expect("草稿发送应先建线程") {
             aacode_contracts::ClientMethod::NewThreadAndPrompt(
-                aacode_contracts::NewThreadAndPromptRequest { new_thread, prompt },
+                aacode_contracts::NewThreadAndPromptRequest { agent, model, text, .. },
             ) => {
-                assert_eq!(new_thread.agent, "codex", "跨 agent 选择应决定新线程的 agent");
-                assert_eq!(new_thread.model.as_deref(), Some("codex-model"));
-                assert!(!prompt.text.is_empty());
+                assert_eq!(agent, "codex", "跨 agent 选择应决定新线程的 agent");
+                assert_eq!(model.as_deref(), Some("codex-model"));
+                assert!(!text.is_empty());
             }
             other => panic!("期望 NewThreadAndPrompt，实际 {other:?}"),
         }
@@ -1210,11 +1210,11 @@ mod tests {
         let _ = app.send_prompt_text("你好".into());
         match rx.try_recv().expect("草稿发送应发 NewThreadAndPrompt") {
             aacode_contracts::ClientMethod::NewThreadAndPrompt(
-                aacode_contracts::NewThreadAndPromptRequest { new_thread, prompt },
+                aacode_contracts::NewThreadAndPromptRequest { agent, project_id, text, .. },
             ) => {
-                assert_eq!(new_thread.agent, "fake");
-                assert_eq!(new_thread.project_id, "p1");
-                assert_eq!(prompt.text, "你好");
+                assert_eq!(agent, "fake");
+                assert_eq!(project_id, "p1");
+                assert_eq!(text, "你好");
             }
             other => panic!("期望 NewThreadAndPrompt，实际 {other:?}"),
         }

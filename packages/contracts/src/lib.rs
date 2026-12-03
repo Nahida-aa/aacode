@@ -282,10 +282,11 @@ pub struct ThreadNewRequest {
 /// server 在同一个请求里建线程（标题从 text 派生）并提交首条 prompt。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewThreadAndPromptRequest {
-    /// 新建线程的载荷（agent / project_id / model）。
-    pub new_thread: ThreadNewRequest,
-    /// 首条提示词：server 忽略 prompt.thread_id，用新建的线程 id 替代。
-    pub prompt: PromptRequest,
+    pub agent: String,
+    pub project_id: String,
+    pub model: Option<String>,
+    /// 首条提示词：既用于派生标题，也作为首次输入（steer）。
+    pub text: String,
 }
 
 /// `ThreadContinue` 的请求载荷：跨 agent 用 handoff 新建线程，原线程原样保留。

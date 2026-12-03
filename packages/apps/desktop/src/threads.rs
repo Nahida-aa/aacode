@@ -313,17 +313,10 @@ impl App {
         // 请求里建线程（标题从 text 派生）并提交首条 prompt，不再分两次往返。
         self.send_method(aacode_contracts::ClientMethod::NewThreadAndPrompt(
             aacode_contracts::NewThreadAndPromptRequest {
-                new_thread: aacode_contracts::ThreadNewRequest {
-                    agent,
-                    project_id,
-                    model,
-                },
-                prompt: aacode_contracts::PromptRequest {
-                    thread_id: String::new(), // server 用新建的线程 id 替代
-                    text,
-                    steer: true,
-                    model: None,
-                },
+                agent,
+                project_id,
+                model,
+                text,
             },
         ));
         Task::none()
