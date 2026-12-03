@@ -304,7 +304,9 @@ impl App {
         self.sessions.pending_continue_text = Some(text);
         // 发送即转正：正在编辑的新线程不再是草稿，从 park 区移除并清空面板，
         // 这样随后 ThreadCreated → open_thread 不会把它再 park 一遍。
-        self.sessions.active_new_thread = None;
+        if let Some(id) = self.sessions.active_new_thread.take() {
+            self.sessions.retained_new_threads.remove(&id);
+        }
         self.sessions.fallback_panel = acp_ui::ThreadPanel::new("none");
         self.send_method(aacode_contracts::ClientMethod::ThreadNew(
             aacode_contracts::ThreadNewRequest {
