@@ -1,6 +1,6 @@
 //! ACP 客户端的 agent 面板 UI。
 //!
-//! 一个会话一个 [`AgentPanel`] 实例（Zed `ConversationView` 同款）：
+//! 一个会话一个 [`ThreadPanel`] 实例（Zed `ConversationView` 同款）：
 //! 自己持有聊天记录、草稿、编辑器 id 和补全菜单；把用户意图作为 [`Message`]
 //! 抛给宿主。外观对齐 Zed 的 agent panel：细 header + 消息气泡 + 底部输入容器。
 
@@ -257,7 +257,7 @@ fn wrapped_lines(text: &str, viewport_width: f32, max_content_width: Option<usiz
 }
 
 /// 一个会话的 agent 面板（Zed `ConversationView` 同款：每会话一份状态）。
-pub struct AgentPanel {
+pub struct ThreadPanel {
     pub entries: Vec<ChatEntry>,
     draft: text_editor::Content,
     /// 每个会话独立的 editor id，焦点/光标互不干扰。
@@ -314,7 +314,7 @@ pub struct AgentPanel {
     menu_anchor: iced::Point,
 }
 
-impl AgentPanel {
+impl ThreadPanel {
     pub fn new(thread_id: &str) -> Self {
         Self {
             entries: Vec::new(),
@@ -1425,7 +1425,7 @@ impl AgentPanel {
                 snap: true,
             });
 
-        // Zed AgentPanel / ConversationView 根都用 panel_background（侧边栏同色）；
+        // Zed ThreadPanel / ConversationView 根都用 panel_background（侧边栏同色）；
         // 只有输入区 strip 用 editor_background。这里显式给根上色，
         // 否则半透明主题下窗口底色会露出来。
         let content: Element<'a, Message> = iced::widget::container(
@@ -1482,7 +1482,7 @@ mod bounds_tests {
     #[test]
     fn user_message_is_right_aligned_and_capped_at_four_fifths() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.push_user("hello");
         let width = 1000.0_f32;
         let element = panel.view(&theme, 4, None, width);
@@ -1506,7 +1506,7 @@ mod bounds_tests {
     /// 命中 dismiss 层、发 SelectThoughtLevel("")，导致按钮文字消失）。
     #[test]
     fn toggling_thought_level_menu_twice_keeps_selection() {
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_models(vec![UiModel {
             value: "m1".into(),
             name: "Model 1".into(),
@@ -1535,7 +1535,7 @@ mod bounds_tests {
     #[test]
     fn thought_level_menu_open_renders_without_missing_icon() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_models(vec![UiModel {
             value: "m1".into(),
             name: "Model 1".into(),
@@ -1561,7 +1561,7 @@ mod bounds_tests {
     #[test]
     fn mode_selector_renders_only_when_agent_declares_mode_option() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         let absent = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(absent)
@@ -1569,7 +1569,7 @@ mod bounds_tests {
                 .is_err(),
             "agent 没声明 mode option 时不应渲染 mode 按钮"
         );
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_modes(
             vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
             Some("agent".into()),
@@ -1586,7 +1586,7 @@ mod bounds_tests {
     #[test]
     fn mode_menu_open_renders_items_with_element_anchor() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_modes(
             vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
             Some("agent".into()),
@@ -1603,7 +1603,7 @@ mod bounds_tests {
     #[test]
     fn model_menu_open_renders_items_with_element_anchor() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_models(vec![UiModel {
             value: "m1".into(),
             name: "Model 1".into(),
@@ -1627,7 +1627,7 @@ mod bounds_tests {
     #[test]
     fn model_button_shows_placeholder_without_model_info() {
         let theme = aa_theme_iced::Theme::dark();
-        let panel = AgentPanel::new("test");
+        let panel = ThreadPanel::new("test");
         assert_eq!(panel.model, "Select a Model");
         let element = panel.view(&theme, 4, None, 1024.0);
         assert!(
@@ -1643,7 +1643,7 @@ mod bounds_tests {
     #[test]
     fn model_picker_renders_with_embedded_icons() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_agent_name(Some("opencode".to_owned()));
         panel.set_agent_icon(Some(aa_icons::IconName::AiOpenCode));
         panel.set_model_groups(vec![UiModelGroup {
@@ -1683,7 +1683,7 @@ mod bounds_tests {
 
     #[test]
     fn model_description_from_agent_is_used_as_hint() {
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_agent_name(Some("codebuddy".into()));
         panel.set_models(vec![UiModel {
             value: "hy4std".into(),
@@ -1707,7 +1707,7 @@ mod bounds_tests {
     /// 多 agent 模型选择器按 agent 分栏：打开后能选中当前 / 跨 agent 的模型。
     #[test]
     fn model_picker_groups_agents_and_selects_current_agent_model() {
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         let model = |name: &str| UiModel {
             value: name.to_owned(),
             name: name.to_owned(),
@@ -1776,7 +1776,7 @@ mod bounds_tests {
     /// 收藏置顶 + 星标态来自宿主注入；搜索跨分栏过滤。
     #[test]
     fn model_picker_marks_favorites_and_searches_across_tabs() {
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         let model = |name: &str| UiModel {
             value: name.to_owned(),
             name: name.to_owned(),
@@ -1828,7 +1828,7 @@ mod bounds_tests {
 
     #[test]
     fn selecting_mode_updates_current_value() {
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_modes(
             vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
             None,
@@ -1871,7 +1871,7 @@ mod bounds_tests {
     #[test]
     fn overflow_button_only_when_boolean_option_present() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         let absent = panel.view(&theme, 4, None, 1024.0);
         assert!(
             iced_test::simulator(absent)
@@ -1892,7 +1892,7 @@ mod bounds_tests {
     #[test]
     fn overflow_button_shows_for_select_option() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_unknown_options(vec![sample_select_option()]);
         let element = panel.view(&theme, 4, None, 1024.0);
         assert!(
@@ -1905,7 +1905,7 @@ mod bounds_tests {
 
     #[test]
     fn overflow_menu_builds_select_submenu_with_selected_child() {
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_unknown_options(vec![sample_select_option()]);
         let _ = panel.update(Message::ToggleOverflowMenu);
         let menu = panel.overflow_menu.as_ref().expect("菜单应打开");
@@ -1936,7 +1936,7 @@ mod bounds_tests {
 
     #[test]
     fn overflow_menu_closes_after_select_value_and_dismiss() {
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_unknown_options(vec![sample_select_option()]);
         let _ = panel.update(Message::ToggleOverflowMenu);
         assert!(panel.overflow_menu.is_some(), "菜单应打开");
@@ -1951,7 +1951,7 @@ mod bounds_tests {
     #[test]
     fn overflow_menu_renders_boolean_entry_and_emits_toggle() {
         let theme = aa_theme_iced::Theme::dark();
-        let mut panel = AgentPanel::new("test");
+        let mut panel = ThreadPanel::new("test");
         panel.set_unknown_options(vec![sample_bool_option()]);
         let _ = panel.update(Message::ToggleOverflowMenu);
         assert!(panel.overflow_menu.is_some(), "菜单应打开");
@@ -1981,7 +1981,7 @@ mod bounds_tests {
     fn print_composer_bounds() {
         let theme = aa_theme_iced::Theme::dark();
         for width in [1024.0_f32, 600.0, 400.0] {
-            let mut panel = AgentPanel::new("debug");
+            let mut panel = ThreadPanel::new("debug");
             // 条件渲染的按钮需要数据：给一组最小模型/thought_level/fast_mode。
             panel.set_models(vec![UiModel {
                 value: "m1".into(),

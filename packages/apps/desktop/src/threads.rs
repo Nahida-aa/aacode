@@ -1,4 +1,4 @@
-//! 会话状态：会话摘要、agent 列表、每个会话的 AgentPanel、输入与 @ 补全。
+//! 会话状态：会话摘要、agent 列表、每个会话的 ThreadPanel、输入与 @ 补全。
 //!
 //! 对应 Zed 的 agent 会话侧。面板外观在 `acp_ui` crate，这里只持有状态并
 //! 把消息翻译成对面板的更新或发给 server 的命令。
@@ -31,10 +31,10 @@ pub struct Threads {
     /// 每个 agent 的可选模型（capabilities 探测结果）。
     pub agent_models: HashMap<String, Vec<acp_ui::UiModel>>,
     pub selected_agent: Option<String>,
-    /// 每个会话一个 AgentPanel 实例（Zed ConversationView 同款）。
-    pub panels: HashMap<String, acp_ui::AgentPanel>,
+    /// 每个会话一个 ThreadPanel 实例（Zed ConversationView 同款）。
+    pub panels: HashMap<String, acp_ui::ThreadPanel>,
     /// 无选中会话时用的面板实例。
-    pub fallback_panel: acp_ui::AgentPanel,
+    pub fallback_panel: acp_ui::ThreadPanel,
     /// 当前打开的会话。
     pub current: Option<String>,
     /// 每个会话的 UI 状态（由 ACP 事件推导，对齐 t3code）。
@@ -47,7 +47,7 @@ pub struct Threads {
     pub pending_continue_text: Option<String>,
     /// 有内容但未发送的新线程（对齐 Zed `retained_threads` 里的 draft）：
     /// id → (panel, 所属项目)。切走时保留，侧边栏可见，点回可继续编辑。
-    pub retained_new_threads: HashMap<String, (acp_ui::AgentPanel, String)>,
+    pub retained_new_threads: HashMap<String, (acp_ui::ThreadPanel, String)>,
     /// 当前 fallback 面板里活跃的新线程 id（`current` 仍是 None）。
     pub active_new_thread: Option<String>,
     /// park 草稿时递增的 id 后缀。
@@ -63,7 +63,7 @@ impl Default for Threads {
             agent_models: HashMap::new(),
             selected_agent: None,
             panels: HashMap::new(),
-            fallback_panel: acp_ui::AgentPanel::new("none"),
+            fallback_panel: acp_ui::ThreadPanel::new("none"),
             current: None,
             statuses: HashMap::new(),
             since: HashMap::new(),
@@ -147,7 +147,7 @@ impl App {
         Some(id)
     }
     /// 当前会话的面板实例（每会话一份状态，Zed ConversationView 同款）。
-    pub(crate) fn active_panel(&self) -> &acp_ui::AgentPanel {
+    pub(crate) fn active_panel(&self) -> &acp_ui::ThreadPanel {
         self.sessions
             .current
             .as_ref()
@@ -155,12 +155,12 @@ impl App {
             .unwrap_or(&self.sessions.fallback_panel)
     }
 
-    pub(crate) fn active_panel_mut(&mut self) -> &mut acp_ui::AgentPanel {
+    pub(crate) fn active_panel_mut(&mut self) -> &mut acp_ui::ThreadPanel {
         if let Some(id) = self.sessions.current.clone() {
             if !self.sessions.panels.contains_key(&id) {
                 self.sessions
                     .panels
-                    .insert(id.clone(), acp_ui::AgentPanel::new(&id));
+                    .insert(id.clone(), acp_ui::ThreadPanel::new(&id));
             }
             self.sessions.panels.get_mut(&id).unwrap()
         } else {
@@ -248,12 +248,18 @@ impl App {
             self.connection.status = "没有打开的项目：先在左侧打开一个项目".to_owned();
             return Task::none();
         };
-        let Some(agent) = self.sessions.selected_agent.clone() else {
+        // 草稿没有父线程：跨 agent 的选择就是「这个新线程用哪个 agent」
+        // （对齐 Zed select_agent 开新草稿）。model picker 里选了别的 agent 的
+        // 模型时 pending_agent 有值，用它创建线程；否则用全局默认 agent。
+        let Some(agent) = self
+            .sessions
+            .fallback_panel
+            .take_pending_agent()
+            .or_else(|| self.sessions.selected_agent.clone())
+        else {
             self.connection.status = "没有可用的 agent：先选择一个 agent".to_owned();
             return Task::none();
         };
-        // 草稿没有父线程：跨 agent 的待定选择不适用，取掉以免被误当成线程内交接。
-        let _ = self.sessions.fallback_panel.take_pending_agent();
         let model = self
             .sessions
             .fallback_panel
@@ -263,7 +269,7 @@ impl App {
         // 发送即转正：正在编辑的新线程不再是草稿，从 park 区移除并清空面板，
         // 这样随后 ThreadCreated → open_thread 不会把它再 park 一遍。
         self.sessions.active_new_thread = None;
-        self.sessions.fallback_panel = acp_ui::AgentPanel::new("none");
+        self.sessions.fallback_panel = acp_ui::ThreadPanel::new("none");
         self.send_method(aacode_contracts::ClientMethod::ThreadNew(
             aacode_contracts::ThreadNewRequest {
                 agent,
@@ -542,10 +548,10 @@ mod tests {
         let (mut app, _) = App::boot();
         app.sessions
             .panels
-            .insert("a".into(), acp_ui::AgentPanel::new("a"));
+            .insert("a".into(), acp_ui::ThreadPanel::new("a"));
         app.sessions
             .panels
-            .insert("b".into(), acp_ui::AgentPanel::new("b"));
+            .insert("b".into(), acp_ui::ThreadPanel::new("b"));
 
         // 只给 b 的面板写草稿，用来区分当前显示的是哪一个。
         let insert_b =

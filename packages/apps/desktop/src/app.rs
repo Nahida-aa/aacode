@@ -74,7 +74,7 @@ pub enum Message {
     /// 右侧栏自己抛出的消息。
     RightSidebar(window::Id, crate::right_sidebar::Message),
     /// agent 面板消息（转成会话消息，或就地更新面板）。
-    AgentPanel(acp_ui::Message),
+    ThreadPanel(acp_ui::Message),
     SettingsWindowOpened(window::Id),
     SystemThemeChanged(iced::theme::Mode),
     FontsLoaded,
@@ -331,7 +331,7 @@ impl App {
             Message::RightSidebar(window_id, message) => {
                 self.update_right_sidebar(window_id, message)
             }
-            Message::AgentPanel(message) => self.update_agent_panel(message),
+            Message::ThreadPanel(message) => self.update_agent_panel(message),
             Message::SettingsWindowOpened(id) => {
                 self.settings.window = Some(id);
                 // Zed 打开设置窗口时把焦点放进搜索框。
@@ -763,7 +763,7 @@ impl App {
                 self.max_content_width,
                 self.chrome.viewport.width,
             )
-            .map(Message::AgentPanel);
+            .map(Message::ThreadPanel);
 
         let title_bar = self.view_title_bar(window_id);
         // Zed Workspace 的 `#workspace` 容器带 `border_t_1()`（colors.border）——
@@ -1119,6 +1119,37 @@ mod tests {
                 !matches!(message, aacode_contracts::ClientMethod::ThreadNew(_)),
                 "进草稿不应发 ThreadNew"
             );
+        }
+    }
+
+    /// 草稿里跨 agent 选模型：发送时新线程用选中的 agent，而不是全局默认。
+    #[test]
+    fn draft_cross_agent_model_select_uses_selected_agent() {
+        let (mut app, mut rx) = connected_app();
+        let project = crate::overlays::test_project("p1", "tmp-project", None);
+        let _ = app.update(Message::Connection(connection::Message::Event(shell_item(
+            aacode_contracts::ShellStreamItem::ProjectUpdated {
+                sequence: 2,
+                project,
+            },
+        ))));
+        while rx.try_recv().is_ok() {}
+
+        let _ = app.new_thread("p1".into());
+        // 在 model picker 里选另一个 agent 的模型 → pending_agent 记录该 agent。
+        let _ = app.update(Message::ThreadPanel(acp_ui::Message::SelectModel {
+            agent: Some("codex".into()),
+            model: "codex-model".into(),
+        }));
+        let _ = app.send_prompt_text("你好".into());
+        match rx.try_recv().expect("草稿发送应先建线程") {
+            aacode_contracts::ClientMethod::ThreadNew(
+                aacode_contracts::ThreadNewRequest { agent, model, .. },
+            ) => {
+                assert_eq!(agent, "codex", "跨 agent 选择应决定新线程的 agent");
+                assert_eq!(model.as_deref(), Some("codex-model"));
+            }
+            other => panic!("期望 ThreadNew，实际 {other:?}"),
         }
     }
 
@@ -1719,10 +1750,10 @@ mod tests {
         app.sessions.current = Some("s1".into());
         app.sessions
             .panels
-            .insert("s1".into(), acp_ui::AgentPanel::new("s1"));
+            .insert("s1".into(), acp_ui::ThreadPanel::new("s1"));
         app.sessions
             .panels
-            .insert("s2".into(), acp_ui::AgentPanel::new("s2"));
+            .insert("s2".into(), acp_ui::ThreadPanel::new("s2"));
 
         let _ = app.update(Message::Connection(connection::Message::Event(
             thread_item(
@@ -1788,7 +1819,7 @@ mod tests {
                 },
             }],
         );
-        let _ = app.update(Message::AgentPanel(acp_ui::Message::BooleanToggled(
+        let _ = app.update(Message::ThreadPanel(acp_ui::Message::BooleanToggled(
             "custom.verbose".into(),
         )));
         assert!(matches!(
@@ -1807,7 +1838,7 @@ mod tests {
     fn overflow_select_value_sends_id_config_option_set() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
-        let _ = app.update(Message::AgentPanel(acp_ui::Message::SelectOptionValue {
+        let _ = app.update(Message::ThreadPanel(acp_ui::Message::SelectOptionValue {
             config_id: "custom.mode".into(),
             value: "plan".into(),
         }));
@@ -1832,7 +1863,7 @@ mod tests {
     #[test]
     fn toggle_favorite_sends_full_favorites_set() {
         let (mut app, mut outgoing) = connect_test_server();
-        let _ = app.update(Message::AgentPanel(acp_ui::Message::ToggleFavorite {
+        let _ = app.update(Message::ThreadPanel(acp_ui::Message::ToggleFavorite {
             agent: "opencode".into(),
             model: "gpt-5".into(),
         }));
@@ -1869,7 +1900,7 @@ mod tests {
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }];
-        let _ = app.update(Message::AgentPanel(acp_ui::Message::SelectModel {
+        let _ = app.update(Message::ThreadPanel(acp_ui::Message::SelectModel {
             agent: Some("other".into()),
             model: "other-model".into(),
         }));
@@ -1953,7 +1984,7 @@ mod tests {
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }];
-        let _ = app.update(Message::AgentPanel(acp_ui::Message::SelectModel {
+        let _ = app.update(Message::ThreadPanel(acp_ui::Message::SelectModel {
             agent: Some("fake".into()),
             model: "fake-model".into(),
         }));

@@ -655,7 +655,7 @@ impl App {
             .sessions
             .panels
             .entry(thread_id.clone())
-            .or_insert_with(|| acp_ui::AgentPanel::new(&thread_id));
+            .or_insert_with(|| acp_ui::ThreadPanel::new(&thread_id));
         panel.clear_chat();
         for entry in snapshot.entries {
             // 状态 / 用量在快照里只是当前值，聊天区不显示（实时事件会驱动侧栏）。
@@ -1162,7 +1162,7 @@ impl App {
         self.sessions
             .panels
             .entry(thread_id.clone())
-            .or_insert_with(|| acp_ui::AgentPanel::new(&thread_id));
+            .or_insert_with(|| acp_ui::ThreadPanel::new(&thread_id));
         self.subscribe_thread(thread_id.clone());
         self.follow_thread_project(&thread_id)
     }

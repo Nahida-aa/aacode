@@ -2,7 +2,7 @@
 //!
 //! 封装 trigger 按钮 + popover 的 UI 状态与渲染：open/close、搜索文本、
 //! 分栏切换、两栏数据（由宿主 rebuild 后喂入）。session 副作用（选模型、
-//! 写收藏）仍由宿主 AgentPanel 处理——本组件只抛意图消息。
+//! 写收藏）仍由宿主 ThreadPanel 处理——本组件只抛意图消息。
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
@@ -11,7 +11,7 @@ use aa_ui_iced::{
 };
 use iced::Point;
 
-/// 组件自身的消息（宿主用 `Message::*` 包一层后交给 AgentPanel 的 update）。
+/// 组件自身的消息（宿主用 `Message::*` 包一层后交给 ThreadPanel 的 update）。
 #[derive(Debug, Clone)]
 pub enum Event {
     Toggle { prefer_favorites: bool },

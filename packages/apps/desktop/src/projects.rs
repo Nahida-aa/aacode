@@ -185,7 +185,7 @@ impl App {
         let id = format!("draft:{}", self.sessions.next_new_thread_id);
         self.sessions
             .retained_new_threads
-            .insert(id.clone(), (acp_ui::AgentPanel::new(&id), project_id.clone()));
+            .insert(id.clone(), (acp_ui::ThreadPanel::new(&id), project_id.clone()));
         // Zed active_thread_id：新建的线程就是当前 active，侧边栏高亮它。
         self.sessions.active_new_thread = Some(id.clone());
         if let Some(left) = self.workspace.left_mut() {
