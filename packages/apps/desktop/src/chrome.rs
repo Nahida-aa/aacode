@@ -218,18 +218,18 @@ impl App {
 
     /// 标题栏里的线程标题（当前会话的 title，没定则 "New Thread"）。
     fn current_title(&self) -> String {
-        self.sessions
-            .current
-            .as_deref()
-            .and_then(|id| {
-                self.sessions
-                    .server_sessions
-                    .iter()
-                    .find(|session| session.thread_id == id)
-            })
-            .and_then(|session| session.title.as_deref())
-            .unwrap_or("New Thread")
-            .to_owned()
+        if let Some(id) = self.sessions.current.as_deref() {
+            return self
+                .sessions
+                .server_sessions
+                .iter()
+                .find(|session| session.thread_id == id)
+                .and_then(|session| session.title.as_deref())
+                .unwrap_or("New Thread")
+                .to_owned();
+        }
+        // 草稿线程：标题跟侧边栏一致，从消息草稿首行派生。
+        crate::projects::draft_label(&self.sessions.fallback_panel.draft_text())
     }
 
     /// 标题栏线程标题：非编辑态是 hover 高亮的按钮（双击进编辑），

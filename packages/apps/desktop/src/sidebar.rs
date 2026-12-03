@@ -354,9 +354,7 @@ pub fn view<'a, Message: Clone + 'a>(
                     .spacing(4)
                     .align_y(Alignment::Center);
                 // t3code: 草稿图标在 top 行最前面（项目图标之前）。
-                if thread.has_unsent_draft()
-                    && (thread.metadata.is_draft_thread() || !selected)
-                {
+                if thread.has_unsent_draft() && !selected {
                     top_row = top_row.push(
                         Icon::new(aa_icons::IconName::SquarePen)
                             .size(IconSize::XSmall)
