@@ -40,10 +40,10 @@ pub struct ThreadMetaView {
 impl ThreadMetaView {
     /// 标题只有一份数据源：metadata.title（对齐 t3code）。
     /// 草稿线程的 title 在构造 view 时由消息草稿派生后写入 metadata。
-    /// 是否有未发送的消息草稿（已有线程也可有；对齐 t3code `hasUnsentDraft`）。
+    /// 是否有未发送的消息草稿（对齐 t3code `hasUnsentDraft`）：
+    /// 草稿线程始终有内容，已有线程则看输入框是否有文本。
     pub fn has_unsent_draft(&self) -> bool {
-        !self.metadata.is_draft_thread()
-            && self.draft_text.as_deref().is_some_and(|text| !text.trim().is_empty())
+        self.draft_text.as_deref().is_some_and(|text| !text.trim().is_empty())
     }
 
     pub fn display_title(&self) -> String {
@@ -354,7 +354,9 @@ pub fn view<'a, Message: Clone + 'a>(
                     .spacing(4)
                     .align_y(Alignment::Center);
                 // t3code: 草稿图标在 top 行最前面（项目图标之前）。
-                if thread.has_unsent_draft() {
+                if thread.has_unsent_draft()
+                    && (thread.metadata.is_draft_thread() || !selected)
+                {
                     top_row = top_row.push(
                         Icon::new(aa_icons::IconName::SquarePen)
                             .size(IconSize::XSmall)
