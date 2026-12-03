@@ -1545,8 +1545,8 @@ impl ThreadPanel {
 mod bounds_tests {
     use super::*;
 
-    /// 斜杠菜单图标必须在 aa_icons 里内嵌，否则 iced 渲染时 panic
-    /// （aa_ui_iced::icon::image_handle 对 svg_bytes()==None 直接 panic）。
+    /// 斜杠菜单图标的 SVG 非空。svg_bytes 现由 build.rs 从 SVG 清单自动
+    /// 生成（每个变体必有），不会再出现「未随 aa_icons 内嵌」的 panic。
     #[test]
     fn slash_menu_icons_are_embedded() {
         for icon in [
@@ -1555,8 +1555,8 @@ mod bounds_tests {
             aa_icons::IconName::File,
         ] {
             assert!(
-                icon.svg_bytes().is_some(),
-                "slash_menu 图标 {icon:?} 未随 aa_icons 内嵌"
+                !icon.svg_bytes().is_empty(),
+                "slash_menu 图标 {icon:?} SVG 为空"
             );
         }
     }
