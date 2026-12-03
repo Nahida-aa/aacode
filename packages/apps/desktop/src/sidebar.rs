@@ -313,25 +313,25 @@ pub fn view<'a, Message: Clone + 'a>(
                         Some(bytes) => iced::widget::image::Image::new(
                             iced::widget::image::Handle::from_bytes(bytes),
                         )
-                        .width(12)
-                        .height(12)
+                        .width(14)
+                        .height(14)
                         .boxed(),
                         None => {
                             // t3code fallback：项目名 2 字母 monogram + 名字 hash 取色。
                             let monogram = project_monogram(&group.title);
                             let color = project_color(&group.title);
-                            container(text(monogram).size(9).color(color))
-                                .width(12)
-                                .height(12)
+                            container(text(monogram).size(8).color(color))
+                                .width(14)
+                                .height(14)
                                 .align_x(iced::alignment::Horizontal::Center)
                                 .align_y(iced::alignment::Vertical::Center)
                                 .style(move |_| container::Style {
                                     background: Some(iced::Background::Color(iced::Color {
-                                        a: 0.18,
+                                        a: 0.14,
                                         ..color
                                     })),
                                     border: iced::Border {
-                                        radius: 3.0.into(),
+                                        radius: 4.0.into(),
                                         ..Default::default()
                                     },
                                     ..Default::default()
@@ -342,8 +342,17 @@ pub fn view<'a, Message: Clone + 'a>(
                 };
                 let mut top_row = row![]
                     .spacing(4)
-                    .align_y(Alignment::Center)
-                    .push(project_icon)
+                    .align_y(Alignment::Center);
+                // t3code: 草稿图标在 top 行最前面（项目图标之前）。
+                if thread.has_unsent_draft() {
+                    top_row = top_row.push(
+                        Icon::new(aa_icons::IconName::SquarePen)
+                            .size(IconSize::XSmall)
+                            .color(colors.status.warning)
+                            .into_element::<Message>(theme),
+                    );
+                }
+                top_row = top_row.push(project_icon)
                     .push(text(group.title.clone()).size(11).color(colors.text_muted).boxed())
                     .push(Space::new().width(Length::Fill).boxed());
                 if !thread.metadata.is_draft_thread() {
@@ -414,21 +423,10 @@ pub fn view<'a, Message: Clone + 'a>(
 
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
                 // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
-                let title_prefix: Option<Element<'_, Message>> = thread.has_unsent_draft().then(|| {
-                    Icon::new(aa_icons::IconName::SquarePen)
-                        .size(IconSize::XSmall)
-                        .color(colors.status.warning)
-                        .into_element::<Message>(theme)
-                });
                 let item = ThreadItem::new(theme, "")
                     .title(thread.display_title())
                     .top(top)
                     .meta(meta);
-                let item = if let Some(prefix) = title_prefix {
-                    item.title_prefix(prefix)
-                } else {
-                    item
-                };
                 let item = item
                     .padding(iced::Padding {
                         top: 4.0,
