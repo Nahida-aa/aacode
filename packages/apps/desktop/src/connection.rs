@@ -535,6 +535,11 @@ impl App {
             // 新建 / 分叉只回给发起方：补上壳、切过去并订阅它。
             ResponseValue::ThreadCreated(created) => {
                 let thread_id = created.thread_id;
+                // 草稿转正完成（对齐 t3code finalizePromotedDraftThread）：
+                // server 确认新建成功，才移除草稿行。
+                if let Some(draft_id) = self.sessions.pending_promoting_draft.take() {
+                    self.sessions.retained_new_threads.remove(&draft_id);
+                }
                 self.upsert_thread_shell(created.thread);
                 self.set_thread_activity(&thread_id, ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");

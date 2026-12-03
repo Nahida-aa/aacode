@@ -66,6 +66,8 @@ pub struct Threads {
     pub retained_new_threads: HashMap<String, (acp_ui::ThreadPanel, String)>,
     /// 当前 fallback 面板里活跃的新线程 id（`current` 仍是 None）。
     pub active_new_thread: Option<String>,
+    /// 草稿已发送、等 server ThreadCreated 确认的草稿 id（对齐 t3code promoting 阶段）。
+    pub pending_promoting_draft: Option<String>,
     /// park 草稿时递增的 id 后缀。
     pub(crate) next_new_thread_id: u64,
 }
@@ -86,6 +88,7 @@ impl Default for Threads {
             pending_continue_text: None,
             retained_new_threads: HashMap::new(),
             active_new_thread: None,
+            pending_promoting_draft: None,
             next_new_thread_id: 0,
         }
     }
@@ -302,11 +305,10 @@ impl App {
             .or_else(|| self.sessions.fallback_panel.selected_model_id().map(str::to_owned));
         let model = self.validated_model(&agent, model);
         self.sessions.pending_continue_text = Some(text);
-        // 发送即转正：正在编辑的新线程不再是草稿，从 park 区移除并清空面板，
-        // 这样随后 ThreadCreated → open_thread 不会把它再 park 一遍。
-        if let Some(id) = self.sessions.active_new_thread.take() {
-            self.sessions.retained_new_threads.remove(&id);
-        }
+        // 发送即进入 promoting 阶段（对齐 t3code markDraftThreadPromoting）：
+        // 记下草稿 id，等 ThreadCreated 确认后再从 park 区移除——
+        // 这样 ThreadNew 失败时草稿仍在。
+        self.sessions.pending_promoting_draft = self.sessions.active_new_thread.take();
         self.sessions.fallback_panel = acp_ui::ThreadPanel::new("none");
         self.send_method(aacode_contracts::ClientMethod::ThreadNew(
             aacode_contracts::ThreadNewRequest {

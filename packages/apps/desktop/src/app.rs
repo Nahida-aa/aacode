@@ -1217,10 +1217,9 @@ mod tests {
             other => panic!("期望 ThreadNew，实际 {other:?}"),
         }
         assert_eq!(app.sessions.pending_continue_text.as_deref(), Some("你好"));
-        assert!(
-            app.sessions.retained_new_threads.is_empty(),
-            "草稿发送后应从 park 区移除，否则侧边栏同时显示草稿行和真实线程行"
-        );
+        // 对齐 t3code 两阶段：发送时只标记 promoting，ThreadCreated 后才移除草稿。
+        assert!(app.sessions.pending_promoting_draft.is_some());
+        assert!(app.sessions.retained_new_threads.len() == 1, "promoting 期间草稿仍在");
         assert!(app.sessions.active_new_thread.is_none());
 
         // 线程建好（应答只回发起方）：切过去并补发首条 prompt。
