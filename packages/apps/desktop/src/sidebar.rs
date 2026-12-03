@@ -27,8 +27,6 @@ pub struct ThreadMetadataView {
     pub metadata: acp_types::ThreadMetadata,
     /// 派生标题：草稿取输入首行，真实线程取 metadata.title 或 "New Thread"。
     pub display_title: String,
-    /// 派生状态：pending 请求优先于 metadata.status。
-    pub status: ThreadStatus,
     /// 状态持续时间起点（从 metadata.status_started_at 解析）。
     pub since: SystemTime,
     /// 环境信息（server_label / machine）：不属于 thread 数据，来自连接。
@@ -312,20 +310,21 @@ pub fn view<'a, Message: Clone + 'a>(
                         }
                     };
                     meta = meta.push(text(connection_glyph).size(8).color(connection_color).boxed());
-                    let status_color = thread.status.color(theme);
+                    let row_status = crate::thread_status::ThreadStatus::from(thread.metadata.status);
+                    let status_color = row_status.color(theme);
                     // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
                     // 我们不做未读追踪，统一显示空闲时长。
-                    if !thread.status.glyph().is_empty() {
+                    if !row_status.glyph().is_empty() {
                         meta = meta.push(
-                            text(thread.status.glyph()).size(11).color(status_color).boxed(),
+                            text(row_status.glyph()).size(11).color(status_color).boxed(),
                         );
                     }
-                    if !thread.status.label().is_empty() {
+                    if !row_status.label().is_empty() {
                         meta = meta.push(
-                            text(thread.status.label()).size(11).color(status_color).boxed(),
+                            text(row_status.label()).size(11).color(status_color).boxed(),
                         );
                     }
-                    if thread.status.shows_duration() {
+                    if row_status.shows_duration() {
                         meta = meta.push(
                             text(thread_status::format_duration_since(thread.since))
                                 .size(11)
@@ -437,7 +436,6 @@ mod tests {
         ThreadMetadataView {
             metadata: test_metadata(id),
             display_title: title.into(),
-            status: ThreadStatus::Ready,
             since: SystemTime::now(),
             server_label: None,
             server_machine: None,

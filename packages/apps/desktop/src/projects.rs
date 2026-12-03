@@ -283,16 +283,8 @@ impl App {
                                     }
                                 })
                         });
-                        // 待处理的 ACP 请求优先于普通状态（对齐 t3code 的派生顺序）。
-                        let status = match self.sessions.pending.get(id) {
-                            Some(crate::threads::PendingRequest::Approval(_)) => {
-                                crate::thread_status::ThreadStatus::Approval
-                            }
-                            Some(crate::threads::PendingRequest::Input(_)) => {
-                                crate::thread_status::ThreadStatus::Input
-                            }
-                            None => crate::thread_status::ThreadStatus::from(session.status),
-                        };
+                        // 状态直接用 server 下发的 metadata.status：server 在
+                        // publish_thread_event 里已把 pending（Approval/Input）合并进 status。
                         // 持续时间起点来自 server 下发的 status_started_at
                         // （对齐 t3code activityRunStartedAt），不用客户端本地记时。
                         let since = session
@@ -307,7 +299,6 @@ impl App {
                                 .title
                                 .clone()
                                 .unwrap_or_else(|| "New Thread".to_owned()),
-                            status,
                             since,
                             server_label: self.connection.server_label.clone(),
                             server_machine: self.connection.server_machine.clone(),
@@ -345,7 +336,6 @@ impl App {
                                     parent: None,
                                 },
                                 display_title: draft_label(&text),
-                                status: crate::thread_status::ThreadStatus::Ready,
                                 since: SystemTime::now(),
                                 server_label: self.connection.server_label.clone(),
                                 server_machine: self.connection.server_machine.clone(),
