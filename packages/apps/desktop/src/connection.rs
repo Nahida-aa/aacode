@@ -204,6 +204,8 @@ impl App {
                         .fallback_panel
                         .set_agent_icon(Some(fallback));
                 }
+                // 模型选择器里各 agent 的品牌图标：刷新分组，让新下载的 SVG 立即显示。
+                self.refresh_model_groups();
                 Task::none()
             }
             Message::CacheSaved(result) => {
@@ -875,6 +877,40 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// 聚合所有 agent 的模型分组快照（含品牌图标字节），供模型选择器按 agent 分组展示。
+    fn model_groups_snapshot(&self) -> Vec<acp_ui::UiModelGroup> {
+        let agent_ids: std::collections::HashMap<String, String> = self
+            .projection
+            .server_config()
+            .agents()
+            .iter()
+            .map(|descriptor| (descriptor.name.clone(), descriptor.agent_id.clone()))
+            .collect();
+        self.sessions
+            .agent_models
+            .iter()
+            .map(|(name, models)| acp_ui::UiModelGroup {
+                agent: name.clone(),
+                icon: Some(crate::thread_status::agent_button_icon(name)),
+                // 品牌 SVG：registry agent 已下载缓存时用真实图标，否则退回通用 glyph。
+                icon_svg: agent_ids
+                    .get(name)
+                    .filter(|id| !id.is_empty())
+                    .and_then(|id| crate::acp_registry_icon::cached_icon_bytes(id)),
+                models: models.clone(),
+            })
+            .collect()
+    }
+
+    /// 图标下载完成后刷新所有面板的模型分组，让选择器里新到的品牌图标立即显示。
+    fn refresh_model_groups(&mut self) {
+        let groups = self.model_groups_snapshot();
+        for panel in self.sessions.panels.values_mut() {
+            panel.set_model_groups(groups.clone());
+        }
+        self.sessions.fallback_panel.set_model_groups(groups);
+    }
+
     /// 能力探测结果：模型列表 + 每个模型专属的思考等级。
     fn apply_agent_capabilities(
         &mut self,
@@ -951,16 +987,7 @@ impl App {
             .collect();
         self.sessions.agent_models.insert(agent.clone(), models.clone());
         // 聚合所有 agent 的模型分组（对齐 t3code groupByProvider），菜单里按 agent 分组展示。
-        let model_groups: Vec<acp_ui::UiModelGroup> = self
-            .sessions
-            .agent_models
-            .iter()
-            .map(|(name, models)| acp_ui::UiModelGroup {
-                agent: name.clone(),
-                icon: Some(crate::thread_status::agent_button_icon(name)),
-                models: models.clone(),
-            })
-            .collect();
+        let model_groups = self.model_groups_snapshot();
         let favorites = self.ui_favorites();
         for (thread_id, panel) in self.sessions.panels.iter_mut() {
             panel.set_models(models.clone());

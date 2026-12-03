@@ -97,6 +97,8 @@ pub struct UiModel {
 pub struct UiModelGroup {
     pub agent: String,
     pub icon: Option<aa_icons::IconName>,
+    /// 真实品牌 SVG（ACP Registry 下载）；有值时优先于 `icon`。
+    pub icon_svg: Option<std::sync::Arc<Vec<u8>>>,
     pub models: Vec<UiModel>,
 }
 
@@ -445,34 +447,55 @@ impl ThreadPanel {
     /// 在这里预先算好。
     fn rebuild_picker(&mut self) {
         // 分栏：收藏 + 各 agent（没有分组时退化成当前 agent 一组）。
-        let groups: Vec<(String, Option<aa_icons::IconName>, Vec<UiModel>)> =
-            if self.model_groups.is_empty() {
-                self.agent_name
-                    .clone()
-                    .map(|agent| vec![(agent, self.agent_icon, self.models.clone())])
-                    .unwrap_or_default()
-            } else {
-                self.model_groups
-                    .iter()
-                    .map(|group| (group.agent.clone(), group.icon, group.models.clone()))
-                    .collect()
-            };
+        // (agent 名, 内嵌字形图标, 真实品牌 SVG, 该 agent 的模型)
+        let groups: Vec<(
+            String,
+            Option<aa_icons::IconName>,
+            Option<std::sync::Arc<Vec<u8>>>,
+            Vec<UiModel>,
+        )> = if self.model_groups.is_empty() {
+            self.agent_name
+                .clone()
+                .map(|agent| {
+                    vec![(
+                        agent,
+                        self.agent_icon,
+                        self.agent_icon_svg.clone(),
+                        self.models.clone(),
+                    )]
+                })
+                .unwrap_or_default()
+        } else {
+            self.model_groups
+                .iter()
+                .map(|group| {
+                    (
+                        group.agent.clone(),
+                        group.icon,
+                        group.icon_svg.clone(),
+                        group.models.clone(),
+                    )
+                })
+                .collect()
+        };
 
         let mut tabs = vec![ModelPickerTabItem {
             tab: ModelPickerTab::Favorites,
             label: "Favorites".to_owned(),
             icon: Some(aa_icons::IconName::StarFilled),
+            icon_svg: None,
         }];
-        for (agent, icon, _) in &groups {
+        for (agent, icon, icon_svg, _) in &groups {
             tabs.push(ModelPickerTabItem {
                 tab: ModelPickerTab::Agent(agent.clone()),
                 label: agent.clone(),
                 icon: *icon,
+                icon_svg: icon_svg.clone(),
             });
         }
 
         let mut rows = Vec::new();
-        for (agent, _, models) in &groups {
+        for (agent, icon, icon_svg, models) in &groups {
             let is_current = self.agent_name.as_deref() == Some(agent.as_str());
             // 收藏置顶（对齐 t3code sortProviderModelItems 的 groupFavorites）。
             for favorite_first in [true, false] {
@@ -495,6 +518,8 @@ impl ThreadPanel {
                         // value 是协议要求唯一的 id；name 可能重复（CodeBuddy
                         // 的 hy4flash-free / hy4flash 都叫 "Hy4 flash"）。
                         label: model.value.clone(),
+                        icon: *icon,
+                        icon_svg: icon_svg.clone(),
                         hint,
                         selected,
                         favorite: self.is_favorite(agent, &model.value),
@@ -1664,6 +1689,7 @@ mod bounds_tests {
         panel.set_model_groups(vec![UiModelGroup {
             agent: "opencode".to_owned(),
             icon: Some(aa_icons::IconName::AiOpenCode),
+            icon_svg: None,
             models: vec![UiModel {
                 value: "gpt-5".to_owned(),
                 name: "gpt-5".to_owned(),
@@ -1737,11 +1763,13 @@ mod bounds_tests {
             UiModelGroup {
                 agent: "opencode".to_owned(),
                 icon: None,
+                icon_svg: None,
                 models: vec![model("opencode-model")],
             },
             UiModelGroup {
                 agent: "codex".to_owned(),
                 icon: None,
+                icon_svg: None,
                 models: vec![model("codex-model")],
             },
         ]);
@@ -1806,11 +1834,13 @@ mod bounds_tests {
             UiModelGroup {
                 agent: "opencode".to_owned(),
                 icon: None,
+                icon_svg: None,
                 models: vec![model("gpt-5"), model("gpt-5-mini")],
             },
             UiModelGroup {
                 agent: "codex".to_owned(),
                 icon: None,
+                icon_svg: None,
                 models: vec![model("o3")],
             },
         ]);
