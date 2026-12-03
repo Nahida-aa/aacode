@@ -418,6 +418,7 @@ impl Sidebar for RightSidebar {
         theme: &'a AppTheme,
         button_layout: &'a WindowButtonLayout,
         map_window_control: Option<&'a dyn Fn(WindowControl) -> Self::Message>,
+        disable_tooltips: bool,
     ) -> Element<'a, Self::Message> {
         view(
             self,

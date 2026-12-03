@@ -44,6 +44,8 @@ pub trait Sidebar {
         theme: &'a AppTheme,
         button_layout: &'a aa_ui_iced::WindowButtonLayout,
         map_window_control: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> Self::Message>,
+        // 宿主浮层（如 Projects 菜单）打开时禁用 header 气泡，避免盖在浮层上。
+        disable_tooltips: bool,
     ) -> Element<'a, Self::Message>;
     fn width(&self) -> f32;
     fn set_width(&mut self, width: Option<f32>);
@@ -150,6 +152,7 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         map_right: impl Fn(R::Message) -> Message + 'a,
         map_left_controls: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> L::Message>,
         map_right_controls: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> R::Message>,
+        disable_tooltips: bool,
     ) -> SidebarViews<'a, Message>
     where
         L::Message: 'a,
@@ -158,7 +161,7 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         let left = if self.is_open(SidebarSide::Left) {
             let sidebar = self.left.as_ref().expect("is_open 已确认存在");
             let content = sidebar
-                .view(theme, button_layout, map_left_controls)
+                .view(theme, button_layout, map_left_controls, disable_tooltips)
                 .map(map_left);
             Some(
                 iced::widget::container(content)
@@ -172,7 +175,7 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         let right = if self.is_open(SidebarSide::Right) {
             let sidebar = self.right.as_ref().expect("is_open 已确认存在");
             let content = sidebar
-                .view(theme, button_layout, map_right_controls)
+                .view(theme, button_layout, map_right_controls, disable_tooltips)
                 .map(map_right);
             Some(
                 iced::widget::container(content)

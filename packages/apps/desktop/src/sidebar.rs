@@ -40,6 +40,12 @@ pub struct ThreadMetaView {
 impl ThreadMetaView {
     /// 标题只有一份数据源：metadata.title（对齐 t3code）。
     /// 草稿线程的 title 在构造 view 时由消息草稿派生后写入 metadata。
+    /// 是否有未发送的消息草稿（已有线程也可有；对齐 t3code `hasUnsentDraft`）。
+    pub fn has_unsent_draft(&self) -> bool {
+        !self.metadata.is_draft_thread()
+            && self.draft_text.as_deref().is_some_and(|text| !text.trim().is_empty())
+    }
+
     pub fn display_title(&self) -> String {
         if self.metadata.is_draft_thread() {
             return crate::projects::draft_label(self.draft_text.as_deref().unwrap_or(""));
@@ -170,6 +176,7 @@ pub fn view<'a, Message: Clone + 'a>(
     on_message: impl Fn(self::Message) -> Message + 'a,
     map_window_control: Option<&'a dyn Fn(WindowControl) -> Message>,
     button_layout: &WindowButtonLayout,
+    disable_tooltips: bool,
 ) -> Element<'a, Message> {
     let on_message: Rc<dyn Fn(self::Message) -> Message + 'a> = Rc::new(on_message);
     let colors = theme.colors();
@@ -196,8 +203,7 @@ pub fn view<'a, Message: Clone + 'a>(
         .into_element(theme),
     ];
     // Projects 按钮：只显示 Folder 图标（对齐 t3code 的项目范围选择器入口）。
-    let trailing = vec![aa_ui_iced::tooltip(
-        theme,
+    let trailing = vec![acp_ui::menu_trigger_tooltip(
         IconButton::new(
             aa_icons::IconName::Folder,
             Some(add_project(self::Message::AddProject)),
@@ -205,6 +211,8 @@ pub fn view<'a, Message: Clone + 'a>(
         .icon_size(IconSize::Small)
         .into_element(theme),
         "Projects",
+        disable_tooltips,
+        theme,
     )];
     let header = crate::sidebar_header::view(
         theme,
@@ -323,10 +331,22 @@ pub fn view<'a, Message: Clone + 'a>(
 
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
                 // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
+                let title_prefix: Option<Element<'_, Message>> = thread.has_unsent_draft().then(|| {
+                    Icon::new(aa_icons::IconName::File)
+                        .size(IconSize::XSmall)
+                        .color(colors.status.warning)
+                        .into_element::<Message>(theme)
+                });
                 let item = ThreadItem::new(theme, "")
                     .title(thread.display_title())
                     .top(top)
-                    .meta(meta)
+                    .meta(meta);
+                let item = if let Some(prefix) = title_prefix {
+                    item.title_prefix(prefix)
+                } else {
+                    item
+                };
+                let item = item
                     .padding(iced::Padding {
                         top: 4.0,
                         right: 10.0,
@@ -372,6 +392,7 @@ impl Sidebar for ThreadSidebar {
         theme: &'a AppTheme,
         button_layout: &'a WindowButtonLayout,
         map_window_control: Option<&'a dyn Fn(WindowControl) -> Self::Message>,
+        disable_tooltips: bool,
     ) -> Element<'a, Self::Message> {
         view(
             self,
@@ -379,6 +400,7 @@ impl Sidebar for ThreadSidebar {
             |message| message,
             map_window_control,
             button_layout,
+            disable_tooltips,
         )
     }
 
@@ -489,6 +511,7 @@ mod tests {
             |message| message,
             None,
             &WindowButtonLayout::linux_default(),
+            false,
         );
         let mut simulator = iced_test::simulator(element);
         let target = simulator

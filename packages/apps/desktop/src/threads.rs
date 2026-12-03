@@ -308,18 +308,26 @@ impl App {
                 self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::PromptEdit(action));
-                // 草稿标题跟输入实时同步：只更新那一行，不重建整个侧边栏。
-                if self.sessions.current.is_none() {
-                    let draft_id = self.workspace.left().and_then(|left| {
-                        left.groups().iter().flat_map(|g| g.threads.iter())
-                            .find(|view| view.metadata.is_draft_thread())
-                            .map(|view| view.metadata.thread_id.clone())
-                    });
-                    if let Some(id) = draft_id {
-                        let text = self.sessions.fallback_panel.draft_text();
-                        if let Some(left) = self.workspace.left_mut() {
-                            left.update_draft_text(&id, text);
-                        }
+                // 草稿文本跟输入实时同步：只更新那一行，不重建整个侧边栏。
+                // 新线程（草稿）用 fallback_panel；已有线程用当前 session 的 panel。
+                let current_id = self.sessions.current.clone();
+                let (sync_id, text) = match &current_id {
+                    Some(id) => (
+                        Some(id.clone()),
+                        self.sessions.panels.get(id).map(|panel| panel.draft_text()),
+                    ),
+                    None => {
+                        let draft_id = self.workspace.left().and_then(|left| {
+                            left.groups().iter().flat_map(|g| g.threads.iter())
+                                .find(|view| view.metadata.is_draft_thread())
+                                .map(|view| view.metadata.thread_id.clone())
+                        });
+                        (draft_id, Some(self.sessions.fallback_panel.draft_text()))
+                    }
+                };
+                if let (Some(id), Some(text)) = (sync_id, text) {
+                    if let Some(left) = self.workspace.left_mut() {
+                        left.update_draft_text(&id, text);
                     }
                 }
                 Task::none()

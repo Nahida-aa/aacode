@@ -266,7 +266,11 @@ impl App {
                         ThreadMetaView {
                             environment_id: self.connection.environment_id.clone().unwrap_or_default(),
                             metadata: session.clone(),
-                            draft_text: None,
+                            draft_text: self
+                                .sessions
+                                .panels
+                                .get(session.thread_id.as_str())
+                                .map(|panel| panel.draft_text()),
                             since,
                             server_label: self.connection.server_label.clone(),
                             server_machine: self.connection.server_machine.clone(),

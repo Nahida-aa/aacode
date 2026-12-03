@@ -799,6 +799,7 @@ impl App {
             move |message| Message::RightSidebar(window_id, message),
             Some(left_controls),
             Some(right_controls),
+            self.overlays.project_menu.is_some(),
         );
 
         // gpui 的 resize handle 是 sidebar 的 absolute child（不占布局空间）。

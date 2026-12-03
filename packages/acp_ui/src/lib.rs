@@ -21,12 +21,12 @@ use std::path::PathBuf;
 /// `PopoverMenu::trigger_with_tooltip` 的 `.when(!open, |t| t.tooltip(...))`
 /// （`ui/src/components/popover_menu.rs:211-213`）。
 /// 否则点击弹出菜单后光标仍在按钮上，CursorTooltip 状态仍是 Open，气泡会继续显示。
-fn menu_trigger_tooltip<'a>(
-    trigger: impl Into<Element<'a, Message>>,
+pub fn menu_trigger_tooltip<'a, M: Clone + 'a>(
+    trigger: impl Into<Element<'a, M>>,
     label: &'static str,
     menu_open: bool,
     theme: &'a AppTheme,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     let trigger = trigger.into();
     if menu_open {
         trigger
