@@ -274,7 +274,6 @@ impl App {
                             .unwrap_or_else(SystemTime::now);
                         ThreadMetadataView {
                             metadata: session.clone(),
-                            draft_text: None,
                             since,
                             server_label: self.connection.server_label.clone(),
                             server_machine: self.connection.server_machine.clone(),
@@ -302,7 +301,7 @@ impl App {
                                     session_id: None,
                                     agent_id: self.sessions.selected_agent.clone().unwrap_or_default(),
                                     cwd: project.path.clone(),
-                                    title: None,
+                                    title: Some(draft_label(&text)),
                                     updated_at: None,
                                     status: acp_types::ThreadStatus::Ready,
                                     status_started_at: None,
@@ -311,7 +310,6 @@ impl App {
                                     agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                                     parent: None,
                                 },
-                                draft_text: Some(text),
                                 since: SystemTime::now(),
                                 server_label: self.connection.server_label.clone(),
                                 server_machine: self.connection.server_machine.clone(),

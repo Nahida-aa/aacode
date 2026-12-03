@@ -25,9 +25,6 @@ use crate::thread_status::{self, ThreadStatus};
 pub struct ThreadMetadataView {
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
     pub metadata: acp_types::ThreadMetadata,
-    /// 消息草稿文本（用户输入框里未发送的内容，与「草稿线程」正交）：
-    /// 仅草稿线程需要它派生标题；真实线程的消息草稿不进侧边栏。
-    pub draft_text: Option<String>,
     /// 状态持续时间起点（从 metadata.status_started_at 解析）。
     pub since: SystemTime,
     /// 环境信息（server_label / machine）：不属于 thread 数据，来自连接。
@@ -36,12 +33,9 @@ pub struct ThreadMetadataView {
 }
 
 impl ThreadMetadataView {
-    /// 标题（对齐 t3code：server 下发一份 title，不另存派生字段）。
-    /// 真实线程取 metadata.title，草稿线程取消息草稿首行。
+    /// 标题只有一份数据源：metadata.title（对齐 t3code）。
+    /// 草稿线程的 title 在构造 view 时由消息草稿派生后写入 metadata。
     pub fn display_title(&self) -> String {
-        if self.metadata.is_draft_thread() {
-            return crate::projects::draft_label(self.draft_text.as_deref().unwrap_or(""));
-        }
         self.metadata
             .title
             .clone()
@@ -444,7 +438,6 @@ mod tests {
     fn test_view(id: &str, title: &str) -> ThreadMetadataView {
         ThreadMetadataView {
             metadata: test_metadata(id),
-            draft_text: Some(title.into()),
             since: SystemTime::now(),
             server_label: None,
             server_machine: None,
