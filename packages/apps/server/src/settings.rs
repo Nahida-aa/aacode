@@ -157,8 +157,8 @@ mod tests {
                 { "agent_id": "codex", "model": "o3", "options": [] }
               ],
               "agent_favorite_models": [
-                { "agent_id": "opencode", "model": "gpt-5" },
-                { "agent_id": "codex", "model": "o3" }
+                { "agent": "opencode", "model": "gpt-5" },
+                { "agent": "codex", "model": "o3" }
               ]
             }"#,
         )
@@ -203,7 +203,7 @@ mod tests {
         let (_dir, path) = temp_path();
         std::fs::write(
             &path,
-            "{\n  // agent 列表\n  \"agent_default_models\": [\n    { \"agent\": \"codex\", \"model\": \"o3\" }\n  ],\n  \"proxy\": \"\"\n}\n",
+            "{\n  // agent 列表\n  \"agent_default_models\": [\n    { \"agent_id\": \"codex\", \"model\": \"o3\" }\n  ],\n  \"proxy\": \"\"\n}\n",
         )
         .unwrap();
         save_favorites_at(

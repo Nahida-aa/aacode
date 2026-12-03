@@ -1650,6 +1650,8 @@ mod tests {
         use acp_types::{PermissionOptionInfo, PermissionPrompt};
 
         let (mut app, mut outgoing) = connect_test_server();
+        app.sessions.server_sessions.push(test_thread_meta("s1"));
+        app.sessions.panels.insert("s1".into(), acp_ui::ThreadPanel::new("s1"));
         let prompt = PermissionPrompt {
             title: "Run command?".into(),
             description: None,
@@ -1673,8 +1675,8 @@ mod tests {
             Some(threads::PendingRequest::Approval(_))
         ));
         assert_eq!(
-            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
-            Some(acp_types::ThreadStatus::Approval)
+            app.sessions.panels.get("s1").and_then(|p| p.activity()),
+            Some("Approval")
         );
         {
             let mut ui = iced_test::simulator(app.view(window::Id::unique()));
@@ -1687,8 +1689,9 @@ mod tests {
         }));
         assert!(app.sessions.pending.is_empty());
         assert_eq!(
-            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
-            Some(acp_types::ThreadStatus::Working)
+            app.sessions.panels.get("s1").and_then(|p| p.activity()),
+            Some("Working"),
+            "决策后继续工作"
         );
         assert!(matches!(
             outgoing.try_recv(),
@@ -1702,6 +1705,8 @@ mod tests {
         use acp_types::{ThreadEntry, ThreadState};
 
         let (mut app, _) = connect_test_server();
+        app.sessions.server_sessions.push(test_thread_meta("s1"));
+        app.sessions.panels.insert("s1".into(), acp_ui::ThreadPanel::new("s1"));
         let send = |app: &mut App, sequence: u64, entry: ThreadEntry| {
             let _ = app.update(Message::Connection(connection::Message::Event(
                 thread_item(
@@ -1717,8 +1722,8 @@ mod tests {
         };
         send(&mut app, 1, ThreadEntry::State(ThreadState::Running));
         assert_eq!(
-            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
-            Some(acp_types::ThreadStatus::Working)
+            app.sessions.panels.get("s1").and_then(|p| p.activity()),
+            Some("Working")
         );
         // 回合结束由 `ThreadState::Idle` 表达（v4 没有独立的回合结束事件）。
         send(
@@ -1727,8 +1732,8 @@ mod tests {
             ThreadEntry::State(ThreadState::Idle { stop_reason: None }),
         );
         assert_eq!(
-            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
-            Some(acp_types::ThreadStatus::Waiting)
+            app.sessions.panels.get("s1").and_then(|p| p.activity()),
+            Some("Waiting")
         );
     }
 
@@ -1736,6 +1741,7 @@ mod tests {
     #[test]
     fn thread_sequence_gap_resubscribes_with_cursor() {
         let (mut app, mut outgoing) = connected_app();
+        app.sessions.server_sessions.push(test_thread_meta("s1"));
         // 快照把游标对齐到 3。
         let _ = app.update(Message::Connection(connection::Message::Event(
             thread_item(
@@ -2055,6 +2061,23 @@ mod tests {
                 assert_eq!(model.as_deref(), Some("fake-model"), "草稿模型随 prompt 提交");
             }
             other => panic!("期望 Prompt，实际 {other:?}"),
+        }
+    }
+
+    fn test_thread_meta(id: &str) -> acp_types::ThreadMetadata {
+        acp_types::ThreadMetadata {
+            thread_id: id.into(),
+            project_id: "p1".into(),
+            session_id: None,
+            agent_id: "fake".into(),
+            cwd: "/tmp".into(),
+            title: None,
+            updated_at: None,
+            status: acp_types::ThreadStatus::Ready,
+            status_started_at: None,
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
         }
     }
 

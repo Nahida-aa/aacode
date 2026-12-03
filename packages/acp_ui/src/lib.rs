@@ -572,6 +572,11 @@ impl ThreadPanel {
         self.overflow_menu = None;
     }
 
+    /// 当前活动提示文案（测试与状态展示用）。
+    pub fn activity(&self) -> Option<&str> {
+        self.activity.as_deref()
+    }
+
     /// 更新运行状态与活动提示（Zed 右组 Send/Stop + activity label）。
     pub fn set_activity(&mut self, working: bool, activity: Option<String>) {
         self.working = working;
