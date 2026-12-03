@@ -1044,9 +1044,9 @@ mod tests {
         // 壳里的会话按 agent 报告的最近活跃时间排序（这里直接放两条）。
         let thread = |id: &str, updated_at: &str| acp_types::ThreadMetadata {
             thread_id: id.into(),
-            project_id: Some("p1".into()),
+            project_id: "p1".into(),
             session_id: None,
-            agent: "fake".into(),
+            agent_id: "fake".into(),
             cwd: "/tmp/aacode-p1".into(),
             title: None,
             updated_at: Some(updated_at.into()),
@@ -1185,9 +1185,9 @@ mod tests {
                 thread_id: "s1".into(),
                 thread: acp_types::ThreadMetadata {
                     thread_id: "s1".into(),
-                    project_id: Some("p1".into()),
+                    project_id: "p1".into(),
                     session_id: None,
-                    agent: "fake".into(),
+                    agent_id: "fake".into(),
                     cwd: "/tmp/aacode-p1".into(),
                     title: None,
                     updated_at: None,
@@ -1400,9 +1400,9 @@ mod tests {
         };
         let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadMetadata {
             thread_id: id.to_owned(),
-            project_id: Some(project.to_owned()),
+            project_id: project.to_owned(),
             session_id: None,
-            agent: "opencode".to_owned(),
+            agent_id: "opencode".to_owned(),
             cwd: path.to_string_lossy().into_owned(),
             title: None,
             updated_at: None,
@@ -1890,9 +1890,9 @@ mod tests {
         app.sessions.current = Some("s1".into());
         app.sessions.server_sessions = vec![acp_types::ThreadMetadata {
             thread_id: "s1".into(),
-            project_id: Some("p1".into()),
+            project_id: "p1".into(),
             session_id: Some(acp_types::V2SessionId::new("sess-1")),
-            agent: "fake".into(),
+            agent_id: "fake".into(),
             cwd: "/tmp/project".into(),
             title: None,
             updated_at: None,
@@ -1933,9 +1933,9 @@ mod tests {
                 thread_id: "s2".into(),
                 thread: acp_types::ThreadMetadata {
                     thread_id: "s2".into(),
-                    project_id: Some("p1".into()),
+                    project_id: "p1".into(),
                     session_id: None,
-                    agent: "other".into(),
+                    agent_id: "other".into(),
                     cwd: "/tmp/project".into(),
                     title: None,
                     updated_at: None,
@@ -1974,9 +1974,9 @@ mod tests {
         app.sessions.current = Some("s1".into());
         app.sessions.server_sessions = vec![acp_types::ThreadMetadata {
             thread_id: "s1".into(),
-            project_id: None,
+            project_id: "/tmp".into(),
             session_id: None,
-            agent: "fake".into(),
+            agent_id: "fake".into(),
             cwd: "/tmp/project".into(),
             title: None,
             updated_at: None,

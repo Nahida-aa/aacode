@@ -291,9 +291,9 @@ mod tests {
     fn thread(id: &str) -> ThreadShell {
         ThreadShell {
             thread_id: id.to_owned(),
-            project_id: None,
+            project_id: "/tmp".into(),
             session_id: None,
-            agent: "test".into(),
+            agent_id: "test".into(),
             cwd: "/tmp".into(),
             title: Some(id.to_owned()),
             updated_at: None,

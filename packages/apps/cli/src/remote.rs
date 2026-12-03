@@ -163,7 +163,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 // v4 只把新建/分叉的应答发给发起方，所以收到它就一定是自己发起的。
                                 let thread = &created.thread;
                                 eprintln!("已创建会话 {} ({} / {}){}",
-                                    thread.thread_id, thread.agent, thread.cwd,
+                                    thread.thread_id, thread.agent_id, thread.cwd,
                                     if thread.archived { " [归档]" } else { "" });
                                 // 线程表由壳流的 `thread.updated` 补齐，这里只管切过去。
                                 let thread_id = created.thread_id;
@@ -860,7 +860,7 @@ fn print_threads(sessions: Vec<&ThreadShell>) {
         eprintln!("活跃会话 ({}):", active.len());
         for item in &active {
             eprintln!("  {} — {} ({}) {} [{}]", item.thread_id,
-                item.title.as_deref().unwrap_or("(无标题)"), item.agent, item.cwd,
+                item.title.as_deref().unwrap_or("(无标题)"), item.agent_id, item.cwd,
                 connection_label(item.agent_connection));
         }
     }
@@ -868,7 +868,7 @@ fn print_threads(sessions: Vec<&ThreadShell>) {
         eprintln!("归档会话 ({}):", archived.len());
         for item in archived.iter().take(20) {
             eprintln!("  {} — {} ({}) {} [{}]", item.thread_id,
-                item.title.as_deref().unwrap_or("(无标题)"), item.agent, item.cwd,
+                item.title.as_deref().unwrap_or("(无标题)"), item.agent_id, item.cwd,
                 connection_label(item.agent_connection));
         }
         if archived.len() > 20 {

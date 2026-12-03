@@ -158,7 +158,7 @@ impl App {
             .server_sessions
             .iter()
             .filter(|thread| {
-                thread.project_id.as_deref() == Some(project_id.as_str()) && !thread.archived
+                thread.project_id == project_id && !thread.archived
             })
             .max_by(|left, right| left.updated_at.cmp(&right.updated_at))
             .map(|thread| thread.thread_id.clone());
@@ -258,7 +258,7 @@ impl App {
                     .sessions
                     .server_sessions
                     .iter()
-                    .filter(|session| session.project_id.as_deref() == Some(project.id.as_str()))
+                    .filter(|session| session.project_id == project.id)
                     .map(|session| {
                         let id = session.thread_id.as_str();
                         let mut info = ThreadInfo::new(
@@ -269,7 +269,7 @@ impl App {
                                 .clone()
                                 .unwrap_or_else(|| "New Thread".to_owned()),
                         );
-                        info.agent = session.agent.clone();
+                        info.agent = session.agent_id.clone();
                         info.connection = session.agent_connection;
                         info.server_label = self.connection.server_label.clone();
                         info.server_machine = self.connection.server_machine.clone();
@@ -370,9 +370,9 @@ mod tests {
         let thread = |id: &str, title: Option<&str>, parent: Option<acp_types::ParentThread>| {
             acp_types::ThreadMetadata {
                 thread_id: id.into(),
-                project_id: Some("p1".into()),
+                project_id: "p1".into(),
                 session_id: None,
-                agent: "fake".into(),
+                agent_id: "fake".into(),
                 cwd: "/tmp/p1".into(),
                 title: title.map(str::to_owned),
                 updated_at: None,

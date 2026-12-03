@@ -208,9 +208,9 @@ impl ThreadStore {
                 item.thread_id.clone(),
                 ThreadMetadata {
                     thread_id: item.thread_id,
-                    project_id: item.project_id,
+                    project_id: item.project_id.unwrap_or_default(),
                     session_id: item.agent_session_id.map(acp_types::V2SessionId::new),
-                    agent: item.agent,
+                    agent_id: item.agent,
                     cwd: item.cwd,
                     title: item.title,
                     updated_at: item.updated_at,
@@ -250,8 +250,8 @@ impl ThreadStore {
             .values()
             .map(|summary| StoredThread {
                 thread_id: summary.thread_id.clone(),
-                project_id: summary.project_id.clone(),
-                agent: summary.agent.clone(),
+                project_id: Some(summary.project_id.clone()),
+                agent: summary.agent_id.clone(),
                 agent_session_id: summary.session_id.as_ref().map(|id| id.to_string()),
                 cwd: summary.cwd.clone(),
                 title: summary.title.clone(),
@@ -286,7 +286,7 @@ impl ThreadStore {
             .cloned()
             .collect();
         for summary in &mut summaries {
-            summary.agent_connection = self.connections.status(&summary.agent);
+            summary.agent_connection = self.connections.status(&summary.agent_id);
         }
         // 活跃在前，归档在后；同组按内部 id 排，列表稳定。
         summaries.sort_by(|a, b| {
@@ -343,7 +343,7 @@ impl ThreadStore {
 
     pub fn summary(&self, id: &str) -> Option<ThreadMetadata> {
         let mut summary = self.meta.lock().expect("meta 锁被污染").get(id).cloned()?;
-        summary.agent_connection = self.connections.status(&summary.agent);
+        summary.agent_connection = self.connections.status(&summary.agent_id);
         Some(summary)
     }
 
@@ -368,7 +368,7 @@ impl ThreadStore {
         let status = self.connections.status(agent);
         let threads: Vec<ThreadMetadata> = {
             let meta = self.meta.lock().expect("meta 锁被污染");
-            meta.values().filter(|summary| summary.agent == agent).cloned().collect()
+            meta.values().filter(|summary| summary.agent_id == agent).cloned().collect()
         };
         for mut thread in threads {
             thread.agent_connection = status;
@@ -393,9 +393,9 @@ impl ThreadStore {
         let id = self.next_id();
         self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
-            project_id: Some(project_id.to_owned()),
+            project_id: project_id.to_owned(),
             session_id: None,
-            agent: agent.to_owned(),
+            agent_id: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title: None,
             updated_at: None,
@@ -428,7 +428,7 @@ impl ThreadStore {
             thread_id: id.clone(),
             project_id: parent.project_id.clone(),
             session_id: None,
-            agent: agent.to_owned(),
+            agent_id: agent.to_owned(),
             cwd: parent.cwd.clone(),
             title: parent.title.as_ref().map(|title| format!("{title} fork")),
             updated_at: None,
@@ -465,7 +465,7 @@ impl ThreadStore {
             thread_id: id.clone(),
             project_id: parent.project_id,
             session_id: None,
-            agent: agent.to_owned(),
+            agent_id: agent.to_owned(),
             cwd: parent.cwd,
             title: parent.title.as_ref().map(|title| format!("{title} → {agent}")),
             updated_at: None,
@@ -524,9 +524,9 @@ impl ThreadStore {
         self.imported.lock().expect("imported 锁被污染").insert(key, id.clone());
         self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
-            project_id: Some(project_id.to_owned()),
+            project_id: project_id.to_owned(),
             session_id: Some(acp_types::V2SessionId::new(agent_session_id)),
-            agent: agent.to_owned(),
+            agent_id: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title,
             updated_at,
@@ -573,7 +573,7 @@ impl ThreadStore {
             let model = self.models.lock().expect("model 锁被污染").get(id).cloned();
             (summary, model)
         };
-        let agent = summary.agent.clone();
+        let agent = summary.agent_id.clone();
         let spec = match self.agents.spec(&agent) {
             Ok(spec) => spec,
             Err(error) => {
@@ -839,7 +839,7 @@ impl ThreadStore {
     /// 移除线程：关掉会话、丢元数据；agent 进程留在连接池里由别的线程继续用。
     pub async fn remove(&self, id: &str) {
         let session = self.sessions.lock().await.remove(id);
-        let agent = self.meta.lock().expect("meta 锁被污染").get(id).map(|summary| summary.agent.clone());
+        let agent = self.meta.lock().expect("meta 锁被污染").get(id).map(|summary| summary.agent_id.clone());
         if let Some(session) = session {
             // 先关 agent 侧会话，再丢句柄：句柄一丢输入通道就关，会话循环随之退出并收尾。
             session.session.close().await;

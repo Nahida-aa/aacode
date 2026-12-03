@@ -790,7 +790,7 @@ impl App {
             .sessions
             .server_sessions
             .iter()
-            .map(|thread| (thread.thread_id.clone(), thread.agent.clone()))
+            .map(|thread| (thread.thread_id.clone(), thread.agent_id.clone()))
             .collect();
         for (thread_id, panel) in self.sessions.panels.iter_mut() {
             let default = thread_agents
@@ -947,7 +947,7 @@ impl App {
             .sessions
             .server_sessions
             .iter()
-            .map(|thread| (thread.thread_id.clone(), thread.agent.clone()))
+            .map(|thread| (thread.thread_id.clone(), thread.agent_id.clone()))
             .collect();
         self.sessions.agent_models.insert(agent.clone(), models.clone());
         // 聚合所有 agent 的模型分组（对齐 t3code groupByProvider），菜单里按 agent 分组展示。
@@ -1177,9 +1177,7 @@ impl App {
         else {
             return Task::none();
         };
-        let Some(project_id) = thread.project_id.clone() else {
-            return Task::none();
-        };
+        let project_id = thread.project_id.clone();
         // 项目没登记（例如导入的会话所属项目已被删）就退回线程自己的 cwd。
         let path = self
             .projects

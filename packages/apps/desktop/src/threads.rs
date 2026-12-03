@@ -203,7 +203,7 @@ impl App {
                     .iter()
                     .find(|thread| &thread.thread_id == id)
             })
-            .map(|thread| thread.agent.clone());
+            .map(|thread| thread.agent_id.clone());
         let cross_agent = pending_agent
             .as_deref()
             .is_some_and(|target| current_agent.as_deref() != Some(target));

@@ -209,11 +209,12 @@ pub struct ParentThread {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThreadMetadata {
     pub thread_id: String,
-    /// 所属项目（命名后的工作目录）。
-    pub project_id: Option<String>,
-    /// agent 的 session id（ACP 原生类型）；`None` = 草稿态（还没连过 agent）。
+    /// 所属项目（命名后的工作目录）。每个线程必有项目（导入/空窗口人为构造除外）。
+    pub project_id: String,
+    /// agent（provider 实例）的 session id（ACP 原生类型）；`None` = 草稿态。
     pub session_id: Option<acp::SessionId>,
-    pub agent: String,
+    /// provider 实例 id（对外叫 agent_id，与 DefaultModel.agent_id 一致）。
+    pub agent_id: String,
     pub cwd: String,
     pub title: Option<String>,
     /// agent 报告的最近活跃时间（RFC3339），用于 Zed 式相对时间显示。
