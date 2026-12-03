@@ -205,8 +205,14 @@ pub struct ParentThread {
 }
 
 impl ThreadMetadata {
-    /// 是否处于 draft 态（还没连上 agent session）。
-    /// 对齐 Zed `ThreadMetadata::is_draft()`；用 `is_draft_thread` 避免与消息草稿混淆。
+    /// 是否为「草稿线程」（还没连上 agent session 的新线程，`session_id == None`）。
+    ///
+    /// 注意与「消息草稿」区分，两者是正交概念：
+    /// - 草稿线程：线程级属性（session_id 为空），由 ThreadMetadata 表达；
+    /// - 消息草稿：用户输入框里还没发送的文本，属于 ThreadPanel，任何线程都可能有。
+    ///   草稿线程可以没有输入，真实线程也可以有未发送的消息草稿。
+    ///
+    /// 对齐 Zed `ThreadMetadata::is_draft()`；用 `is_draft_thread` 命名避免混淆。
     pub fn is_draft_thread(&self) -> bool {
         self.session_id.is_none()
     }
