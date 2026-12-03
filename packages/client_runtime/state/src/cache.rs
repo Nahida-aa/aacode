@@ -341,7 +341,7 @@ mod tests {
                 title: "项目".into(),
                 created_at: "0".into(),
                 repository: None,
-                favicon_path: None,
+                favicon_data: None,
             opened: true,
             }],
             threads: Vec::new(),

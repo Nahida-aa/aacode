@@ -613,7 +613,7 @@ mod tests {
                 title: id.to_uppercase(),
                 created_at: "0".into(),
                 repository: None,
-                favicon_path: None,
+                favicon_data: None,
             opened: true,
             });
         }

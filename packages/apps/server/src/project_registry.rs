@@ -116,7 +116,7 @@ impl ProjectRegistry {
             created_at: now(),
             // 仓库摘要只在推送前临时探测，不进持久化数据。
             repository: None,
-            favicon_path: None,
+            favicon_data: None,
             // 新登记的项目默认就在侧边栏里。
             opened: true,
         };

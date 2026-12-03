@@ -63,7 +63,7 @@ pub struct ProjectGroupInfo {
     pub id: String,
     pub title: String,
     /// server 探测到的项目 favicon 路径（缺失时渲染 Folder 图标）。
-    pub favicon_path: Option<String>,
+    pub favicon_data: Option<String>,
     pub threads: Vec<ThreadMetaView>,
     /// 当前选中的项目：标题用主文字色，否则用 muted（与 Zed 一致）。
     pub active: bool,
@@ -171,6 +171,50 @@ pub enum Message {
     DragWindow,
 }
 
+
+/// 项目 monogram：对齐 t3code `projectMonogram`（两字母，汉字等单字形脚本取一个）。
+fn project_monogram(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return "PR".to_owned();
+    }
+    let chars: Vec<char> = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    if chars.is_empty() {
+        return "PR".to_owned();
+    }
+    let first = chars[0].to_uppercase().next().unwrap_or(chars[0]);
+    // 汉字/日文/韩文取单字
+    if first >= '\u{4e00}' && first <= '\u{9fff}' {
+        return first.to_string();
+    }
+    let second = chars
+        .iter()
+        .skip(1)
+        .find(|c| c.is_numeric())
+        .or_else(|| chars.get(1))
+        .copied()
+        .unwrap_or(first);
+    format!("{}{}", first, second.to_uppercase().next().unwrap_or(second))
+}
+
+/// 项目图标颜色（对齐 t3code projectColor：名字 hash 取色）。
+fn project_color(name: &str) -> iced::Color {
+    const COLORS: &[(u8, u8, u8)] = &[
+        (59, 130, 246),  // blue
+        (16, 185, 129),  // green
+        (245, 158, 11),  // amber
+        (239, 68, 68),   // red
+        (168, 85, 247),  // purple
+        (20, 184, 166),  // teal
+    ];
+    let mut index = 0u32;
+    for ch in name.to_lowercase().chars() {
+        index = (index.wrapping_mul(31).wrapping_add(ch as u32)) % COLORS.len() as u32;
+    }
+    let (r, g, b) = COLORS[index as usize];
+    iced::Color::from_rgb8(r, g, b)
+}
+
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。
 pub fn view<'a, Message: Clone + 'a>(
     state: &'a ThreadSidebar,
@@ -260,17 +304,41 @@ pub fn view<'a, Message: Clone + 'a>(
 
                 // t3code 默认 3 行布局（threadRowLayout.ts:79）：
                 // top = 项目图标 + 项目名 + Fill + 时间/状态；middle = title；bottom = 环境 + agent。
-                let project_icon: Element<'_, Message> = match &group.favicon_path {
-                    Some(path) => iced::widget::image::Image::new(
-                        iced::widget::image::Handle::from_path(path),
-                    )
-                    .width(12)
-                    .height(12)
-                    .boxed(),
-                    None => Icon::new(aa_icons::IconName::Folder)
-                        .size(IconSize::XSmall)
-                        .color(colors.icon_muted)
-                        .into_element::<Message>(theme),
+                let project_icon: Element<'_, Message> = {
+                    use base64::Engine as _;
+                    let decoded = group.favicon_data.as_deref().and_then(|data| {
+                        base64::engine::general_purpose::STANDARD.decode(data).ok()
+                    });
+                    match decoded {
+                        Some(bytes) => iced::widget::image::Image::new(
+                            iced::widget::image::Handle::from_bytes(bytes),
+                        )
+                        .width(12)
+                        .height(12)
+                        .boxed(),
+                        None => {
+                            // t3code fallback：项目名 2 字母 monogram + 名字 hash 取色。
+                            let monogram = project_monogram(&group.title);
+                            let color = project_color(&group.title);
+                            container(text(monogram).size(9).color(color))
+                                .width(12)
+                                .height(12)
+                                .align_x(iced::alignment::Horizontal::Center)
+                                .align_y(iced::alignment::Vertical::Center)
+                                .style(move |_| container::Style {
+                                    background: Some(iced::Background::Color(iced::Color {
+                                        a: 0.18,
+                                        ..color
+                                    })),
+                                    border: iced::Border {
+                                        radius: 3.0.into(),
+                                        ..Default::default()
+                                    },
+                                    ..Default::default()
+                                })
+                                .boxed()
+                        }
+                    }
                 };
                 let mut top_row = row![]
                     .spacing(4)
@@ -469,7 +537,7 @@ mod tests {
         sidebar.set_groups(vec![ProjectGroupInfo {
             id: "p".into(),
             title: "Project".into(),
-            favicon_path: None,
+            favicon_data: None,
             threads: vec![
                 test_view("a", "First"),
                 test_view("b", "Second"),

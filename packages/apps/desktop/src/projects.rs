@@ -318,7 +318,7 @@ impl App {
                 ProjectGroupInfo {
                     id: project.id.clone(),
                     title: project.title.clone(),
-                    favicon_path: project.favicon_path.clone(),
+                    favicon_data: project.favicon_data.clone(),
                     threads,
                     active: self.projects.current.as_deref() == Some(project.id.as_str()),
                 }

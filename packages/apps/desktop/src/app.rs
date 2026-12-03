@@ -1015,7 +1015,7 @@ mod tests {
             title: "p1".into(),
             created_at: "0".into(),
             repository: None,
-            favicon_path: None,
+            favicon_data: None,
             // 已从侧边栏移除。
             opened: false,
         };
@@ -1438,7 +1438,7 @@ mod tests {
             title: id.to_owned(),
             created_at: "0".into(),
             repository: None,
-            favicon_path: None,
+            favicon_data: None,
             opened: true,
         };
         let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadMeta {

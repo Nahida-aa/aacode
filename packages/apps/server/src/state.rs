@@ -55,15 +55,17 @@ pub(crate) fn publish_shell(state: &ServerState, event: ShellEvent) {
 pub(crate) async fn publish_project(state: &ServerState, project: Project) {
     let mut project = project;
     project.repository = repository_summary(Path::new(&project.path)).await;
-    // 探测项目根目录的 favicon（对齐 t3code 的 project.faviconPath）。
-    if project.favicon_path.is_none() {
-        project.favicon_path = detect_project_favicon(Path::new(&project.path));
+    // 探测项目根目录的 favicon 并随 shell 下发字节（对齐 t3code：
+    // 图标在环境所在机器上，SSH 下客户端读不到路径，必须 server 读后下发）。
+    if project.favicon_data.is_none() {
+        project.favicon_data = detect_project_favicon_data(Path::new(&project.path));
     }
     publish_shell(state, ShellEvent::ProjectUpdated { project });
 }
 
-/// 常见 favicon 文件名，按优先级探测项目根目录。
-fn detect_project_favicon(root: &Path) -> Option<String> {
+/// 常见 favicon 文件名，按优先级探测项目根目录并读成 base64。
+fn detect_project_favicon_data(root: &Path) -> Option<String> {
+    use base64::Engine as _;
     const CANDIDATES: &[&str] = &[
         "favicon.png",
         "favicon.svg",
@@ -71,11 +73,12 @@ fn detect_project_favicon(root: &Path) -> Option<String> {
         ".t3/favicon.png",
         ".t3/favicon.svg",
     ];
-    CANDIDATES
+    let path = CANDIDATES
         .iter()
         .map(|name| root.join(name))
-        .find(|path| path.is_file())
-        .map(|path| path.to_string_lossy().into_owned())
+        .find(|path| path.is_file())?;
+    let bytes = std::fs::read(path).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 /// 线程壳变更（新建 / 导入 / 元信息改动）。

@@ -1338,7 +1338,7 @@ pub(crate) fn test_project(
             current_branch: branch.to_owned(),
             is_linked_worktree: false,
         }),
-        favicon_path: None,
+        favicon_data: None,
         opened: true,
     }
 }
@@ -1499,7 +1499,7 @@ mod tests {
             title: "标题".into(),
             created_at: "0".into(),
             repository,
-            favicon_path: None,
+            favicon_data: None,
             opened: true,
         };
         let repo = |root: &str, linked: bool| {

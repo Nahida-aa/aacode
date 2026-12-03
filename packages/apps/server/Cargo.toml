@@ -7,6 +7,7 @@ edition = "2024"
 # 对外 WebSocket + 配对码。不依赖 iced。
 
 [dependencies]
+base64 = "0.22"
 acp_runtime.workspace = true
 acp_types.workspace = true
 aacode_agents.workspace = true
