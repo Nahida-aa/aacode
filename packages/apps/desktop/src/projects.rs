@@ -302,12 +302,7 @@ impl App {
                             Some(crate::threads::PendingRequest::Input(_)) => {
                                 crate::thread_status::ThreadStatus::Input
                             }
-                            None => self
-                                .sessions
-                                .statuses
-                                .get(id)
-                                .copied()
-                                .unwrap_or(crate::thread_status::ThreadStatus::Ready),
+                            None => crate::thread_status::ThreadStatus::from(session.status),
                         };
                         if let Some(since) = self.sessions.since.get(id) {
                             info.since = *since;
@@ -377,7 +372,8 @@ mod tests {
                 title: title.map(str::to_owned),
                 updated_at: None,
                 archived: false,
-                agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+                status: acp_types::ThreadStatus::default(),
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                 parent,
             }
         };

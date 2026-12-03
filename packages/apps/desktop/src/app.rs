@@ -1051,6 +1051,7 @@ mod tests {
             title: None,
             updated_at: Some(updated_at.into()),
             archived: false,
+            status: acp_types::ThreadStatus::default(),
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         };
@@ -1192,7 +1193,8 @@ mod tests {
                     title: None,
                     updated_at: None,
                     archived: false,
-                    agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+                    status: acp_types::ThreadStatus::default(),
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                     parent: None,
                 },
             }),
@@ -1407,6 +1409,7 @@ mod tests {
             title: None,
             updated_at: None,
             archived: false,
+            status: acp_types::ThreadStatus::default(),
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         };
@@ -1633,8 +1636,8 @@ mod tests {
             Some(threads::PendingRequest::Approval(_))
         ));
         assert_eq!(
-            app.sessions.statuses.get("s1"),
-            Some(&crate::thread_status::ThreadStatus::Approval)
+            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
+            Some(acp_types::ThreadStatus::Approval)
         );
         {
             let mut ui = iced_test::simulator(app.view(window::Id::unique()));
@@ -1647,8 +1650,8 @@ mod tests {
         }));
         assert!(app.sessions.pending.is_empty());
         assert_eq!(
-            app.sessions.statuses.get("s1"),
-            Some(&crate::thread_status::ThreadStatus::Working)
+            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
+            Some(acp_types::ThreadStatus::Working)
         );
         assert!(matches!(
             outgoing.try_recv(),
@@ -1677,8 +1680,8 @@ mod tests {
         };
         send(&mut app, 1, ThreadEntry::State(ThreadState::Running));
         assert_eq!(
-            app.sessions.statuses.get("s1"),
-            Some(&crate::thread_status::ThreadStatus::Working)
+            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
+            Some(acp_types::ThreadStatus::Working)
         );
         // 回合结束由 `ThreadState::Idle` 表达（v4 没有独立的回合结束事件）。
         send(
@@ -1687,8 +1690,8 @@ mod tests {
             ThreadEntry::State(ThreadState::Idle { stop_reason: None }),
         );
         assert_eq!(
-            app.sessions.statuses.get("s1"),
-            Some(&crate::thread_status::ThreadStatus::Waiting)
+            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
+            Some(acp_types::ThreadStatus::Waiting)
         );
     }
 
@@ -1735,8 +1738,8 @@ mod tests {
             )) if thread_id == "s1"
         ));
         assert_eq!(
-            app.sessions.statuses.get("s1"),
-            None,
+            app.sessions.server_sessions.iter().find(|t| t.thread_id == "s1").map(|t| t.status),
+            Some(acp_types::ThreadStatus::Ready),
             "缺口事件不该被应用"
         );
     }
@@ -1897,6 +1900,7 @@ mod tests {
             title: None,
             updated_at: None,
             archived: false,
+            status: acp_types::ThreadStatus::default(),
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }];
@@ -1940,7 +1944,8 @@ mod tests {
                     title: None,
                     updated_at: None,
                     archived: false,
-                    agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+                    status: acp_types::ThreadStatus::default(),
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                     parent: None,
                 },
             }),
@@ -1981,6 +1986,7 @@ mod tests {
             title: None,
             updated_at: None,
             archived: false,
+            status: acp_types::ThreadStatus::default(),
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }];

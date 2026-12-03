@@ -204,6 +204,23 @@ pub struct ParentThread {
     pub relation: ThreadRelation,
 }
 
+/// 线程工作态（对齐 t3code `SidebarThreadStatus` / Zed 线程状态）。
+/// 由 server 根据 ACP 事件维护并随 `ThreadMetadata` 下发，客户端只渲染。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadStatus {
+    Approval,
+    Input,
+    Request,
+    Preparing,
+    Working,
+    Waiting,
+    Failed,
+    Limited,
+    #[default]
+    Ready,
+}
+
 /// 会话摘要：client 列会话/切换会话用的元信息。
 /// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -220,6 +237,9 @@ pub struct ThreadMetadata {
     /// agent 报告的最近活跃时间（RFC3339），用于 Zed 式相对时间显示。
     pub updated_at: Option<String>,
     pub archived: bool,
+    /// 线程工作态（服务端根据 ACP 事件维护并下发）。
+    #[serde(default)]
+    pub status: ThreadStatus,
     /// 该线程与 agent 进程的连接状态（服务端维护，客户端只读）。
     pub agent_connection: AgentConnectionStatus,
     /// 父线程（fork / handoff 的来源）；独立新建的线程为 `None`。

@@ -1281,7 +1281,6 @@ impl App {
     fn forget_thread(&mut self, thread_id: &str) {
         self.sessions.panels.remove(thread_id);
         self.sessions.pending.remove(thread_id);
-        self.sessions.statuses.remove(thread_id);
         self.sessions.since.remove(thread_id);
         self.sessions.config_options.remove(thread_id);
         self.projection.forget_thread(thread_id);

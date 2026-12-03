@@ -38,7 +38,7 @@ pub use agent_info::{
     NewSessionResponse, AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
     ModelSelect,
     DistributionPreference, ImportedThread, ImportSelection, ParentThread, ThreadRelation,
-    ThreadMetadata,
+    ThreadMetadata, ThreadStatus,
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,

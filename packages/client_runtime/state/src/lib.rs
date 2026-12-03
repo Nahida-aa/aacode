@@ -298,6 +298,7 @@ mod tests {
             title: Some(id.to_owned()),
             updated_at: None,
             archived: false,
+            status: acp_types::ThreadStatus::default(),
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }

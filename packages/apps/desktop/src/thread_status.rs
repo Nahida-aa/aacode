@@ -30,6 +30,38 @@ pub enum ThreadStatus {
     Ready,
 }
 
+impl From<ThreadStatus> for acp_types::ThreadStatus {
+    fn from(status: ThreadStatus) -> Self {
+        match status {
+            ThreadStatus::Approval => Self::Approval,
+            ThreadStatus::Input => Self::Input,
+            ThreadStatus::Request => Self::Request,
+            ThreadStatus::Preparing => Self::Preparing,
+            ThreadStatus::Working => Self::Working,
+            ThreadStatus::Waiting => Self::Waiting,
+            ThreadStatus::Failed => Self::Failed,
+            ThreadStatus::Limited => Self::Limited,
+            ThreadStatus::Ready => Self::Ready,
+        }
+    }
+}
+
+impl From<acp_types::ThreadStatus> for ThreadStatus {
+    fn from(status: acp_types::ThreadStatus) -> Self {
+        match status {
+            acp_types::ThreadStatus::Approval => Self::Approval,
+            acp_types::ThreadStatus::Input => Self::Input,
+            acp_types::ThreadStatus::Request => Self::Request,
+            acp_types::ThreadStatus::Preparing => Self::Preparing,
+            acp_types::ThreadStatus::Working => Self::Working,
+            acp_types::ThreadStatus::Waiting => Self::Waiting,
+            acp_types::ThreadStatus::Failed => Self::Failed,
+            acp_types::ThreadStatus::Limited => Self::Limited,
+            acp_types::ThreadStatus::Ready => Self::Ready,
+        }
+    }
+}
+
 impl ThreadStatus {
     /// 列表上显示的文案（对齐 t3code 的 UI 源串）。
     pub fn label(self) -> &'static str {

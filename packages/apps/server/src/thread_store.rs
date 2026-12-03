@@ -214,6 +214,7 @@ impl ThreadStore {
                     cwd: item.cwd,
                     title: item.title,
                     updated_at: item.updated_at,
+                    status: acp_types::ThreadStatus::default(),
                     archived: item.archived,
                     agent_connection: AgentConnectionStatus::Disconnected,
                     parent: item.parent,
@@ -334,6 +335,23 @@ impl ThreadStore {
         let mut thread = thread.lock().expect("thread 锁被污染");
         let sequence = thread.next_revision();
         let event = event();
+        // 工作态随事件更新并落进 ThreadMetadata（对齐 t3code 服务端维护状态）。
+        let next_status = match &event {
+            ThreadEvent::PermissionRequested { .. } => Some(acp_types::ThreadStatus::Approval),
+            ThreadEvent::ElicitationRequested { .. } => Some(acp_types::ThreadStatus::Input),
+            ThreadEvent::ThreadEnded { reason } => Some(if reason.is_some() {
+                acp_types::ThreadStatus::Failed
+            } else {
+                acp_types::ThreadStatus::Ready
+            }),
+            ThreadEvent::Entries { .. } => Some(acp_types::ThreadStatus::Working),
+            _ => None,
+        };
+        if let Some(status) = next_status {
+            if let Some(meta) = self.meta.lock().expect("meta 锁被污染").get_mut(id) {
+                meta.status = status;
+            }
+        }
         self.log.append_thread(id, sequence, event.clone());
         self.hub.publish_thread(
             id,
@@ -399,6 +417,7 @@ impl ThreadStore {
             cwd: cwd.to_string_lossy().into_owned(),
             title: None,
             updated_at: None,
+            status: acp_types::ThreadStatus::Working,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: None,
@@ -432,6 +451,7 @@ impl ThreadStore {
             cwd: parent.cwd.clone(),
             title: parent.title.as_ref().map(|title| format!("{title} fork")),
             updated_at: None,
+            status: acp_types::ThreadStatus::Working,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
@@ -469,6 +489,7 @@ impl ThreadStore {
             cwd: parent.cwd,
             title: parent.title.as_ref().map(|title| format!("{title} → {agent}")),
             updated_at: None,
+            status: acp_types::ThreadStatus::Working,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
@@ -530,6 +551,7 @@ impl ThreadStore {
             cwd: cwd.to_string_lossy().into_owned(),
             title,
             updated_at,
+            status: acp_types::ThreadStatus::Ready,
             // 导入的会话直接进活跃列表：用户是主动把它们拉进来的，藏进归档看不见。
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,

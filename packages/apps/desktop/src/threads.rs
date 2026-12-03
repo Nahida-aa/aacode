@@ -37,8 +37,6 @@ pub struct Threads {
     pub fallback_panel: acp_ui::ThreadPanel,
     /// 当前打开的会话。
     pub current: Option<String>,
-    /// 每个会话的 UI 状态（由 ACP 事件推导，对齐 t3code）。
-    pub statuses: HashMap<String, ThreadStatus>,
     /// 状态开始时间，用来画 working / waiting 的持续时间。
     pub since: HashMap<String, SystemTime>,
     /// 等用户决策的请求：有值就显示 Approval / Input，处理完才发回 server。
@@ -65,7 +63,6 @@ impl Default for Threads {
             panels: HashMap::new(),
             fallback_panel: acp_ui::ThreadPanel::new("none"),
             current: None,
-            statuses: HashMap::new(),
             since: HashMap::new(),
             pending: HashMap::new(),
             pending_continue_text: None,
@@ -518,7 +515,15 @@ impl App {
             };
             panel.set_activity(working, activity);
         }
-        self.sessions.statuses.insert(thread_id, status);
+        // 工作态镜像到线程元数据（server 是权威源，这里即时响应本地事件）。
+        if let Some(meta) = self
+            .sessions
+            .server_sessions
+            .iter_mut()
+            .find(|thread| thread.thread_id == thread_id)
+        {
+            meta.status = acp_types::ThreadStatus::from(status);
+        }
         self.rebuild_thread_groups();
     }
 }
