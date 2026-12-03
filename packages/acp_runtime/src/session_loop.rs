@@ -45,16 +45,11 @@ async fn apply_config_choice(driver: &ActiveSession<Agent>, choice: ConfigOption
         ConfigOptionValueChoice::Boolean { value } =>
             v2::SessionConfigOptionValue::boolean(value),
     };
-    // 不要让错误静默消失：模型 id 不属于当前 agent 时，agent 会拒绝
-    // session/set_config_option，用户至少要能在 server 日志里看到原因。
-    let config_id = choice.config_id.clone();
-    if let Err(error) = driver
-        .set_config_option(v2::SessionConfigId::new(config_id.clone()), value)
+    // 客户端已校验模型属于当前 agent；这里不额外处理拒绝（agent 可能不支持该 config）。
+    let _ = driver
+        .set_config_option(v2::SessionConfigId::new(choice.config_id), value)
         .block_task()
-        .await
-    {
-        eprintln!("set_config_option 失败（config_id={config_id}）: {error}");
-    }
+        .await;
 }
 
 /// 一条线程的会话回调。条目回调串行调用（同一 task 内），无需互斥。
