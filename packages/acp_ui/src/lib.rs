@@ -405,6 +405,27 @@ impl ThreadPanel {
         self.rebuild_picker();
     }
 
+    /// 模型按钮左侧应显示的图标（品牌 SVG 优先，其次内嵌 IconName）。
+    ///
+    /// 跟随「有效 agent」：在 picker 里选了**别的 agent 的模型**时（跨 agent 草稿，
+    /// `pending_agent` ≠ 当前 agent），按钮应显示那个 agent 的图标，而不是当前面板
+    /// agent 的——否则切换模型后按钮图标不跟着变。`pending_agent` 等于当前 agent 或
+    /// 为空时，就用面板自己的 `agent_icon` / `agent_icon_svg`。
+    fn button_agent_icon(&self) -> (Option<std::sync::Arc<Vec<u8>>>, Option<aa_icons::IconName>) {
+        let pending = self
+            .pending_agent
+            .as_deref()
+            .filter(|pending| Some(*pending) != self.agent_name.as_deref());
+        if let Some(group) = pending.and_then(|agent| {
+            self.model_groups
+                .iter()
+                .find(|group| group.agent == agent)
+        }) {
+            return (group.icon_svg.clone(), group.icon);
+        }
+        (self.agent_icon_svg.clone(), self.agent_icon)
+    }
+
     /// 设置 ACP Registry 品牌图标的本地 SVG 路径；Some 时优先于 agent_icon。
     /// 读入字节缓存（渲染每帧复用），读到就存，读失败按 None 处理。
     pub fn set_agent_icon_svg(&mut self, path: Option<PathBuf>) {
@@ -1345,8 +1366,7 @@ impl ThreadPanel {
             .selected_model_id
             .clone()
             .unwrap_or_else(|| self.model.clone());
-        let agent_icon_svg = self.agent_icon_svg.clone();
-        let agent_icon = self.agent_icon;
+        let (agent_icon_svg, agent_icon) = self.button_agent_icon();
         let model_view = self.model_selector.view(
             || {
                 let button = Button::new(model_label, Some(Message::ToggleModelMenu));
@@ -1818,6 +1838,67 @@ mod bounds_tests {
         assert_eq!(
             panel.take_pending_model().as_deref(),
             Some("opencode-model")
+        );
+    }
+
+    /// 模型按钮左侧图标跟随「有效 agent」：跨 agent 选模型后按钮应显示那个 agent
+    /// 的图标，而不是当前面板 agent 的——否则切换模型后按钮图标不跟着变。
+    #[test]
+    fn model_button_icon_follows_cross_agent_selection() {
+        let mut panel = ThreadPanel::new("test");
+        let model = |name: &str| UiModel {
+            value: name.to_owned(),
+            name: name.to_owned(),
+            current: false,
+            thought_levels: Vec::new(),
+            default_thought_level: None,
+            description: None,
+            meta: None,
+        };
+        panel.set_agent_name(Some("opencode".to_owned()));
+        panel.set_agent_icon(Some(aa_icons::IconName::AiOpenCode));
+        // 两个 agent 各带一个可区分的图标（这里用内嵌 IconName，不涉及 SVG）。
+        panel.set_model_groups(vec![
+            UiModelGroup {
+                agent: "opencode".to_owned(),
+                icon: Some(aa_icons::IconName::AiOpenCode),
+                icon_svg: None,
+                models: vec![model("opencode-model")],
+            },
+            UiModelGroup {
+                agent: "codex".to_owned(),
+                icon: Some(aa_icons::IconName::AcpRegistry),
+                icon_svg: None,
+                models: vec![model("codex-model")],
+            },
+        ]);
+
+        // 初始：显示当前 agent（opencode）的图标。
+        assert_eq!(
+            panel.button_agent_icon().1,
+            Some(aa_icons::IconName::AiOpenCode)
+        );
+
+        // 跨 agent 选 codex 的模型 → 按钮图标变 codex。
+        let _ = panel.update(Message::SelectModel {
+            agent: Some("codex".to_owned()),
+            model: "codex-model".to_owned(),
+        });
+        assert_eq!(panel.pending_agent(), Some("codex"));
+        assert_eq!(
+            panel.button_agent_icon().1,
+            Some(aa_icons::IconName::AcpRegistry)
+        );
+
+        // 选回当前 agent 的模型 → 图标回到 opencode。
+        let _ = panel.update(Message::SelectModel {
+            agent: Some("opencode".to_owned()),
+            model: "opencode-model".to_owned(),
+        });
+        assert_eq!(panel.pending_agent(), None);
+        assert_eq!(
+            panel.button_agent_icon().1,
+            Some(aa_icons::IconName::AiOpenCode)
         );
     }
 
