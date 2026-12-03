@@ -55,7 +55,27 @@ pub(crate) fn publish_shell(state: &ServerState, event: ShellEvent) {
 pub(crate) async fn publish_project(state: &ServerState, project: Project) {
     let mut project = project;
     project.repository = repository_summary(Path::new(&project.path)).await;
+    // 探测项目根目录的 favicon（对齐 t3code 的 project.faviconPath）。
+    if project.favicon_path.is_none() {
+        project.favicon_path = detect_project_favicon(Path::new(&project.path));
+    }
     publish_shell(state, ShellEvent::ProjectUpdated { project });
+}
+
+/// 常见 favicon 文件名，按优先级探测项目根目录。
+fn detect_project_favicon(root: &Path) -> Option<String> {
+    const CANDIDATES: &[&str] = &[
+        "favicon.png",
+        "favicon.svg",
+        "favicon.ico",
+        ".t3/favicon.png",
+        ".t3/favicon.svg",
+    ];
+    CANDIDATES
+        .iter()
+        .map(|name| root.join(name))
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 /// 线程壳变更（新建 / 导入 / 元信息改动）。

@@ -36,6 +36,9 @@ pub struct Project {
     /// 仓库摘要；不在 git 仓库内为 None（对应 Zed `repositories().is_empty()`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<RepositorySummary>,
+    /// 项目图标路径（server 探测项目根目录的 favicon.png / favicon.ico 等）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favicon_path: Option<String>,
     /// 是否在侧边栏里打开。
     ///
     /// 移除项目 = 关闭（`opened = false`），记录保留：它仍出现在 Add Project 的

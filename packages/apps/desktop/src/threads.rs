@@ -613,7 +613,8 @@ mod tests {
                 title: id.to_uppercase(),
                 created_at: "0".into(),
                 repository: None,
-                opened: true,
+                favicon_path: None,
+            opened: true,
             });
         }
         let _ = app.new_thread("p1".into());

@@ -62,6 +62,8 @@ impl ThreadMetaView {
 pub struct ProjectGroupInfo {
     pub id: String,
     pub title: String,
+    /// server 探测到的项目 favicon 路径（缺失时渲染 Folder 图标）。
+    pub favicon_path: Option<String>,
     pub threads: Vec<ThreadMetaView>,
     /// 当前选中的项目：标题用主文字色，否则用 muted（与 Zed 一致）。
     pub active: bool,
@@ -258,13 +260,22 @@ pub fn view<'a, Message: Clone + 'a>(
 
                 // t3code 默认 3 行布局（threadRowLayout.ts:79）：
                 // top = 项目图标 + 项目名 + Fill + 时间/状态；middle = title；bottom = 环境 + agent。
+                let project_icon: Element<'_, Message> = match &group.favicon_path {
+                    Some(path) => iced::widget::image::Image::new(
+                        iced::widget::image::Handle::from_path(path),
+                    )
+                    .width(12)
+                    .height(12)
+                    .boxed(),
+                    None => Icon::new(aa_icons::IconName::Folder)
+                        .size(IconSize::XSmall)
+                        .color(colors.icon_muted)
+                        .into_element::<Message>(theme),
+                };
                 let mut top_row = row![]
                     .spacing(4)
                     .align_y(Alignment::Center)
-                    .push(Icon::new(aa_icons::IconName::Folder)
-                        .size(IconSize::XSmall)
-                        .color(colors.icon_muted)
-                        .into_element::<Message>(theme))
+                    .push(project_icon)
                     .push(text(group.title.clone()).size(11).color(colors.text_muted).boxed())
                     .push(Space::new().width(Length::Fill).boxed());
                 if !thread.metadata.is_draft_thread() {
@@ -332,7 +343,7 @@ pub fn view<'a, Message: Clone + 'a>(
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
                 // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
                 let title_prefix: Option<Element<'_, Message>> = thread.has_unsent_draft().then(|| {
-                    Icon::new(aa_icons::IconName::File)
+                    Icon::new(aa_icons::IconName::SquarePen)
                         .size(IconSize::XSmall)
                         .color(colors.status.warning)
                         .into_element::<Message>(theme)
@@ -458,6 +469,7 @@ mod tests {
         sidebar.set_groups(vec![ProjectGroupInfo {
             id: "p".into(),
             title: "Project".into(),
+            favicon_path: None,
             threads: vec![
                 test_view("a", "First"),
                 test_view("b", "Second"),
