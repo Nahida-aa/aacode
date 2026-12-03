@@ -105,7 +105,7 @@ pub struct Overlays {
 pub enum Message {
     OpenProjectMenu,
     DismissProjectMenu,
-    /// Add Project 菜单里的 New Thread：打开 "New Thread In…" 菜单（复用项目头 `+`）。
+    /// Add Project 菜单里的 New Thread：直接进当前项目的草稿（不弹二级菜单）。
     NewThreadFromAddProject,
     /// 切换项目范围（None = All Projects）。
     SelectProjectScope(Option<String>),
@@ -165,8 +165,9 @@ impl App {
                 Task::none()
             }
             Message::NewThreadFromAddProject => {
-                // 侧边栏不再按项目分组：新线程入口统一走 Add Project 菜单。
-                // 用当前项目；没有则用第一个已打开项目。
+                // Add Project 菜单里的 New Thread：直接进草稿，不再弹二级
+                // "New Thread In…" 菜单。用当前项目；没有则用第一个已打开项目。
+                self.overlays.project_menu = None;
                 let project_id = self
                     .projects
                     .current
@@ -175,8 +176,7 @@ impl App {
                 let Some(project_id) = project_id else {
                     return Task::none();
                 };
-                self.open_new_thread_menu(project_id);
-                Task::none()
+                self.new_thread(project_id)
             }
             Message::DismissProjectMenu => {
                 self.overlays.project_menu = None;
@@ -1356,7 +1356,7 @@ mod tests {
     /// Add Project 菜单显式 `.padding(Padding::ZERO)`，故搜索框/分隔线从 x=0
     /// 起、宽 288px（popover min_width），而不是被旧版 4px padding 缩进。
     #[test]
-    fn add_project_new_thread_opens_new_thread_menu() {
+    fn add_project_new_thread_enters_draft_directly() {
         let (mut app, _) = App::boot();
         app.projects.list.push(crate::overlays::test_project(
             "p1",
@@ -1365,8 +1365,11 @@ mod tests {
         ));
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(AppMessage::Overlays(Message::NewThreadFromAddProject));
-        let menu = app.overlays.new_thread_menu.as_ref().expect("应弹出 New Thread 菜单");
-        assert_eq!(menu.project_id, "p1");
+        // 直接进草稿：不弹二级菜单，也不立刻建线程。
+        assert!(app.overlays.new_thread_menu.is_none(), "不应弹 New Thread In… 菜单");
+        assert_eq!(app.projects.current.as_deref(), Some("p1"));
+        assert!(app.sessions.active_new_thread.is_some(), "应激活新草稿");
+        assert!(app.sessions.current.is_none(), "草稿阶段还没有线程");
     }
 
     #[test]
