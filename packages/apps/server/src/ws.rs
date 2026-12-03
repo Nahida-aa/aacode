@@ -401,7 +401,7 @@ async fn dispatch(
                 Some(summary) => summary,
                 None => return not_found(ResourceKind::Thread, parent_thread_id.clone()),
             };
-            if parent.agent_session_id.is_none() {
+            if parent.session_id.is_none() {
                 return Some(Error(ResponseError::Unsupported {
                     detail: format!("会话 {parent_thread_id} 还没连上 agent，无法 fork"),
                 }));

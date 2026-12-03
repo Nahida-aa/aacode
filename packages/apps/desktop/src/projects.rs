@@ -357,7 +357,7 @@ mod tests {
             acp_types::ThreadMetadata {
                 thread_id: id.into(),
                 project_id: Some("p1".into()),
-                agent_session_id: None,
+                session_id: None,
                 agent: "fake".into(),
                 cwd: "/tmp/p1".into(),
                 title: title.map(str::to_owned),

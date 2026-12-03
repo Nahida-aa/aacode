@@ -209,7 +209,7 @@ impl ThreadStore {
                 ThreadMetadata {
                     thread_id: item.thread_id,
                     project_id: item.project_id,
-                    agent_session_id: item.agent_session_id,
+                    session_id: item.agent_session_id.map(acp_types::V2SessionId::new),
                     agent: item.agent,
                     cwd: item.cwd,
                     title: item.title,
@@ -252,7 +252,7 @@ impl ThreadStore {
                 thread_id: summary.thread_id.clone(),
                 project_id: summary.project_id.clone(),
                 agent: summary.agent.clone(),
-                agent_session_id: summary.agent_session_id.clone(),
+                agent_session_id: summary.session_id.as_ref().map(|id| id.to_string()),
                 cwd: summary.cwd.clone(),
                 title: summary.title.clone(),
                 updated_at: summary.updated_at.clone(),
@@ -394,7 +394,7 @@ impl ThreadStore {
         self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: Some(project_id.to_owned()),
-            agent_session_id: None,
+            session_id: None,
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title: None,
@@ -419,14 +419,15 @@ impl ThreadStore {
     ) -> Result<String, String> {
         self.agents.spec(agent)?;
         let parent_session_id = parent
-            .agent_session_id
-            .clone()
+            .session_id
+            .as_ref()
+            .map(|id| id.to_string())
             .ok_or_else(|| format!("会话 {} 还没连上 agent，无法 fork", parent.thread_id))?;
         let id = self.next_id();
         self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: parent.project_id.clone(),
-            agent_session_id: None,
+            session_id: None,
             agent: agent.to_owned(),
             cwd: parent.cwd.clone(),
             title: parent.title.as_ref().map(|title| format!("{title} fork")),
@@ -463,7 +464,7 @@ impl ThreadStore {
         self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: parent.project_id,
-            agent_session_id: None,
+            session_id: None,
             agent: agent.to_owned(),
             cwd: parent.cwd,
             title: parent.title.as_ref().map(|title| format!("{title} → {agent}")),
@@ -524,7 +525,7 @@ impl ThreadStore {
         self.meta.lock().expect("meta 锁被污染").insert(id.clone(), ThreadMetadata {
             thread_id: id.clone(),
             project_id: Some(project_id.to_owned()),
-            agent_session_id: Some(agent_session_id),
+            session_id: Some(acp_types::V2SessionId::new(agent_session_id)),
             agent: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
             title,
@@ -607,7 +608,7 @@ impl ThreadStore {
         let session = match connected
             .open_session(SessionRequest {
                 cwd: PathBuf::from(&summary.cwd),
-                resume: summary.agent_session_id.clone(),
+                resume: summary.session_id.as_ref().map(|id| id.to_string()),
                 fork_from,
                 permission: Some(permission_client),
                 elicitation: Some(elicitation_client),
@@ -627,7 +628,7 @@ impl ThreadStore {
         {
             let mut meta = self.meta.lock().expect("meta 锁被污染");
             if let Some(summary) = meta.get_mut(id) {
-                summary.agent_session_id = Some(handle.session_id.clone());
+                summary.session_id = Some(acp_types::V2SessionId::new(handle.session_id.clone()));
             }
         }
         self.persist_or_warn();
@@ -984,7 +985,7 @@ mod tests {
         assert_eq!(opened.load(Ordering::SeqCst), 1, "同一 agent 只能 spawn 一个进程");
         let first_summary = store.summary(&first).expect("元信息");
         let second_summary = store.summary(&second).expect("元信息");
-        assert_ne!(first_summary.agent_session_id, second_summary.agent_session_id);
+        assert_ne!(first_summary.session_id, second_summary.session_id);
         assert_eq!(first_summary.agent_connection, AgentConnectionStatus::Connected);
         assert_eq!(second_summary.agent_connection, AgentConnectionStatus::Connected);
     }
@@ -1028,7 +1029,7 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(store.list().len(), 1);
         assert_eq!(
-            store.summary(&first).expect("元信息").agent_session_id.as_deref(),
+            store.summary(&first).expect("元信息").session_id.as_ref().map(|id| id.0.as_ref()),
             Some("abc"),
         );
     }
@@ -1173,7 +1174,7 @@ mod tests {
         assert_eq!(child_summary.project_id, before.project_id);
         assert_eq!(child_summary.cwd, before.cwd);
         assert_eq!(
-            child_summary.agent_session_id, None,
+            child_summary.session_id, None,
             "新线程是惰性的，第一次交互才连 agent"
         );
         assert_eq!(

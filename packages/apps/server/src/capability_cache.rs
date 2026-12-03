@@ -287,6 +287,7 @@ mod tests {
                             value: "high".into(),
                             name: "High".into(),
                             description: None,
+                            meta: None,
                             group: None,
                         }],
                     },

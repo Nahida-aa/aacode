@@ -292,7 +292,7 @@ mod tests {
         ThreadShell {
             thread_id: id.to_owned(),
             project_id: None,
-            agent_session_id: None,
+            session_id: None,
             agent: "test".into(),
             cwd: "/tmp".into(),
             title: Some(id.to_owned()),

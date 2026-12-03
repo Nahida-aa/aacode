@@ -1,5 +1,7 @@
 //! 多 agent 的共享领域类型：协议层直接复用，不给每个 agent 写分支。
 
+use agent_client_protocol_schema::v2 as acp;
+
 use crate::discovery::DiscoveredSession;
 
 /// agent 的来源，只有两种：
@@ -209,8 +211,8 @@ pub struct ThreadMetadata {
     pub thread_id: String,
     /// 所属项目（命名后的工作目录）。
     pub project_id: Option<String>,
-    /// agent 自己的 session id（ACP 的 id），fork / resume 时需要。
-    pub agent_session_id: Option<String>,
+    /// agent 的 session id（ACP 原生类型）；`None` = 草稿态（还没连过 agent）。
+    pub session_id: Option<acp::SessionId>,
     pub agent: String,
     pub cwd: String,
     pub title: Option<String>,
