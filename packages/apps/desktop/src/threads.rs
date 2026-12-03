@@ -309,6 +309,13 @@ impl App {
         // 记下草稿 id，等 ThreadCreated 确认后再从 park 区移除——
         // 这样 ThreadNew 失败时草稿仍在。
         self.sessions.pending_promoting_draft = self.sessions.active_new_thread.take();
+        // 把前台 panel 的内容换回 retained 草稿（promoting 期间草稿行仍显示），
+        // 再给前台换一个空 panel；直接 new 会让草稿行标题变空。
+        if let Some(draft_id) = self.sessions.pending_promoting_draft.as_deref()
+            && let Some((panel, _)) = self.sessions.retained_new_threads.get_mut(draft_id)
+        {
+            std::mem::swap(&mut self.sessions.fallback_panel, panel);
+        }
         self.sessions.fallback_panel = acp_ui::ThreadPanel::new("none");
         self.send_method(aacode_contracts::ClientMethod::ThreadNew(
             aacode_contracts::ThreadNewRequest {
