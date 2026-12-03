@@ -229,6 +229,9 @@ impl App {
                     self.sessions
                         .thread_sync_statuses
                         .insert(thread_id.clone(), EnvironmentThreadSyncStatus::Cached);
+                    // 缓存序号作订阅游标：live 从缓存位置续传增量（对齐 t3code）。
+                    self.projection
+                        .prime_thread_cursor(&thread_id, snapshot.snapshot_sequence);
                     self.apply_thread_content(&thread_id, snapshot);
                 }
                 Task::none()

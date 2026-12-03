@@ -165,6 +165,13 @@ impl ClientState {
         self.thread_cursors.get(thread_id).and_then(Cursor::last)
     }
 
+    /// 用缓存快照的序号预置游标：让 live 订阅从缓存位置续传增量，
+    /// 而不是重拉全量（对齐 t3code 的 initialSequence = cached.snapshotSequence）。
+    pub fn prime_thread_cursor(&mut self, thread_id: &str, sequence: u64) {
+        self.thread_cursors
+            .insert(thread_id.to_owned(), Cursor::at(sequence));
+    }
+
     /// 丢掉一条线程的本地状态（会话已结束）：游标作废，下次订阅重拿快照。
     pub fn forget_thread(&mut self, thread_id: &str) {
         self.thread_cursors.remove(thread_id);
@@ -347,6 +354,22 @@ mod tests {
             Some(Outcome::Subscribe(subscription)) => subscription,
             other => panic!("期望重订阅，实际 {other:?}"),
         }
+    }
+
+    #[test]
+    fn prime_thread_cursor_from_cache_resumes_incrementally() {
+        let mut state = ClientState::new();
+        assert_eq!(state.thread_sequence("t1"), None);
+        // 缓存水合：缓存序号作游标。
+        state.prime_thread_cursor("t1", 42);
+        assert_eq!(state.thread_sequence("t1"), Some(42));
+        assert_eq!(
+            state.thread_subscription("t1"),
+            Subscription::Thread {
+                thread_id: "t1".into(),
+                after_sequence: Some(42),
+            }
+        );
     }
 
     #[test]
