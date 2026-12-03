@@ -363,11 +363,17 @@ impl ThreadPanel {
     /// `self.model` 始终是显示名，`selected_model_id` 是发给 server 的 id。
     pub fn set_models(&mut self, models: Vec<UiModel>) {
         // 有未提交的草稿选择时不要被 agent 的当前值覆盖显示。
-        if self.pending_agent.is_none() && self.pending_model.is_none()
-            && let Some(current) = models.iter().find(|model| model.current)
-        {
-            self.model = current.name.clone();
-            self.selected_model_id = Some(current.value.clone());
+        if self.pending_agent.is_none() && self.pending_model.is_none() {
+            // t3code 优先级：用户默认模型 > agent 上报的 current。
+            let chosen = self
+                .default_model
+                .as_deref()
+                .and_then(|default| models.iter().find(|model| model.value == default))
+                .or_else(|| models.iter().find(|model| model.current));
+            if let Some(chosen) = chosen {
+                self.model = chosen.name.clone();
+                self.selected_model_id = Some(chosen.value.clone());
+            }
         }
         self.models = models;
         self.rebuild_picker();
@@ -388,9 +394,19 @@ impl ThreadPanel {
         self.rebuild_picker();
     }
 
-    /// 设置里该 agent 的默认模型：只用于菜单标注「默认」，不改变当前选择。
+    /// 设置里该 agent 的默认模型（对齐 t3code defaultModelSelection）：
+    /// 用户未明确选过模型时，默认模型成为当前选择。
     pub fn set_default_model(&mut self, model: Option<String>) {
-        self.default_model = model;
+        self.default_model = model.clone();
+        // 用户设置优先于 agent 的 current（set_models 刚设过）。
+        // pending_model 表示用户明确选过，保留它。
+        if self.pending_model.is_none()
+            && let Some(default) = model
+            && let Some(found) = self.models.iter().find(|m| m.value == default)
+        {
+            self.model = found.name.clone();
+            self.selected_model_id = Some(found.value.clone());
+        }
         self.rebuild_picker();
     }
 
@@ -529,6 +545,7 @@ impl ThreadPanel {
                     let selected = if is_current {
                         model.current
                             || self.selected_model_id.as_deref() == Some(model.value.as_str())
+                            || self.default_model.as_deref() == Some(model.value.as_str())
                     } else {
                         self.pending_agent.as_deref() == Some(agent.as_str())
                             && self.selected_model_id.as_deref() == Some(model.value.as_str())
@@ -2160,5 +2177,53 @@ mod wrapping_tests {
         assert_eq!(wrapped_lines("a\nb\n", 1024.0, None), 3);
         // 设了限宽时按较小值估算折行。
         assert_eq!(wrapped_lines("a\nb", 1024.0, Some(850)), 2);
+    }
+}
+
+#[cfg(test)]
+mod model_selection_tests {
+    use super::*;
+
+    fn model(value: &str, current: bool) -> UiModel {
+        UiModel {
+            value: value.to_owned(),
+            name: value.to_owned(),
+            current,
+            description: None,
+            meta: None,
+            thought_levels: Vec::new(),
+            default_thought_level: None,
+        }
+    }
+
+    #[test]
+    fn user_default_model_beats_agent_current() {
+        let mut panel = ThreadPanel::new("t");
+        let models = vec![model("agent-default", true), model("user-choice", false)];
+        panel.set_models(models.clone());
+        assert_eq!(panel.selected_model_id(), Some("agent-default"));
+        // 用户设置到达（调用顺序与 connection.rs 一致：set_models 后 set_default_model）。
+        panel.set_default_model(Some("user-choice".to_owned()));
+        assert_eq!(
+            panel.selected_model_id(),
+            Some("user-choice"),
+            "用户默认模型应覆盖 agent 上报的 current"
+        );
+    }
+
+    #[test]
+    fn agent_current_used_when_no_user_default() {
+        let mut panel = ThreadPanel::new("t");
+        panel.set_models(vec![model("a", false), model("b", true)]);
+        assert_eq!(panel.selected_model_id(), Some("b"));
+    }
+
+    #[test]
+    fn explicit_user_selection_survives_default_model() {
+        let mut panel = ThreadPanel::new("t");
+        panel.set_models(vec![model("a", true), model("b", false)]);
+        panel.set_pending_selection(None, Some("b".to_owned()));
+        panel.set_default_model(Some("a".to_owned()));
+        assert_eq!(panel.selected_model_id(), Some("b"), "用户明确选择优先于默认");
     }
 }
