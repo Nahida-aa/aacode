@@ -540,7 +540,16 @@ impl App {
                 if let Some(draft_id) = self.sessions.pending_promoting_draft.take() {
                     self.sessions.retained_new_threads.remove(&draft_id);
                 }
-                self.upsert_thread_shell(created.thread);
+                // server 已通过 shell 流广播该线程（含 Connecting 等实时状态）。
+                // 不用应答里的快照覆盖——那是 create 时的旧状态，会让 item 闪回。
+                if self
+                    .sessions
+                    .server_sessions
+                    .iter()
+                    .all(|item| item.thread_id != thread_id)
+                {
+                    self.sessions.server_sessions.push(created.thread);
+                }
                 self.set_thread_activity(&thread_id, ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
                 let task = self.open_thread(thread_id.clone());
