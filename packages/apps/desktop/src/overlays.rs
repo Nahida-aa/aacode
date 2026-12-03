@@ -107,6 +107,8 @@ pub enum Message {
     DismissProjectMenu,
     /// Add Project 菜单里的 New Thread：打开 "New Thread In…" 菜单（复用项目头 `+`）。
     NewThreadFromAddProject,
+    /// 切换项目范围（None = All Projects）。
+    SelectProjectScope(Option<String>),
     ProjectSearch(String),
     /// 导入 agent 侧的既有会话：先拉选中 agent 的会话列表（`ImportMenu`）。
     ImportThreads,
@@ -153,6 +155,13 @@ impl App {
                 // 「Recently Opened」= server 登记的全部项目减去当前打开的，
                 // 每次打开 popover 拉一次（移除/新加都可能改变它）。
                 self.refresh_project_picker();
+                Task::none()
+            }
+            Message::SelectProjectScope(scope) => {
+                if let Some(left) = self.workspace.left_mut() {
+                    left.set_scope(scope);
+                }
+                self.overlays.project_menu = None;
                 Task::none()
             }
             Message::NewThreadFromAddProject => {
@@ -523,15 +532,15 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
     let theme = &app.theme_palette;
     let colors = theme.colors();
     let search = app.overlays.project_search.as_str();
+    let query = search.trim().to_lowercase();
 
-    // 1. 搜索框：Zed picker 的 editor 无边框、14px UI 字号、h_9(36px) px_2p5(10px)。
-    //    placeholder 用 text_placeholder（不是 text_muted，暗色主题下两者不同色）。
+    // 搜索框：Zed picker 的 editor 无边框、14px UI 字号。
     let search_box = text_input("Search projects…", search)
         .on_input(|value| AppMessage::Overlays(Message::ProjectSearch(value)))
         .size(14.0)
         .padding(iced::Padding {
-            top: aa_ui_iced::px(2.0),    // Zed h_9 内垂直留白
-            right: aa_ui_iced::px(2.5),  // Zed px_2p5
+            top: aa_ui_iced::px(2.0),
+            right: aa_ui_iced::px(2.5),
             bottom: aa_ui_iced::px(2.0),
             left: aa_ui_iced::px(2.5),
         })
@@ -547,123 +556,70 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         });
     let search_box = container(search_box)
         .id(iced::widget::Id::new("project-search-box"))
-        .height(aa_ui_iced::px(9.0)) // Zed h_9
+        .height(aa_ui_iced::px(9.0))
         .align_y(Alignment::Center);
-
-    // Zed `render_editor`（picker/render.rs:96）：editor 在 Start 位置时，
-    // 后面接一条 `Divider::horizontal()`，默认色 BorderVariant。
     let divider = aa_ui_iced::Divider::horizontal()
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
 
-    // 2. Recently Opened：server 登记过、但当前不在侧边栏里的项目。
-    //    「移除项目」只是关闭，所以这里能把它放回来（对齐 Zed 的 recent projects）。
-    //    空列表状态的文案见 sidebar_recent_projects.rs:288。
-    let open_ids: std::collections::HashSet<&str> = app
-        .projects
-        .list
-        .iter()
-        .map(|project| project.id.as_str())
-        .collect();
-    let query = search.trim().to_lowercase();
-    let has_candidates = app
-        .projects
-        .recent
-        .iter()
-        .any(|project| !open_ids.contains(project.id.as_str()));
-    let recent: Vec<&aacode_contracts::Project> = app
-        .projects
-        .recent
-        .iter()
-        .filter(|project| !open_ids.contains(project.id.as_str()))
-        .filter(|project| {
-            query.is_empty()
-                || project.title.to_lowercase().contains(&query)
-                || project.path.to_lowercase().contains(&query)
-        })
-        .collect();
-    let recent: Element<'_, AppMessage> = if app.connection.server.is_none() {
-        // 项目只能由 server 登记（对齐 t3code：未连接时不给「加项目」的路），
-        // 这里直接说清楚原因，别让用户点开目录框才被拒。
-        recent_hint("Connect to a server to open projects", theme)
-    } else if recent.is_empty() {
-        // Zed `no_matches_text`：有候选但搜索无结果显示 "No matches"；
-        // 完全没有 recent 项目时才显示 "Recently opened projects will show up here"。
-        if has_candidates && !query.is_empty() {
-            recent_hint("No matches", theme)
-        } else {
-            recent_hint("Recently opened projects will show up here", theme)
-        }
-    } else {
-        let mut rows = column![].spacing(0);
-        for project in recent {
-            rows = rows.push(
-                // Zed render_match：列表项显示 file_name（项目名）+ 搜索命中高亮；
-                // 完整路径只在 tooltip meta。ListItem.inset(true) + Sparse =
-                // 左右 6px、上下 4px，所以 padding([4,6]) + height 28。
-                //
-                // 不画 Zed 的项目位置图标（Screen/Server/Linux/Box）：Zed 的
-                // `icon_for_remote_connection` 依赖 SerializedWorkspaceLocation
-                // （Local/Ssh/Wsl/Docker），而 aacode 的一个连接对应一台 server，
-                // Project 结构没有 location 字段，所有项目都在那台 server 的文件
-                // 系统上；本地/远程只体现在「怎么连到 server」（ConnectionTarget），
-                // 不是 per-project 属性。因此这里没有图标可显示，是刻意的省略。
-                //
-                // 不调 anchor_to_element()——默认 CursorTooltip 才是照搬 Zed gpui
-                // tooltip 的实现（跟随光标、cursor+(1,1)）；anchor_to_element()
-                // 是 iced 内置 tooltip 锚在元素上方的另一套。
-                // Zed ListItem.inset(true).Sparse：.px(6).py(4) 是**内容内缩**，
-                // hover 背景填充整个 border box（含 padding），因此不产生留白。
-                // 这里按钮自身的 padding 只负责文字内缩；列表四周的留白由
-                // 外层 container 的 padding 提供（见下方 recent 容器）。
-                aa_ui_iced::Tooltip::new(
-                    ButtonLike::new(highlighted_project_name(
-                        &project_name(project),
-                        &query,
-                        colors,
-                    ))
-                    .on_press(AppMessage::Overlays(Message::OpenRecentProject(
-                        project.path.clone(),
-                    )))
-                    .width(Length::Fill)
-                    .padding([aa_ui_iced::px(1.0), aa_ui_iced::px(1.5)]) // py_1 / px_1p5
-                    .height(Length::Fixed(aa_ui_iced::px(7.0)))
-                    .into_element(theme),
-                    "Open Project in This Window",
-                )
-                .meta(compact_path(&project.path))
-                .into_element(theme),
-            );
-        }
-        // Zed `render_results`：`max_h(results_max_height)` —— 内容少时按内容高度，
-        // 多时最多 280px 并滚动。iced 0.15 用 Length::Bounded{Max, Fit} 表达上限。
-        // Zed picker.rs:1542 `list().py_1()`：列表元素上下各 4px，左右无 padding。
-        // iced 无 margin API，用父容器 padding 等效；scrollable 的 bounds 在
-        // padding 内，与上下分隔线产生间距。左右不加（ListItem 的 px(6) 是
-        // 内容内缩、hover 背景覆盖，不是留白）。
-        container(scrollable(rows).height(aa_ui_iced::max_h(aa_ui_iced::px(70.0))))
-            .width(Length::Fill)
-            .padding(aa_ui_iced::px(1.0)) // 四边各 4px
-            .boxed()
-    };
+    // 当前范围：从侧边栏读（None = All Projects）。
+    let current_scope = app.workspace.left().and_then(|left| left.scope()).map(str::to_owned);
 
-    // 3. 底部分隔线 + 按钮（Zed `sidebar_recent_projects.rs:393`）：
-    //    border_t_1 / border_variant；footer `p_1p5`(6px) + `gap_1`(4px)；
-    //    按钮是 ButtonLike 默认样式——透明底、文字左对齐、宽度撑满、
-    //    悬停才显 ghost_element_hover。
+    // All Projects 行（默认选中）。
+    let all_check: Option<Element<'_, AppMessage>> = current_scope
+        .is_none()
+        .then(|| text("✓").size(13.0).color(colors.text_accent).boxed());
+    let mut rows = column![].spacing(0);
+    rows = rows.push(
+        ButtonLike::new({
+            let mut content = iced::widget::row![]
+                .align_y(Alignment::Center)
+                .spacing(6)
+                .width(Length::Fill);
+            if let Some(check) = all_check {
+                content = content.push(check.boxed());
+            }
+            content.push(text("All Projects").size(14.0).boxed()).boxed()
+        })
+        .on_press(AppMessage::Overlays(Message::SelectProjectScope(None)))
+        .width(Length::Fill)
+        .into_element(theme),
+    );
+
+    // 已打开的项目行：点击后只显示该项目的线程。
+    for project in app.projects.list.iter().filter(|project| {
+        query.is_empty() || project.title.to_lowercase().contains(&query)
+    }) {
+        let check: Option<Element<'_, AppMessage>> = current_scope
+            .as_deref()
+            .is_some_and(|scope| scope == project.id)
+            .then(|| text("✓").size(13.0).color(colors.text_accent).boxed());
+        let pid = project.id.clone();
+        rows = rows.push(
+            ButtonLike::new({
+                let mut content = iced::widget::row![]
+                    .align_y(Alignment::Center)
+                    .spacing(6)
+                    .width(Length::Fill);
+                if let Some(check) = check {
+                    content = content.push(check.boxed());
+                }
+                content.push(text(project.title.clone()).size(14.0).boxed()).boxed()
+            })
+            .on_press(AppMessage::Overlays(Message::SelectProjectScope(Some(pid))))
+            .width(Length::Fill)
+            .into_element(theme),
+        );
+    }
+
+    // 底部分隔线 + 按钮（New Thread / Open Local Folders / Open Remote Folder / Import Threads）。
     let rule = aa_ui_iced::Divider::horizontal()
         .color(colors.border_variant)
         .into_element::<AppMessage>(theme);
-    // Zed sidebar_recent_projects.rs:401：ButtonLike 内是 `h_flex().w_full()`，
-    // 只有一个 Label。源码里虽有 `KeyBinding::for_action`，但 aacode 的这些
-    // action 没有 keymap 绑定（Zed 默认 keymap 下也不显示），所以不画占位快捷键，
-    // 避免显示 ⌘O/⌘⇧O 这类按下去没有任何效果的假提示。
     let footer_button = |label: &'static str, message: AppMessage| {
         let content = iced::widget::row![text(label).size(14.0)]
             .width(Length::Fill)
             .align_y(Alignment::Center);
-        // Zed footer 的 6px 内缩在容器级 `p_1p5()` 上，按钮自身无 padding；
-        // 这里也不设 padding，由外层 buttons 列统一给四边 6px。
         ButtonLike::new(content.boxed())
             .on_press(message)
             .width(Length::Fill)
@@ -687,24 +643,17 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             AppMessage::Overlays(Message::ImportThreads)
         ),
     ]
-    // Zed footer `gap_1` = 4px（sidebar_recent_projects.rs:395）。
-    .spacing(aa_ui_iced::px(1.0))
-    // Zed 的分割线是 footer 容器自己的 border_t_1，容器再 `p_1p5`（上下左右
-    // 各 6px）。aacode 把分割线做成了独立元素，所以在 buttons 列上按容器级
-    // 语义给四边各 6px（不再由每个按钮自己补左右，避免叠加成 12px）。
-    .padding(aa_ui_iced::px(1.5)); // Zed footer `p_1p5`：四边各 6px
+    .spacing(4)
+    .padding(iced::Padding {
+        top: 6.0,
+        right: 6.0,
+        bottom: 6.0,
+        left: 6.0,
+    });
 
-    column![search_box, divider, recent, rule, buttons]
+    column![search_box, divider, container(rows).padding(4.0), rule, buttons]
         .spacing(0)
         .boxed()
-}
-
-/// 项目显示名（Zed `highlights_for_path` 的 file_name）：路径最后一段。
-fn project_name(project: &aacode_contracts::Project) -> String {
-    std::path::Path::new(&project.path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| project.title.clone())
 }
 
 /// 路径压缩显示（Zed `Path::compact()`）：home 前缀换成 `~`，如 `~/repos/foo`。

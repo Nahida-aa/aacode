@@ -68,6 +68,8 @@ pub struct ThreadSidebar {
     default_width: f32,
     groups: Vec<ProjectGroupInfo>,
     active: Option<String>,
+    /// 项目范围过滤：None = All Projects（显示全部线程），Some(id) = 只显示该项目线程。
+    scope: Option<String>,
 }
 
 impl Default for ThreadSidebar {
@@ -83,6 +85,7 @@ impl ThreadSidebar {
             default_width: 260.0,
             groups: Vec::new(),
             active: None,
+            scope: None,
         }
     }
 
@@ -109,6 +112,14 @@ impl ThreadSidebar {
     }
 
 
+
+    pub fn set_scope(&mut self, scope: Option<String>) {
+        self.scope = scope;
+    }
+
+    pub fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
+    }
 
     pub fn activate(&mut self, id: String) {
         self.active = Some(id);
@@ -184,15 +195,23 @@ pub fn view<'a, Message: Clone + 'a>(
         .icon_size(IconSize::Small)
         .into_element(theme),
     ];
+    // Projects 按钮：Folder 图标 + 文字（对齐 t3code 的项目范围选择器入口）。
+    let projects_content = row![
+        Icon::new(aa_icons::IconName::Folder)
+            .size(IconSize::Small)
+            .color(colors.text_muted)
+            .into_element::<Message>(theme),
+        text("Projects").size(12.0).color(colors.text).boxed(),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .boxed();
     let trailing = vec![aa_ui_iced::tooltip(
         theme,
-        IconButton::new(
-            aa_icons::IconName::FolderAdd,
-            Some(add_project(self::Message::AddProject)),
-        )
-        .icon_size(IconSize::Small)
-        .into_element(theme),
-        "Add Project",
+        aa_ui_iced::ButtonLike::new(projects_content)
+            .on_press(add_project(self::Message::AddProject))
+            .into_element(theme),
+        "Projects",
     )];
     let header = crate::sidebar_header::view(
         theme,
@@ -227,7 +246,11 @@ pub fn view<'a, Message: Clone + 'a>(
         );
     } else {
         // 平铺所有线程，不按项目分组（项目仍是线程的数据归属，但侧边栏不做分组头）。
-        for thread in state.groups.iter().flat_map(|group| group.threads.iter()) {
+        for (group, thread) in state.groups.iter().flat_map(|group| {
+            group.threads.iter().map(move |thread| (group, thread))
+        }).filter(|(group, _)| {
+            state.scope.as_deref().is_none_or(|scope| group.id == scope)
+        }) {
                 let selected = state.active.as_deref() == Some(thread.metadata.thread_id.as_str());
                 let id = thread.metadata.thread_id.clone();
                 let on_click = Rc::clone(&on_message);
@@ -433,6 +456,16 @@ mod tests {
             &standard,
             SidebarSide::Right
         ));
+    }
+
+    #[test]
+    fn scope_starts_at_all_projects_and_updates() {
+        let mut sidebar = ThreadSidebar::new();
+        assert_eq!(sidebar.scope(), None, "默认显示 All Projects");
+        sidebar.set_scope(Some("p1".into()));
+        assert_eq!(sidebar.scope(), Some("p1"));
+        sidebar.set_scope(None);
+        assert_eq!(sidebar.scope(), None);
     }
 
     #[test]
