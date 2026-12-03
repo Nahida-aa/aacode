@@ -108,6 +108,25 @@ impl ThreadSidebar {
     }
 
     /// 就地更新某条草稿线程的 draft_text（输入时只改这一行，不重建列表）。
+    /// 就地更新一条真实线程的 metadata（shell 流更新时不重建整个列表，避免闪烁）。
+    pub fn update_thread_meta(&mut self, thread_id: &str, meta: &acp_types::ThreadMeta) -> bool {
+        for group in &mut self.groups {
+            if let Some(view) = group.threads.iter_mut().find(|view| {
+                view.metadata.thread_id == thread_id && !view.metadata.is_draft_thread()
+            }) {
+                view.metadata = meta.clone();
+                view.since = meta
+                    .status_started_at
+                    .as_deref()
+                    .and_then(|started| started.parse::<u64>().ok())
+                    .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                    .unwrap_or(view.since);
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn update_draft_text(&mut self, thread_id: &str, text: String) {
         for group in &mut self.groups {
             if let Some(view) = group.threads.iter_mut().find(|view| {
