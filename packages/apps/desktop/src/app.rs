@@ -47,6 +47,8 @@ pub struct App {
     pub toast: ToastState,
     /// 右下角错误/警告通知（Zed `Workspace::notifications`）。
     pub notifications: NotificationState,
+    /// 只读视图模型（由 derive_view_model 在 update 末尾重建）。
+    pub view_state: crate::view_state::ViewState,
 }
 
 impl Drop for App {
@@ -287,7 +289,9 @@ impl App {
             projection,
             toast: ToastState::default(),
             notifications: NotificationState::default(),
+            view_state: crate::view_state::ViewState { groups: Vec::new() },
         };
+        app.view_state = app.derive_view_model();
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
         let mut restore = Task::none();
         if app.projection.shell().is_loaded() {
@@ -312,7 +316,7 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        match message {
+        let task = match message {
             Message::Chrome(message) => self.update_chrome(message),
             Message::Overlays(message) => self.update_overlays(message),
             Message::Settings(message) => self.update_settings(message),
@@ -350,7 +354,10 @@ impl App {
                 }
                 Task::none()
             }
-        }
+        };
+        // 唯一派生入口：所有经 App::update 的状态变更都在这里统一刷新视图模型。
+        self.view_state = self.derive_view_model();
+        task
     }
 
     /// 把 UI 的 config option 选择发给 server：从当前会话的 options 里按 category 找 config_id。

@@ -27,6 +27,7 @@ mod thread_status;
 mod toast;
 mod notifications;
 mod version;
+mod view_state;
 
 use app::{App, Message};
 
