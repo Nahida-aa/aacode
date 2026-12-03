@@ -1,3 +1,4 @@
+
 //! 线程登记表：每个线程一条元数据 + 一个按需启动的 agent 会话。
 //!
 //! 元数据落盘，**条目从不落盘**（对齐 Zed 的 ACP 线程）：对话内容始终归 agent 所有，
@@ -12,6 +13,22 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+/// 从 prompt 派生标题 seed：首行、压缩空白、截断（对齐 t3code deriveThreadTitleSeed）。
+fn title_seed_from_prompt(prompt: &str) -> Option<String> {
+    const MAX_CHARS: usize = 50; // t3code truncate() 默认值
+    let first = prompt.lines().next().unwrap_or("");
+    let collapsed: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let truncated: String = collapsed.chars().take(MAX_CHARS).collect();
+    Some(if collapsed.chars().count() > MAX_CHARS {
+        format!("{truncated}…")
+    } else {
+        truncated
+    })
+}
 
 use acp_runtime::{
     AgentConnectionStore, ConnectionRequest, Session, SessionCallbacks, SessionHandle,
@@ -917,6 +934,25 @@ impl ThreadStore {
                 })
             }
         }
+    }
+
+    /// 首条 prompt 到达时，用消息文本派生标题（对齐 t3code server 端
+    /// seedsUntitledThread：titleSeed 就是 prompt 文本截断）。只在标题为空时写。
+    pub fn title_from_first_prompt(&self, id: &str, prompt: &str) {
+        let title = title_seed_from_prompt(prompt);
+        if title.is_none() {
+            return;
+        }
+        {
+            let mut meta = self.meta.lock().expect("meta 锁被污染");
+            let Some(summary) = meta.get_mut(id) else { return };
+            if summary.title.is_some() {
+                return;
+            }
+            summary.title = title;
+        }
+        self.persist_or_warn();
+        self.publish_shell_update(id);
     }
 
     /// 写 meta 标题 → 落盘 → 广播：乐观写入、回填、回滚共用这一条。

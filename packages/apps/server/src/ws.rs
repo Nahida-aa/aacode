@@ -639,6 +639,8 @@ async fn dispatch(
             steer,
             model,
         }) => {
+            // t3code：首条 prompt 的标题由 server 从消息文本派生（seedsUntitledThread）。
+            state.threads.title_from_first_prompt(&thread_id, &text);
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 // 跨 agent 接手的新线程：第一次 prompt 前现读父线程历史、拼上交接
                 // 上下文（消费即清）。原线程不被触碰。
