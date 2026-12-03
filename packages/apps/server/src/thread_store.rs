@@ -344,13 +344,31 @@ impl ThreadStore {
             } else {
                 acp_types::ThreadStatus::Ready
             }),
-            ThreadEvent::Entries { .. } => Some(acp_types::ThreadStatus::Working),
+            ThreadEvent::Entries { entries } => entries.iter().find_map(|entry| match entry {
+                acp_types::ThreadEntry::State(acp_types::ThreadState::Running) => {
+                    Some(acp_types::ThreadStatus::Working)
+                }
+                acp_types::ThreadEntry::State(acp_types::ThreadState::RequiresAction) => {
+                    Some(acp_types::ThreadStatus::Input)
+                }
+                acp_types::ThreadEntry::State(acp_types::ThreadState::Idle { .. }) => {
+                    Some(acp_types::ThreadStatus::Ready)
+                }
+                _ => None,
+            }),
             _ => None,
         };
+        let mut updated_meta = None;
         if let Some(status) = next_status {
-            if let Some(meta) = self.meta.lock().expect("meta 锁被污染").get_mut(id) {
+            let mut meta_guard = self.meta.lock().expect("meta 锁被污染");
+            if let Some(meta) = meta_guard.get_mut(id) {
                 meta.status = status;
+                updated_meta = Some(meta.clone());
             }
+        }
+        // 状态变化随 thread.updated 推给客户端（对齐 t3code：客户端只消费服务端状态）。
+        if let Some(meta) = updated_meta {
+            self.publish_shell_thread(meta);
         }
         self.log.append_thread(id, sequence, event.clone());
         self.hub.publish_thread(

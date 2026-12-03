@@ -461,7 +461,7 @@ impl App {
                 option_id,
             } => {
                 self.sessions.pending.remove(&thread_id);
-                self.set_thread_status(thread_id.clone(), ThreadStatus::Working);
+                self.set_thread_activity(&thread_id, ThreadStatus::Working);
                 if let Some(server) = &self.connection.server {
                     let _ = server
                         .outgoing
@@ -476,7 +476,7 @@ impl App {
             }
             Message::ElicitationDecision { thread_id, cancel } => {
                 self.sessions.pending.remove(&thread_id);
-                self.set_thread_status(thread_id.clone(), ThreadStatus::Working);
+                self.set_thread_activity(&thread_id, ThreadStatus::Working);
                 let decision = if cancel {
                     acp_types::ElicitationDecision::Cancel
                 } else {
@@ -497,13 +497,11 @@ impl App {
         }
     }
 
-    /// 更新一条会话的 UI 状态（同时刷新持续时间起点）。
-    pub(crate) fn set_thread_status(&mut self, thread_id: String, status: ThreadStatus) {
-        self.sessions
-            .since
-            .insert(thread_id.clone(), SystemTime::now());
-        // 同步消息编辑器右组：工作态显示 Stop，activity 显示状态文案。
-        if let Some(panel) = self.sessions.panels.get_mut(&thread_id) {
+    /// ACP 事件到达时即时刷新消息编辑器的活动指示（纯 UI，不写权威状态）。
+    /// 侧边栏的 ThreadStatus 完全来自 server 下发的 ThreadMetadata.status，
+    /// 对齐 t3code：客户端不推导工作态（乐观更新只用于用户命令，不用于事件流）。
+    pub(crate) fn set_thread_activity(&mut self, thread_id: &str, status: ThreadStatus) {
+        if let Some(panel) = self.sessions.panels.get_mut(thread_id) {
             let working = matches!(
                 status,
                 ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Approval | ThreadStatus::Input
@@ -515,16 +513,6 @@ impl App {
             };
             panel.set_activity(working, activity);
         }
-        // 工作态镜像到线程元数据（server 是权威源，这里即时响应本地事件）。
-        if let Some(meta) = self
-            .sessions
-            .server_sessions
-            .iter_mut()
-            .find(|thread| thread.thread_id == thread_id)
-        {
-            meta.status = acp_types::ThreadStatus::from(status);
-        }
-        self.rebuild_thread_groups();
     }
 }
 

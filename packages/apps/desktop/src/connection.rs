@@ -496,7 +496,7 @@ impl App {
                     }
                     _ => {
                         if let Some(id) = self.sessions.current.clone() {
-                            self.set_thread_status(id, ThreadStatus::Failed);
+                            self.set_thread_activity(&id, ThreadStatus::Failed);
                         }
                         self.show_error_toast(format!("错误: {text}"))
                     }
@@ -511,7 +511,7 @@ impl App {
             ResponseValue::ThreadCreated(created) => {
                 let thread_id = created.thread_id;
                 self.upsert_thread_shell(created.thread);
-                self.set_thread_status(thread_id.clone(), ThreadStatus::Ready);
+                self.set_thread_activity(&thread_id, ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
                 let task = self.open_thread(thread_id.clone());
                 // 跨 agent / 草稿发送时带过来的首条消息：切过去后补发 Prompt；
@@ -683,14 +683,14 @@ impl App {
                 self.sessions
                     .pending
                     .insert(thread_id.clone(), PendingRequest::Approval(prompt));
-                self.set_thread_status(thread_id, ThreadStatus::Approval);
+                self.set_thread_activity(&thread_id, ThreadStatus::Approval);
             }
             // 同理，表单/URL 请求保留到用户处理，侧边栏显示 Input。
             ThreadEvent::ElicitationRequested { prompt } => {
                 self.sessions
                     .pending
                     .insert(thread_id.clone(), PendingRequest::Input(prompt));
-                self.set_thread_status(thread_id, ThreadStatus::Input);
+                self.set_thread_activity(&thread_id, ThreadStatus::Input);
             }
             // agent 切模型/档位后会回传完整 options，更新面板显示。
             ThreadEvent::ConfigOptions { options } => self.apply_config_options(thread_id, options),
@@ -712,8 +712,8 @@ impl App {
                 let failed = reason
                     .as_deref()
                     .is_some_and(|reason| reason.to_ascii_lowercase().contains("error"));
-                self.set_thread_status(
-                    thread_id.clone(),
+                self.set_thread_activity(
+                    &thread_id,
                     if failed {
                         ThreadStatus::Failed
                     } else {
@@ -743,7 +743,7 @@ impl App {
                 ThreadState::Other(_) => None,
             };
             if let Some(status) = status {
-                self.set_thread_status(thread_id.to_owned(), status);
+                self.set_thread_activity(&thread_id, status);
             }
             return;
         }
@@ -759,7 +759,7 @@ impl App {
             return;
         }
         if matches!(entry, acp_types::ThreadEntry::UserText(_)) {
-            self.set_thread_status(thread_id.to_owned(), ThreadStatus::Working);
+            self.set_thread_activity(&thread_id, ThreadStatus::Working);
         }
         // 条目落到该线程自己的面板：别的线程在跑时不能写进当前会话。
         // 没有面板 = 这个会话没订阅过，直接丢弃——订阅时的快照会补齐整段内容
