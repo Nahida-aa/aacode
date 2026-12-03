@@ -308,9 +308,19 @@ impl App {
                 self.set_menu_anchor_from_cursor();
                 self.active_panel_mut()
                     .update(acp_ui::Message::PromptEdit(action));
-                // 草稿标题跟输入内容实时同步（侧边栏分组要重建）。
+                // 草稿标题跟输入实时同步：只更新那一行，不重建整个侧边栏。
                 if self.sessions.current.is_none() {
-                    self.rebuild_thread_groups();
+                    let draft_id = self.workspace.left().and_then(|left| {
+                        left.groups().iter().flat_map(|g| g.threads.iter())
+                            .find(|view| view.metadata.is_draft_thread())
+                            .map(|view| view.metadata.thread_id.clone())
+                    });
+                    if let Some(id) = draft_id {
+                        let text = self.sessions.fallback_panel.draft_text();
+                        if let Some(left) = self.workspace.left_mut() {
+                            left.update_draft_text(&id, text);
+                        }
+                    }
                 }
                 Task::none()
             }

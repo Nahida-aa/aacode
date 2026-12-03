@@ -25,6 +25,9 @@ use crate::thread_status::{self, ThreadStatus};
 pub struct ThreadMetadataView {
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
     pub metadata: acp_types::ThreadMetadata,
+    /// 草稿线程的未发送消息文本（与 metadata.title 正交：title 是线程名，
+    /// draft_text 是输入框内容；草稿标题由它动态派生，对齐 Zed `display_label_for_draft`）。
+    pub draft_text: Option<String>,
     /// 状态持续时间起点（从 metadata.status_started_at 解析）。
     pub since: SystemTime,
     /// 环境信息（server_label / machine）：不属于 thread 数据，来自连接。
@@ -36,6 +39,9 @@ impl ThreadMetadataView {
     /// 标题只有一份数据源：metadata.title（对齐 t3code）。
     /// 草稿线程的 title 在构造 view 时由消息草稿派生后写入 metadata。
     pub fn display_title(&self) -> String {
+        if self.metadata.is_draft_thread() {
+            return crate::projects::draft_label(self.draft_text.as_deref().unwrap_or(""));
+        }
         self.metadata
             .title
             .clone()
@@ -88,6 +94,18 @@ impl ThreadSidebar {
     /// 当前渲染用的分组（只读）。
     pub fn groups(&self) -> &[ProjectGroupInfo] {
         &self.groups
+    }
+
+    /// 就地更新某条草稿线程的 draft_text（输入时只改这一行，不重建列表）。
+    pub fn update_draft_text(&mut self, thread_id: &str, text: String) {
+        for group in &mut self.groups {
+            if let Some(view) = group.threads.iter_mut().find(|view| {
+                view.metadata.thread_id == thread_id && view.metadata.is_draft_thread()
+            }) {
+                view.draft_text = Some(text);
+                return;
+            }
+        }
     }
 
     pub fn toggle_project(&mut self, id: String) {
@@ -438,6 +456,7 @@ mod tests {
     fn test_view(id: &str, title: &str) -> ThreadMetadataView {
         ThreadMetadataView {
             metadata: test_metadata(id),
+            draft_text: Some(title.into()),
             since: SystemTime::now(),
             server_label: None,
             server_machine: None,
