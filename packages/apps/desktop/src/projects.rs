@@ -285,12 +285,6 @@ impl App {
                     self.sessions
                         .retained_new_threads
                         .iter()
-                        // promoting 中的草稿已从列表移除（对齐 t3code
-                        // `promotedTo != null` 过滤）：发送后立即消失，
-                        // 避免出现"草稿行 + 新线程行"的闪烁。
-                        .filter(|(id, _)| {
-                            self.sessions.pending_promoting_draft.as_deref() != Some(id.as_str())
-                        })
                         .filter(|(_, (_, project_id))| project_id == &project.id)
                         .map(|(id, (panel, _))| {
                             // 标题跟草稿内容实时同步（对齐 Zed

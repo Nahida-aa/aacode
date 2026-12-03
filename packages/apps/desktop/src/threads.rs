@@ -308,7 +308,6 @@ impl App {
         // 草稿行立即从列表消失，retained 条目保留到 ThreadCreated 确认后才移除。
         self.sessions.pending_promoting_draft = self.sessions.active_new_thread.take();
         self.sessions.fallback_panel = acp_ui::ThreadPanel::new("none");
-        self.rebuild_thread_groups();
         // new_and_prompt 是一个原子动作（对齐 t3code launchThread）：server 在同一
         // 请求里建线程（标题从 text 派生）并提交首条 prompt，不再分两次往返。
         self.send_method(aacode_contracts::ClientMethod::NewThreadAndPrompt(

@@ -543,13 +543,8 @@ impl App {
             // 新建 / 分叉只回给发起方：补上壳、切过去并订阅它。
             ResponseValue::ThreadCreated(created) => {
                 let thread_id = created.thread_id;
-                // 草稿转正完成（对齐 t3code finalizePromotedDraftThread）：
-                // server 确认新建成功，才移除草稿行。
-                if let Some(draft_id) = self.sessions.pending_promoting_draft.take() {
-                    self.sessions.retained_new_threads.remove(&draft_id);
-                }
-                // server 已通过 shell 流广播该线程（含 Connecting 等实时状态）。
-                // 不用应答里的快照覆盖——那是 create 时的旧状态，会让 item 闪回。
+                // 原子切换：真实线程已在 shell 流里（实时状态），
+                // 这里移除草稿行并一次性重建——中间态草稿行仍在，不会"先消失再出现"。
                 if self
                     .sessions
                     .server_sessions
@@ -558,6 +553,10 @@ impl App {
                 {
                     self.sessions.server_sessions.push(created.thread);
                 }
+                if let Some(draft_id) = self.sessions.pending_promoting_draft.take() {
+                    self.sessions.retained_new_threads.remove(&draft_id);
+                }
+                self.rebuild_thread_groups();
                 self.set_thread_activity(&thread_id, ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
                 let task = self.open_thread(thread_id.clone());

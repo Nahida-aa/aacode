@@ -1222,11 +1222,11 @@ mod tests {
         assert!(app.sessions.pending_promoting_draft.is_some());
         assert!(app.sessions.retained_new_threads.len() == 1, "promoting 期间草稿仍在");
         assert!(app.sessions.active_new_thread.is_none());
-        // promoting 期间草稿行已从侧边栏移除（避免"草稿行 + 新线程行"闪烁）。
+        // promoting 期间草稿行仍在（等待 ThreadCreated 原子切换，避免"先消失再出现"）。
         let groups = app.workspace.left().expect("左栏存在").groups();
         assert!(
-            groups.iter().all(|g| g.threads.iter().all(|t| !t.metadata.thread_id.starts_with("draft:"))),
-            "promoting 期间侧边栏不应显示草稿行"
+            groups.iter().any(|g| g.threads.iter().any(|t| t.metadata.thread_id.starts_with("draft:"))),
+            "promoting 期间草稿行应保留到 ThreadCreated"
         );
 
         // 线程建好（应答只回发起方）：切过去并补发首条 prompt。
