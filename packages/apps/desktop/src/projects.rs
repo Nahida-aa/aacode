@@ -273,6 +273,7 @@ impl App {
                             .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
                             .unwrap_or_else(SystemTime::now);
                         ThreadMetaView {
+                            environment_id: self.connection.environment_id.clone().unwrap_or_default(),
                             metadata: session.clone(),
                             draft_text: None,
                             since,
@@ -296,6 +297,7 @@ impl App {
                                 panel.draft_text()
                             };
                             ThreadMetaView {
+                                environment_id: self.connection.environment_id.clone().unwrap_or_default(),
                                 metadata: acp_types::ThreadMeta {
                                     thread_id: id.clone(),
                                     project_id: project.id.clone(),

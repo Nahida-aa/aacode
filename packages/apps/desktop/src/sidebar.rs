@@ -23,6 +23,9 @@ use crate::thread_status::{self, ThreadStatus};
 /// 保留完整 `ThreadMeta`（草稿为 None），只额外挂 UI 派生的环境/展示信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMetaView {
+    /// 环境归属（对齐 t3code `EnvironmentThreadShell.environmentId`）。
+    /// aacode 单环境，值来自当前连接的 server_id；未连接时为空串。
+    pub environment_id: String,
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
     pub metadata: acp_types::ThreadMeta,
     /// 草稿线程的未发送消息文本（与 metadata.title 正交：title 是线程名，
@@ -455,6 +458,7 @@ mod tests {
 
     fn test_view(id: &str, title: &str) -> ThreadMetaView {
         ThreadMetaView {
+            environment_id: String::new(),
             metadata: test_metadata(id),
             draft_text: Some(title.into()),
             since: SystemTime::now(),
