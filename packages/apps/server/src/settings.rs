@@ -80,14 +80,14 @@ fn save_favorites_at(path: &Path, favorites: &[FavoriteModel]) -> Result<(), Str
 fn validate(default_models: &[DefaultModel]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     for default in default_models {
-        if default.agent.trim().is_empty() {
+        if default.agent_id.trim().is_empty() {
             return Err(format!("{SECTION} 里有空的 agent"));
         }
         if default.model.trim().is_empty() {
-            return Err(format!("{SECTION} 里 agent {} 的模型为空", default.agent));
+            return Err(format!("{SECTION} 里 agent {} 的模型为空", default.agent_id));
         }
-        if !seen.insert(default.agent.as_str()) {
-            return Err(format!("{SECTION} 里 agent {} 重复", default.agent));
+        if !seen.insert(default.agent_id.as_str()) {
+            return Err(format!("{SECTION} 里 agent {} 重复", default.agent_id));
         }
     }
     Ok(())
@@ -153,12 +153,12 @@ mod tests {
             &path,
             r#"{
               "agent_default_models": [
-                { "agent": "opencode", "model": "gpt-5" },
-                { "agent": "codex", "model": "o3", "options": [] }
+                { "agent_id": "opencode", "model": "gpt-5" },
+                { "agent_id": "codex", "model": "o3", "options": [] }
               ],
               "agent_favorite_models": [
-                { "agent": "opencode", "model": "gpt-5" },
-                { "agent": "codex", "model": "o3" }
+                { "agent_id": "opencode", "model": "gpt-5" },
+                { "agent_id": "codex", "model": "o3" }
               ]
             }"#,
         )
@@ -184,12 +184,12 @@ mod tests {
 
         let duplicated = [
             DefaultModel {
-                agent: "a".into(),
+                agent_id: "a".into(),
                 model: "m".into(),
                 options: Vec::new(),
             },
             DefaultModel {
-                agent: "a".into(),
+                agent_id: "a".into(),
                 model: "n".into(),
                 options: Vec::new(),
             },

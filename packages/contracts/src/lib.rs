@@ -467,16 +467,17 @@ pub struct AuthResult {
 
 /// 某个 agent 的默认模型（用户设置，不是 ACP 协议事实）。
 ///
-/// 名字对齐 t3code 的 `ModelSelection.instanceId`，但我们叫 `agent`：
-/// 与 `ThreadMetadata.agent` / `ConnectionRequest.agent` 保持一致，不引入
-/// 「provider 实例」这个说法。
+/// 名字对齐 t3code 的 `ModelSelection.instanceId`： ours 叫 `agent_id`，
+/// 与 `ThreadMetadata.agent` 保持一致。注意：这里的「agent」对我们应用来说
+/// 就是 **provider 实例**（一个配置好的 ACP provider：command/args/env），
+/// 而不是 ACP 协议里的 agent 类型/driver（t3code 的 `ProviderDriverKind`）。
 ///
 /// 它**不参与协议协商**：只在 `session/new` 拿到 config options 之后作为会话
 /// 持久 model 字段的初值应用（见 `thread_store` 的 `apply_wanted_model`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefaultModel {
-    /// agent id。
-    pub agent: String,
+    /// provider 实例 id（对外仍叫 agent_id，与 `ThreadMetadata.agent` 一致）。
+    pub agent_id: String,
     /// 模型 id（即 ACP `session/set_config_option` 的 value）。
     pub model: String,
     /// 同一选择里要一起应用的其它 config 选项（思考等级等）。
@@ -516,7 +517,7 @@ impl ServerSettings {
     pub fn default_model(&self, agent: &str) -> Option<&str> {
         self.default_models
             .iter()
-            .find(|default| default.agent == agent)
+            .find(|default| default.agent_id == agent)
             .map(|default| default.model.as_str())
     }
 
@@ -1222,7 +1223,7 @@ mod tests {
     fn settings_updated_replaces_wholesale() {
         let settings = ServerSettings {
             default_models: vec![DefaultModel {
-                agent: "opencode".into(),
+                agent_id: "opencode".into(),
                 model: "gpt-5".into(),
                 options: Vec::new(),
             }],
@@ -1240,7 +1241,7 @@ mod tests {
                 "kind": "settings_updated",
                 "settings": {
                     "default_models": [
-                        { "agent": "opencode", "model": "gpt-5" }
+                        { "agent_id": "opencode", "model": "gpt-5" }
                     ],
                     "favorites": [
                         { "agent": "opencode", "model": "gpt-5" }

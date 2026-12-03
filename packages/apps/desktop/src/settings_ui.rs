@@ -591,7 +591,10 @@ fn settings_page<'a>(
                             .color(colors.text_muted)
                             .into_element(palette)
                             .boxed(),
-                    );
+                    )
+                    // 单行布局（Zed `AiSettingItem` / 模型列表式）：图标与
+                    // 「名字 + 命令行」同一行垂直居中，避免图标被挤到左上角。
+                    .description_inline();
                     // registry agent（含自动发现）：已下载的真实 SVG 优先，未下载/失败
                     // 回退品牌或通用 glyph；用户自定义 ACP 一律通用 glyph。
                     item = if agent.source == acp_types::AgentSource::Registry

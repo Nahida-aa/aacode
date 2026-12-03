@@ -190,7 +190,7 @@ impl App {
             .first()
         {
             self.sessions.fallback_panel.set_pending_selection(
-                Some(default.agent.clone()),
+                Some(default.agent_id.clone()),
                 Some(default.model.clone()),
             );
         }

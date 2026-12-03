@@ -516,7 +516,7 @@ mod tests {
             })
         };
         let default = |agent: &str, model: &str| DefaultModel {
-            agent: agent.into(),
+            agent_id: agent.into(),
             model: model.into(),
             options: Vec::new(),
         };
