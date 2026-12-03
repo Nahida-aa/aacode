@@ -504,10 +504,10 @@ mod tests {
     /// 设置整份覆盖：旧条目不会残留，内容相同不惊动 UI，agents 不受影响。
     #[test]
     fn settings_updated_replaces_wholesale() {
-        use aacode_contracts::{AgentDefault, ServerSettings};
+        use aacode_contracts::{DefaultModel, ServerSettings};
 
         let mut state = ClientState::new();
-        let settings = |models: Vec<AgentDefault>| {
+        let settings = |models: Vec<DefaultModel>| {
             StreamItem::ServerConfig(ServerConfigItem::SettingsUpdated {
                 settings: ServerSettings {
                     default_models: models,
@@ -515,7 +515,7 @@ mod tests {
                 },
             })
         };
-        let default = |agent: &str, model: &str| AgentDefault {
+        let default = |agent: &str, model: &str| DefaultModel {
             agent: agent.into(),
             model: model.into(),
             options: Vec::new(),

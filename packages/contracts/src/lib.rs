@@ -474,7 +474,7 @@ pub struct AuthResult {
 /// 它**不参与协议协商**：只在 `session/new` 拿到 config options 之后作为会话
 /// 持久 model 字段的初值应用（见 `thread_store` 的 `apply_wanted_model`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentDefault {
+pub struct DefaultModel {
     /// agent id。
     pub agent: String,
     /// 模型 id（即 ACP `session/set_config_option` 的 value）。
@@ -487,7 +487,7 @@ pub struct AgentDefault {
 /// 一个收藏的模型（用户设置，不是 ACP 协议事实）。
 ///
 /// 对齐 t3code `ServerSettings.favorites`（`{provider, model}`），这里用
-/// `agent`：与 [`AgentDefault`] / `ThreadMetadata.agent` 一致。收藏只影响
+/// `agent`：与 [`DefaultModel`] / `ThreadMetadata.agent` 一致。收藏只影响
 /// 模型选择器的展示（收藏分栏、行尾星标），不参与协议协商。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteModel {
@@ -505,7 +505,7 @@ pub struct FavoriteModel {
 pub struct ServerSettings {
     /// 按 agent 的默认模型；同一 agent 以第一条为准。
     #[serde(default)]
-    pub default_models: Vec<AgentDefault>,
+    pub default_models: Vec<DefaultModel>,
     /// 收藏的模型（选择器里的「收藏」分栏）。
     #[serde(default)]
     pub favorites: Vec<FavoriteModel>,
@@ -1100,7 +1100,7 @@ pub struct LocalBootstrap {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentDefault, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, FavoriteModel,
+        DefaultModel, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, FavoriteModel,
         FavoriteModelsSetRequest, ServerChannel, ServerConfigItem, ServerDescriptor,
         ServerSettings, ThreadSetTitleRequest, UnsubscribeRequest, compare_versions,
         protocol_compatible,
@@ -1221,7 +1221,7 @@ mod tests {
     #[test]
     fn settings_updated_replaces_wholesale() {
         let settings = ServerSettings {
-            default_models: vec![AgentDefault {
+            default_models: vec![DefaultModel {
                 agent: "opencode".into(),
                 model: "gpt-5".into(),
                 options: Vec::new(),
