@@ -180,6 +180,20 @@ impl App {
         self.sessions.current = None;
         self.sessions.pending_continue_text = None;
         self.sessions.fallback_panel.reset_draft();
+        // 新草稿的 agent + model 来自同一个默认模型选择（对齐 t3code
+        // ModelSelection）：设置里没有配置时保持 agent 上报的当前模型。
+        if let Some(default) = self
+            .projection
+            .server_config()
+            .settings()
+            .default_models
+            .first()
+        {
+            self.sessions.fallback_panel.set_pending_selection(
+                Some(default.agent.clone()),
+                Some(default.model.clone()),
+            );
+        }
         // 预置 park 条目：切走时把内容换回来，侧边栏条目始终在。
         self.sessions.next_new_thread_id += 1;
         let id = format!("draft:{}", self.sessions.next_new_thread_id);

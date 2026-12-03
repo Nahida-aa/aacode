@@ -371,6 +371,21 @@ impl ThreadPanel {
         self.rebuild_picker();
     }
 
+    /// 把用户配置的默认模型选择（含 agent）应用为新草稿的当前选择。
+    /// 对齐 t3code `ModelSelection { instanceId, model }` —— 默认值本身就是
+    /// agent + model 对，不需要「先选 agent 再查模型」两步。
+    pub fn set_pending_selection(&mut self, agent: Option<String>, model: Option<String>) {
+        self.pending_agent = agent;
+        if let Some(model) = model {
+            self.pending_model = Some(model.clone());
+            if let Some(found) = self.models.iter().find(|m| m.value == model) {
+                self.model = found.name.clone();
+            }
+            self.selected_model_id = Some(model);
+        }
+        self.rebuild_picker();
+    }
+
     /// 设置里该 agent 的默认模型：只用于菜单标注「默认」，不改变当前选择。
     pub fn set_default_model(&mut self, model: Option<String>) {
         self.default_model = model;
