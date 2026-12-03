@@ -834,6 +834,47 @@ impl App {
     }
 
     /// 设置里的收藏模型，转成选择器认识的 UI 结构。
+    /// 集中同步所有面板的共享字段（唯一写入点，由 derive_view_model 调用）。
+    /// 真相源：agent_models（capability 探测）+ server settings + projection。
+    pub(crate) fn sync_panel_catalog(&mut self) {
+        let settings = self.projection.server_config().settings().clone();
+        let groups = self.model_groups_snapshot();
+        let favorites = self.ui_favorites();
+        let thread_agents: std::collections::HashMap<String, String> = self
+            .sessions
+            .server_sessions
+            .iter()
+            .map(|thread| (thread.thread_id.clone(), thread.agent_id.clone()))
+            .collect();
+        for (thread_id, panel) in self.sessions.panels.iter_mut() {
+            let owner = thread_agents.get(thread_id).cloned();
+            if let Some(owner) = &owner {
+                if let Some(models) = self.sessions.agent_models.get(owner).cloned() {
+                    panel.set_models(models);
+                }
+                let default = settings.default_model(owner).map(str::to_owned);
+                panel.set_default_model(default);
+                panel.set_agent_name(Some(owner.clone()));
+                panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(owner)));
+            }
+            panel.set_model_groups(groups.clone());
+            panel.set_favorites(favorites.clone());
+        }
+        // fallback 用 selected_agent
+        if let Some(owner) = self.sessions.selected_agent.clone() {
+            if let Some(models) = self.sessions.agent_models.get(&owner).cloned() {
+                self.sessions.fallback_panel.set_models(models);
+            }
+            let default = settings.default_model(&owner).map(str::to_owned);
+            self.sessions.fallback_panel.set_default_model(default);
+            self.sessions.fallback_panel.set_agent_name(Some(owner.clone()));
+            self.sessions.fallback_panel
+                .set_agent_icon(Some(crate::thread_status::agent_button_icon(&owner)));
+        }
+        self.sessions.fallback_panel.set_model_groups(groups);
+        self.sessions.fallback_panel.set_favorites(favorites);
+    }
+
     fn ui_favorites(&self) -> Vec<acp_ui::UiFavorite> {
         self.projection
             .server_config()
@@ -848,33 +889,8 @@ impl App {
     }
 
     /// 设置变了（默认模型 / 收藏）：只重算模型选择器的标注与星标，不重新探测能力。
-    pub(crate) fn apply_settings(&mut self) {
-        let settings = self.projection.server_config().settings().clone();
-        let favorites = self.ui_favorites();
-        // 面板与线程一一对应；线程属于哪个 agent 从壳读。
-        let thread_agents: std::collections::HashMap<String, String> = self
-            .sessions
-            .server_sessions
-            .iter()
-            .map(|thread| (thread.thread_id.clone(), thread.agent_id.clone()))
-            .collect();
-        for (thread_id, panel) in self.sessions.panels.iter_mut() {
-            let default = thread_agents
-                .get(thread_id)
-                .and_then(|agent| settings.default_model(agent))
-                .map(str::to_owned);
-            panel.set_default_model(default);
-            panel.set_favorites(favorites.clone());
-        }
-        let fallback = self
-            .sessions
-            .selected_agent
-            .as_deref()
-            .and_then(|agent| settings.default_model(agent))
-            .map(str::to_owned);
-        self.sessions.fallback_panel.set_default_model(fallback);
-        self.sessions.fallback_panel.set_favorites(favorites);
-    }
+    /// 设置变更：共享字段由 derive_view_model → sync_panel_catalog 统一刷新。
+    pub(crate) fn apply_settings(&mut self) {}
 
     /// agent provider 列表变了：内容从投影读（去重与整份覆盖都在投影里）。
     pub(crate) fn apply_agents(&mut self) {
@@ -966,14 +982,8 @@ impl App {
             .collect()
     }
 
-    /// 图标下载完成后刷新所有面板的模型分组，让选择器里新到的品牌图标立即显示。
-    fn refresh_model_groups(&mut self) {
-        let groups = self.model_groups_snapshot();
-        for panel in self.sessions.panels.values_mut() {
-            panel.set_model_groups(groups.clone());
-        }
-        self.sessions.fallback_panel.set_model_groups(groups);
-    }
+    /// 图标下载完成后由 derive_view_model 统一刷新模型分组。
+    fn refresh_model_groups(&mut self) {}
 
     /// 能力探测结果：模型列表 + 每个模型专属的思考等级。
     fn apply_agent_capabilities(
@@ -1034,77 +1044,8 @@ impl App {
                 }
             })
             .collect();
-        // 图标按面板所属 agent 设置：capability 探测是 per-agent 的，
-        // 不能把当前 agent 的图标套到所有面板上。
-        let thread_agents: std::collections::HashMap<String, String> = self
-            .sessions
-            .server_sessions
-            .iter()
-            .map(|thread| (thread.thread_id.clone(), thread.agent_id.clone()))
-            .collect();
+        // 真相源：capability 探测结果。面板共享字段由 derive_view_model 统一填充。
         self.sessions.agent_models.insert(agent.clone(), models.clone());
-        // 聚合所有 agent 的模型分组（对齐 t3code groupByProvider），菜单里按 agent 分组展示。
-        let model_groups = self.model_groups_snapshot();
-        let favorites = self.ui_favorites();
-        for (thread_id, panel) in self.sessions.panels.iter_mut() {
-            // 每个面板只用它所属 agent 的模型/默认模型，不能把最近探测的 agent
-            // 的模型套到别的面板上（否则图标是 A、显示名却是 B 的模型）。
-            let owner = thread_agents.get(thread_id).cloned();
-            let owner_models = owner
-                .as_deref()
-                .and_then(|owner| self.sessions.agent_models.get(owner))
-                .cloned()
-                .unwrap_or_else(|| models.clone());
-            let owner_default = owner
-                .as_deref()
-                .and_then(|owner| {
-                    self.projection
-                        .server_config()
-                        .settings()
-                        .default_model(owner)
-                })
-                .map(str::to_owned);
-            panel.set_models(owner_models);
-            panel.set_default_model(owner_default);
-            panel.set_model_groups(model_groups.clone());
-            panel.set_favorites(favorites.clone());
-            if let Some(owner) = owner {
-                panel.set_agent_name(Some(owner.clone()));
-                panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(&owner)));
-            }
-        }
-        // fallback_panel 用 selected_agent 的模型和默认，不能用刚探测的 agent 的。
-        let selected_models = self
-            .sessions
-            .selected_agent
-            .as_deref()
-            .and_then(|agent| self.sessions.agent_models.get(agent))
-            .cloned()
-            .unwrap_or_else(|| models.clone());
-        self.sessions.fallback_panel.set_models(selected_models);
-        let selected_default = self
-            .sessions
-            .selected_agent
-            .as_deref()
-            .and_then(|agent| {
-                self.projection
-                    .server_config()
-                    .settings()
-                    .default_model(agent)
-            })
-            .map(str::to_owned);
-        self.sessions.fallback_panel.set_default_model(selected_default);
-        self.sessions.fallback_panel.set_model_groups(model_groups);
-        self.sessions.fallback_panel.set_favorites(favorites);
-        if let Some(owner) = self.sessions.selected_agent.as_deref() {
-            self.sessions
-                .fallback_panel
-                .set_agent_name(Some(owner.to_owned()));
-            self.sessions
-                .fallback_panel
-                .set_agent_icon(Some(crate::thread_status::agent_button_icon(owner)));
-        }
-
         // ACP Registry 品牌图标：按 agent_id（registry agent）拼官方 CDN URL，
         // 已有缓存直接用，否则后台下载；失败时保留上面的通用 glyph fallback。
         let registry_id = self
@@ -1274,50 +1215,11 @@ impl App {
             left.activate(thread_id.clone());
         }
         self.sessions.current = Some(thread_id.clone());
-        let owner = self
-            .sessions
-            .server_sessions
-            .iter()
-            .find(|thread| thread.thread_id == thread_id)
-            .map(|thread| thread.agent_id.clone());
-        // 先准备模型数据（避免与 panels 的可变借用冲突）。
-        let init_data = owner.as_deref().map(|owner| {
-            let models = self
-                .sessions
-                .agent_models
-                .get(owner)
-                .cloned()
-                .unwrap_or_default();
-            let default = self
-                .projection
-                .server_config()
-                .settings()
-                .default_model(owner)
-                .map(str::to_owned);
-            (
-                models,
-                default,
-                self.model_groups_snapshot(),
-                self.ui_favorites(),
-                owner.to_owned(),
-            )
-        });
-        let panel = self
-            .sessions
+        // panel 共享字段由 derive_view_model → sync_panel_catalog 统一填充。
+        self.sessions
             .panels
             .entry(thread_id.clone())
             .or_insert_with(|| acp_ui::ThreadPanel::new(&thread_id));
-        // 新线程 panel 从共享缓存填充模型菜单数据（t3code 从 atom 读，等价）。
-        if panel.agent_name().is_none()
-            && let Some((models, default, groups, favorites, owner)) = init_data
-        {
-            panel.set_models(models);
-            panel.set_default_model(default);
-            panel.set_model_groups(groups);
-            panel.set_favorites(favorites);
-            panel.set_agent_name(Some(owner.clone()));
-            panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(&owner)));
-        }
         // 先试线程详情缓存（冷启动先显示缓存内容，再被 live 快照纠正）。
         let cache = self.connection.cache.clone();
         let env = self.connection.environment_id.clone().unwrap_or_default();

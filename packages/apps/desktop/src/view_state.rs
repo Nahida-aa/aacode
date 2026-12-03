@@ -118,6 +118,8 @@ impl App {
             })
             .collect();
 
+        // 集中同步所有面板的共享模型数据（唯一写入点）。
+        self.sync_panel_catalog();
         // 写回 sidebar.groups：它是 view 只读的镜像，唯一写入点在这里。
         if let Some(left) = self.workspace.left_mut() {
             left.set_groups(groups.clone());
