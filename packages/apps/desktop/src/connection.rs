@@ -224,18 +224,12 @@ impl App {
                 snapshot,
             } => {
                 if let Some(snapshot) = snapshot {
-                    // 冷启动先显示缓存内容，状态标记 Cached；随后 live 快照会纠正。
+                    // 对齐 t3code：缓存水合时内容和状态一次构造好 —— 有缓存即 Cached，
+                    // 不经过 Live；真正的 server 快照到达后才转 Live。
                     self.sessions
                         .thread_sync_statuses
                         .insert(thread_id.clone(), EnvironmentThreadSyncStatus::Cached);
-                    self.apply_thread_snapshot(thread_id, snapshot);
-                    // apply_thread_snapshot 会把状态设为 Live，这里改回 Cached：
-                    // 缓存内容不是实时流，等真正的 server 快照到达才算 Live。
-                    if let Some(id) = self.sessions.current.clone() {
-                        self.sessions
-                            .thread_sync_statuses
-                            .insert(id, EnvironmentThreadSyncStatus::Cached);
-                    }
+                    self.apply_thread_content(&thread_id, snapshot);
                 }
                 Task::none()
             }
@@ -679,7 +673,7 @@ impl App {
         Task::none()
     }
 
-    /// 线程快照：条目历史是权威内容，整体替换面板（游标由投影维护）。
+    /// 线程快照（来自 server 实时流）：内容 + Live 状态 + 落盘缓存。
     fn apply_thread_snapshot(&mut self, thread_id: String, snapshot: ThreadSnapshot) {
         self.sessions
             .thread_sync_statuses
@@ -693,11 +687,16 @@ impl App {
             async move { cache.save_thread(&env, &save_id, &save_snapshot).await },
             |result| AppMessage::Connection(Message::CacheSaved(result)),
         );
+        self.apply_thread_content(&thread_id, snapshot);
+    }
+
+    /// 只把快照内容填进面板，不碰同步状态、不落盘（缓存水合与实时快照共用）。
+    fn apply_thread_content(&mut self, thread_id: &str, snapshot: ThreadSnapshot) {
         let panel = self
             .sessions
             .panels
-            .entry(thread_id.clone())
-            .or_insert_with(|| acp_ui::ThreadPanel::new(&thread_id));
+            .entry(thread_id.to_owned())
+            .or_insert_with(|| acp_ui::ThreadPanel::new(thread_id));
         panel.clear_chat();
         for entry in snapshot.entries {
             // 状态 / 用量在快照里只是当前值，聊天区不显示（实时事件会驱动侧栏）。
