@@ -6,7 +6,7 @@
 use iced::widget::Widget;
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    ButtonLike, ContextMenu, ContextMenuEntry, PopoverAnchor, PopoverMenuBase,
+    ButtonLike, ContextMenu, ContextMenuEntry, Icon, IconSize, PopoverAnchor, PopoverMenuBase,
 };
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task};
@@ -565,22 +565,42 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
     // 当前范围：从侧边栏读（None = All Projects）。
     let current_scope = app.workspace.left().and_then(|left| left.scope()).map(str::to_owned);
 
-    // All Projects 行（默认选中）。
-    let all_check: Option<Element<'_, AppMessage>> = current_scope
-        .is_none()
-        .then(|| text("✓").size(13.0).color(colors.text_accent).boxed());
+    // 行布局对齐模型选择器：行首图标（选中态强调色）+ Fill + 右侧 Check 对钩。
+    let scope_row = |selected: bool, icon: aa_icons::IconName, label: String| {
+        let icon_color = if selected {
+            colors.text_accent
+        } else {
+            colors.text_muted
+        };
+        let mut content = iced::widget::row![]
+            .align_y(Alignment::Center)
+            .spacing(6)
+            .width(Length::Fill);
+        content = content.push(
+            Icon::new(icon)
+                .size(IconSize::XSmall)
+                .color(icon_color)
+                .into_element::<AppMessage>(theme),
+        );
+        content = content.push(text(label).size(14.0).boxed());
+        content = content.push(iced::widget::Space::new().width(Length::Fill).boxed());
+        if selected {
+            content = content.push(
+                Icon::new(aa_icons::IconName::Check)
+                    .color(colors.text_accent)
+                    .into_element::<AppMessage>(theme),
+            );
+        }
+        content.boxed()
+    };
+
     let mut rows = column![].spacing(0);
     rows = rows.push(
-        ButtonLike::new({
-            let mut content = iced::widget::row![]
-                .align_y(Alignment::Center)
-                .spacing(6)
-                .width(Length::Fill);
-            if let Some(check) = all_check {
-                content = content.push(check.boxed());
-            }
-            content.push(text("All Projects").size(14.0).boxed()).boxed()
-        })
+        ButtonLike::new(scope_row(
+            current_scope.is_none(),
+            aa_icons::IconName::Folder,
+            "All Projects".to_owned(),
+        ))
         .on_press(AppMessage::Overlays(Message::SelectProjectScope(None)))
         .width(Length::Fill)
         .into_element(theme),
@@ -590,22 +610,14 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
     for project in app.projects.list.iter().filter(|project| {
         query.is_empty() || project.title.to_lowercase().contains(&query)
     }) {
-        let check: Option<Element<'_, AppMessage>> = current_scope
-            .as_deref()
-            .is_some_and(|scope| scope == project.id)
-            .then(|| text("✓").size(13.0).color(colors.text_accent).boxed());
+        let selected = current_scope.as_deref().is_some_and(|scope| scope == project.id);
         let pid = project.id.clone();
         rows = rows.push(
-            ButtonLike::new({
-                let mut content = iced::widget::row![]
-                    .align_y(Alignment::Center)
-                    .spacing(6)
-                    .width(Length::Fill);
-                if let Some(check) = check {
-                    content = content.push(check.boxed());
-                }
-                content.push(text(project.title.clone()).size(14.0).boxed()).boxed()
-            })
+            ButtonLike::new(scope_row(
+                selected,
+                aa_icons::IconName::Folder,
+                project.title.clone(),
+            ))
             .on_press(AppMessage::Overlays(Message::SelectProjectScope(Some(pid))))
             .width(Length::Fill)
             .into_element(theme),

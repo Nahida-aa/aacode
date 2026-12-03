@@ -195,22 +195,15 @@ pub fn view<'a, Message: Clone + 'a>(
         .icon_size(IconSize::Small)
         .into_element(theme),
     ];
-    // Projects 按钮：Folder 图标 + 文字（对齐 t3code 的项目范围选择器入口）。
-    let projects_content = row![
-        Icon::new(aa_icons::IconName::Folder)
-            .size(IconSize::Small)
-            .color(colors.text_muted)
-            .into_element::<Message>(theme),
-        text("Projects").size(12.0).color(colors.text).boxed(),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center)
-    .boxed();
+    // Projects 按钮：只显示 Folder 图标（对齐 t3code 的项目范围选择器入口）。
     let trailing = vec![aa_ui_iced::tooltip(
         theme,
-        aa_ui_iced::ButtonLike::new(projects_content)
-            .on_press(add_project(self::Message::AddProject))
-            .into_element(theme),
+        IconButton::new(
+            aa_icons::IconName::Folder,
+            Some(add_project(self::Message::AddProject)),
+        )
+        .icon_size(IconSize::Small)
+        .into_element(theme),
         "Projects",
     )];
     let header = crate::sidebar_header::view(
