@@ -18,7 +18,7 @@ use aacode_contracts::{
     AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
     AuthRequest, CancelRequest, CapabilitiesRequest, ClientMethod, ClientRequest,
     ClientRevokeRequest, ConfigOptionSetRequest, ElicitationDecideRequest,
-    FavoriteModelsSetRequest,
+    FavoriteModelsSetRequest, NewThreadAndPromptRequest,
     PermissionDecideRequest, Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries,
     ProjectRemoveRequest, ProjectUpdateRequest, PromptRequest, ResourceKind, ResponseError,
     ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellEvent, ShellSnapshot,
@@ -570,7 +570,7 @@ async fn dispatch(
                     .map(str::to_owned);
                 model.or(default)
             };
-            let id = match state.threads.create(&agent, &project.id, cwd, model).await {
+            let id = match state.threads.create(&agent, &project.id, cwd, model, None).await {
                 Ok(id) => id,
                 Err(message) => return Some(Error(ResponseError::rejected(message))),
             };
@@ -583,6 +583,63 @@ async fn dispatch(
                 }
             };
             publish_thread_shell(state, thread.clone());
+            OkResponse {
+                value: ResponseValue::ThreadCreated(ThreadCreated {
+                    thread_id: id,
+                    thread,
+                }),
+            }
+        }
+        ClientMethod::NewThreadAndPrompt(NewThreadAndPromptRequest {
+            new_thread,
+            prompt,
+        }) => {
+            // new_and_prompt 是一个动作（对齐 t3code launchThread）：server 从首条 prompt
+            // 派生标题，建线程并提交它——prompt.thread_id 用新建的 id 替代。
+            let ThreadNewRequest { agent, project_id, model } = new_thread;
+            let Some(project) = state.projects.get(&project_id) else {
+                return not_found(ResourceKind::Project, project_id);
+            };
+            let cwd = PathBuf::from(&project.path);
+            let model = {
+                let default = state
+                    .settings
+                    .read()
+                    .expect("settings 锁")
+                    .default_model(&agent)
+                    .map(str::to_owned);
+                model.or(default)
+            };
+            let title = crate::thread_store::title_seed_from_prompt(&prompt.text);
+            let id = match state
+                .threads
+                .create(&agent, &project.id, cwd, model, title)
+                .await
+            {
+                Ok(id) => id,
+                Err(message) => return Some(Error(ResponseError::rejected(message))),
+            };
+            let thread = match state.threads.summary(&id) {
+                Some(thread) => thread,
+                None => return Some(Error(ResponseError::Internal {
+                    detail: "缺失会话元信息".to_owned(),
+                })),
+            };
+            publish_thread_shell(state, thread.clone());
+            if let Some(handle) = state.threads.handle(&id).await {
+                let mut input = if prompt.steer {
+                    SessionInput::steer(prompt.text)
+                } else {
+                    SessionInput::follow_up(prompt.text)
+                };
+                if let Some(value) = prompt.model {
+                    input = input.with_model(acp_types::ConfigOptionChoice {
+                        config_id: "model".to_owned(),
+                        value: acp_types::ConfigOptionValueChoice::Id { value },
+                    });
+                }
+                let _ = handle.input_tx.send(input);
+            }
             OkResponse {
                 value: ResponseValue::ThreadCreated(ThreadCreated {
                     thread_id: id,

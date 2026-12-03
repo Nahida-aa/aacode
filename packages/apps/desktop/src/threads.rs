@@ -304,18 +304,26 @@ impl App {
             .take_pending_model()
             .or_else(|| self.sessions.fallback_panel.selected_model_id().map(str::to_owned));
         let model = self.validated_model(&agent, model);
-        self.sessions.pending_continue_text = Some(text);
         // 发送即进入 promoting 阶段（对齐 t3code markDraftThreadPromoting）：
-        // 草稿行立即从列表消失（rebuild 时按 pending_promoting_draft 过滤），
-        // retained 条目保留到 ThreadCreated 确认后才移除——ThreadNew 失败可恢复。
+        // 草稿行立即从列表消失，retained 条目保留到 ThreadCreated 确认后才移除。
         self.sessions.pending_promoting_draft = self.sessions.active_new_thread.take();
         self.sessions.fallback_panel = acp_ui::ThreadPanel::new("none");
         self.rebuild_thread_groups();
-        self.send_method(aacode_contracts::ClientMethod::ThreadNew(
-            aacode_contracts::ThreadNewRequest {
-                agent,
-                project_id,
-                model,
+        // new_and_prompt 是一个原子动作（对齐 t3code launchThread）：server 在同一
+        // 请求里建线程（标题从 text 派生）并提交首条 prompt，不再分两次往返。
+        self.send_method(aacode_contracts::ClientMethod::NewThreadAndPrompt(
+            aacode_contracts::NewThreadAndPromptRequest {
+                new_thread: aacode_contracts::ThreadNewRequest {
+                    agent,
+                    project_id,
+                    model,
+                },
+                prompt: aacode_contracts::PromptRequest {
+                    thread_id: String::new(), // server 用新建的线程 id 替代
+                    text,
+                    steer: true,
+                    model: None,
+                },
             },
         ));
         Task::none()

@@ -278,6 +278,16 @@ pub struct ThreadNewRequest {
     pub model: Option<String>,
 }
 
+/// `NewThreadAndPrompt` 的请求载荷：new_and_prompt 是一个用户动作，
+/// server 在同一个请求里建线程（标题从 text 派生）并提交首条 prompt。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewThreadAndPromptRequest {
+    /// 新建线程的载荷（agent / project_id / model）。
+    pub new_thread: ThreadNewRequest,
+    /// 首条提示词：server 忽略 prompt.thread_id，用新建的线程 id 替代。
+    pub prompt: PromptRequest,
+}
+
 /// `ThreadContinue` 的请求载荷：跨 agent 用 handoff 新建线程，原线程原样保留。
 ///
 /// `project_id` / `cwd` 由 server 从父线程复制，客户端不传。
@@ -425,6 +435,8 @@ pub enum ClientMethod {
     ThreadImport(ThreadImportRequest),
     /// 用某个 agent 在某个项目（命名后的工作目录）新建会话。
     ThreadNew(ThreadNewRequest),
+    /// new_and_prompt：建线程 + 提交首条 prompt 是一个原子动作（对齐 t3code launchThread）。
+    NewThreadAndPrompt(NewThreadAndPromptRequest),
     /// 跨 agent 继续：用 handoff 新建线程，原线程原样保留。
     ThreadContinue(ThreadContinueRequest),
     /// 列出项目（一次性快照；增量与续传都走 `SubscribeShell`）。

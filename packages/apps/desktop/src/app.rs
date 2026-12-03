@@ -1182,13 +1182,14 @@ mod tests {
         }));
         let _ = app.send_prompt_text("你好".into());
         match rx.try_recv().expect("草稿发送应先建线程") {
-            aacode_contracts::ClientMethod::ThreadNew(
-                aacode_contracts::ThreadNewRequest { agent, model, .. },
+            aacode_contracts::ClientMethod::NewThreadAndPrompt(
+                aacode_contracts::NewThreadAndPromptRequest { new_thread, prompt },
             ) => {
-                assert_eq!(agent, "codex", "跨 agent 选择应决定新线程的 agent");
-                assert_eq!(model.as_deref(), Some("codex-model"));
+                assert_eq!(new_thread.agent, "codex", "跨 agent 选择应决定新线程的 agent");
+                assert_eq!(new_thread.model.as_deref(), Some("codex-model"));
+                assert!(!prompt.text.is_empty());
             }
-            other => panic!("期望 ThreadNew，实际 {other:?}"),
+            other => panic!("期望 NewThreadAndPrompt，实际 {other:?}"),
         }
     }
 
@@ -1207,16 +1208,16 @@ mod tests {
 
         let _ = app.new_thread("p1".into());
         let _ = app.send_prompt_text("你好".into());
-        match rx.try_recv().expect("草稿发送应先建线程") {
-            aacode_contracts::ClientMethod::ThreadNew(
-                aacode_contracts::ThreadNewRequest { agent, project_id, .. },
+        match rx.try_recv().expect("草稿发送应发 NewThreadAndPrompt") {
+            aacode_contracts::ClientMethod::NewThreadAndPrompt(
+                aacode_contracts::NewThreadAndPromptRequest { new_thread, prompt },
             ) => {
-                assert_eq!(agent, "fake");
-                assert_eq!(project_id, "p1");
+                assert_eq!(new_thread.agent, "fake");
+                assert_eq!(new_thread.project_id, "p1");
+                assert_eq!(prompt.text, "你好");
             }
-            other => panic!("期望 ThreadNew，实际 {other:?}"),
+            other => panic!("期望 NewThreadAndPrompt，实际 {other:?}"),
         }
-        assert_eq!(app.sessions.pending_continue_text.as_deref(), Some("你好"));
         // 对齐 t3code 两阶段：发送时只标记 promoting，ThreadCreated 后才移除草稿。
         assert!(app.sessions.pending_promoting_draft.is_some());
         assert!(app.sessions.retained_new_threads.len() == 1, "promoting 期间草稿仍在");
@@ -1255,17 +1256,7 @@ mod tests {
             }
             other => panic!("期望 SubscribeThread，实际 {other:?}"),
         }
-        match rx.try_recv().expect("应补发 Prompt") {
-            aacode_contracts::ClientMethod::Prompt(
-                aacode_contracts::PromptRequest {
-                    thread_id, text, ..
-                },
-            ) => {
-                assert_eq!(thread_id, "s1");
-                assert_eq!(text, "你好");
-            }
-            other => panic!("期望 Prompt，实际 {other:?}"),
-        }
+        // 首条 prompt 已由 NewThreadAndPrompt 在 server 端提交，不再由客户端补发。
         assert_eq!(app.sessions.current.as_deref(), Some("s1"), "应切到新线程");
         assert!(app.sessions.pending_continue_text.is_none());
     }

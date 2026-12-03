@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// 从 prompt 派生标题 seed：首行、压缩空白、截断（对齐 t3code deriveThreadTitleSeed）。
-fn title_seed_from_prompt(prompt: &str) -> Option<String> {
+pub(crate) fn title_seed_from_prompt(prompt: &str) -> Option<String> {
     const MAX_CHARS: usize = 50; // t3code truncate() 默认值
     let first = prompt.lines().next().unwrap_or("");
     let collapsed: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -488,6 +488,7 @@ impl ThreadStore {
     /// `model` 是用户选中的模型 id，连上后由 server 应用。
     pub async fn create(
         self: &Arc<Self>, agent: &str, project_id: &str, cwd: PathBuf, model: Option<String>,
+        title: Option<String>,
     ) -> Result<String, String> {
         // 立即校验 agent 可用：建一个永远连不上的线程没有意义。
         self.agents.spec(agent)?;
@@ -498,7 +499,7 @@ impl ThreadStore {
             session_id: None,
             agent_id: agent.to_owned(),
             cwd: cwd.to_string_lossy().into_owned(),
-            title: None,
+            title,
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: Some(unix_seconds_now()),
@@ -1103,11 +1104,11 @@ mod tests {
         let opened = Arc::new(AtomicUsize::new(0));
         let store = test_store(fake_connections(Arc::clone(&opened)));
         let first = store
-            .create("fake", "p1", PathBuf::from("/tmp/first"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/first"), None, None)
             .await
             .expect("建线程");
         let second = store
-            .create("fake", "p1", PathBuf::from("/tmp/second"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/second"), None, None)
             .await
             .expect("建线程");
 
@@ -1128,11 +1129,11 @@ mod tests {
         let opened = Arc::new(AtomicUsize::new(0));
         let store = test_store(fake_connections(Arc::clone(&opened)));
         let first = store
-            .create("fake", "p1", PathBuf::from("/tmp/first"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/first"), None, None)
             .await
             .expect("建线程");
         let second = store
-            .create("fake", "p1", PathBuf::from("/tmp/second"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/second"), None, None)
             .await
             .expect("建线程");
         store.handle(&first).await.expect("打开第一个");
@@ -1171,7 +1172,7 @@ mod tests {
     async fn replay_config_options_sends_the_cached_options() {
         let store = test_store(AgentConnectionStore::new());
         let id = store
-            .create("fake", "p1", PathBuf::from("/tmp/cwd"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/cwd"), None, None)
             .await
             .expect("建线程");
         // 造一条已连的线程：实体 + 缓存的 options。
@@ -1217,7 +1218,7 @@ mod tests {
     async fn set_title_is_unsupported_without_the_capability() {
         let store = test_store(fake_connections(Arc::new(AtomicUsize::new(0))));
         let id = store
-            .create("fake", "p1", PathBuf::from("/tmp/title"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/title"), None, None)
             .await
             .expect("建线程");
         store.handle(&id).await.expect("打开线程");
@@ -1275,7 +1276,7 @@ mod tests {
         let opened = Arc::new(AtomicUsize::new(0));
         let store = test_store(fake_connections(opened));
         let parent = store
-            .create("fake", "p1", PathBuf::from("/tmp/parent"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/parent"), None, None)
             .await
             .expect("建父线程");
         store.handle(&parent).await.expect("打开父线程");
@@ -1322,7 +1323,7 @@ mod tests {
         let opened = Arc::new(AtomicUsize::new(0));
         let store = test_store(fake_connections(opened));
         let parent = store
-            .create("fake", "p1", PathBuf::from("/tmp/parent"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/parent"), None, None)
             .await
             .expect("建父线程");
         store.handle(&parent).await.expect("打开父线程");
@@ -1355,7 +1356,7 @@ mod tests {
     async fn pending_context_is_lazy_consumed_once_and_cleared_on_close() {
         let store = test_store(fake_connections(Arc::new(AtomicUsize::new(0))));
         let parent = store
-            .create("fake", "p1", PathBuf::from("/tmp/parent"), None)
+            .create("fake", "p1", PathBuf::from("/tmp/parent"), None, None)
             .await
             .expect("建父线程");
         let child = store
