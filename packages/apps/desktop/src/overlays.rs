@@ -105,6 +105,8 @@ pub struct Overlays {
 pub enum Message {
     OpenProjectMenu,
     DismissProjectMenu,
+    /// Add Project 菜单里的 New Thread：打开 "New Thread In…" 菜单（复用项目头 `+`）。
+    NewThreadFromAddProject,
     ProjectSearch(String),
     /// 导入 agent 侧的既有会话：先拉选中 agent 的会话列表（`ImportMenu`）。
     ImportThreads,
@@ -151,6 +153,20 @@ impl App {
                 // 「Recently Opened」= server 登记的全部项目减去当前打开的，
                 // 每次打开 popover 拉一次（移除/新加都可能改变它）。
                 self.refresh_project_picker();
+                Task::none()
+            }
+            Message::NewThreadFromAddProject => {
+                // 侧边栏不再按项目分组：新线程入口统一走 Add Project 菜单。
+                // 用当前项目；没有则用第一个已打开项目。
+                let project_id = self
+                    .projects
+                    .current
+                    .clone()
+                    .or_else(|| self.projects.list.first().map(|project| project.id.clone()));
+                let Some(project_id) = project_id else {
+                    return Task::none();
+                };
+                self.open_new_thread_menu(project_id);
                 Task::none()
             }
             Message::DismissProjectMenu => {
@@ -654,6 +670,10 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             .into_element(theme)
     };
     let buttons = column![
+        footer_button(
+            "New Thread",
+            AppMessage::Overlays(Message::NewThreadFromAddProject)
+        ),
         footer_button(
             "Open Local Folders",
             AppMessage::Projects(crate::projects::Message::OpenLocalFolder)
@@ -1368,6 +1388,20 @@ mod tests {
     /// 元素树对齐：Zed Picker 的 elevation_3 容器无 padding，分隔线贴边全宽。
     /// Add Project 菜单显式 `.padding(Padding::ZERO)`，故搜索框/分隔线从 x=0
     /// 起、宽 288px（popover min_width），而不是被旧版 4px padding 缩进。
+    #[test]
+    fn add_project_new_thread_opens_new_thread_menu() {
+        let (mut app, _) = App::boot();
+        app.projects.list.push(crate::overlays::test_project(
+            "p1",
+            "tmp-project",
+            Some("main"),
+        ));
+        app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
+        let _ = app.update(AppMessage::Overlays(Message::NewThreadFromAddProject));
+        let menu = app.overlays.new_thread_menu.as_ref().expect("应弹出 New Thread 菜单");
+        assert_eq!(menu.project_id, "p1");
+    }
+
     #[test]
     fn add_project_popover_content_is_flush_with_popover_edge() {
         let (app, _) = App::boot();

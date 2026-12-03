@@ -140,14 +140,7 @@ impl App {
                 }
                 Task::none()
             }
-            Message::ActivateProject(id) => {
-                // 只做展开/折叠：打开项目（切当前项目 / 进草稿）走 Add Project
-                // 与项目头的 `+`，这里不改变草稿要建到哪个项目。
-                if let Some(left) = self.workspace.left_mut() {
-                    left.toggle_project(id);
-                }
-                Task::none()
-            }
+            Message::ActivateProject(_) => Task::none(), // 侧边栏不再按项目分组
         }
     }
 
@@ -206,7 +199,6 @@ impl App {
         if let Some(left) = self.workspace.left_mut() {
             left.activate(id);
             // 草稿属于这个项目：折叠着就看不见它了。
-            left.expand(&project_id);
         }
         self.projects.current = Some(project_id.clone());
         self.rebuild_thread_groups();
@@ -261,7 +253,6 @@ impl App {
                     .iter()
                     .filter(|session| session.project_id == project.id)
                     .map(|session| {
-                        let id = session.thread_id.as_str();
                         // 状态直接用 server 下发的 metadata.status：server 在
                         // publish_thread_event 里已把 pending（Approval/Input）合并进 status。
                         // 持续时间起点来自 server 下发的 status_started_at

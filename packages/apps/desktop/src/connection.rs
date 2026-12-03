@@ -1217,7 +1217,6 @@ impl App {
                 self.rebuild_thread_groups();
                 if let Some(left) = self.workspace.left_mut() {
                     left.activate(thread_id.clone());
-                    left.expand(&project_id);
                 }
                 return Task::none();
             }
@@ -1274,10 +1273,6 @@ impl App {
             .and_then(|right| right.root())
             .is_some_and(|root| root == path);
         self.projects.current = Some(project_id.clone());
-        if let Some(left) = self.workspace.left_mut() {
-            // 目标项目默认展开：切过去的会话不能落在折叠的分组里看不见。
-            left.expand(&project_id);
-        }
         if same_project && same_root {
             return Task::none();
         }

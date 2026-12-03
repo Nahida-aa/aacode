@@ -5,7 +5,6 @@
 //! 但不会出现右侧栏专属的条目。
 
 use iced::widget::Widget;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -68,7 +67,6 @@ pub struct ThreadSidebar {
     width: f32,
     default_width: f32,
     groups: Vec<ProjectGroupInfo>,
-    collapsed: HashSet<String>,
     active: Option<String>,
 }
 
@@ -84,7 +82,6 @@ impl ThreadSidebar {
             width: 260.0,
             default_width: 260.0,
             groups: Vec::new(),
-            collapsed: HashSet::new(),
             active: None,
         }
     }
@@ -111,16 +108,7 @@ impl ThreadSidebar {
         }
     }
 
-    pub fn toggle_project(&mut self, id: String) {
-        if !self.collapsed.remove(&id) {
-            self.collapsed.insert(id);
-        }
-    }
 
-    /// 展开某个项目分组（切到别的项目的会话时用，不改变其它分组的折叠状态）。
-    pub fn expand(&mut self, id: &str) {
-        self.collapsed.remove(id);
-    }
 
     pub fn activate(&mut self, id: String) {
         self.active = Some(id);
@@ -226,7 +214,7 @@ pub fn view<'a, Message: Clone + 'a>(
     // 横线紧贴 header 底部（Zed 的 border_b_1 零间距），间距放在横线下方。
     let mut list = column![header, header_rule].spacing(0);
 
-    if state.groups.is_empty() {
+    if state.groups.iter().all(|group| group.threads.is_empty()) {
         // Zed 线程侧栏与项目面板共用同一个 ProjectEmptyState 组件。
         // Clone Repository 尚无克隆能力，点击由宿主弹 toast 反馈。
         let open_project = Rc::clone(&on_message);
@@ -238,56 +226,8 @@ pub fn view<'a, Message: Clone + 'a>(
                 .into_element(theme),
         );
     } else {
-        for (index, group) in state.groups.iter().enumerate() {
-            // Zed：非首个分组上方 1px 分隔线（render_list_entry 的 border_t_1）。
-            if index > 0 {
-                list = list.push(
-                    Divider::horizontal()
-                        .color(colors.border)
-                        .into_element::<Message>(theme),
-                );
-            }
-            let collapsed = state.collapsed.contains(&group.id);
-            let on_group = Rc::clone(&on_message);
-            let gid = group.id.clone();
-            let on_new = Rc::clone(&on_message);
-            let on_more = Rc::clone(&on_message);
-            let new_id = group.id.clone();
-            let more_id = group.id.clone();
-            let header = aa_ui_iced::ListHeader::new(theme, group.title.clone())
-                .expanded(!collapsed)
-                .selected(group.active)
-                .on_press(move || on_group(self::Message::ActivateProject(gid.clone())))
-                .on_new(on_new(self::Message::NewThreadInProject(new_id)))
-                .on_more(on_more(self::Message::ProjectMore(more_id)))
-                .into_element();
-            list = list.push(header);
-            if collapsed {
-                continue;
-            }
-            if group.threads.is_empty() {
-                // Zed：展开但无会话 → "No threads yet"（placeholder 色 + 圆点）。
-                list = list.push(
-                    container(
-                        row![
-                            text("●").size(8).color(colors.icon_placeholder),
-                            text("No threads yet")
-                                .size(12)
-                                .color(colors.text_placeholder),
-                        ]
-                        .spacing(7),
-                    )
-                    .padding(iced::Padding {
-                        top: 4.0,
-                        right: 8.0,
-                        bottom: 8.0,
-                        left: 8.0,
-                    })
-                    .boxed(),
-                );
-                continue;
-            }
-            for thread in &group.threads {
+        // 平铺所有线程，不按项目分组（项目仍是线程的数据归属，但侧边栏不做分组头）。
+        for thread in state.groups.iter().flat_map(|group| group.threads.iter()) {
                 let selected = state.active.as_deref() == Some(thread.metadata.thread_id.as_str());
                 let id = thread.metadata.thread_id.clone();
                 let on_click = Rc::clone(&on_message);
@@ -371,8 +311,7 @@ pub fn view<'a, Message: Clone + 'a>(
                     })
                     .selected(selected)
                     .on_click(move || on_click(self::Message::OpenThread(id.clone())));
-                list = list.push(item.into_element());
-            }
+            list = list.push(item.into_element());
         }
     }
 

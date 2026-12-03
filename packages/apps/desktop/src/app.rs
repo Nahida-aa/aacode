@@ -1500,14 +1500,13 @@ mod tests {
             }),
         )));
 
-        // 真正的 GUI 视图里能看到项目标题和空态文案。
+        // 侧边栏平铺线程、不按项目分组：项目标题不再出现在左栏。
         {
             let mut ui = iced_test::simulator(app.view(window::Id::unique()));
-            assert!(ui.find("tmp-project").is_ok(), "左栏应显示 server 的项目");
-            assert!(ui.find("No threads yet").is_ok(), "空项目应显示 Zed 式空态");
+            assert!(ui.find("tmp-project").is_err(), "左栏不再按项目分组显示项目标题");
         }
 
-        // 项目头的 + 先弹 "New Thread In…" 菜单（Zed 单 workspace 也弹）。
+        // 新线程入口移到 Add Project 菜单；这里直接发消息验证菜单仍可弹出。
         app.chrome.last_cursor = Some(iced::Point::new(100.0, 60.0));
         let _ = app.update(Message::LeftSidebar(
             window::Id::unique(),
