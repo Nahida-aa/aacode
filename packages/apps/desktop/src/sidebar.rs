@@ -380,32 +380,36 @@ pub fn view<'a, Message: Clone + 'a>(
                 }
                 let top: Element<'_, Message> = top_row.boxed();
 
-                // bottom：环境图标 + 名字 / agent 图标。
-                let mut meta = row![].spacing(4).align_y(Alignment::Center).push(
+                // bottom（对齐 t3code threadRowLayout bottom）：左侧环境，spacer，右侧 agent。
+                let mut left = row![].spacing(4).align_y(Alignment::Center).push(
                     Icon::new(thread_status::server_icon(thread.server_machine.as_deref()))
                         .size(IconSize::XSmall)
                         .color(colors.icon_muted)
                         .into_element::<Message>(theme),
                 );
                 if let Some(label) = &thread.server_label {
-                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
+                    left = left.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
                 }
-                meta = meta.push(text("/").size(11).color(colors.icon_placeholder).boxed());
-                meta = match thread_status::agent_icon(&thread.metadata.agent_id.as_str()) {
-                    Some(icon) => meta.push(
-                        Icon::new(icon)
+                let right: Element<'_, Message> =
+                    match thread_status::agent_icon(&thread.metadata.agent_id.as_str()) {
+                        Some(icon) => Icon::new(icon)
                             .size(IconSize::XSmall)
                             .color(colors.text_accent)
-                            .into_element::<Message>(theme)
-                            .boxed(),
-                    ),
-                    None => meta.push(
-                        text(thread_status::agent_initials(thread.metadata.agent_id.as_str()))
-                            .size(11)
-                            .color(colors.text_accent)
-                            .boxed(),
-                    ),
-                };
+                            .into_element::<Message>(theme),
+                        None => text(thread_status::agent_initials(
+                            thread.metadata.agent_id.as_str(),
+                        ))
+                        .size(11)
+                        .color(colors.text_accent)
+                        .boxed(),
+                    };
+                let meta: Element<'_, Message> = row![]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(left.boxed())
+                    .push(Space::new().width(Length::Fill).boxed())
+                    .push(right)
+                    .boxed();
                 let meta: Element<'_, Message> = meta.boxed();
 
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
