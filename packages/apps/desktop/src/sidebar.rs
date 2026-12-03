@@ -248,8 +248,52 @@ pub fn view<'a, Message: Clone + 'a>(
                 let id = thread.metadata.thread_id.clone();
                 let on_click = Rc::clone(&on_message);
 
-                // 第二行：左边「环境图标 + 名字 / agent 图标」，右边状态 + 持续时间。
-                // 对齐 t3code 的 metaLine，但 status 放在右侧（t3code 放标题行）。
+                // t3code 默认 3 行布局（threadRowLayout.ts:79）：
+                // top = 项目图标 + 项目名 + Fill + 时间/状态；middle = title；bottom = 环境 + agent。
+                let mut top_row = row![]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(Icon::new(aa_icons::IconName::Folder)
+                        .size(IconSize::XSmall)
+                        .color(colors.icon_muted)
+                        .into_element::<Message>(theme))
+                    .push(text(group.title.clone()).size(11).color(colors.text_muted).boxed())
+                    .push(Space::new().width(Length::Fill).boxed());
+                if !thread.metadata.is_draft_thread() {
+                    let row_status = crate::thread_status::sidebar_status(&thread.metadata);
+                    let status_color = row_status.color(theme);
+                    if !row_status.glyph().is_empty() {
+                        top_row = top_row.push(
+                            text(row_status.glyph()).size(11).color(status_color).boxed(),
+                        );
+                    }
+                    if !row_status.label().is_empty() {
+                        top_row = top_row.push(
+                            text(row_status.label()).size(11).color(status_color).boxed(),
+                        );
+                    }
+                    if row_status.shows_duration() {
+                        top_row = top_row.push(
+                            text(thread_status::format_duration_since(thread.since))
+                                .size(11)
+                                .color(colors.text_muted)
+                                .boxed(),
+                        );
+                    }
+                    // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连。
+                    let (connection_glyph, connection_color) = match thread.metadata.agent_connection
+                    {
+                        acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
+                        acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
+                        acp_types::AgentConnectionStatus::Disconnected => {
+                            ("○", colors.icon_placeholder)
+                        }
+                    };
+                    top_row = top_row.push(text(connection_glyph).size(8).color(connection_color).boxed());
+                }
+                let top: Element<'_, Message> = top_row.boxed();
+
+                // bottom：环境图标 + 名字 / agent 图标。
                 let mut meta = row![].spacing(4).align_y(Alignment::Center).push(
                     Icon::new(thread_status::server_icon(thread.server_machine.as_deref()))
                         .size(IconSize::XSmall)
@@ -268,7 +312,6 @@ pub fn view<'a, Message: Clone + 'a>(
                             .into_element::<Message>(theme)
                             .boxed(),
                     ),
-                    // t3code 的无品牌 fallback：名字首字母（最多两个词）。
                     None => meta.push(
                         text(thread_status::agent_initials(thread.metadata.agent_id.as_str()))
                             .size(11)
@@ -276,48 +319,13 @@ pub fn view<'a, Message: Clone + 'a>(
                             .boxed(),
                     ),
                 };
-                meta = meta.push(Space::new().width(Length::Fill).boxed());
-                // 草稿线程（id 前缀 draft:）没有工作状态：环境设备 + agent 已足够。
-                if !thread.metadata.is_draft_thread() {
-                    // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
-                    let (connection_glyph, connection_color) = match thread.metadata.agent_connection
-                    {
-                        acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
-                        acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
-                        acp_types::AgentConnectionStatus::Disconnected => {
-                            ("○", colors.icon_placeholder)
-                        }
-                    };
-                    meta = meta.push(text(connection_glyph).size(8).color(connection_color).boxed());
-                    let row_status = crate::thread_status::sidebar_status(&thread.metadata);
-                    let status_color = row_status.color(theme);
-                    // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
-                    // 我们不做未读追踪，统一显示空闲时长。
-                    if !row_status.glyph().is_empty() {
-                        meta = meta.push(
-                            text(row_status.glyph()).size(11).color(status_color).boxed(),
-                        );
-                    }
-                    if !row_status.label().is_empty() {
-                        meta = meta.push(
-                            text(row_status.label()).size(11).color(status_color).boxed(),
-                        );
-                    }
-                    if row_status.shows_duration() {
-                        meta = meta.push(
-                            text(thread_status::format_duration_since(thread.since))
-                                .size(11)
-                                .color(colors.text_muted)
-                                .boxed(),
-                        );
-                    }
-                }
                 let meta: Element<'_, Message> = meta.boxed();
 
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
                 // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
                 let item = ThreadItem::new(theme, "")
                     .title(thread.display_title())
+                    .top(top)
                     .meta(meta)
                     .padding(iced::Padding {
                         top: 4.0,
