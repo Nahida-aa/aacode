@@ -468,15 +468,8 @@ impl App {
                 Task::none()
             }
             Outcome::ShellThreadUpdated(thread) => {
-                self.upsert_thread_shell(thread.clone());
-                // 就地更新对应行，不重建整个列表——避免 item 闪烁。
-                let updated = self
-                    .workspace
-                    .left_mut()
-                    .is_some_and(|left| left.update_thread_meta(&thread.thread_id, &thread));
-                if !updated {
-                    // 新线程第一次出现：sidebar 还没有对应行，需要重建一次。
-                }
+                // 只更新真相源；视图模型由 App::update 末尾统一派生。
+                self.upsert_thread_shell(thread);
                 Task::none()
             }
             Outcome::ShellThreadRemoved(thread_id) => {
