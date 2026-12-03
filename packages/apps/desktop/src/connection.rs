@@ -1012,13 +1012,6 @@ impl App {
                 }
             })
             .collect();
-        // 已打开的面板立即更新模型菜单；「默认」标注来自设置（按 agent）。
-        let default_model = self
-            .projection
-            .server_config()
-            .settings()
-            .default_model(&agent)
-            .map(str::to_owned);
         // 图标按面板所属 agent 设置：capability 探测是 per-agent 的，
         // 不能把当前 agent 的图标套到所有面板上。
         let thread_agents: std::collections::HashMap<String, String> = self
@@ -1032,19 +1025,53 @@ impl App {
         let model_groups = self.model_groups_snapshot();
         let favorites = self.ui_favorites();
         for (thread_id, panel) in self.sessions.panels.iter_mut() {
-            panel.set_models(models.clone());
-            panel.set_default_model(default_model.clone());
+            // 每个面板只用它所属 agent 的模型/默认模型，不能把最近探测的 agent
+            // 的模型套到别的面板上（否则图标是 A、显示名却是 B 的模型）。
+            let owner = thread_agents.get(thread_id).cloned();
+            let owner_models = owner
+                .as_deref()
+                .and_then(|owner| self.sessions.agent_models.get(owner))
+                .cloned()
+                .unwrap_or_else(|| models.clone());
+            let owner_default = owner
+                .as_deref()
+                .and_then(|owner| {
+                    self.projection
+                        .server_config()
+                        .settings()
+                        .default_model(owner)
+                })
+                .map(str::to_owned);
+            panel.set_models(owner_models);
+            panel.set_default_model(owner_default);
             panel.set_model_groups(model_groups.clone());
             panel.set_favorites(favorites.clone());
-            if let Some(owner) = thread_agents.get(thread_id) {
+            if let Some(owner) = owner {
                 panel.set_agent_name(Some(owner.clone()));
-                panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(owner)));
+                panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(&owner)));
             }
         }
-        self.sessions.fallback_panel.set_models(models.clone());
-        self.sessions
-            .fallback_panel
-            .set_default_model(default_model);
+        // fallback_panel 用 selected_agent 的模型和默认，不能用刚探测的 agent 的。
+        let selected_models = self
+            .sessions
+            .selected_agent
+            .as_deref()
+            .and_then(|agent| self.sessions.agent_models.get(agent))
+            .cloned()
+            .unwrap_or_else(|| models.clone());
+        self.sessions.fallback_panel.set_models(selected_models);
+        let selected_default = self
+            .sessions
+            .selected_agent
+            .as_deref()
+            .and_then(|agent| {
+                self.projection
+                    .server_config()
+                    .settings()
+                    .default_model(agent)
+            })
+            .map(str::to_owned);
+        self.sessions.fallback_panel.set_default_model(selected_default);
         self.sessions.fallback_panel.set_model_groups(model_groups);
         self.sessions.fallback_panel.set_favorites(favorites);
         if let Some(owner) = self.sessions.selected_agent.as_deref() {
