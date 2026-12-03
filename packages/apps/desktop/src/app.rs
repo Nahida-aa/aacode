@@ -291,7 +291,6 @@ impl App {
             notifications: NotificationState::default(),
             view_state: crate::view_state::ViewState { groups: Vec::new() },
         };
-        app.view_state = app.derive_view_model();
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
         let mut restore = Task::none();
         if app.projection.shell().is_loaded() {
@@ -302,6 +301,7 @@ impl App {
                 app.connection.connected_host
             );
         }
+        app.view_state = app.derive_view_model();
         (
             app,
             Task::batch([
@@ -342,11 +342,7 @@ impl App {
                 iced::widget::operation::focus::<Message>(settings_ui::search_input_id())
             }
             Message::FontsLoaded => Task::none(),
-            Message::Tick => {
-                // 只重算左栏的持续时间文案，不动任何业务状态。
-                self.rebuild_thread_groups();
-                Task::none()
-            }
+            Message::Tick => Task::none(),
             Message::SystemThemeChanged(mode) => {
                 self.theme.set_system_mode(mode);
                 if self.theme.mode == "system" && self.theme.selection != "static" {
@@ -1230,6 +1226,8 @@ mod tests {
         assert!(app.sessions.retained_new_threads.len() == 1, "promoting 期间草稿仍在");
         assert!(app.sessions.active_new_thread.is_none());
         // promoting 期间草稿行仍在（等待 ThreadCreated 原子切换，避免"先消失再出现"）。
+        // 测试直接调用内部方法绕过 App::update，需显式派生一次。
+        app.derive_view_model();
         let groups = app.workspace.left().expect("左栏存在").groups();
         assert!(
             groups.iter().any(|g| g.threads.iter().any(|t| t.metadata.thread_id.starts_with("draft:"))),

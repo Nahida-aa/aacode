@@ -24,8 +24,8 @@ impl App {
     ///
     /// 真源：`projects.list` / `sessions.server_sessions` / `retained_new_threads`
     /// / `panels[id].draft` / `connection.*`。这里只读取，不写业务状态。
-    pub fn derive_view_model(&self) -> ViewState {
-        let groups = self
+    pub fn derive_view_model(&mut self) -> ViewState {
+        let groups: Vec<ProjectGroupInfo> = self
             .projects
             .list
             .iter()
@@ -118,6 +118,10 @@ impl App {
             })
             .collect();
 
+        // 写回 sidebar.groups：它是 view 只读的镜像，唯一写入点在这里。
+        if let Some(left) = self.workspace.left_mut() {
+            left.set_groups(groups.clone());
+        }
         ViewState { groups }
     }
 }

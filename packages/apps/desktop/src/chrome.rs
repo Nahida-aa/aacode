@@ -196,7 +196,6 @@ impl App {
                 {
                     session.title = Some(title.clone());
                 }
-                self.rebuild_thread_groups();
                 self.send_method(aacode_contracts::ClientMethod::ThreadSetTitle(
                     aacode_contracts::ThreadSetTitleRequest { thread_id, title },
                 ));

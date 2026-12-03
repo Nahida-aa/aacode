@@ -458,7 +458,6 @@ impl App {
                 }
                 let project_id = project.id.clone();
                 self.upsert_project(project);
-                self.rebuild_thread_groups();
                 if opened {
                     return self.open_project(project_id);
                 }
@@ -477,7 +476,6 @@ impl App {
                     .is_some_and(|left| left.update_thread_meta(&thread.thread_id, &thread));
                 if !updated {
                     // 新线程第一次出现：sidebar 还没有对应行，需要重建一次。
-                    self.rebuild_thread_groups();
                 }
                 Task::none()
             }
@@ -556,7 +554,6 @@ impl App {
                 if let Some(draft_id) = self.sessions.pending_promoting_draft.take() {
                     self.sessions.retained_new_threads.remove(&draft_id);
                 }
-                self.rebuild_thread_groups();
                 self.set_thread_activity(&thread_id, ThreadStatus::Ready);
                 self.connection.status = format!("已创建会话 {thread_id}");
                 let task = self.open_thread(thread_id.clone());
@@ -642,7 +639,6 @@ impl App {
                 {
                     session.title = (!changed.title.is_empty()).then_some(changed.title);
                 }
-                self.rebuild_thread_groups();
                 Task::none()
             }
             _ => Task::none(),
@@ -682,7 +678,6 @@ impl App {
             self.forget_thread(&thread_id);
         }
         // agent 列表不在这里：它来自 server 配置流（`SubscribeServerConfig`）。
-        self.rebuild_thread_groups();
         self.connection.status = format!(
             "项目 {} 个 · 会话 {} 个",
             self.projects.list.len(),
@@ -1236,7 +1231,6 @@ impl App {
     fn open_created_worktree(&mut self, project: Project) -> Task<AppMessage> {
         let project_id = project.id.clone();
         self.upsert_project(project);
-        self.rebuild_thread_groups();
         let task = self.new_thread(project_id.clone());
         self.connection.status = format!("已创建 worktree {project_id}");
         task
@@ -1262,7 +1256,6 @@ impl App {
                 self.sessions.next_new_thread_id = n.max(self.sessions.next_new_thread_id);
                 let project_id = project_id.clone();
                 self.projects.current = Some(project_id.clone());
-                self.rebuild_thread_groups();
                 if let Some(left) = self.workspace.left_mut() {
                     left.activate(thread_id.clone());
                 }
@@ -1399,7 +1392,6 @@ impl App {
         if self.projects.current.as_deref() == Some(project_id) {
             self.projects.current = None;
         }
-        self.rebuild_thread_groups();
     }
 
     /// `thread.removed`：从列表和条目缓存里去掉；当前会话被别处删掉就回到空白状态。
@@ -1421,7 +1413,6 @@ impl App {
             |result| AppMessage::Connection(Message::CacheSaved(result)),
         );
         self.forget_thread(thread_id);
-        self.rebuild_thread_groups();
     }
 
     /// 丢掉一个会话的全部本地缓存（面板、待处理请求、状态、游标）。

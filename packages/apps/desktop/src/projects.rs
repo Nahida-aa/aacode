@@ -160,7 +160,6 @@ impl App {
             Some(thread_id) => {
                 let task = self.open_thread(thread_id);
                 // 项目高亮跟着切（open_thread 只改 `projects.current`）。
-                self.rebuild_thread_groups();
                 task
             }
             None => self.new_thread(project_id),
@@ -204,7 +203,6 @@ impl App {
             // 草稿属于这个项目：折叠着就看不见它了。
         }
         self.projects.current = Some(project_id.clone());
-        self.rebuild_thread_groups();
         let path = self
             .projects
             .list
@@ -243,94 +241,6 @@ impl App {
         self.projects.list.push(project);
     }
 
-/// 按项目 server 元数据把会话分进对应项目，交给左栏渲染。
-    pub(crate) fn rebuild_thread_groups(&mut self) {
-        let groups: Vec<ProjectGroupInfo> = self
-            .projects
-            .list
-            .iter()
-            .map(|project| {
-                let mut threads: Vec<crate::sidebar::ThreadMetaView> = self
-                    .sessions
-                    .server_sessions
-                    .iter()
-                    .filter(|session| session.project_id == project.id)
-                    .map(|session| {
-                        // 状态直接用 server 下发的 metadata.status：server 在
-                        // publish_thread_event 里已把 pending（Approval/Input）合并进 status。
-                        // 持续时间起点来自 server 下发的 status_started_at
-                        // （对齐 t3code activityRunStartedAt），不用客户端本地记时。
-                        let since = session
-                            .status_started_at
-                            .as_deref()
-                            .and_then(|started| started.parse::<u64>().ok())
-                            .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
-                            .unwrap_or_else(SystemTime::now);
-                        ThreadMetaView {
-                            environment_id: self.connection.environment_id.clone().unwrap_or_default(),
-                            metadata: session.clone(),
-                            draft_text: self
-                                .sessions
-                                .panels
-                                .get(session.thread_id.as_str())
-                                .map(|panel| panel.draft_text()),
-                            since,
-                            server_label: self.connection.server_label.clone(),
-                            server_machine: self.connection.server_machine.clone(),
-                        }
-                    })
-                    .collect();
-                // 有内容的未发送新线程也显示在侧边栏（对齐 Zed retained draft）。
-                threads.extend(
-                    self.sessions
-                        .retained_new_threads
-                        .iter()
-                        .filter(|(_, (_, project_id))| project_id == &project.id)
-                        .map(|(id, (panel, _))| {
-                            // 标题跟草稿内容实时同步（对齐 Zed
-                            // draft_prompt_store::truncate_draft_label）。
-                            let text = if self.sessions.active_new_thread.as_deref() == Some(id.as_str()) {
-                                self.sessions.fallback_panel.draft_text()
-                            } else {
-                                panel.draft_text()
-                            };
-                            ThreadMetaView {
-                                environment_id: self.connection.environment_id.clone().unwrap_or_default(),
-                                metadata: acp_types::ThreadMeta {
-                                    thread_id: id.clone(),
-                                    project_id: project.id.clone(),
-                                    session_id: None,
-                                    agent_id: self.sessions.selected_agent.clone().unwrap_or_default(),
-                                    cwd: project.path.clone(),
-                                    title: None,
-                                    updated_at: None,
-                                    status: acp_types::ThreadStatus::Ready,
-                                    status_started_at: None,
-                                   pending_request: None,
-                                    archived: false,
-                                    agent_connection: acp_types::AgentConnectionStatus::Disconnected,
-                                    parent: None,
-                                },
-                                draft_text: Some(text),
-                                since: SystemTime::now(),
-                                server_label: self.connection.server_label.clone(),
-                                server_machine: self.connection.server_machine.clone(),
-                            }
-                        }),
-                );
-                ProjectGroupInfo {
-                    id: project.id.clone(),
-                    title: project.title.clone(),
-                    favicon_data: project.favicon_data.clone(),
-                    threads,
-                    active: self.projects.current.as_deref() == Some(project.id.as_str()),
-                }
-            })
-            .collect(); // 空项目也要显示（Zed 的 "No threads yet"），不能只留当前项目
-        if let Some(left) = self.workspace.left_mut() {
-            left.set_groups(groups);
-        }
-    }
 }
 
 #[cfg(test)]
