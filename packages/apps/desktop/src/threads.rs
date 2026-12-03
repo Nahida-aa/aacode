@@ -306,17 +306,11 @@ impl App {
         let model = self.validated_model(&agent, model);
         self.sessions.pending_continue_text = Some(text);
         // 发送即进入 promoting 阶段（对齐 t3code markDraftThreadPromoting）：
-        // 记下草稿 id，等 ThreadCreated 确认后再从 park 区移除——
-        // 这样 ThreadNew 失败时草稿仍在。
+        // 草稿行立即从列表消失（rebuild 时按 pending_promoting_draft 过滤），
+        // retained 条目保留到 ThreadCreated 确认后才移除——ThreadNew 失败可恢复。
         self.sessions.pending_promoting_draft = self.sessions.active_new_thread.take();
-        // 把前台 panel 的内容换回 retained 草稿（promoting 期间草稿行仍显示），
-        // 再给前台换一个空 panel；直接 new 会让草稿行标题变空。
-        if let Some(draft_id) = self.sessions.pending_promoting_draft.as_deref()
-            && let Some((panel, _)) = self.sessions.retained_new_threads.get_mut(draft_id)
-        {
-            std::mem::swap(&mut self.sessions.fallback_panel, panel);
-        }
         self.sessions.fallback_panel = acp_ui::ThreadPanel::new("none");
+        self.rebuild_thread_groups();
         self.send_method(aacode_contracts::ClientMethod::ThreadNew(
             aacode_contracts::ThreadNewRequest {
                 agent,
