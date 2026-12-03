@@ -512,6 +512,12 @@ impl App {
             // 请求失败只影响发起方。按 `kind` 分流：改名回滚 / 能力不支持只是提示
             // （标题与状态由壳流纠正），其它错误把失败落到当前线程上。
             ResponseResult::Error(error) => {
+                // 草稿发送失败（对齐 t3code restoreFailedDraftThread）：
+                // 清掉 promoting 标记，草稿行恢复可编辑，用户能重试。
+                if let Some(draft_id) = self.sessions.pending_promoting_draft.take() {
+                    self.sessions.active_new_thread = Some(draft_id);
+                    self.sessions.current = None;
+                }
                 // 跨 agent 的发送失败：丢掉待补发的文本，避免它被下一条新线程误领。
                 self.sessions.pending_continue_text = None;
                 // 导入浮层在等列表：清掉在飞标记，否则右栏会一直停在「Loading」。

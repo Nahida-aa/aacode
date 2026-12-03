@@ -127,16 +127,7 @@ impl ThreadSidebar {
         false
     }
 
-    pub fn update_draft_text(&mut self, thread_id: &str, text: String) {
-        for group in &mut self.groups {
-            if let Some(view) = group.threads.iter_mut().find(|view| {
-                view.metadata.thread_id == thread_id && view.metadata.is_draft_thread()
-            }) {
-                view.draft_text = Some(text);
-                return;
-            }
-        }
-    }
+
 
 
 
