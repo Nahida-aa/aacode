@@ -566,22 +566,18 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
     let current_scope = app.workspace.left().and_then(|left| left.scope()).map(str::to_owned);
 
     // 行布局对齐模型选择器：行首图标（选中态强调色）+ Fill + 右侧 Check 对钩。
-    let scope_row = |selected: bool, icon: aa_icons::IconName, label: String| {
-        let icon_color = if selected {
-            colors.text_accent
-        } else {
-            colors.text_muted
-        };
+    fn scope_row<'a>(
+        selected: bool,
+        icon: Element<'a, AppMessage>,
+        label: String,
+        theme: &'a AppTheme,
+    ) -> Element<'a, AppMessage> {
+        let colors = theme.colors();
         let mut content = iced::widget::row![]
             .align_y(Alignment::Center)
             .spacing(6)
             .width(Length::Fill);
-        content = content.push(
-            Icon::new(icon)
-                .size(IconSize::XSmall)
-                .color(icon_color)
-                .into_element::<AppMessage>(theme),
-        );
+        content = content.push(icon);
         content = content.push(text(label).size(14.0).boxed());
         content = content.push(iced::widget::Space::new().width(Length::Fill).boxed());
         if selected {
@@ -592,14 +588,18 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             );
         }
         content.boxed()
-    };
+    }
 
     let mut rows = column![].spacing(0);
     rows = rows.push(
         ButtonLike::new(scope_row(
             current_scope.is_none(),
-            aa_icons::IconName::Folder,
+            Icon::new(aa_icons::IconName::Folder)
+                .size(IconSize::XSmall)
+                .color(colors.text_muted)
+                .into_element::<AppMessage>(theme),
             "All Projects".to_owned(),
+            theme,
         ))
         .on_press(AppMessage::Overlays(Message::SelectProjectScope(None)))
         .width(Length::Fill)
@@ -615,8 +615,13 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
         rows = rows.push(
             ButtonLike::new(scope_row(
                 selected,
-                aa_icons::IconName::Folder,
+                crate::sidebar::project_icon_element::<AppMessage>(
+                    project.favicon_data.as_deref(),
+                    &project.title,
+                    theme,
+                ),
                 project.title.clone(),
+                theme,
             ))
             .on_press(AppMessage::Overlays(Message::SelectProjectScope(Some(pid))))
             .width(Length::Fill)

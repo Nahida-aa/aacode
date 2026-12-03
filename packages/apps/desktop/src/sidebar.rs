@@ -215,6 +215,47 @@ fn project_color(name: &str) -> iced::Color {
     iced::Color::from_rgb8(r, g, b)
 }
 
+/// 项目图标（对齐 t3code ProjectFavicon）：favicon 字节 → 2 字母 monogram → Folder 图标。
+pub(crate) fn project_icon_element<'a, Message: Clone + 'a>(
+    favicon_data: Option<&str>,
+    title: &str,
+    theme: &'a AppTheme,
+) -> Element<'a, Message> {
+    use base64::Engine as _;
+    let decoded = favicon_data.and_then(|data| {
+        base64::engine::general_purpose::STANDARD.decode(data).ok()
+    });
+    match decoded {
+        Some(bytes) => iced::widget::image::Image::new(
+            iced::widget::image::Handle::from_bytes(bytes),
+        )
+        .width(14)
+        .height(14)
+        .boxed(),
+        None => {
+            let monogram = project_monogram(title);
+            let color = project_color(title);
+            container(text(monogram).size(8).color(color))
+                .width(14)
+                .height(14)
+                .align_x(iced::alignment::Horizontal::Center)
+                .align_y(iced::alignment::Vertical::Center)
+                .style(move |_| container::Style {
+                    background: Some(iced::Background::Color(iced::Color {
+                        a: 0.14,
+                        ..color
+                    })),
+                    border: iced::Border {
+                        radius: 4.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .boxed()
+        }
+    }
+}
+
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。
 pub fn view<'a, Message: Clone + 'a>(
     state: &'a ThreadSidebar,
@@ -304,42 +345,11 @@ pub fn view<'a, Message: Clone + 'a>(
 
                 // t3code 默认 3 行布局（threadRowLayout.ts:79）：
                 // top = 项目图标 + 项目名 + Fill + 时间/状态；middle = title；bottom = 环境 + agent。
-                let project_icon: Element<'_, Message> = {
-                    use base64::Engine as _;
-                    let decoded = group.favicon_data.as_deref().and_then(|data| {
-                        base64::engine::general_purpose::STANDARD.decode(data).ok()
-                    });
-                    match decoded {
-                        Some(bytes) => iced::widget::image::Image::new(
-                            iced::widget::image::Handle::from_bytes(bytes),
-                        )
-                        .width(14)
-                        .height(14)
-                        .boxed(),
-                        None => {
-                            // t3code fallback：项目名 2 字母 monogram + 名字 hash 取色。
-                            let monogram = project_monogram(&group.title);
-                            let color = project_color(&group.title);
-                            container(text(monogram).size(8).color(color))
-                                .width(14)
-                                .height(14)
-                                .align_x(iced::alignment::Horizontal::Center)
-                                .align_y(iced::alignment::Vertical::Center)
-                                .style(move |_| container::Style {
-                                    background: Some(iced::Background::Color(iced::Color {
-                                        a: 0.14,
-                                        ..color
-                                    })),
-                                    border: iced::Border {
-                                        radius: 4.0.into(),
-                                        ..Default::default()
-                                    },
-                                    ..Default::default()
-                                })
-                                .boxed()
-                        }
-                    }
-                };
+                let project_icon = project_icon_element::<Message>(
+                    group.favicon_data.as_deref(),
+                    &group.title,
+                    theme,
+                );
                 let mut top_row = row![]
                     .spacing(4)
                     .align_y(Alignment::Center);
