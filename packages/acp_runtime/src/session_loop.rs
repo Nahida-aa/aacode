@@ -214,7 +214,7 @@ async fn run_v1_session(
             _ = &mut closed => break,
             joined = turns.join_next(), if !turns.is_empty() => {
                 if let Some(Err(error)) = joined {
-                    eprintln!("prompt task 错误: {error}");
+                    tracing::error!("prompt task 错误: {error}");
                 }
             }
             update = recv(&events.updates) => {
@@ -286,8 +286,8 @@ fn spawn_v1_prompt(
             .await;
         cancel_task.abort();
         match response {
-            Ok(response) => eprintln!("[idle: {:?}]", response.stop_reason),
-            Err(error) => eprintln!("prompt 错误: {error}"),
+            Ok(response) => tracing::debug!("[idle: {:?}]", response.stop_reason),
+            Err(error) => tracing::error!("prompt 错误: {error}"),
         }
     });
 }

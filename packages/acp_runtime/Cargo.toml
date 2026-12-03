@@ -15,6 +15,7 @@ libc = "0.2"
 # 响应前暂存按编码后的字节数计上限（对齐 Zed 的 16 MiB）。
 serde_json = "1"
 thiserror = "2"
+tracing.workspace = true
 # 只用 tokio::spawn / select / channel；不写 rt-multi-thread（需要多线程的是调用方）。
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 

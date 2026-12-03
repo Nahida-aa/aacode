@@ -165,7 +165,7 @@ where
             let cancel_task = tokio::spawn(async move {
                 while cancel_rx.lock().await.recv().await.is_some() {
                     if let Err(error) = session_for_cancel.cancel_active_work() {
-                        eprintln!("session/cancel 发送失败: {error}");
+                        tracing::error!("session/cancel 发送失败: {error}");
                     }
                 }
             });
@@ -177,7 +177,7 @@ where
             cancel_task.abort();
             // close 是清理，失败不该让整个回合报错。
             if let Err(error) = session.close().block_task().await {
-                eprintln!("session/close 失败（忽略）: {error}");
+                tracing::warn!("session/close 失败（忽略）: {error}");
             }
 
             let entries = collected.lock().expect("entry 锁被污染").clone();
@@ -243,7 +243,7 @@ where
     {
         Ok(outcome) => Ok(outcome),
         Err(error) if is_v1_only(&error) => {
-            eprintln!("agent 只支持 ACP v1，重启并用 v1 连接");
+            tracing::warn!("agent 只支持 ACP v1，重启并用 v1 连接");
             crate::session_v1::run_prompt_v1(
                 spec,
                 cwd,

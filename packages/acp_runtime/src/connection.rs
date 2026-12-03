@@ -394,7 +394,7 @@ impl ConnectedAgent {
         };
         if let Some(updates) = forwarded {
             if updates.send(update).is_err() {
-                eprintln!("warning: 会话 {session_id} 已结束，丢弃一条 update");
+                tracing::warn!("会话 {session_id} 已结束，丢弃一条 update");
             }
             return;
         }
@@ -404,7 +404,7 @@ impl ConnectedAgent {
         }
         // 未注册也没人等：视为错误（对齐 Zed 的 "Session update for unannounced session"），
         // 绝不能投给任意线程。
-        eprintln!("warning: 未注册会话 {session_id} 的 session update（关闭该会话）");
+        tracing::warn!("未注册会话 {session_id} 的 session update（关闭该会话）");
         self.close_session(&session_id).await;
     }
 
@@ -648,7 +648,7 @@ impl ConnectedAgent {
         if !is_v1_only_message(&error) {
             return Err(error);
         }
-        eprintln!("agent 只支持 ACP v1，重开连接走 v1");
+        tracing::warn!("agent 只支持 ACP v1，重开连接走 v1");
         Self::connect_v1(request, transport()?).await
     }
 
@@ -1158,7 +1158,7 @@ impl PendingSessionUpdates {
             }
             self.updates.clear();
             self.bytes = 0;
-            eprintln!("warning: 响应前暂存的 session update 超过上限，已放弃暂存");
+            tracing::warn!("响应前暂存的 session update 超过上限，已放弃暂存");
             return None;
         }
         self.bytes += bytes;
