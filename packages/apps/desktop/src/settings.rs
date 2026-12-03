@@ -578,4 +578,54 @@ mod tests {
         )));
         assert!(control.units() > 0, "双击 maximize 也应作用于主窗口");
     }
+
+    /// 设置界面的展示文字应能用鼠标拖选，并能被复制（Zed 同款）。
+    ///
+    /// 走真实事件路径：按下 → 拖动，选中逻辑由 iced 运行时（`UserInterface`）
+    /// 在按下事件「未被任何 widget 捕获」时启动；随后用运行时 `Ctrl+C` 走的
+    /// 同一套 `operation::text::copy` 取回选中文字。这样能顺带保证设置窗口里
+    /// 没有别的 widget 抢走按下事件，导致永远选不中。
+    #[test]
+    fn settings_text_can_be_drag_selected_and_copied() {
+        use iced::advanced::widget::{operation, Operation};
+
+        let (app, _) = App::boot();
+        let id = iced::window::Id::unique();
+        let mut ui = iced_test::simulator(app.view_settings_window(id)).resize((1200.0, 900.0));
+
+        let bounds = ui
+            .find("General Settings")
+            .expect("设置页应有 General Settings 分组标题")
+            .bounds();
+        let start = iced::Point::new(bounds.x + 2.0, bounds.center_y());
+        let end = iced::Point::new(bounds.x + bounds.width - 2.0, bounds.center_y());
+
+        ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+            position: start,
+        })]);
+        ui.point_at(start);
+        ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+            iced::mouse::Button::Left,
+        ))]);
+        // 每个事件单独送入，和真实事件循环一致（运行时的选区更新发生在一次
+        // `update` 的事件批次之后，拖拽状态在松开时清掉）。
+        ui.point_at(end);
+        ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+            position: end,
+        })]);
+        ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+            iced::mouse::Button::Left,
+        ))]);
+
+        let mut copy = operation::text::copy();
+        ui.operate(&mut operation::black_box(&mut copy));
+
+        match copy.finish() {
+            operation::Outcome::Some(text) => assert!(
+                text.contains("General Settings"),
+                "拖选的文字应包含分组标题，实际 {text:?}"
+            ),
+            _ => panic!("设置界面的文字应能被拖选并复制"),
+        }
+    }
 }
