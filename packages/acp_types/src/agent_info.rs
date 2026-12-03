@@ -240,6 +240,9 @@ pub struct ThreadMetadata {
     /// 线程工作态（服务端根据 ACP 事件维护并下发）。
     #[serde(default)]
     pub status: ThreadStatus,
+    /// 当前工作态的开始时间（unix 秒，server 下发；客户端据此算持续时间）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_started_at: Option<String>,
     /// 该线程与 agent 进程的连接状态（服务端维护，客户端只读）。
     pub agent_connection: AgentConnectionStatus,
     /// 父线程（fork / handoff 的来源）；独立新建的线程为 `None`。

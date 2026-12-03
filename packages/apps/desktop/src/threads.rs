@@ -37,8 +37,6 @@ pub struct Threads {
     pub fallback_panel: acp_ui::ThreadPanel,
     /// 当前打开的会话。
     pub current: Option<String>,
-    /// 状态开始时间，用来画 working / waiting 的持续时间。
-    pub since: HashMap<String, SystemTime>,
     /// 等用户决策的请求：有值就显示 Approval / Input，处理完才发回 server。
     pub pending: HashMap<String, PendingRequest>,
     /// 跨 agent / 草稿发送时暂存的用户文本：新线程建好后补发 Prompt。
@@ -63,7 +61,6 @@ impl Default for Threads {
             panels: HashMap::new(),
             fallback_panel: acp_ui::ThreadPanel::new("none"),
             current: None,
-            since: HashMap::new(),
             pending: HashMap::new(),
             pending_continue_text: None,
             retained_new_threads: HashMap::new(),

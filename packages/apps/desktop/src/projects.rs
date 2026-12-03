@@ -304,8 +304,12 @@ impl App {
                             }
                             None => crate::thread_status::ThreadStatus::from(session.status),
                         };
-                        if let Some(since) = self.sessions.since.get(id) {
-                            info.since = *since;
+                        // 持续时间起点来自 server 下发的 status_started_at
+                        // （对齐 t3code activityRunStartedAt），不用客户端本地记时。
+                        if let Some(started) = session.status_started_at.as_deref()
+                            && let Ok(secs) = started.parse::<u64>()
+                        {
+                            info.since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
                         }
                         info
                     })
@@ -373,6 +377,7 @@ mod tests {
                 updated_at: None,
                 archived: false,
                 status: acp_types::ThreadStatus::default(),
+            status_started_at: None,
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                 parent,
             }

@@ -33,6 +33,14 @@ use aacode_rpc::{EventLog, Hub};
 use crate::agents::AgentRegistry;
 use crate::handoff::{DEFAULT_HANDOFF_TOKEN_CAP, build_context};
 
+fn unix_seconds_now() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+        .to_string()
+}
+
 /// 一个线程的所有入口。
 #[derive(Clone)]
 pub struct ThreadHandle {
@@ -215,6 +223,7 @@ impl ThreadStore {
                     title: item.title,
                     updated_at: item.updated_at,
                     status: acp_types::ThreadStatus::default(),
+                    status_started_at: None,
                     archived: item.archived,
                     agent_connection: AgentConnectionStatus::Disconnected,
                     parent: item.parent,
@@ -363,6 +372,7 @@ impl ThreadStore {
             let mut meta_guard = self.meta.lock().expect("meta 锁被污染");
             if let Some(meta) = meta_guard.get_mut(id) {
                 meta.status = status;
+                meta.status_started_at = Some(unix_seconds_now());
                 updated_meta = Some(meta.clone());
             }
         }
@@ -436,6 +446,7 @@ impl ThreadStore {
             title: None,
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
+            status_started_at: Some(unix_seconds_now()),
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: None,
@@ -470,6 +481,7 @@ impl ThreadStore {
             title: parent.title.as_ref().map(|title| format!("{title} fork")),
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
+            status_started_at: Some(unix_seconds_now()),
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
@@ -508,6 +520,7 @@ impl ThreadStore {
             title: parent.title.as_ref().map(|title| format!("{title} → {agent}")),
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
+            status_started_at: Some(unix_seconds_now()),
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
@@ -570,6 +583,7 @@ impl ThreadStore {
             title,
             updated_at,
             status: acp_types::ThreadStatus::Ready,
+            status_started_at: None,
             // 导入的会话直接进活跃列表：用户是主动把它们拉进来的，藏进归档看不见。
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
