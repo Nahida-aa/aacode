@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use aacode_contracts::{DefaultModel, FavoriteModel, ServerSettings};
+use aacode_contracts::{ModelSelection, FavoriteModel, ServerSettings};
 
 /// 默认模型所在的顶层 section 名（与 `agent_provider_instances` 并列）。
 pub(crate) const SECTION: &str = "agent_default_models";
@@ -28,7 +28,7 @@ fn load_at(path: &Path) -> Result<ServerSettings, String> {
         return Ok(ServerSettings::default());
     }
     let value = aacode_util::load_jsonc(path).map_err(|error| error.to_string())?;
-    let default_models: Vec<DefaultModel> = read_section(&value, path, SECTION)?;
+    let default_models: Vec<ModelSelection> = read_section(&value, path, SECTION)?;
     validate(&default_models)?;
     let favorites: Vec<FavoriteModel> = read_section(&value, path, FAVORITES_SECTION)?;
     validate_favorites(&favorites)?;
@@ -77,7 +77,7 @@ fn save_favorites_at(path: &Path, favorites: &[FavoriteModel]) -> Result<(), Str
 
 /// 配置合法性：agent / model 非空，且同一 agent 只能有一条
 /// （否则「以第一条为准」会让另一条静默失效）。
-fn validate(default_models: &[DefaultModel]) -> Result<(), String> {
+fn validate(default_models: &[ModelSelection]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     for default in default_models {
         if default.agent_id.trim().is_empty() {
@@ -119,7 +119,7 @@ fn validate_favorites(favorites: &[FavoriteModel]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{load_at, save_favorites_at};
-    use aacode_contracts::{DefaultModel, FavoriteModel};
+    use aacode_contracts::{ModelSelection, FavoriteModel};
 
     fn temp_path() -> (tempfile::TempDir, std::path::PathBuf) {
         // AGENTS.md：不用系统 /tmp（tmpfs 占物理内存），在仓库根 tmp/ 下建临时目录。
@@ -190,12 +190,12 @@ mod tests {
         assert!(load_at(&path).is_err());
 
         let duplicated = [
-            DefaultModel {
+            ModelSelection {
                 agent_id: "a".into(),
                 model: "m".into(),
                 options: Vec::new(),
             },
-            DefaultModel {
+            ModelSelection {
                 agent_id: "a".into(),
                 model: "n".into(),
                 options: Vec::new(),

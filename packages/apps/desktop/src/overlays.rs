@@ -552,7 +552,7 @@ fn project_popover_content(app: &App) -> Element<'_, AppMessage> {
             },
             placeholder: colors.text_placeholder,
             value: colors.text,
-            selection: colors.text,
+            selection: colors.element_selection_background,
         });
     let search_box = container(search_box)
         .id(iced::widget::Id::new("project-search-box"))

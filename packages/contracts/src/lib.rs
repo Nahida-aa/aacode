@@ -478,7 +478,7 @@ pub struct AuthResult {
 /// 它**不参与协议协商**：只在 `session/new` 拿到 config options 之后作为会话
 /// 持久 model 字段的初值应用（见 `thread_store` 的 `apply_wanted_model`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DefaultModel {
+pub struct ModelSelection {
     /// provider 实例 id（对外仍叫 agent_id，与 `ThreadMeta.agent` 一致）。
     pub agent_id: String,
     /// 模型 id（即 ACP `session/set_config_option` 的 value）。
@@ -491,7 +491,7 @@ pub struct DefaultModel {
 /// 一个收藏的模型（用户设置，不是 ACP 协议事实）。
 ///
 /// 对齐 t3code `ServerSettings.favorites`（`{provider, model}`），这里用
-/// `agent`：与 [`DefaultModel`] / `ThreadMeta.agent` 一致。收藏只影响
+/// `agent`：与 [`ModelSelection`] / `ThreadMeta.agent` 一致。收藏只影响
 /// 模型选择器的展示（收藏分栏、行尾星标），不参与协议协商。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteModel {
@@ -509,7 +509,7 @@ pub struct FavoriteModel {
 pub struct ServerSettings {
     /// 按 agent 的默认模型；同一 agent 以第一条为准。
     #[serde(default)]
-    pub default_models: Vec<DefaultModel>,
+    pub default_models: Vec<ModelSelection>,
     /// 收藏的模型（选择器里的「收藏」分栏）。
     #[serde(default)]
     pub favorites: Vec<FavoriteModel>,
@@ -693,7 +693,7 @@ pub enum ServerConfigItem {
     AgentProviderStatuses { agents: Vec<AgentDescriptor> },
     /// 用户设置整份覆盖（对齐 t3code `settingsUpdated`）。
     ///
-    /// 通用通道：不按设置项各开一个事件（t3code 也没有 `DefaultModelChanged`），
+    /// 通用通道：不按设置项各开一个事件（t3code 也没有 `ModelSelectionChanged`），
     /// 客户端整份替换 `settings` 即可。发送方是 server 里改设置的写接口
     /// （目前是 `FavoriteModelsSet`）。
     SettingsUpdated { settings: ServerSettings },
@@ -1104,7 +1104,7 @@ pub struct LocalBootstrap {
 #[cfg(test)]
 mod tests {
     use super::{
-        DefaultModel, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, FavoriteModel,
+        ModelSelection, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, FavoriteModel,
         FavoriteModelsSetRequest, ServerChannel, ServerConfigItem, ServerDescriptor,
         ServerSettings, ThreadSetTitleRequest, UnsubscribeRequest, compare_versions,
         protocol_compatible,
@@ -1225,7 +1225,7 @@ mod tests {
     #[test]
     fn settings_updated_replaces_wholesale() {
         let settings = ServerSettings {
-            default_models: vec![DefaultModel {
+            default_models: vec![ModelSelection {
                 agent_id: "opencode".into(),
                 model: "gpt-5".into(),
                 options: Vec::new(),

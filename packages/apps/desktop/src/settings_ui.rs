@@ -290,7 +290,7 @@ fn search_box<'a>(state: &'a SettingsUi, theme: &'a AppTheme) -> Element<'a, Mes
                 border: iced::Border::default(),
                 placeholder: colors.text_placeholder,
                 value: colors.text,
-                selection: colors.text_accent,
+                selection: colors.element_selection_background,
             }),
     ]
     .spacing(6) // Zed gap_1p5

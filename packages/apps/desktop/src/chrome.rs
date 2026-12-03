@@ -297,7 +297,7 @@ impl App {
                     },
                     placeholder: colors.text_placeholder,
                     value: colors.text,
-                    selection: colors.text_accent,
+                    selection: colors.element_selection_background,
                 })
                 .boxed()
         } else {

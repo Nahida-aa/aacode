@@ -259,7 +259,7 @@ pub struct ThreadMeta {
     pub project_id: String,
     /// agent（provider 实例）的 session id（ACP 原生类型）；`None` = 草稿态。
     pub session_id: Option<acp::SessionId>,
-    /// provider 实例 id（对外叫 agent_id，与 DefaultModel.agent_id 一致）。
+    /// provider 实例 id（对外叫 agent_id，与 ModelSelection.agent_id 一致）。
     pub agent_id: String,
     pub cwd: String,
     pub title: Option<String>,
