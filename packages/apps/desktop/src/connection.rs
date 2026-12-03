@@ -1275,10 +1275,50 @@ impl App {
             left.activate(thread_id.clone());
         }
         self.sessions.current = Some(thread_id.clone());
-        self.sessions
+        let owner = self
+            .sessions
+            .server_sessions
+            .iter()
+            .find(|thread| thread.thread_id == thread_id)
+            .map(|thread| thread.agent_id.clone());
+        // 先准备模型数据（避免与 panels 的可变借用冲突）。
+        let init_data = owner.as_deref().map(|owner| {
+            let models = self
+                .sessions
+                .agent_models
+                .get(owner)
+                .cloned()
+                .unwrap_or_default();
+            let default = self
+                .projection
+                .server_config()
+                .settings()
+                .default_model(owner)
+                .map(str::to_owned);
+            (
+                models,
+                default,
+                self.model_groups_snapshot(),
+                self.ui_favorites(),
+                owner.to_owned(),
+            )
+        });
+        let panel = self
+            .sessions
             .panels
             .entry(thread_id.clone())
             .or_insert_with(|| acp_ui::ThreadPanel::new(&thread_id));
+        // 新线程 panel 从共享缓存填充模型菜单数据（t3code 从 atom 读，等价）。
+        if panel.agent_name().is_none()
+            && let Some((models, default, groups, favorites, owner)) = init_data
+        {
+            panel.set_models(models);
+            panel.set_default_model(default);
+            panel.set_model_groups(groups);
+            panel.set_favorites(favorites);
+            panel.set_agent_name(Some(owner.clone()));
+            panel.set_agent_icon(Some(crate::thread_status::agent_button_icon(&owner)));
+        }
         // 先试线程详情缓存（冷启动先显示缓存内容，再被 live 快照纠正）。
         let cache = self.connection.cache.clone();
         let env = self.connection.environment_id.clone().unwrap_or_default();
