@@ -25,8 +25,6 @@ use crate::thread_status::{self, ThreadStatus};
 pub struct ThreadMetadataView {
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
     pub metadata: acp_types::ThreadMetadata,
-    /// 行 id：真实线程是 thread_id，草稿是 `draft:<n>`。
-    pub id: String,
     /// 派生标题：草稿取输入首行，真实线程取 metadata.title 或 "New Thread"。
     pub display_title: String,
     /// 派生状态：pending 请求优先于 metadata.status。
@@ -264,8 +262,8 @@ pub fn view<'a, Message: Clone + 'a>(
                 continue;
             }
             for thread in &group.threads {
-                let selected = state.active.as_deref() == Some(thread.id.as_str());
-                let id = thread.id.clone();
+                let selected = state.active.as_deref() == Some(thread.metadata.thread_id.as_str());
+                let id = thread.metadata.thread_id.clone();
                 let on_click = Rc::clone(&on_message);
 
                 // 第二行：左边「环境图标 + 名字 / agent 图标」，右边状态 + 持续时间。
@@ -438,7 +436,6 @@ mod tests {
     fn test_view(id: &str, title: &str) -> ThreadMetadataView {
         ThreadMetadataView {
             metadata: test_metadata(id),
-            id: id.into(),
             display_title: title.into(),
             status: ThreadStatus::Ready,
             since: SystemTime::now(),

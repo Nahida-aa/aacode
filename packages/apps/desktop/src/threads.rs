@@ -617,12 +617,12 @@ mod tests {
             .groups()
             .iter()
             .flat_map(|g| g.threads.iter())
-            .find(|t| t.id.starts_with("draft:"))
+            .find(|t| t.metadata.thread_id.starts_with("draft:"))
             .expect("park 的草稿应出现在侧边栏");
         assert_eq!(draft_row.display_title, "A");
 
         // 点回草稿：文本恢复，侧边栏条目不消失。
-        let draft_id = draft_row.id.clone();
+        let draft_id = draft_row.metadata.thread_id.clone();
         let _ = app.update(AppMessage::Threads(Message::OpenThread(draft_id.clone())));
         assert_eq!(app.active_panel().draft_text(), "A");
         assert!(app.sessions.retained_new_threads.contains_key(&draft_id));
@@ -634,7 +634,7 @@ mod tests {
         let _ = app.update(AppMessage::Threads(Message::PromptEdit(insert_b)));
         let left = app.workspace.left().unwrap();
         assert!(left.groups().iter().flat_map(|g| g.threads.iter())
-            .any(|t| t.id == draft_id && t.display_title == "AB"));
+            .any(|t| t.metadata.thread_id == draft_id && t.display_title == "AB"));
     }
 
     #[test]

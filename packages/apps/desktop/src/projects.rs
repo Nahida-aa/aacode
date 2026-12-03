@@ -303,7 +303,6 @@ impl App {
                             .unwrap_or_else(SystemTime::now);
                         ThreadMetadataView {
                             metadata: session.clone(),
-                            id: session.thread_id.clone(),
                             display_title: session
                                 .title
                                 .clone()
@@ -345,7 +344,6 @@ impl App {
                                     agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                                     parent: None,
                                 },
-                                id: id.clone(),
                                 display_title: draft_label(&text),
                                 status: crate::thread_status::ThreadStatus::Ready,
                                 since: SystemTime::now(),

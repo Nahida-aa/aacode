@@ -122,7 +122,14 @@ mod tests {
     use aacode_contracts::{DefaultModel, FavoriteModel};
 
     fn temp_path() -> (tempfile::TempDir, std::path::PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+        // AGENTS.md：不用系统 /tmp（tmpfs 占物理内存），在仓库根 tmp/ 下建临时目录。
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("aacode-settings-test-")
+            .tempdir_in(&base)
+            .unwrap();
         let path = dir.path().join("settings.jsonc");
         (dir, path)
     }
