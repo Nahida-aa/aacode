@@ -310,7 +310,7 @@ pub fn view<'a, Message: Clone + 'a>(
                         }
                     };
                     meta = meta.push(text(connection_glyph).size(8).color(connection_color).boxed());
-                    let row_status = crate::thread_status::ThreadStatus::from(thread.metadata.status);
+                    let row_status = crate::thread_status::sidebar_status(&thread.metadata);
                     let status_color = row_status.color(theme);
                     // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
                     // 我们不做未读追踪，统一显示空闲时长。
@@ -426,6 +426,7 @@ mod tests {
             updated_at: None,
             status: acp_types::ThreadStatus::Ready,
             status_started_at: None,
+            pending_request: None,
             archived: false,
             agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,

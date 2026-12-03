@@ -224,6 +224,7 @@ impl ThreadStore {
                     updated_at: item.updated_at,
                     status: acp_types::ThreadStatus::default(),
                     status_started_at: None,
+                   pending_request: None,
                     archived: item.archived,
                     agent_connection: AgentConnectionStatus::Disconnected,
                     parent: item.parent,
@@ -344,10 +345,10 @@ impl ThreadStore {
         let mut thread = thread.lock().expect("thread 锁被污染");
         let sequence = thread.next_revision();
         let event = event();
-        // 工作态随事件更新并落进 ThreadMetadata（对齐 t3code 服务端维护状态）。
+        // 对齐 t3code：run 状态与 pending 请求是两个正交维度。
+        // - status 只反映 run 执行态（working/waiting/ready/failed）
+        // - pending_request 表示等待用户决策（approval/input），可与 working 并存
         let next_status = match &event {
-            ThreadEvent::PermissionRequested { .. } => Some(acp_types::ThreadStatus::Approval),
-            ThreadEvent::ElicitationRequested { .. } => Some(acp_types::ThreadStatus::Input),
             ThreadEvent::ThreadEnded { reason } => Some(if reason.is_some() {
                 acp_types::ThreadStatus::Failed
             } else {
@@ -357,9 +358,6 @@ impl ThreadStore {
                 acp_types::ThreadEntry::State(acp_types::ThreadState::Running) => {
                     Some(acp_types::ThreadStatus::Working)
                 }
-                acp_types::ThreadEntry::State(acp_types::ThreadState::RequiresAction) => {
-                    Some(acp_types::ThreadStatus::Input)
-                }
                 acp_types::ThreadEntry::State(acp_types::ThreadState::Idle { .. }) => {
                     Some(acp_types::ThreadStatus::Ready)
                 }
@@ -367,16 +365,42 @@ impl ThreadStore {
             }),
             _ => None,
         };
+        let next_pending = match &event {
+            ThreadEvent::PermissionRequested { .. } => Some(Some(acp_types::PendingRequestSummary {
+                id: format!("{id}:approval"),
+                kind: "approval".to_owned(),
+                blocking: true,
+                created_at: unix_seconds_now(),
+            })),
+            ThreadEvent::ElicitationRequested { .. } => Some(Some(acp_types::PendingRequestSummary {
+                id: format!("{id}:input"),
+                kind: "input".to_owned(),
+                blocking: true,
+                created_at: unix_seconds_now(),
+            })),
+            ThreadEvent::ThreadEnded { .. } => Some(None), // 结束即清 pending
+            _ => None,
+        };
         let mut updated_meta = None;
-        if let Some(status) = next_status {
+        {
             let mut meta_guard = self.meta.lock().expect("meta 锁被污染");
             if let Some(meta) = meta_guard.get_mut(id) {
-                meta.status = status;
-                meta.status_started_at = Some(unix_seconds_now());
-                updated_meta = Some(meta.clone());
+                let mut changed = false;
+                if let Some(status) = next_status {
+                    meta.status = status;
+                    meta.status_started_at = Some(unix_seconds_now());
+                    changed = true;
+                }
+                if let Some(pending) = next_pending {
+                    meta.pending_request = pending;
+                    changed = true;
+                }
+                if changed {
+                    updated_meta = Some(meta.clone());
+                }
             }
         }
-        // 状态变化随 thread.updated 推给客户端（对齐 t3code：客户端只消费服务端状态）。
+        // 状态/pending 变化随 thread.updated 推给客户端（对齐 t3code：客户端只消费服务端状态）。
         if let Some(meta) = updated_meta {
             self.publish_shell_thread(meta);
         }
@@ -385,6 +409,20 @@ impl ThreadStore {
             id,
             ThreadStreamItem::Event { sequence, event },
         );
+    }
+
+    /// 用户已决策：清掉 pending 摘要并推 thread.updated（对齐 t3code 决策后清 pendingRuntimeRequest）。
+    pub fn clear_pending(&self, id: &str) {
+        let meta = {
+            let mut meta_guard = self.meta.lock().expect("meta 锁被污染");
+            let Some(meta) = meta_guard.get_mut(id) else { return };
+            if meta.pending_request.is_none() {
+                return;
+            }
+            meta.pending_request = None;
+            meta.clone()
+        };
+        self.publish_shell_thread(meta);
     }
 
     pub fn summary(&self, id: &str) -> Option<ThreadMetadata> {
@@ -447,6 +485,7 @@ impl ThreadStore {
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: Some(unix_seconds_now()),
+           pending_request: None,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: None,
@@ -482,6 +521,7 @@ impl ThreadStore {
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: Some(unix_seconds_now()),
+           pending_request: None,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
@@ -521,6 +561,7 @@ impl ThreadStore {
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: Some(unix_seconds_now()),
+           pending_request: None,
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
@@ -584,6 +625,7 @@ impl ThreadStore {
             updated_at,
             status: acp_types::ThreadStatus::Ready,
             status_started_at: None,
+           pending_request: None,
             // 导入的会话直接进活跃列表：用户是主动把它们拉进来的，藏进归档看不见。
             archived: false,
             agent_connection: AgentConnectionStatus::Disconnected,

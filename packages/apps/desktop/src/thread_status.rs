@@ -30,6 +30,16 @@ pub enum ThreadStatus {
     Ready,
 }
 
+/// 侧边栏显示状态：pending 请求优先于 run 状态（对齐 t3code
+/// `resolveSidebarThreadStatus`）。同 run 可同时 running + 等待用户（异步问题）。
+pub fn sidebar_status(meta: &acp_types::ThreadMetadata) -> ThreadStatus {
+    match meta.pending_request.as_ref().map(|request| request.kind.as_str()) {
+        Some("approval") => ThreadStatus::Approval,
+        Some("input") => ThreadStatus::Input,
+        _ => ThreadStatus::from(meta.status),
+    }
+}
+
 impl From<ThreadStatus> for acp_types::ThreadStatus {
     fn from(status: ThreadStatus) -> Self {
         match status {
@@ -256,6 +266,36 @@ mod tests {
             agent_descriptor_icon(&registry),
             aa_icons::IconName::AcpRegistry
         );
+    }
+
+    #[test]
+    fn sidebar_status_pending_overrides_run_status() {
+        let mut meta = acp_types::ThreadMetadata {
+            thread_id: "s1".into(),
+            project_id: "p".into(),
+            session_id: None,
+            agent_id: "fake".into(),
+            cwd: "/tmp".into(),
+            title: None,
+            updated_at: None,
+            status: acp_types::ThreadStatus::Working,
+            status_started_at: None,
+            pending_request: None,
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
+        };
+        // run 在跑且无 pending → Working
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Working);
+        // run 继续跑，同时弹 approval → 侧边栏显示 Approval，但底层 status 仍是 Working
+        meta.pending_request = Some(acp_types::PendingRequestSummary {
+            id: "s1:approval".into(),
+            kind: "approval".into(),
+            blocking: true,
+            created_at: "0".into(),
+        });
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Approval);
+        assert_eq!(meta.status, acp_types::ThreadStatus::Working);
     }
 
     #[test]

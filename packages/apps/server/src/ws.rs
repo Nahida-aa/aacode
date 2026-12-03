@@ -711,6 +711,7 @@ async fn dispatch(
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.permission_tx.send(decision);
             }
+            state.threads.clear_pending(&thread_id);
             Ack
         }
         ClientMethod::ElicitationDecide(ElicitationDecideRequest {
@@ -720,6 +721,7 @@ async fn dispatch(
             if let Some(handle) = state.threads.handle(&thread_id).await {
                 let _ = handle.elicitation_tx.send(decision);
             }
+            state.threads.clear_pending(&thread_id);
             Ack
         }
     })

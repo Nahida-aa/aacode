@@ -212,6 +212,21 @@ impl ThreadMetadata {
     }
 }
 
+/// 线程待处理请求的摘要（对齐 t3code `PendingRuntimeRequestSummary`）。
+/// 只放展示/路由需要的元数据；完整 prompt 走 ThreadEvent，不下发到 ThreadMetadata。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PendingRequestSummary {
+    /// 请求 id（决策路由用）。
+    pub id: String,
+    /// `approval` / `input` / `auth_refresh`。
+    pub kind: String,
+    /// false = 异步问题：run 继续跑，同时等用户回答。
+    #[serde(default)]
+    pub blocking: bool,
+    /// 请求创建时间（unix 秒）。
+    pub created_at: String,
+}
+
 /// 线程工作态（对齐 t3code `SidebarThreadStatus` / Zed 线程状态）。
 /// 由 server 根据 ACP 事件维护并随 `ThreadMetadata` 下发，客户端只渲染。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -251,6 +266,10 @@ pub struct ThreadMetadata {
     /// 当前工作态的开始时间（unix 秒，server 下发；客户端据此算持续时间）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_started_at: Option<String>,
+    /// 待处理请求摘要（对齐 t3code `pendingRuntimeRequest`）。
+    /// 与 status 正交：一个 run 可以还在 running，同时等待用户回答。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_request: Option<PendingRequestSummary>,
     /// 该线程与 agent 进程的连接状态（服务端维护，客户端只读）。
     pub agent_connection: AgentConnectionStatus,
     /// 父线程（fork / handoff 的来源）；独立新建的线程为 `None`。
