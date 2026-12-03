@@ -32,7 +32,7 @@ pub enum ThreadStatus {
 
 /// 侧边栏显示状态：pending 请求优先于 run 状态（对齐 t3code
 /// `resolveSidebarThreadStatus`）。同 run 可同时 running + 等待用户（异步问题）。
-pub fn sidebar_status(meta: &acp_types::ThreadMetadata) -> ThreadStatus {
+pub fn sidebar_status(meta: &acp_types::ThreadMeta) -> ThreadStatus {
     match meta.pending_request.as_ref().map(|request| request.kind.as_str()) {
         Some("approval") => ThreadStatus::Approval,
         Some("input") => ThreadStatus::Input,
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn sidebar_status_pending_overrides_run_status() {
-        let mut meta = acp_types::ThreadMetadata {
+        let mut meta = acp_types::ThreadMeta {
             thread_id: "s1".into(),
             project_id: "p".into(),
             session_id: None,

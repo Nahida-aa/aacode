@@ -12,7 +12,7 @@ use workspace::SidebarSide;
 
 use crate::app::{App, Message as AppMessage};
 use crate::right_sidebar::{Entry, load_entries};
-use crate::sidebar::{ProjectGroupInfo, ThreadMetadataView};
+use crate::sidebar::{ProjectGroupInfo, ThreadMetaView};
 
 /// 应用状态：项目相关。
 #[derive(Debug, Default)]
@@ -255,7 +255,7 @@ impl App {
             .list
             .iter()
             .map(|project| {
-                let mut threads: Vec<crate::sidebar::ThreadMetadataView> = self
+                let mut threads: Vec<crate::sidebar::ThreadMetaView> = self
                     .sessions
                     .server_sessions
                     .iter()
@@ -272,7 +272,7 @@ impl App {
                             .and_then(|started| started.parse::<u64>().ok())
                             .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
                             .unwrap_or_else(SystemTime::now);
-                        ThreadMetadataView {
+                        ThreadMetaView {
                             metadata: session.clone(),
                             draft_text: None,
                             since,
@@ -295,8 +295,8 @@ impl App {
                             } else {
                                 panel.draft_text()
                             };
-                            ThreadMetadataView {
-                                metadata: acp_types::ThreadMetadata {
+                            ThreadMetaView {
+                                metadata: acp_types::ThreadMeta {
                                     thread_id: id.clone(),
                                     project_id: project.id.clone(),
                                     session_id: None,

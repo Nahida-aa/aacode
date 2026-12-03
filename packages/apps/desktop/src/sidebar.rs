@@ -20,11 +20,11 @@ use workspace::{Sidebar, SidebarSide};
 use crate::thread_status::{self, ThreadStatus};
 
 /// 侧边栏一行线程的 UI 投影（对齐 t3code `EnvironmentThreadShell` = ThreadShell + runtime）。
-/// 保留完整 `ThreadMetadata`（草稿为 None），只额外挂 UI 派生的环境/展示信息。
+/// 保留完整 `ThreadMeta`（草稿为 None），只额外挂 UI 派生的环境/展示信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadMetadataView {
+pub struct ThreadMetaView {
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
-    pub metadata: acp_types::ThreadMetadata,
+    pub metadata: acp_types::ThreadMeta,
     /// 草稿线程的未发送消息文本（与 metadata.title 正交：title 是线程名，
     /// draft_text 是输入框内容；草稿标题由它动态派生，对齐 Zed `display_label_for_draft`）。
     pub draft_text: Option<String>,
@@ -35,7 +35,7 @@ pub struct ThreadMetadataView {
     pub server_machine: Option<String>,
 }
 
-impl ThreadMetadataView {
+impl ThreadMetaView {
     /// 标题只有一份数据源：metadata.title（对齐 t3code）。
     /// 草稿线程的 title 在构造 view 时由消息草稿派生后写入 metadata。
     pub fn display_title(&self) -> String {
@@ -54,7 +54,7 @@ impl ThreadMetadataView {
 pub struct ProjectGroupInfo {
     pub id: String,
     pub title: String,
-    pub threads: Vec<ThreadMetadataView>,
+    pub threads: Vec<ThreadMetaView>,
     /// 当前选中的项目：标题用主文字色，否则用 muted（与 Zed 一致）。
     pub active: bool,
 }
@@ -435,8 +435,8 @@ pub const THREADS_LIST_MAX_WIDTH: f32 = 800.0;
 mod tests {
     use super::*;
 
-    fn test_metadata(id: &str) -> acp_types::ThreadMetadata {
-        acp_types::ThreadMetadata {
+    fn test_metadata(id: &str) -> acp_types::ThreadMeta {
+        acp_types::ThreadMeta {
             thread_id: id.into(),
             project_id: "p".into(),
             session_id: Some(acp_types::V2SessionId::new("s")),
@@ -453,8 +453,8 @@ mod tests {
         }
     }
 
-    fn test_view(id: &str, title: &str) -> ThreadMetadataView {
-        ThreadMetadataView {
+    fn test_view(id: &str, title: &str) -> ThreadMetaView {
+        ThreadMetaView {
             metadata: test_metadata(id),
             draft_text: Some(title.into()),
             since: SystemTime::now(),

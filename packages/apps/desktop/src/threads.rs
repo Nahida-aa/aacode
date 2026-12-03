@@ -42,7 +42,7 @@ pub enum EnvironmentThreadSyncStatus {
 /// 应用状态：会话与 agent。
 pub struct Threads {
     /// server 推来的会话摘要与项目，用来构建「项目 → 会话」分组。
-    pub server_sessions: Vec<acp_types::ThreadMetadata>,
+    pub server_sessions: Vec<acp_types::ThreadMeta>,
     /// 每个 session 的 config options（agent 上报，整体替换）。
     pub config_options: HashMap<String, Vec<acp_types::ConfigOption>>,
     pub agents: Vec<acp_types::AgentDescriptor>,
@@ -526,7 +526,7 @@ impl App {
     }
 
     /// ACP 事件到达时即时刷新消息编辑器的活动指示（纯 UI，不写权威状态）。
-    /// 侧边栏的 ThreadStatus 完全来自 server 下发的 ThreadMetadata.status，
+    /// 侧边栏的 ThreadStatus 完全来自 server 下发的 ThreadMeta.status，
     /// 对齐 t3code：客户端不推导工作态（乐观更新只用于用户命令，不用于事件流）。
     pub(crate) fn set_thread_activity(&mut self, thread_id: &str, status: ThreadStatus) {
         if let Some(panel) = self.sessions.panels.get_mut(thread_id) {
