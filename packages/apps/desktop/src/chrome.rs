@@ -237,7 +237,7 @@ impl App {
     fn view_title(&self) -> Element<'_, AppMessage> {
         let colors = self.theme_palette.colors();
         // 当前线程所属项目（对齐 t3code 标题栏 `{project} / {thread}`）。
-        let current_project = self
+        let current_project_id = self
             .sessions
             .current
             .as_deref()
@@ -246,13 +246,22 @@ impl App {
                     .server_sessions
                     .iter()
                     .find(|session| session.thread_id == id)
+                    .map(|session| session.project_id.clone())
             })
-            .and_then(|session| {
-                self.projects
-                    .list
-                    .iter()
-                    .find(|project| project.id == session.project_id)
+            .or_else(|| {
+                // 草稿线程：current 为 None，项目 id 存在 retained_new_threads 里。
+                self.sessions
+                    .active_new_thread
+                    .as_deref()
+                    .and_then(|id| self.sessions.retained_new_threads.get(id))
+                    .map(|(_, project_id)| project_id.clone())
             });
+        let current_project = current_project_id.and_then(|project_id| {
+            self.projects
+                .list
+                .iter()
+                .find(|project| project.id == project_id)
+        });
         let project_prefix: Option<Element<'_, AppMessage>> = current_project.map(|project| {
             iced::widget::row![
                 crate::sidebar::project_icon_element::<AppMessage>(
