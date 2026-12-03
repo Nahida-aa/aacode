@@ -239,7 +239,7 @@ mod tests {
             agent_button_icon("custom-agent"),
             aa_icons::IconName::AcpRegistry
         );
-        assert!(agent_button_icon("custom-agent").svg_bytes().is_some());
+        assert!(!agent_button_icon("custom-agent").svg_bytes().is_empty());
         assert_eq!(agent_initials("Codex (hub)"), "CH");
         assert_eq!(agent_initials("work_codex"), "WC");
     }
