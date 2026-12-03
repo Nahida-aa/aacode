@@ -39,6 +39,10 @@ pub struct ThreadInfo {
     /// 来源标记（如 `fork of 会话一` / `handoff from 会话一`）；
     /// 父线程不在当前列表时为 `None`。
     pub parent_label: Option<String>,
+    /// 未发送的新线程（Zed `ThreadMetadata::is_draft`）：不显示工作状态。
+    pub is_draft: bool,
+    /// 所属项目名（草稿行 meta 里显示，普通线程由分组头表达）。
+    pub project_label: Option<String>,
 }
 
 impl ThreadInfo {
@@ -53,6 +57,8 @@ impl ThreadInfo {
             since: SystemTime::now(),
             connection: acp_types::AgentConnectionStatus::Disconnected,
             parent_label: None,
+            is_draft: false,
+            project_label: None,
         }
     }
 }
@@ -318,32 +324,43 @@ pub fn view<'a, Message: Clone + 'a>(
                     meta = meta.push(Space::new().width(4.0).boxed());
                     meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
                 }
+                if let Some(label) = &thread.project_label {
+                    meta = meta.push(Space::new().width(4.0).boxed());
+                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
+                }
                 meta = meta.push(Space::new().width(Length::Fill).boxed());
-                // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
-                let (connection_glyph, connection_color) = match thread.connection {
-                    acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
-                    acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
-                    acp_types::AgentConnectionStatus::Disconnected => {
-                        ("○", colors.icon_placeholder)
+                // 草稿线程没有工作状态：环境设备 + 项目名/agent 已足够。
+                if !thread.is_draft {
+                    // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
+                    let (connection_glyph, connection_color) = match thread.connection {
+                        acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
+                        acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
+                        acp_types::AgentConnectionStatus::Disconnected => {
+                            ("○", colors.icon_placeholder)
+                        }
+                    };
+                    meta = meta.push(text(connection_glyph).size(8).color(connection_color).boxed());
+                    let status_color = thread.status.color(theme);
+                    // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
+                    // 我们不做未读追踪，统一显示空闲时长。
+                    if !thread.status.glyph().is_empty() {
+                        meta = meta.push(
+                            text(thread.status.glyph()).size(11).color(status_color).boxed(),
+                        );
                     }
-                };
-                meta = meta.push(text(connection_glyph).size(8).color(connection_color).boxed());
-                let status_color = thread.status.color(theme);
-                // ready 在 t3code 里不显示 "Ready"：已读显示相对时间，未读才显示 Done。
-                // 我们不做未读追踪，统一显示空闲时长。
-                if !thread.status.glyph().is_empty() {
-                    meta = meta.push(text(thread.status.glyph()).size(11).color(status_color).boxed());
-                }
-                if !thread.status.label().is_empty() {
-                    meta = meta.push(text(thread.status.label()).size(11).color(status_color).boxed());
-                }
-                if thread.status.shows_duration() {
-                    meta = meta.push(
-                        text(thread_status::format_duration_since(thread.since))
-                            .size(11)
-                            .color(colors.text_muted)
-                            .boxed(),
-                    );
+                    if !thread.status.label().is_empty() {
+                        meta = meta.push(
+                            text(thread.status.label()).size(11).color(status_color).boxed(),
+                        );
+                    }
+                    if thread.status.shows_duration() {
+                        meta = meta.push(
+                            text(thread_status::format_duration_since(thread.since))
+                                .size(11)
+                                .color(colors.text_muted)
+                                .boxed(),
+                        );
+                    }
                 }
                 let meta: Element<'_, Message> = meta.boxed();
 

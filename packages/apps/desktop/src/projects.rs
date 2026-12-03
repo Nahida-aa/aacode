@@ -315,7 +315,13 @@ impl App {
                             } else {
                                 panel.draft_text()
                             };
-                            ThreadInfo::new(id.clone(), draft_label(&text))
+                            let mut info = ThreadInfo::new(id.clone(), draft_label(&text));
+                            info.is_draft = true;
+                            info.project_label = Some(project.title.clone());
+                            info.server_label = self.connection.server_label.clone();
+                            info.server_machine = self.connection.server_machine.clone();
+                            info.agent = self.sessions.selected_agent.clone().unwrap_or_default();
+                            info
                         }),
                 );
                 ProjectGroupInfo {
