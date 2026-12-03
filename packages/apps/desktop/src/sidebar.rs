@@ -39,10 +39,6 @@ pub struct ThreadInfo {
     /// 来源标记（如 `fork of 会话一` / `handoff from 会话一`）；
     /// 父线程不在当前列表时为 `None`。
     pub parent_label: Option<String>,
-    /// 未发送的新线程（Zed `ThreadMetadata::is_draft`）：不显示工作状态。
-    pub is_draft: bool,
-    /// 所属项目名（草稿行 meta 里显示，普通线程由分组头表达）。
-    pub project_label: Option<String>,
 }
 
 impl ThreadInfo {
@@ -57,8 +53,6 @@ impl ThreadInfo {
             since: SystemTime::now(),
             connection: acp_types::AgentConnectionStatus::Disconnected,
             parent_label: None,
-            is_draft: false,
-            project_label: None,
         }
     }
 }
@@ -324,13 +318,9 @@ pub fn view<'a, Message: Clone + 'a>(
                     meta = meta.push(Space::new().width(4.0).boxed());
                     meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
                 }
-                if let Some(label) = &thread.project_label {
-                    meta = meta.push(Space::new().width(4.0).boxed());
-                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
-                }
                 meta = meta.push(Space::new().width(Length::Fill).boxed());
-                // 草稿线程没有工作状态：环境设备 + 项目名/agent 已足够。
-                if !thread.is_draft {
+                // 草稿线程（id 前缀 draft:）没有工作状态：环境设备 + agent 已足够。
+                if !thread.id.starts_with("draft:") {
                     // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
                     let (connection_glyph, connection_color) = match thread.connection {
                         acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
