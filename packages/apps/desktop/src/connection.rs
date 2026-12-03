@@ -103,6 +103,11 @@ pub enum Message {
     LocalServerRecovered(Result<crate::local_server::StartedServer, String>),
     /// 环境缓存写回的结果：缓存是优化，失败只记日志，不打扰用户。
     CacheSaved(Result<(), String>),
+    /// 线程详情缓存水合结果（冷启动先显示缓存，再订阅纠正）。
+    ThreadCacheLoaded {
+        thread_id: String,
+        snapshot: Option<aacode_contracts::ThreadSnapshot>,
+    },
     /// ACP Registry agent 图标下载完成（None = 失败，回退通用 glyph）。
     AgentIconDownloaded {
         agent: String,
@@ -211,6 +216,26 @@ impl App {
             Message::CacheSaved(result) => {
                 if let Err(error) = result {
                     eprintln!("[desktop] 写入环境缓存失败: {error}");
+                }
+                Task::none()
+            }
+            Message::ThreadCacheLoaded {
+                thread_id,
+                snapshot,
+            } => {
+                if let Some(snapshot) = snapshot {
+                    // 冷启动先显示缓存内容，状态标记 Cached；随后 live 快照会纠正。
+                    self.sessions
+                        .thread_sync_statuses
+                        .insert(thread_id.clone(), EnvironmentThreadSyncStatus::Cached);
+                    self.apply_thread_snapshot(thread_id, snapshot);
+                    // apply_thread_snapshot 会把状态设为 Live，这里改回 Cached：
+                    // 缓存内容不是实时流，等真正的 server 快照到达才算 Live。
+                    if let Some(id) = self.sessions.current.clone() {
+                        self.sessions
+                            .thread_sync_statuses
+                            .insert(id, EnvironmentThreadSyncStatus::Cached);
+                    }
                 }
                 Task::none()
             }
@@ -659,6 +684,15 @@ impl App {
         self.sessions
             .thread_sync_statuses
             .insert(thread_id.clone(), EnvironmentThreadSyncStatus::Live);
+        // 线程详情落盘（对齐 t3code 线程详情缓存）：下次冷启动先显示缓存。
+        let cache = self.connection.cache.clone();
+        let env = self.connection.environment_id.clone().unwrap_or_default();
+        let save_id = thread_id.clone();
+        let save_snapshot = snapshot.clone();
+        let _ = Task::perform(
+            async move { cache.save_thread(&env, &save_id, &save_snapshot).await },
+            |result| AppMessage::Connection(Message::CacheSaved(result)),
+        );
         let panel = self
             .sessions
             .panels
@@ -1196,8 +1230,20 @@ impl App {
             .panels
             .entry(thread_id.clone())
             .or_insert_with(|| acp_ui::ThreadPanel::new(&thread_id));
+        // 先试线程详情缓存（冷启动先显示缓存内容，再被 live 快照纠正）。
+        let cache = self.connection.cache.clone();
+        let env = self.connection.environment_id.clone().unwrap_or_default();
+        let load_id = thread_id.clone();
+        let loaded_id = thread_id.clone();
+        let load_task = Task::perform(
+            async move { cache.load_thread(&env, &load_id).await },
+            move |result| AppMessage::Connection(Message::ThreadCacheLoaded {
+                thread_id: loaded_id.clone(),
+                snapshot: result.unwrap_or(None),
+            }),
+        );
         self.subscribe_thread(thread_id.clone());
-        self.follow_thread_project(&thread_id)
+        Task::batch([load_task, self.follow_thread_project(&thread_id)])
     }
 
     /// 把当前项目与右栏项目树切到线程所属项目。
@@ -1282,6 +1328,13 @@ impl App {
         self.sessions
             .thread_sync_statuses
             .insert(thread_id.to_owned(), EnvironmentThreadSyncStatus::Deleted);
+        let cache = self.connection.cache.clone();
+        let env = self.connection.environment_id.clone().unwrap_or_default();
+        let delete_id = thread_id.to_owned();
+        let _ = Task::perform(
+            async move { cache.delete_thread(&env, &delete_id).await },
+            |result| AppMessage::Connection(Message::CacheSaved(result)),
+        );
         self.forget_thread(thread_id);
         self.rebuild_thread_groups();
     }

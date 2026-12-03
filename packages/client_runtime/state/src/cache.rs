@@ -16,7 +16,7 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use aacode_contracts::{ServerConfig, ShellSnapshot};
+use aacode_contracts::{ServerConfig, ShellSnapshot, ThreadSnapshot};
 use aacode_storage::Storage;
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,28 @@ pub trait EnvironmentCacheStore {
         environment_id: &str,
         config: &ServerConfig,
     ) -> impl Future<Output = Result<(), String>>;
+
+    /// 读线程详情快照；对齐 t3code 的线程详情缓存（冷启动先显示缓存）。
+    fn load_thread(
+        &self,
+        environment_id: &str,
+        thread_id: &str,
+    ) -> impl Future<Output = Result<Option<ThreadSnapshot>, String>>;
+
+    /// 覆盖写入线程详情快照。
+    fn save_thread(
+        &self,
+        environment_id: &str,
+        thread_id: &str,
+        snapshot: &ThreadSnapshot,
+    ) -> impl Future<Output = Result<(), String>>;
+
+    /// 删除线程详情缓存（server 确认删除时调用）。
+    fn delete_thread(
+        &self,
+        environment_id: &str,
+        thread_id: &str,
+    ) -> impl Future<Output = Result<(), String>>;
 }
 
 /// 落盘信封：版本与环境身份随内容一起存，读到不匹配的记录就当作没有。
@@ -67,6 +89,14 @@ struct StoredServerConfig {
     schema_version: u32,
     environment_id: String,
     config: ServerConfig,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredThreadDetail {
+    schema_version: u32,
+    environment_id: String,
+    thread_id: String,
+    snapshot: ThreadSnapshot,
 }
 
 /// 把任意 [`Storage`] 变成环境缓存：一份环境一个 key，内容是带版本的信封。
@@ -97,6 +127,10 @@ impl<S> StorageCacheStore<S> {
     fn config_key(environment_id: &str) -> String {
         format!("server_config.{environment_id}")
     }
+
+    fn thread_key(environment_id: &str, thread_id: &str) -> String {
+        format!("thread.{environment_id}.{thread_id}")
+    }
 }
 
 /// 信封解不出来 / 版本不符 / 环境不符：一律当作没读到，下一次 save 覆盖它。
@@ -126,6 +160,16 @@ impl StoredEnvelope for StoredShell {
 }
 
 impl StoredEnvelope for StoredServerConfig {
+    fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+
+    fn environment_id(&self) -> &str {
+        &self.environment_id
+    }
+}
+
+impl StoredEnvelope for StoredThreadDetail {
     fn schema_version(&self) -> u32 {
         self.schema_version
     }
@@ -236,6 +280,51 @@ impl<S: Storage> EnvironmentCacheStore for StorageCacheStore<S> {
             .unwrap_or_else(|error| error.into_inner()) = Some(config.clone());
         Ok(())
     }
+
+    async fn load_thread(
+        &self,
+        environment_id: &str,
+        thread_id: &str,
+    ) -> Result<Option<ThreadSnapshot>, String> {
+        let Some(raw) = self
+            .storage
+            .load(&Self::thread_key(environment_id, thread_id))
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(decode::<StoredThreadDetail>(&raw, environment_id).map(|stored| stored.snapshot))
+    }
+
+    async fn save_thread(
+        &self,
+        environment_id: &str,
+        thread_id: &str,
+        snapshot: &ThreadSnapshot,
+    ) -> Result<(), String> {
+        let stored = StoredThreadDetail {
+            schema_version: CACHE_SCHEMA_VERSION,
+            environment_id: environment_id.to_owned(),
+            thread_id: thread_id.to_owned(),
+            snapshot: snapshot.clone(),
+        };
+        let text = serde_json::to_string(&stored)
+            .map_err(|error| format!("序列化线程详情缓存失败: {error}"))?;
+        self.storage
+            .save(&Self::thread_key(environment_id, thread_id), &text)
+            .await
+    }
+
+    async fn delete_thread(
+        &self,
+        environment_id: &str,
+        thread_id: &str,
+    ) -> Result<(), String> {
+        // Storage 没有 remove：写空串，decode 失败即当作没读到。
+        self.storage
+            .save(&Self::thread_key(environment_id, thread_id), "")
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -340,5 +429,26 @@ mod tests {
             cache.load_server_config("env-1").await.unwrap(),
             Some(config)
         );
+    }
+
+    #[tokio::test]
+    async fn thread_detail_round_trip_and_delete() {
+        let storage = MemoryStorage::default();
+        let cache = StorageCacheStore::new(storage);
+        let snapshot = ThreadSnapshot {
+            snapshot_sequence: 7,
+            entries: Vec::new(),
+        };
+
+        assert_eq!(cache.load_thread("env-1", "s1").await.unwrap(), None);
+        cache.save_thread("env-1", "s1", &snapshot).await.unwrap();
+        assert_eq!(
+            cache.load_thread("env-1", "s1").await.unwrap(),
+            Some(snapshot)
+        );
+        // 环境隔离：另一台 server 读不到。
+        assert_eq!(cache.load_thread("env-2", "s1").await.unwrap(), None);
+        cache.delete_thread("env-1", "s1").await.unwrap();
+        assert_eq!(cache.load_thread("env-1", "s1").await.unwrap(), None);
     }
 }

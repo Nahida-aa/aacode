@@ -571,7 +571,7 @@ pub struct ShellSnapshot {
 }
 
 /// 线程快照：条目历史 + 它对应的线程序号。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSnapshot {
     pub snapshot_sequence: u64,
     pub entries: Vec<ThreadEntry>,
