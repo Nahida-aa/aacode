@@ -595,9 +595,9 @@ fn settings_page<'a>(
                     // registry agent（含自动发现）：已下载的真实 SVG 优先，未下载/失败
                     // 回退品牌或通用 glyph；用户自定义 ACP 一律通用 glyph。
                     item = if agent.source == acp_types::AgentSource::Registry
-                        && let Some(path) = crate::acp_registry_icon::cached_icon(&agent.agent_id)
+                        && let Some(bytes) = crate::acp_registry_icon::cached_icon_bytes(&agent.agent_id)
                     {
-                        item.icon_svg(iced::widget::svg::Handle::from_path(path))
+                        item.icon_svg(bytes)
                     } else {
                         item.icon(crate::thread_status::agent_descriptor_icon(agent))
                     };

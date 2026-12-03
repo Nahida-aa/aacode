@@ -44,6 +44,36 @@ pub fn cached_icon(agent_id: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// 已有缓存时返回 SVG 字节（进程内缓存，避免每帧读盘）。否则 None。
+///
+/// 视图每帧重建，`SettingItem` 需要 `Arc<Vec<u8>>` 交给 2× 超采样光栅化；
+/// 按 agent id 缓存已读入的字节，命中后不再触碰文件系统。
+pub fn cached_icon_bytes(agent_id: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+    use std::sync::Arc;
+
+    if let Some(bytes) = ICON_BYTES_CACHE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .expect("图标字节缓存锁")
+        .get(agent_id)
+    {
+        return Some(bytes.clone());
+    }
+    let path = cached_icon(agent_id)?;
+    let bytes = Arc::new(std::fs::read(path).ok()?);
+    ICON_BYTES_CACHE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .expect("图标字节缓存锁")
+        .insert(agent_id.to_owned(), bytes.clone());
+    Some(bytes)
+}
+
+/// `agent id → 已读入的 SVG 字节`。下载覆盖同名文件后需清理对应条目。
+static ICON_BYTES_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>>,
+> = std::sync::OnceLock::new();
+
 /// 下载 agent 图标并写入缓存，成功返回本地路径。
 /// 网络错误 / 非 200 / 超限 / 写入失败均返回 None（静默 fallback）。
 pub async fn download_icon(agent_id: String) -> Option<PathBuf> {
@@ -71,6 +101,10 @@ pub async fn download_icon(agent_id: String) -> Option<PathBuf> {
     let path = cache_path(&agent_id)?;
     let svg = String::from_utf8(bytes).ok()?;
     aacode_util::fs::write_private(&path, &svg).ok()?;
+    // 同名文件被覆盖：清掉进程内字节缓存，下一帧重新读盘。
+    if let Some(cache) = ICON_BYTES_CACHE.get() {
+        cache.lock().expect("图标字节缓存锁").remove(&agent_id);
+    }
     Some(path)
 }
 

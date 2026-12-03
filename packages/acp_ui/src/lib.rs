@@ -270,8 +270,8 @@ pub struct AgentPanel {
     /// 当前 agent 的名字与图标，显示在模型按钮左侧 / 分组菜单里。
     agent_name: Option<String>,
     agent_icon: Option<aa_icons::IconName>,
-    /// ACP Registry 品牌图标的本地 SVG 路径（有值时优先于 agent_icon）。
-    agent_icon_svg: Option<PathBuf>,
+    /// ACP Registry 品牌图标的本地 SVG 字节（有值时优先于 agent_icon）。
+    agent_icon_svg: Option<std::sync::Arc<Vec<u8>>>,
     /// 当前选中的模型 id，用于发送 ConfigOptionSelect。
     selected_model_id: Option<String>,
     /// 跨 agent 的待定选择（仅客户端草稿）：选中不通知 server，发送时由宿主新建线程。
@@ -389,8 +389,13 @@ impl AgentPanel {
     }
 
     /// 设置 ACP Registry 品牌图标的本地 SVG 路径；Some 时优先于 agent_icon。
+    /// 读入字节缓存（渲染每帧复用），读到就存，读失败按 None 处理。
     pub fn set_agent_icon_svg(&mut self, path: Option<PathBuf>) {
-        self.agent_icon_svg = path;
+        self.agent_icon_svg = path.and_then(|path| {
+            std::fs::read(path)
+                .ok()
+                .map(std::sync::Arc::new)
+        });
         self.rebuild_picker();
     }
 
@@ -1307,8 +1312,8 @@ impl AgentPanel {
                     aa_icons::IconName::ChevronDown
                 });
                 // 模型按钮左侧：ACP Registry 品牌 SVG 优先，其次内嵌 IconName。
-                let button = if let Some(path) = &agent_icon_svg {
-                    button.start_svg(iced::widget::svg::Handle::from_path(path))
+                let button = if let Some(bytes) = &agent_icon_svg {
+                    button.start_svg(bytes.clone())
                 } else if let Some(icon) = agent_icon {
                     button.start_icon(icon)
                 } else {
