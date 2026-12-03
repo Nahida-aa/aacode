@@ -5,13 +5,14 @@
 
 use iced::widget::Widget;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use iced::Task;
 use workspace::SidebarSide;
 
 use crate::app::{App, Message as AppMessage};
 use crate::right_sidebar::{Entry, load_entries};
-use crate::sidebar::{ProjectGroupInfo, ThreadInfo};
+use crate::sidebar::{ProjectGroupInfo, ThreadMetadataView};
 
 /// 应用状态：项目相关。
 #[derive(Debug, Default)]
@@ -254,27 +255,15 @@ impl App {
             .list
             .iter()
             .map(|project| {
-                let mut threads: Vec<crate::sidebar::ThreadInfo> = self
+                let mut threads: Vec<crate::sidebar::ThreadMetadataView> = self
                     .sessions
                     .server_sessions
                     .iter()
                     .filter(|session| session.project_id == project.id)
                     .map(|session| {
                         let id = session.thread_id.as_str();
-                        let mut info = ThreadInfo::new(
-                            session.thread_id.clone(),
-                            // 标题还没定的 Thread 显示 New Thread，不暴露内部 id。
-                            session
-                                .title
-                                .clone()
-                                .unwrap_or_else(|| "New Thread".to_owned()),
-                        );
-                        info.agent = session.agent_id.clone();
-                        info.connection = session.agent_connection;
-                        info.server_label = self.connection.server_label.clone();
-                        info.server_machine = self.connection.server_machine.clone();
-                        // 来源标记：父线程也在当前列表里才有标题可显示。
-                        info.parent_label = session.parent.as_ref().and_then(|parent| {
+                        // 父线程也在当前列表里才有标题可显示。
+                        let parent_label = session.parent.as_ref().and_then(|parent| {
                             self.sessions
                                 .server_sessions
                                 .iter()
@@ -295,7 +284,7 @@ impl App {
                                 })
                         });
                         // 待处理的 ACP 请求优先于普通状态（对齐 t3code 的派生顺序）。
-                        info.status = match self.sessions.pending.get(id) {
+                        let status = match self.sessions.pending.get(id) {
                             Some(crate::threads::PendingRequest::Approval(_)) => {
                                 crate::thread_status::ThreadStatus::Approval
                             }
@@ -306,12 +295,26 @@ impl App {
                         };
                         // 持续时间起点来自 server 下发的 status_started_at
                         // （对齐 t3code activityRunStartedAt），不用客户端本地记时。
-                        if let Some(started) = session.status_started_at.as_deref()
-                            && let Ok(secs) = started.parse::<u64>()
-                        {
-                            info.since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+                        let since = session
+                            .status_started_at
+                            .as_deref()
+                            .and_then(|started| started.parse::<u64>().ok())
+                            .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                            .unwrap_or_else(SystemTime::now);
+                        ThreadMetadataView {
+                            metadata: Some(session.clone()),
+                            is_draft: false,
+                            id: session.thread_id.clone(),
+                            display_title: session
+                                .title
+                                .clone()
+                                .unwrap_or_else(|| "New Thread".to_owned()),
+                            status,
+                            since,
+                            server_label: self.connection.server_label.clone(),
+                            server_machine: self.connection.server_machine.clone(),
+                            parent_label,
                         }
-                        info
                     })
                     .collect();
                 // 有内容的未发送新线程也显示在侧边栏（对齐 Zed retained draft）。
@@ -328,11 +331,17 @@ impl App {
                             } else {
                                 panel.draft_text()
                             };
-                            let mut info = ThreadInfo::new(id.clone(), draft_label(&text));
-                            info.server_label = self.connection.server_label.clone();
-                            info.server_machine = self.connection.server_machine.clone();
-                            info.agent = self.sessions.selected_agent.clone().unwrap_or_default();
-                            info
+                            ThreadMetadataView {
+                                metadata: None,
+                                is_draft: true,
+                                id: id.clone(),
+                                display_title: draft_label(&text),
+                                status: crate::thread_status::ThreadStatus::Ready,
+                                since: SystemTime::now(),
+                                server_label: self.connection.server_label.clone(),
+                                server_machine: self.connection.server_machine.clone(),
+                                parent_label: None,
+                            }
                         }),
                 );
                 ProjectGroupInfo {

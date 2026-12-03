@@ -619,7 +619,7 @@ mod tests {
             .flat_map(|g| g.threads.iter())
             .find(|t| t.id.starts_with("draft:"))
             .expect("park 的草稿应出现在侧边栏");
-        assert_eq!(draft_row.title, "A");
+        assert_eq!(draft_row.display_title, "A");
 
         // 点回草稿：文本恢复，侧边栏条目不消失。
         let draft_id = draft_row.id.clone();
@@ -634,7 +634,7 @@ mod tests {
         let _ = app.update(AppMessage::Threads(Message::PromptEdit(insert_b)));
         let left = app.workspace.left().unwrap();
         assert!(left.groups().iter().flat_map(|g| g.threads.iter())
-            .any(|t| t.id == draft_id && t.title == "AB"));
+            .any(|t| t.id == draft_id && t.display_title == "AB"));
     }
 
     #[test]

@@ -19,42 +19,27 @@ use workspace::{Sidebar, SidebarSide};
 
 use crate::thread_status::{self, ThreadStatus};
 
-/// 一行线程的数据（对应 Zed `ThreadMetadata` 的显示部分）。
+/// 侧边栏一行线程的 UI 投影（对齐 t3code `EnvironmentThreadShell` = ThreadShell + runtime）。
+/// 保留完整 `ThreadMetadata`（草稿为 None），只额外挂 UI 派生的环境/展示信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadInfo {
+pub struct ThreadMetadataView {
+    /// server 下发的完整线程元数据；未发送的新线程（草稿）为 `None`。
+    pub metadata: Option<acp_types::ThreadMetadata>,
+    /// 是否为草稿线程（对齐 Zed `ThreadMetadata::is_draft()`）。
+    pub is_draft: bool,
+    /// 行 id：真实线程是 thread_id，草稿是 `draft:<n>`。
     pub id: String,
-    pub title: String,
-    /// 右侧状态（语义对齐 t3code）。
+    /// 派生标题：草稿取输入首行，真实线程取 metadata.title 或 "New Thread"。
+    pub display_title: String,
+    /// 派生状态：pending 请求优先于 metadata.status。
     pub status: ThreadStatus,
-    /// ACP agent 名（只显示图标）。
-    pub agent: String,
-    /// server 名（第二行左侧的「设备」）。
-    pub server_label: Option<String>,
-    /// server 设备类型，用来选环境图标。
-    pub server_machine: Option<String>,
-    /// 状态开始时间，用来算 working / waiting 的持续时间。
+    /// 状态持续时间起点（从 metadata.status_started_at 解析）。
     pub since: SystemTime,
-    /// 与 agent 进程的连接状态（server 维护，来自 `ThreadMetadata`）。
-    pub connection: acp_types::AgentConnectionStatus,
-    /// 来源标记（如 `fork of 会话一` / `handoff from 会话一`）；
-    /// 父线程不在当前列表时为 `None`。
+    /// 环境信息（server_label / machine）：不属于 thread 数据，来自连接。
+    pub server_label: Option<String>,
+    pub server_machine: Option<String>,
+    /// 来源标记（如 `fork of 会话一` / `handoff from 会话一`）。
     pub parent_label: Option<String>,
-}
-
-impl ThreadInfo {
-    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            title: title.into(),
-            status: ThreadStatus::Ready,
-            agent: String::new(),
-            server_label: None,
-            server_machine: None,
-            since: SystemTime::now(),
-            connection: acp_types::AgentConnectionStatus::Disconnected,
-            parent_label: None,
-        }
-    }
 }
 
 /// 一个项目分组：项目名 + 它下面的会话。对应 Zed sidebar 的 project → thread 层级。
@@ -62,7 +47,7 @@ impl ThreadInfo {
 pub struct ProjectGroupInfo {
     pub id: String,
     pub title: String,
-    pub threads: Vec<ThreadInfo>,
+    pub threads: Vec<ThreadMetadataView>,
     /// 当前选中的项目：标题用主文字色，否则用 muted（与 Zed 一致）。
     pub active: bool,
 }
@@ -297,7 +282,7 @@ pub fn view<'a, Message: Clone + 'a>(
                     meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
                 }
                 meta = meta.push(text("/").size(11).color(colors.icon_placeholder).boxed());
-                meta = match thread_status::agent_icon(&thread.agent) {
+                meta = match thread_status::agent_icon(&thread.metadata.as_ref().map(|m| m.agent_id.as_str()).unwrap_or_default()) {
                     Some(icon) => meta.push(
                         Icon::new(icon)
                             .size(IconSize::XSmall)
@@ -307,7 +292,7 @@ pub fn view<'a, Message: Clone + 'a>(
                     ),
                     // t3code 的无品牌 fallback：名字首字母（最多两个词）。
                     None => meta.push(
-                        text(thread_status::agent_initials(&thread.agent))
+                        text(thread_status::agent_initials(thread.metadata.as_ref().map(|m| m.agent_id.as_str()).unwrap_or_default()))
                             .size(11)
                             .color(colors.text_accent)
                             .boxed(),
@@ -320,9 +305,14 @@ pub fn view<'a, Message: Clone + 'a>(
                 }
                 meta = meta.push(Space::new().width(Length::Fill).boxed());
                 // 草稿线程（id 前缀 draft:）没有工作状态：环境设备 + agent 已足够。
-                if !thread.id.starts_with("draft:") {
+                if !thread.is_draft {
                     // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
-                    let (connection_glyph, connection_color) = match thread.connection {
+                    let (connection_glyph, connection_color) = match thread
+                        .metadata
+                        .as_ref()
+                        .map(|m| m.agent_connection)
+                        .unwrap_or(acp_types::AgentConnectionStatus::Disconnected)
+                    {
                         acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
                         acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
                         acp_types::AgentConnectionStatus::Disconnected => {
@@ -357,7 +347,7 @@ pub fn view<'a, Message: Clone + 'a>(
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
                 // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
                 let item = ThreadItem::new(theme, "")
-                    .title(thread.title.clone())
+                    .title(thread.display_title.clone())
                     .meta(meta)
                     .padding(iced::Padding {
                         top: 4.0,
@@ -434,6 +424,20 @@ pub const THREADS_LIST_MAX_WIDTH: f32 = 800.0;
 mod tests {
     use super::*;
 
+    fn test_view(id: &str, title: &str) -> ThreadMetadataView {
+        ThreadMetadataView {
+            metadata: None,
+            is_draft: false,
+            id: id.into(),
+            display_title: title.into(),
+            status: ThreadStatus::Ready,
+            since: SystemTime::now(),
+            server_label: None,
+            server_machine: None,
+            parent_label: None,
+        }
+    }
+
     #[test]
     fn activate_tracks_current_thread() {
         let mut sidebar = ThreadSidebar::new();
@@ -441,8 +445,8 @@ mod tests {
             id: "p".into(),
             title: "Project".into(),
             threads: vec![
-                ThreadInfo::new("a", "First"),
-                ThreadInfo::new("b", "Second"),
+                test_view("a", "First"),
+                test_view("b", "Second"),
             ],
             active: true,
         }]);
