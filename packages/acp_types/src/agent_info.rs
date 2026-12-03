@@ -204,6 +204,14 @@ pub struct ParentThread {
     pub relation: ThreadRelation,
 }
 
+impl ThreadMetadata {
+    /// 是否处于 draft 态（还没连上 agent session）。
+    /// 对齐 Zed `ThreadMetadata::is_draft()`；用 `is_draft_thread` 避免与消息草稿混淆。
+    pub fn is_draft_thread(&self) -> bool {
+        self.session_id.is_none()
+    }
+}
+
 /// 线程工作态（对齐 t3code `SidebarThreadStatus` / Zed 线程状态）。
 /// 由 server 根据 ACP 事件维护并随 `ThreadMetadata` 下发，客户端只渲染。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

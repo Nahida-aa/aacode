@@ -302,8 +302,7 @@ impl App {
                             .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
                             .unwrap_or_else(SystemTime::now);
                         ThreadMetadataView {
-                            metadata: Some(session.clone()),
-                            is_draft: false,
+                            metadata: session.clone(),
                             id: session.thread_id.clone(),
                             display_title: session
                                 .title
@@ -332,8 +331,20 @@ impl App {
                                 panel.draft_text()
                             };
                             ThreadMetadataView {
-                                metadata: None,
-                                is_draft: true,
+                                metadata: acp_types::ThreadMetadata {
+                                    thread_id: id.clone(),
+                                    project_id: project.id.clone(),
+                                    session_id: None,
+                                    agent_id: self.sessions.selected_agent.clone().unwrap_or_default(),
+                                    cwd: project.path.clone(),
+                                    title: None,
+                                    updated_at: None,
+                                    status: acp_types::ThreadStatus::Ready,
+                                    status_started_at: None,
+                                    archived: false,
+                                    agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+                                    parent: None,
+                                },
                                 id: id.clone(),
                                 display_title: draft_label(&text),
                                 status: crate::thread_status::ThreadStatus::Ready,

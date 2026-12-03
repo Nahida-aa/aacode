@@ -23,10 +23,8 @@ use crate::thread_status::{self, ThreadStatus};
 /// 保留完整 `ThreadMetadata`（草稿为 None），只额外挂 UI 派生的环境/展示信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMetadataView {
-    /// server 下发的完整线程元数据；未发送的新线程（草稿）为 `None`。
-    pub metadata: Option<acp_types::ThreadMetadata>,
-    /// 是否为草稿线程（对齐 Zed `ThreadMetadata::is_draft()`）。
-    pub is_draft: bool,
+    /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
+    pub metadata: acp_types::ThreadMetadata,
     /// 行 id：真实线程是 thread_id，草稿是 `draft:<n>`。
     pub id: String,
     /// 派生标题：草稿取输入首行，真实线程取 metadata.title 或 "New Thread"。
@@ -282,7 +280,7 @@ pub fn view<'a, Message: Clone + 'a>(
                     meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
                 }
                 meta = meta.push(text("/").size(11).color(colors.icon_placeholder).boxed());
-                meta = match thread_status::agent_icon(&thread.metadata.as_ref().map(|m| m.agent_id.as_str()).unwrap_or_default()) {
+                meta = match thread_status::agent_icon(&thread.metadata.agent_id.as_str()) {
                     Some(icon) => meta.push(
                         Icon::new(icon)
                             .size(IconSize::XSmall)
@@ -292,7 +290,7 @@ pub fn view<'a, Message: Clone + 'a>(
                     ),
                     // t3code 的无品牌 fallback：名字首字母（最多两个词）。
                     None => meta.push(
-                        text(thread_status::agent_initials(thread.metadata.as_ref().map(|m| m.agent_id.as_str()).unwrap_or_default()))
+                        text(thread_status::agent_initials(thread.metadata.agent_id.as_str()))
                             .size(11)
                             .color(colors.text_accent)
                             .boxed(),
@@ -305,13 +303,9 @@ pub fn view<'a, Message: Clone + 'a>(
                 }
                 meta = meta.push(Space::new().width(Length::Fill).boxed());
                 // 草稿线程（id 前缀 draft:）没有工作状态：环境设备 + agent 已足够。
-                if !thread.is_draft {
+                if !thread.metadata.is_draft_thread() {
                     // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连（与活动状态分开表达）。
-                    let (connection_glyph, connection_color) = match thread
-                        .metadata
-                        .as_ref()
-                        .map(|m| m.agent_connection)
-                        .unwrap_or(acp_types::AgentConnectionStatus::Disconnected)
+                    let (connection_glyph, connection_color) = match thread.metadata.agent_connection
                     {
                         acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
                         acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
@@ -424,10 +418,26 @@ pub const THREADS_LIST_MAX_WIDTH: f32 = 800.0;
 mod tests {
     use super::*;
 
+    fn test_metadata(id: &str) -> acp_types::ThreadMetadata {
+        acp_types::ThreadMetadata {
+            thread_id: id.into(),
+            project_id: "p".into(),
+            session_id: Some(acp_types::V2SessionId::new("s")),
+            agent_id: "fake".into(),
+            cwd: "/tmp".into(),
+            title: None,
+            updated_at: None,
+            status: acp_types::ThreadStatus::Ready,
+            status_started_at: None,
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
+        }
+    }
+
     fn test_view(id: &str, title: &str) -> ThreadMetadataView {
         ThreadMetadataView {
-            metadata: None,
-            is_draft: false,
+            metadata: test_metadata(id),
             id: id.into(),
             display_title: title.into(),
             status: ThreadStatus::Ready,
