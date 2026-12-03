@@ -193,6 +193,19 @@ impl App {
         self.active_panel_mut().set_menu_anchor(position);
     }
 
+    /// 校验模型 id 是否属于目标 agent（对齐 t3code：只在对应 provider 的
+    /// 模型列表里选，避免把 A 的模型 id 发给 B）。不属于则返回 None。
+    fn validated_model(&self, agent: &str, model: Option<String>) -> Option<String> {
+        let model = model?;
+        match self.sessions.agent_models.get(agent) {
+            // 能力还没探测到时不能拦住发送（server 会按自己的默认模型处理）。
+            None => Some(model),
+            Some(models) if models.iter().any(|candidate| candidate.value == model) => Some(model),
+            // 探测到了但 model 不属于该 agent：丢掉，避免把 A 的模型发给 B。
+            Some(_) => None,
+        }
+    }
+
     pub(crate) fn send_prompt_text(&mut self, text: String) -> Task<AppMessage> {
         if self.connection.server.is_none() {
             self.connection.status = "未连接 server：无法发送".to_owned();
@@ -223,13 +236,17 @@ impl App {
             .as_deref()
             .is_some_and(|target| current_agent.as_deref() != Some(target));
         if cross_agent {
-            let model = self.active_panel().selected_model_id().map(str::to_owned);
+            let target_agent = pending_agent.clone().unwrap_or_default();
+            let model = self.validated_model(
+                &target_agent,
+                self.active_panel().selected_model_id().map(str::to_owned),
+            );
             self.sessions.pending_continue_text = Some(text);
             if let Some(session) = &self.connection.server {
                 let _ = session.outgoing.send(aacode_contracts::ClientMethod::ThreadContinue(
                     aacode_contracts::ThreadContinueRequest {
                         parent_thread_id,
-                        agent: pending_agent.unwrap_or_default(),
+                        agent: target_agent,
                         model,
                     },
                 ));
@@ -243,6 +260,9 @@ impl App {
         } else {
             None
         });
+        let model = current_agent
+            .as_deref()
+            .and_then(|agent| self.validated_model(agent, model));
         let session = self.connection.server.as_ref().unwrap();
         let _ = session
             .outgoing
@@ -280,6 +300,7 @@ impl App {
             .fallback_panel
             .take_pending_model()
             .or_else(|| self.sessions.fallback_panel.selected_model_id().map(str::to_owned));
+        let model = self.validated_model(&agent, model);
         self.sessions.pending_continue_text = Some(text);
         // 发送即转正：正在编辑的新线程不再是草稿，从 park 区移除并清空面板，
         // 这样随后 ThreadCreated → open_thread 不会把它再 park 一遍。
