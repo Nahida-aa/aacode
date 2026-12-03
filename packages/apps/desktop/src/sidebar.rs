@@ -25,15 +25,27 @@ use crate::thread_status::{self, ThreadStatus};
 pub struct ThreadMetadataView {
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
     pub metadata: acp_types::ThreadMetadata,
-    /// 派生标题：草稿取输入首行，真实线程取 metadata.title 或 "New Thread"。
-    pub display_title: String,
+    /// 草稿输入文本（仅新线程有，标题由它在渲染时派生）。
+    pub draft_text: Option<String>,
     /// 状态持续时间起点（从 metadata.status_started_at 解析）。
     pub since: SystemTime,
     /// 环境信息（server_label / machine）：不属于 thread 数据，来自连接。
     pub server_label: Option<String>,
     pub server_machine: Option<String>,
-    /// 来源标记（如 `fork of 会话一` / `handoff from 会话一`）。
-    pub parent_label: Option<String>,
+}
+
+impl ThreadMetadataView {
+    /// 标题（对齐 t3code：server 下发一份 title，不另存派生字段）。
+    /// 真实线程取 metadata.title，草稿取输入首行。
+    pub fn display_title(&self) -> String {
+        if self.metadata.is_draft_thread() {
+            return crate::projects::draft_label(self.draft_text.as_deref().unwrap_or(""));
+        }
+        self.metadata
+            .title
+            .clone()
+            .unwrap_or_else(|| "New Thread".to_owned())
+    }
 }
 
 /// 一个项目分组：项目名 + 它下面的会话。对应 Zed sidebar 的 project → thread 层级。
@@ -292,11 +304,6 @@ pub fn view<'a, Message: Clone + 'a>(
                             .boxed(),
                     ),
                 };
-                // 来源标记：父线程也在列表里才显示（父线程已移除就不显示）。
-                if let Some(label) = &thread.parent_label {
-                    meta = meta.push(Space::new().width(4.0).boxed());
-                    meta = meta.push(text(label.clone()).size(11).color(colors.text_muted).boxed());
-                }
                 meta = meta.push(Space::new().width(Length::Fill).boxed());
                 // 草稿线程（id 前缀 draft:）没有工作状态：环境设备 + agent 已足够。
                 if !thread.metadata.is_draft_thread() {
@@ -338,7 +345,7 @@ pub fn view<'a, Message: Clone + 'a>(
                 // 行首不再放图标；agent 图标在第二行。hover/selected 背景铺满整宽：
                 // 不在外层包带 padding 的 container，间距全交给 ThreadItem 自己。
                 let item = ThreadItem::new(theme, "")
-                    .title(thread.display_title.clone())
+                    .title(thread.display_title())
                     .meta(meta)
                     .padding(iced::Padding {
                         top: 4.0,
@@ -436,11 +443,10 @@ mod tests {
     fn test_view(id: &str, title: &str) -> ThreadMetadataView {
         ThreadMetadataView {
             metadata: test_metadata(id),
-            display_title: title.into(),
+            draft_text: Some(title.into()),
             since: SystemTime::now(),
             server_label: None,
             server_machine: None,
-            parent_label: None,
         }
     }
 

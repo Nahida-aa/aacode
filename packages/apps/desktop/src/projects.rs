@@ -43,7 +43,7 @@ pub enum Message {
 
 /// 草稿在侧边栏的标题：取文本第一行、折叠空白、截断（对齐 Zed
 /// `draft_prompt_store::truncate_draft_label`）。空内容显示 "New Thread"。
-fn draft_label(raw: &str) -> String {
+pub(crate) fn draft_label(raw: &str) -> String {
     const MAX_CHARS: usize = 80;
     let first = raw.lines().next().unwrap_or("");
     let collapsed: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -262,27 +262,6 @@ impl App {
                     .filter(|session| session.project_id == project.id)
                     .map(|session| {
                         let id = session.thread_id.as_str();
-                        // 父线程也在当前列表里才有标题可显示。
-                        let parent_label = session.parent.as_ref().and_then(|parent| {
-                            self.sessions
-                                .server_sessions
-                                .iter()
-                                .find(|candidate| candidate.thread_id == parent.thread_id)
-                                .map(|candidate| {
-                                    let title = candidate
-                                        .title
-                                        .clone()
-                                        .unwrap_or_else(|| "New Thread".to_owned());
-                                    match parent.relation {
-                                        acp_types::ThreadRelation::Fork => {
-                                            format!("fork of {title}")
-                                        }
-                                        acp_types::ThreadRelation::Handoff => {
-                                            format!("handoff from {title}")
-                                        }
-                                    }
-                                })
-                        });
                         // 状态直接用 server 下发的 metadata.status：server 在
                         // publish_thread_event 里已把 pending（Approval/Input）合并进 status。
                         // 持续时间起点来自 server 下发的 status_started_at
@@ -295,14 +274,10 @@ impl App {
                             .unwrap_or_else(SystemTime::now);
                         ThreadMetadataView {
                             metadata: session.clone(),
-                            display_title: session
-                                .title
-                                .clone()
-                                .unwrap_or_else(|| "New Thread".to_owned()),
+                            draft_text: None,
                             since,
                             server_label: self.connection.server_label.clone(),
                             server_machine: self.connection.server_machine.clone(),
-                            parent_label,
                         }
                     })
                     .collect();
@@ -336,11 +311,10 @@ impl App {
                                     agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                                     parent: None,
                                 },
-                                display_title: draft_label(&text),
+                                draft_text: Some(text),
                                 since: SystemTime::now(),
                                 server_label: self.connection.server_label.clone(),
                                 server_machine: self.connection.server_machine.clone(),
-                                parent_label: None,
                             }
                         }),
                 );
@@ -363,72 +337,6 @@ mod tests {
     use super::Message;
     use crate::app::{App, Message as AppMessage};
 
-    /// 来源标记：fork / handoff 显示父线程标题，父线程不在列表里就不显示。
-    #[test]
-    fn sidebar_marks_thread_sources_from_parent() {
-        let (mut app, _) = App::boot();
-        app.projects.list = vec![aacode_contracts::Project {
-            id: "p1".into(),
-            path: "/tmp/p1".into(),
-            title: "P1".into(),
-            created_at: "0".into(),
-            repository: None,
-            opened: true,
-        }];
-        let thread = |id: &str, title: Option<&str>, parent: Option<acp_types::ParentThread>| {
-            acp_types::ThreadMetadata {
-                thread_id: id.into(),
-                project_id: "p1".into(),
-                session_id: None,
-                agent_id: "fake".into(),
-                cwd: "/tmp/p1".into(),
-                title: title.map(str::to_owned),
-                updated_at: None,
-                archived: false,
-                status: acp_types::ThreadStatus::default(),
-            status_started_at: None,
-           pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
-                parent,
-            }
-        };
-        app.sessions.server_sessions = vec![
-            thread("s1", Some("父会话"), None),
-            thread(
-                "s2",
-                Some("分支"),
-                Some(acp_types::ParentThread {
-                    thread_id: "s1".into(),
-                    relation: acp_types::ThreadRelation::Fork,
-                }),
-            ),
-            thread(
-                "s3",
-                Some("接手"),
-                Some(acp_types::ParentThread {
-                    thread_id: "s1".into(),
-                    relation: acp_types::ThreadRelation::Handoff,
-                }),
-            ),
-            thread(
-                "s4",
-                Some("孤儿"),
-                Some(acp_types::ParentThread {
-                    thread_id: "gone".into(),
-                    relation: acp_types::ThreadRelation::Fork,
-                }),
-            ),
-        ];
-        app.rebuild_thread_groups();
-        let threads = &app.workspace.left().expect("左栏存在").groups()[0].threads;
-        let labels: Vec<Option<&str>> =
-            threads.iter().map(|thread| thread.parent_label.as_deref()).collect();
-        assert_eq!(
-            labels,
-            vec![None, Some("fork of 父会话"), Some("handoff from 父会话"), None],
-            "父线程不在列表里时不显示来源标记"
-        );
-    }
 
     /// 未连接 server：不打开目录框、不在本地登记项目（项目表归 server 管）。
     /// 对齐 t3code：environment 未 connected 时不允许加项目。
