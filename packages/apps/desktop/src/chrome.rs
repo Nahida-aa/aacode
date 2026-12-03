@@ -236,6 +236,41 @@ impl App {
     /// 编辑态是带 id 的文本输入框（Enter 提交 / Esc 取消）。
     fn view_title(&self) -> Element<'_, AppMessage> {
         let colors = self.theme_palette.colors();
+        // 当前线程所属项目（对齐 t3code 标题栏 `{project} / {thread}`）。
+        let current_project = self
+            .sessions
+            .current
+            .as_deref()
+            .and_then(|id| {
+                self.sessions
+                    .server_sessions
+                    .iter()
+                    .find(|session| session.thread_id == id)
+            })
+            .and_then(|session| {
+                self.projects
+                    .list
+                    .iter()
+                    .find(|project| project.id == session.project_id)
+            });
+        let project_prefix: Option<Element<'_, AppMessage>> = current_project.map(|project| {
+            iced::widget::row![
+                crate::sidebar::project_icon_element::<AppMessage>(
+                    project.favicon_data.as_deref(),
+                    &project.title,
+                    &self.theme_palette,
+                ),
+                iced::widget::text(project.title.clone())
+                    .size(13.0)
+                    .color(colors.text_muted),
+                iced::widget::text("/")
+                    .size(13.0)
+                    .color(colors.icon_placeholder),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center)
+            .boxed()
+        });
         if self.chrome.title_editing {
             iced::widget::text_input("", &self.chrome.title_buffer)
                 .id(title_input_id())
@@ -261,7 +296,7 @@ impl App {
             // 都由组件提供（与侧边栏切换按钮同款），不再手搓裸 iced button。
             // 单击 no-op 让按钮进入可交互态；双击由 Button 内置的 mouse_area
             // 捕获进入编辑。
-            iced::widget::container(
+            let title_button = iced::widget::container(
                 aa_ui_iced::Button::new(
                     self.current_title(),
                     AppMessage::Chrome(Message::TitleClickNoop),
@@ -272,8 +307,14 @@ impl App {
                 )))
                 .into_element(&self.theme_palette),
             )
-            .id(title_label_id())
-            .boxed()
+            .id(title_label_id());
+            match project_prefix {
+                Some(prefix) => iced::widget::row![prefix, title_button]
+                    .spacing(6)
+                    .align_y(iced::Alignment::Center)
+                    .boxed(),
+                None => title_button.boxed(),
+            }
         }
     }
 
