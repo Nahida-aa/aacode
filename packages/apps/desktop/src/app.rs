@@ -804,6 +804,8 @@ impl App {
     pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
         // Zed 的真实结构：MultiWorkspace 的 h_flex() = [sidebar(全高), workspace 列]。
         // 标题栏是 workspace 列的第一个 child，不横跨全宽。
+        // 同步阶段从真相源纯派生（对齐 ADR 0010：不物化到 panel 字段）。
+        let sync_phase = self.derive_sync_phase();
         let main_content = self
             .active_panel()
             .view(
@@ -811,6 +813,7 @@ impl App {
                 self.message_editor_min_lines,
                 self.max_content_width,
                 self.chrome.viewport.width,
+                sync_phase,
             )
             .map(Message::ThreadPanel);
 
@@ -1179,6 +1182,32 @@ mod tests {
                 "进草稿不应发 ThreadNew"
             );
         }
+    }
+
+    /// 同步阶段派生：无状态→None，Synchronizing→Loading，Deleted→Deleted。
+    #[test]
+    fn derive_sync_phase_maps_statuses() {
+        use crate::threads::EnvironmentThreadSyncStatus as S;
+        let (mut app, _) = connected_app();
+        assert_eq!(app.derive_sync_phase(), None, "无 current 时不显示状态行");
+
+        app.sessions.current = Some("s1".into());
+        assert_eq!(app.derive_sync_phase(), None, "无同步状态时不显示");
+
+        app.sessions
+            .thread_sync_statuses
+            .insert("s1".into(), S::Synchronizing);
+        assert_eq!(app.derive_sync_phase(), Some(acp_ui::SyncPhase::Loading));
+
+        app.sessions
+            .thread_sync_statuses
+            .insert("s1".into(), S::Deleted);
+        assert_eq!(app.derive_sync_phase(), Some(acp_ui::SyncPhase::Deleted));
+
+        app.sessions
+            .thread_sync_statuses
+            .insert("s1".into(), S::Live);
+        assert_eq!(app.derive_sync_phase(), None, "Live 后状态行消失");
     }
 
     /// 环境线程同步状态：订阅时 Synchronizing，快照到达 Live，删除 Deleted。

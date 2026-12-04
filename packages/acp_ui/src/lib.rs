@@ -258,6 +258,31 @@ fn wrapped_lines(text: &str, viewport_width: f32, max_content_width: Option<usiz
         .max(1)
 }
 
+/// 线程数据同步阶段的轻量投影（对齐 t3code `EnvironmentThreadStatus` 的消费形态）。
+///
+/// 由宿主在渲染时从真相源派生并传入，panel 自己不存状态（复用项目 0010 ADR
+/// 的「view 时纯派生、不物化副本」模式）。无 Failed：协议错误帧不带 request_id
+/// 归属，无法归因到具体订阅线程。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncPhase {
+    /// 没有本地内容、等待 server 快照。
+    Loading,
+    /// 已有内容，正在追赶实时流。
+    Syncing,
+    /// 线程已被 server 删除。
+    Deleted,
+}
+
+impl SyncPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Loading => "Loading messages…",
+            Self::Syncing => "Syncing messages…",
+            Self::Deleted => "This thread was deleted",
+        }
+    }
+}
+
 /// 一个会话的 agent 面板（Zed `ConversationView` 同款：每会话一份状态）。
 pub struct ThreadPanel {
     pub entries: Vec<ChatEntry>,
@@ -965,8 +990,24 @@ impl ThreadPanel {
         min_lines: usize,
         max_content_width: Option<usize>,
         viewport_width: f32,
+        sync_phase: Option<SyncPhase>,
     ) -> Element<'a, Message> {
         let colors = theme.colors();
+
+        // 同步状态行：在消息区顶部叠加，不 push 进 entries（避免污染会话数据）。
+        // 对齐 t3code ThreadSyncStatus：Loading/Syncing 进度文案，Deleted 删除提示。
+        let sync_row = sync_phase.map(|phase| {
+            iced::widget::container(
+                iced::widget::text(phase.label()).size(12).color(colors.text_muted),
+            )
+            .width(Length::Fill)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: 16.0,
+                bottom: 4.0,
+                left: 16.0,
+            })
+        });
 
         // 用户：右对齐气泡、最长 4/5、Zed 的 12px buffer 字体 + editor_background。
         // 助手：t3code 式纯文本（无背景/边框、左对齐通栏、14px UI 字体、宽松行距）。
@@ -1056,6 +1097,10 @@ impl ThreadPanel {
             .padding([16, 20]),
         )
         .height(Length::Fill);
+        let chat: iced::Element<'a, Message> = match sync_row {
+            Some(row) => iced::widget::column![row, chat].height(Length::Fill).boxed(),
+            None => chat.boxed(),
+        };
 
         // 底部消息编辑器（Zed render_message_editor:5655）：
         // 整条 strip 背景 editor_background、顶部 1px 边框、内容居中且限宽；
@@ -1567,7 +1612,7 @@ mod bounds_tests {
         let mut panel = ThreadPanel::new("test");
         panel.push_user("hello");
         let width = 1000.0_f32;
-        let element = panel.view(&theme, 4, None, width);
+        let element = panel.view(&theme, 4, None, width, None);
         let mut simulator = iced_test::Simulator::with_size(
             iced_test::core::Settings::default(),
             iced::Size::new(width, 768.0),
@@ -1628,7 +1673,7 @@ mod bounds_tests {
             meta: None,
         }]);
         let _ = panel.update(Message::ToggleThoughtLevelMenu);
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         let mut simulator = iced_test::simulator(element);
         assert!(
             simulator.find(iced_test::selector::id("aacode-thought-level")).is_ok(),
@@ -1644,7 +1689,7 @@ mod bounds_tests {
     fn mode_selector_renders_only_when_agent_declares_mode_option() {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = ThreadPanel::new("test");
-        let absent = panel.view(&theme, 4, None, 1024.0);
+        let absent = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(absent)
                 .find(iced_test::selector::id("aacode-mode"))
@@ -1656,7 +1701,7 @@ mod bounds_tests {
             vec![("ask".into(), "Ask".into()), ("agent".into(), "Agent".into())],
             Some("agent".into()),
         );
-        let present = panel.view(&theme, 4, None, 1024.0);
+        let present = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(present)
                 .find(iced_test::selector::id("aacode-mode"))
@@ -1674,7 +1719,7 @@ mod bounds_tests {
             Some("agent".into()),
         );
         let _ = panel.update(Message::ToggleModeMenu);
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         let mut simulator = iced_test::simulator(element);
         assert!(
             simulator.find("Ask").is_ok(),
@@ -1696,7 +1741,7 @@ mod bounds_tests {
             meta: None,
         }]);
         let _ = panel.update(Message::ToggleModelMenu);
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         let mut simulator = iced_test::simulator(element);
         assert!(
             simulator.find("m1").is_ok(),
@@ -1711,7 +1756,7 @@ mod bounds_tests {
         let theme = aa_theme_iced::Theme::dark();
         let panel = ThreadPanel::new("test");
         assert_eq!(panel.model, "Select a Model");
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-model"))
@@ -1747,7 +1792,7 @@ mod bounds_tests {
             model: "gpt-5".to_owned(),
         }]);
         let _ = panel.update(Message::ToggleModelMenu);
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-model"))
@@ -1756,7 +1801,7 @@ mod bounds_tests {
         );
         // 有查询串时搜索框右侧出现清空按钮（GenericClose 图标）。
         let _ = panel.update(Message::ModelSearchChanged("gpt".to_owned()));
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-model"))
@@ -2020,7 +2065,7 @@ mod bounds_tests {
     fn overflow_button_only_when_boolean_option_present() {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = ThreadPanel::new("test");
-        let absent = panel.view(&theme, 4, None, 1024.0);
+        let absent = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(absent)
                 .find(iced_test::selector::id("aacode-overflow"))
@@ -2028,7 +2073,7 @@ mod bounds_tests {
             "没有未知 Boolean option 时不应渲染 overflow 按钮"
         );
         panel.set_unknown_options(vec![sample_bool_option()]);
-        let present = panel.view(&theme, 4, None, 1024.0);
+        let present = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(present)
                 .find(iced_test::selector::id("aacode-overflow"))
@@ -2042,7 +2087,7 @@ mod bounds_tests {
         let theme = aa_theme_iced::Theme::dark();
         let mut panel = ThreadPanel::new("test");
         panel.set_unknown_options(vec![sample_select_option()]);
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         assert!(
             iced_test::simulator(element)
                 .find(iced_test::selector::id("aacode-overflow"))
@@ -2103,7 +2148,7 @@ mod bounds_tests {
         panel.set_unknown_options(vec![sample_bool_option()]);
         let _ = panel.update(Message::ToggleOverflowMenu);
         assert!(panel.overflow_menu.is_some(), "菜单应打开");
-        let element = panel.view(&theme, 4, None, 1024.0);
+        let element = panel.view(&theme, 4, None, 1024.0, None);
         {
             let mut simulator = iced_test::simulator(element);
             assert!(
@@ -2140,7 +2185,7 @@ mod bounds_tests {
                 description: None,
                 meta: None,
             }]);
-            let element = panel.view(&theme, 4, None, width);
+            let element = panel.view(&theme, 4, None, width, None);
             let mut simulator = iced_test::Simulator::with_size(
                 iced_test::core::Settings::default(),
                 iced::Size::new(width, 768.0),

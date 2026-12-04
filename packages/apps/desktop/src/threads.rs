@@ -165,6 +165,31 @@ impl App {
         Some(id)
     }
     /// 当前会话的面板实例（每会话一份状态，Zed ConversationView 同款）。
+    /// 从真相源派生当前线程的同步阶段（view 时调用，纯函数，不物化）。
+    ///
+    /// 映射对齐 t3code resolveThreadSyncPhase：Deleted 优先；未 live 且无内容 →
+    /// Loading；未 live 但有内容 → Syncing；Live → 不显示状态行。
+    pub(crate) fn derive_sync_phase(&self) -> Option<acp_ui::SyncPhase> {
+        let id = self.sessions.current.as_deref()?;
+        let status = self.sessions.thread_sync_statuses.get(id)?;
+        match status {
+            EnvironmentThreadSyncStatus::Deleted => Some(acp_ui::SyncPhase::Deleted),
+            EnvironmentThreadSyncStatus::Live => None,
+            _ => {
+                let has_entries = self
+                    .sessions
+                    .panels
+                    .get(id)
+                    .is_some_and(|panel| !panel.entries.is_empty());
+                Some(if has_entries {
+                    acp_ui::SyncPhase::Syncing
+                } else {
+                    acp_ui::SyncPhase::Loading
+                })
+            }
+        }
+    }
+
     pub(crate) fn active_panel(&self) -> &acp_ui::ThreadPanel {
         self.sessions
             .current
