@@ -51,7 +51,8 @@ impl LocalApi for NativeLocalApi {
 
     async fn get_client_settings(&self) -> Result<Option<ClientSettings>, LocalApiError> {
         let path = Self::path();
-        let text = match tokio::fs::read_to_string(&path).await {
+        // client settings 文件很小，同步读取即可；boot 阶段没有 Tokio runtime。
+        let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(LocalApiError::Storage(error.to_string())),
@@ -63,19 +64,16 @@ impl LocalApi for NativeLocalApi {
     async fn set_client_settings(&self, settings: &ClientSettings) -> Result<(), LocalApiError> {
         let path = Self::path();
         if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
+            std::fs::create_dir_all(parent)
                 .map_err(|error| LocalApiError::Storage(error.to_string()))?;
         }
         // 原子写：临时文件 + rename，避免中途崩溃留下半份设置。
         let temp = path.with_extension("json.tmp");
         let value = serde_json::to_string_pretty(settings)
             .map_err(|error| LocalApiError::Storage(error.to_string()))?;
-        tokio::fs::write(&temp, value)
-            .await
+        std::fs::write(&temp, value)
             .map_err(|error| LocalApiError::Storage(error.to_string()))?;
-        tokio::fs::rename(&temp, &path)
-            .await
+        std::fs::rename(&temp, &path)
             .map_err(|error| LocalApiError::Storage(error.to_string()))
     }
 }

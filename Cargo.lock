@@ -147,6 +147,7 @@ dependencies = [
  "aacode_client_state",
  "aacode_connection",
  "aacode_contracts",
+ "aacode_local_api",
  "aacode_settings",
  "aacode_storage",
  "aacode_transport",

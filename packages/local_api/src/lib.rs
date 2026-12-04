@@ -26,6 +26,10 @@ pub struct ClientSettings {
     pub title_bar: TitleBarSettings,
     #[serde(default)]
     pub agent: AgentSettings,
+    /// 出站 HTTP/HTTPS 代理（对齐 Zed 顶层 `proxy`）：空串 = 跟随环境变量。
+    /// 归 client：每个客户端的网络环境不同；ACP agent 自己发请求时由它读取。
+    #[serde(default)]
+    pub proxy: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -225,62 +225,36 @@ impl App {
                 self.settings.ui.light_theme_menu = None;
                 self.theme.set_light(value.clone());
                 self.apply_theme();
-                if let Err(error) = aacode_settings::set_theme_string(
-                    &crate::settings_file_path(),
-                    "light",
-                    &value,
-                ) {
-                    eprintln!("写回浅色主题失败：{error}");
-                }
-                Task::none()
+                self.client_settings.theme.light = value;
+                self.persist_client_settings()
             }
             Message::ThemeDark(value) => {
                 self.settings.ui.dark_theme_menu = None;
                 self.theme.set_dark(value.clone());
                 self.apply_theme();
-                if let Err(error) = aacode_settings::set_theme_string(
-                    &crate::settings_file_path(),
-                    "dark",
-                    &value,
-                ) {
-                    eprintln!("写回深色主题失败：{error}");
-                }
-                Task::none()
+                self.client_settings.theme.dark = value;
+                self.persist_client_settings()
             }
             Message::ThemeMode(value) => {
                 self.settings.ui.theme_menu = None;
                 self.theme.set_mode(value.clone());
                 self.apply_theme();
-                if let Err(error) =
-                    aacode_settings::set_theme_string(&crate::settings_file_path(), "mode", &value)
-                {
-                    eprintln!("写回主题设置失败：{error}");
-                }
-                Task::none()
+                self.client_settings.theme.mode = value;
+                self.persist_client_settings()
             }
             Message::ThemeSelection(value) => {
                 self.settings.ui.theme_menu = None;
                 self.theme.set_selection(value.clone());
                 self.apply_theme();
-                if let Err(error) = aacode_settings::set_theme_string(
-                    &crate::settings_file_path(),
-                    "selection",
-                    &value,
-                ) {
-                    eprintln!("写回主题选择方式失败：{error}");
-                }
-                Task::none()
+                self.client_settings.theme.selection = value;
+                self.persist_client_settings()
             }
             Message::ThemeName(value) => {
                 self.settings.ui.theme_name_menu = None;
                 self.theme.set_name(value.clone());
                 self.apply_theme();
-                let _ = aacode_settings::set_theme_string(
-                    &crate::settings_file_path(),
-                    "name",
-                    &value,
-                );
-                Task::none()
+                self.client_settings.theme.name = value;
+                self.persist_client_settings()
             }
             Message::ProxyInput(value) => {
                 self.settings.ui.proxy_value = value.clone();
@@ -291,12 +265,8 @@ impl App {
                 {
                     return Task::none();
                 }
-                if let Err(error) =
-                    aacode_settings::set_proxy(&crate::settings_file_path(), trimmed)
-                {
-                    eprintln!("写回 proxy 失败：{error}");
-                }
-                Task::none()
+                self.client_settings.proxy = Some(trimmed.to_owned());
+                self.persist_client_settings()
             }
             Message::UsePreset(value) | Message::ButtonLayoutInput(value) => {
                 self.settings.ui.button_layout_value = value.clone();
@@ -307,12 +277,8 @@ impl App {
                     return Task::none();
                 }
                 self.chrome.button_layout = button_layout_from_setting(&value);
-                if let Err(error) =
-                    aacode_settings::set_button_layout(&crate::settings_file_path(), &value)
-                {
-                    eprintln!("写回设置失败：{error}");
-                }
-                Task::none()
+                self.client_settings.title_bar.button_layout = value;
+                self.persist_client_settings()
             }
             Message::ClientRevoke(client_id) => {
                 // 撤销由 server 执行：应答带回新的整份列表（含 revoked_at），

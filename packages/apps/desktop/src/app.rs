@@ -20,11 +20,16 @@ use crate::settings::SettingsState;
 use crate::sidebar::ThreadSidebar;
 use crate::notifications::{self, NotificationState};
 use crate::theme::ThemeSettings;
+use aacode_local_api::{ClientSettings, LocalApi, NativeLocalApi};
 use crate::toast::{self, ToastState};
 use crate::{chrome, settings_ui};
 
 /// 应用状态：所有业务状态按所有者分组。
 pub struct App {
+    /// 客户端本地设置（主题/布局/编辑器/proxy）——唯一真相源，异步写 client-settings.json。
+    pub client_settings: ClientSettings,
+    /// 本机能力（写 client settings / 文件系统等），测试可换 FakeLocalApi。
+    pub local_api: NativeLocalApi,
     pub theme: ThemeSettings,
     /// 渲染用的调色板，由 [`ThemeSettings::palette`] 一处算出。
     pub theme_palette: AppTheme,
@@ -61,6 +66,8 @@ pub enum Message {
     Chrome(chrome::Message),
     Overlays(overlays::Message),
     Settings(settings_ui::Message),
+    /// client settings 异步写盘完成（无 UI 动作，仅让 Task 有消息类型）。
+    SettingsSaved,
     Projects(projects::Message),
     /// Pane（Agent 主区与右侧边栏之间的区域）。
     Pane(pane::Message),
@@ -106,20 +113,62 @@ fn client_state_root() -> std::path::PathBuf {
 }
 
 impl App {
+    /// 把内存中的 client settings 异步写盘（唯一写回口）。
+    pub(crate) fn persist_client_settings(&self) -> Task<Message> {
+        let settings = self.client_settings.clone();
+        let api = self.local_api.clone();
+        Task::perform(
+            async move {
+                if let Err(error) = api.set_client_settings(&settings).await {
+                    eprintln!("写回 client settings 失败：{error}");
+                }
+            },
+            |_| Message::SettingsSaved,
+        )
+    }
+
     pub fn boot() -> (Self, Task<Message>) {
         #[cfg(test)]
         isolate_test_catalog();
         let settings =
             aacode_settings::Settings::load(&crate::settings_file_path()).unwrap_or_default();
+        // client settings 从独立文件读；缺失时从 settings.jsonc 迁移一次（首启）。
+        let local_api = NativeLocalApi::new();
+        let client_settings = iced::futures::executor::block_on(local_api.get_client_settings())
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| ClientSettings {
+                theme: aacode_local_api::ThemeSettings {
+                    selection: settings.theme.selection.clone(),
+                    name: settings.theme.name.clone(),
+                    light: settings.theme.light.clone(),
+                    dark: settings.theme.dark.clone(),
+                    mode: settings.theme.mode.clone(),
+                },
+                title_bar: aacode_local_api::TitleBarSettings {
+                    button_layout: settings.title_bar.button_layout.clone(),
+                },
+                agent: aacode_local_api::AgentSettings {
+                    message_editor_min_lines: settings.agent.message_editor_min_lines,
+                    max_content_width: settings.agent.max_content_width,
+                },
+                proxy: settings.proxy.clone(),
+            });
         // 窗口按钮布局只在这里从设置解析一次，标题栏和两侧 sidebar 共用同一份。
-        let layout_value = settings.title_bar.button_layout.clone();
+        let layout_value = client_settings.title_bar.button_layout.clone();
         // 顶层 proxy（空串 = 跟随环境变量），设置页 Network → Proxy 可改。
-        let proxy_value = settings.proxy.clone().unwrap_or_default();
+        let proxy_value = client_settings.proxy.clone().unwrap_or_default();
         let button_layout = chrome::button_layout_from_setting(&layout_value);
-        let theme = ThemeSettings::from_settings(settings.theme.clone());
+        let theme = ThemeSettings::from_settings(aacode_settings::ThemeSettings {
+            selection: client_settings.theme.selection.clone(),
+            name: client_settings.theme.name.clone(),
+            light: client_settings.theme.light.clone(),
+            dark: client_settings.theme.dark.clone(),
+            mode: client_settings.theme.mode.clone(),
+        });
         let theme_palette = theme.palette();
-        let message_editor_min_lines = settings.agent.message_editor_min_lines;
-        let max_content_width = settings.agent.max_content_width;
+        let message_editor_min_lines = client_settings.agent.message_editor_min_lines;
+        let max_content_width = client_settings.agent.max_content_width;
 
         // 客户端本地状态：连接目录与凭据分开落盘（需求 R8）。
         // 路径由桌面端给（--user-data-dir 会改写 home），存储层不自己猜。
@@ -253,6 +302,8 @@ impl App {
         };
 
         let mut app = Self {
+            client_settings,
+            local_api,
             theme,
             theme_palette,
             message_editor_min_lines,
@@ -316,6 +367,7 @@ impl App {
             Message::Chrome(message) => self.update_chrome(message),
             Message::Overlays(message) => self.update_overlays(message),
             Message::Settings(message) => self.update_settings(message),
+            Message::SettingsSaved => Task::none(),
             Message::Projects(message) => self.update_projects(message),
             Message::Pane(message) => {
                 self.pane.update(message);

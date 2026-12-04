@@ -12,6 +12,7 @@ acp_ui.workspace = true
 aacode_contracts.workspace = true
 aacode_transport.workspace = true
 aacode_storage.workspace = true
+aacode_local_api.workspace = true
 aacode_connection.workspace = true
 aacode_client_state.workspace = true
 aa_http_client.workspace = true

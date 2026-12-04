@@ -17,7 +17,6 @@ serde_json = { workspace = true }
 
 # native：文件存储 + rfd 文件夹选择
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["fs"] }
 rfd = { workspace = true }
 dirs = { workspace = true }
 aacode_util = { workspace = true }
