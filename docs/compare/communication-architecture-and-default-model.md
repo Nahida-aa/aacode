@@ -83,18 +83,29 @@ Effect RPC 的 wire 消息分数据帧与控制帧（`RpcMessage.ts`）：
   再让位给新流。
 
 订阅根本立不住（线程不存在）时，server 直接以 `StreamEnd { error: Some(NotFound) }`
-结束它，而不是挂一条永远安静的空流。
+结束它，而不是挂一条永远安静的空流；`scope` 让客户端知道该用哪个游标续订。
 
-两处**有意不同**（都是因为流模型不同，不是漏做）：
+**慢订阅**（客户端不读 / 读得慢）按 t3code 的语义处理，对齐其
+`LiveStreamBudget.ts`：
 
-1. **确认是累计游标，不是逐请求逐 chunk**。t3code 每条 RPC 是一次性的流，
-   Effect 用 latch 让产生方等客户端确认。aacode 的流是**持久订阅 + 游标重放**，
-   「确认到哪个序号」天然等于客户端的消费游标，所以一次确认就够；
-   客户端每 16 项（`ACK_BATCH`）发一次，避免把上游帧数翻倍。
-2. **未确认超限摘连接，而不是阻塞产生方**。`Hub` 的 `deliver` 是同步广播
-   （状态变更后立即推），不能 `await` 某个慢客户端——否则一个慢客户端会拖住
-   agent 会话循环。所以超预算（`STREAM_UNACKED_BUDGET`，与写队列同为 1024）
-   就摘掉连接，由重连 + `after_sequence` 自愈（与写队列满的处理一致）。
+- 每条流记「已下发但还没确认」的项数与序列化字节（1000 项 / 8MB）。客户端每收下
+  16 项发一次累计确认（`Ack { stream, through }`；无序号项也计入批量，只是不推进
+  `through`），server 在确认时释放这些项占用的预算。
+- 超预算只结束**这一条流**：`StreamEnd { scope, error: Some(StreamBufferFull {
+  resume_after }) }`，连接与同一连接上的其它流照常；客户端按 `scope` + 本地游标
+  重发订阅（超出事件日志窗口时自动落到 `SnapshotRequired` 全量快照）。这与 t3code
+  的 `LiveStreamBufferError("... Resume from the last received sequence.")` 同一语义。
+- 写队列（1024 帧）满仍然摘整条连接：那是 socket 写不动了，客户端连「这条流结束了」
+  都收不到，只能靠重连自愈。t3code 那边等价于写操作永远 await 不返回。
+
+两处仍与 Effect RPC 不同（都是因为流模型不同，不是漏做）：
+
+1. **确认是累计游标，不是逐 chunk**。Effect 的 `Ack` 只有 `requestId`（每个 chunk
+   一次）；aacode 的 `Ack` 带 `through`，一次确认释放「该序号及之前」的全部项。
+   对背压等价，而且 `through` 还能兼作重放游标；客户端同样按项数成批发送。
+2. **订阅是持久的、按作用域去重**。t3code 每条 RPC 是一次性流；aacode 的壳 / 线程流
+   跨请求存活，同一连接对同一作用域只保留一条（重订阅替换，旧流先收 `StreamEnd`），
+   断线重连靠 `after_sequence` 续传。
 
 方法级错误也按 `Rpc.make({ error })` 的方式绑在方法上（v11 前是所有方法共用
 一个 `ResponseError` 联合）：
@@ -133,7 +144,7 @@ Effect RPC 的 wire 消息分数据帧与控制帧（`RpcMessage.ts`）：
    已覆盖全部方法（无载荷方法 `Request = ()`，Ack 型 `Response = ()`）；请求载荷是独立结构，
    wire 改成相邻标记（`method` + `payload`，协议 v5）。错误侧 wire 仍是扁平 `ResponseError`
    （`unauthenticated` / `not_found` / `unsupported` / `rejected` / `title_rolled_back` /
-   `interrupted` / `internal`），但每个方法只声明并接受自己领域的那一组
+   `interrupted` / `internal`，另有只出现在流终态的 `stream_buffer_full`），但每个方法只声明并接受自己领域的那一组
    （见 §1.2.1）。server 的分发
    （`packages/apps/server/src/domains/mod.rs`）仍是手写 match（已定案：不做宏生成
    dispatch），但每个分支只有一行 `call::<M>(&ctx, request)`，方法体按领域拆在

@@ -226,7 +226,8 @@ ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cw
 - **帧**：`ClientRequest { request_id, method }` + `ServerFrame::{Response, Stream}`。
   删除 `ClientFrame` / `HostFrame` / `HostMessage` / `EventScope`。
   （v10 又把客户端帧收成 `ClientFrame` 枚举以承载控制帧：`Request` / `Interrupt` /
-  `Ack` / `Ping`；v11 加 `ServerFrame::StreamEnd` 表达流终态，见
+  `Ack` / `Ping`；v11 加 `ServerFrame::StreamEnd` 表达流终态，v12 给终态加作用域、
+  慢订阅只结束该流，见
   `docs/compare/communication-architecture-and-default-model.md` §1.2.1。）
 - **流**：`SubscribeShell` / `SubscribeThread` / `SubscribeServerConfig`。
   壳与线程是有游标、可重放的流：订阅是两段式的（`Hub::subscribe` 进缓冲 → 准备历史

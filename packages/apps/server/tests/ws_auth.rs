@@ -583,6 +583,7 @@ async fn shell_subscription_snapshot_increment_and_resume() {
         ServerFrame::StreamEnd {
             request_id,
             error: Some(error),
+            ..
         } => {
             assert_eq!(request_id, shell_stream);
             assert_eq!(error, ResponseError::Interrupted);
@@ -687,6 +688,7 @@ async fn closing_a_thread_completes_its_stream() {
             ServerFrame::StreamEnd {
                 request_id,
                 error: None,
+                ..
             } => {
                 assert_eq!(request_id, thread_stream);
                 ended = true;

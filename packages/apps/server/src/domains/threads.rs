@@ -281,7 +281,7 @@ impl Handler for ThreadClose {
         // 而不是让那条流永远安静地挂着。
         ctx.state
             .hub
-            .end_scope(&StreamScope::Thread(request.thread_id));
+            .end_scope(&StreamScope::thread(request.thread_id));
         Ok(())
     }
 }

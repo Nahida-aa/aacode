@@ -764,6 +764,28 @@ impl StreamItem {
     }
 }
 
+/// 一条流订阅的作用域（server 注册表按它去重、客户端按它续订）。
+///
+/// 与 [`StreamItem`] 的三个变体一一对应；放在 wire 上是为了让
+/// [`ServerFrame::StreamEnd`] 自带「是哪条流结束了」，客户端据此用本地游标
+/// 重新订阅，而不必自己维护 `request_id → 作用域` 的映射。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub enum StreamScope {
+    Shell,
+    Thread { thread_id: String },
+    /// server 配置：整份覆盖，没有游标（对齐 t3code `subscribeServerConfig`）。
+    ServerConfig,
+}
+
+impl StreamScope {
+    pub fn thread(thread_id: impl Into<String>) -> Self {
+        Self::Thread {
+            thread_id: thread_id.into(),
+        }
+    }
+}
+
 /// 客户端 → 服务端的一帧。
 ///
 /// 分两类：
@@ -788,9 +810,10 @@ pub enum ClientFrame {
     Interrupt { request_id: u64 },
     /// 流项累计确认：这条流已收到 `through` 及之前的项。
     ///
-    /// 只针对带序号的流（壳 / 线程）；server 配置流整份覆盖、没有序号，不确认。
-    /// 它是**传输层已收下**的确认（不是应用层已处理），用来让 server 知道
-    /// 「这条连接还在真的读」，而不是只看自己写队列剩多少。
+    /// 按**项数**成批发送（每 16 项）；`through` 是已应用到的最新序号，没有序号
+    /// 的项（快照 / 配置）不推进它，但同样计入批量。server 用它释放已下发项的
+    /// 预算（对齐 t3code `LiveStreamBudget` 的「确认后才释放」），确认落后太多时
+    /// server 只结束这一条流并回 [`ResponseError::StreamBufferFull`]。
     Ack { stream: u64, through: u64 },
     /// 心跳：server 回 [`ServerFrame::Pong`]。客户端定时发，用来发现半开连接。
     Ping,
@@ -820,10 +843,14 @@ pub enum ServerFrame {
     /// `Exit` 之于流式请求）。
     ///
     /// `error = None` 表示正常结束——线程被关闭 / 删除，或同一作用域被新的订阅替换；
-    /// `Some(error)` 表示以失败结束（订阅时目标不存在、被客户端中断等）。
+    /// `Some(error)` 表示以失败结束（订阅时目标不存在、被客户端中断、客户端读得太慢
+    /// 导致服务端缓冲超限等）。
     /// 客户端中断订阅（[`ClientFrame::Interrupt`]）的终态是 `Some(Interrupted)`。
+    ///
+    /// `scope` 让客户端知道该续订哪条流（`StreamBufferFull` 时按本地游标重发订阅）。
     StreamEnd {
         request_id: u64,
+        scope: StreamScope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<ResponseError>,
     },
@@ -883,6 +910,12 @@ pub enum ResponseError {
     /// 客户端发来 RPC 级中断（[`ClientFrame::Interrupt`]），server 已停止执行该请求。
     /// 已经产生的副作用不回滚：中断只取消「还没做完的部分」。
     Interrupted,
+    /// 这条流的「已发未确认」积压超出预算，server 停止推送（对齐 t3code 的
+    /// `LiveStreamBufferError`：缓冲满，从最后收到的序号续订）。
+    ///
+    /// 只作为 [`ServerFrame::StreamEnd`] 的失败原因出现，永远不属于某个方法的错误集合；
+    /// `resume_after` 是 server 认为客户端已确认到的序号（0 = 没有游标，重拿快照）。
+    StreamBufferFull { resume_after: u64 },
     /// server 内部不一致（缺元信息等）：不是调用方的问题。
     Internal { detail: String },
 }
@@ -904,6 +937,9 @@ impl ResponseError {
                 }
             }
             Self::Interrupted => "请求已被中断".to_owned(),
+            Self::StreamBufferFull { .. } => {
+                "客户端读得太慢（流的未确认积压超限），请从最后收到的序号续订".to_owned()
+            }
         }
     }
 
@@ -1030,7 +1066,9 @@ impl ServerFrame {
 /// v11：订阅的结束统一走 `Interrupt`（删掉业务方法 `Unsubscribe`），server 新增
 /// [`ServerFrame::StreamEnd`] 主动宣布流终态；失败类型按方法绑定（wire 仍是扁平
 /// `kind`，见 `aacode_rpc::errors`）。方法与帧都变了，下限抬到 v11。
-pub const PROTOCOL_VERSION: u32 = 11;
+/// v12：`StreamEnd` 带上作用域，并新增 [`ResponseError::StreamBufferFull`]——慢订阅
+/// 只结束该流（对齐 t3code 的缓冲预算），不再摘整条连接。帧形状变了，抬到 v12。
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// 客户端支持的最低协议版本（含）。
 ///
@@ -1038,8 +1076,8 @@ pub const PROTOCOL_VERSION: u32 = 11;
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
 /// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5；
 /// v10 换了客户端帧的 wire 形态，抬到 v10；v11 删了 `Unsubscribe`、新增流终态帧，
-/// 抬到 v11。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 11;
+/// 抬到 v11；v12 给流终态加作用域与「缓冲满」失败，抬到 v12。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 12;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {
@@ -1430,27 +1468,36 @@ mod tests {
         }
     }
 
-    /// v11 的流终态：正常结束不带 `error`，失败结束带错误分类。
+    /// v12 的流终态：自带作用域；正常结束不带 `error`，失败结束带错误分类。
     #[test]
     fn stream_end_is_a_typed_terminal() {
         assert_eq!(
             serde_json::to_value(ServerFrame::StreamEnd {
                 request_id: 4,
+                scope: super::StreamScope::Thread {
+                    thread_id: "t1".into()
+                },
                 error: None,
-            })
-            .unwrap(),
-            serde_json::json!({ "frame": "stream_end", "request_id": 4 })
-        );
-        assert_eq!(
-            serde_json::to_value(ServerFrame::StreamEnd {
-                request_id: 4,
-                error: Some(super::ResponseError::Interrupted),
             })
             .unwrap(),
             serde_json::json!({
                 "frame": "stream_end",
                 "request_id": 4,
-                "error": { "kind": "interrupted" }
+                "scope": { "scope": "thread", "thread_id": "t1" }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(ServerFrame::StreamEnd {
+                request_id: 4,
+                scope: super::StreamScope::Shell,
+                error: Some(super::ResponseError::StreamBufferFull { resume_after: 7 }),
+            })
+            .unwrap(),
+            serde_json::json!({
+                "frame": "stream_end",
+                "request_id": 4,
+                "scope": { "scope": "shell" },
+                "error": { "kind": "stream_buffer_full", "resume_after": 7 }
             })
         );
     }

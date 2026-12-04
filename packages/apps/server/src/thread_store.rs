@@ -1211,7 +1211,11 @@ mod tests {
 
         let (tx, mut rx) = Hub::channel();
         let connection = store.hub.register(tx);
-        assert!(store.hub.subscribe(connection, 1, StreamScope::Thread(id.clone())));
+        assert!(
+            store
+                .hub
+                .subscribe(connection, 1, StreamScope::thread(id.clone()))
+        );
         assert!(store.hub.flush(connection, 1, 0, Vec::new()));
 
         store.replay_config_options(&id);

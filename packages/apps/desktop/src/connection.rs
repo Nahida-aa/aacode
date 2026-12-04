@@ -13,7 +13,7 @@ use workspace::SidebarSide;
 use aacode_client_state::{EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription};
 use aacode_contracts::{
     ClientKind, ClientMethod, Project, ResponseError, ResponseResult, ResponseValue, ServerFrame,
-    ThreadEvent, ThreadSnapshot,
+    StreamScope, ThreadEvent, ThreadSnapshot,
 };
 use aacode_connection::{
     ConnectRequest, ConnectionCatalog, ConnectionProfiles, ConnectionTarget, Credentials,
@@ -417,9 +417,20 @@ impl App {
                 // 重复 / 越序 / 无变化：投影已经判断过，UI 什么都不用做。
                 None => Task::none(),
             },
-            // 流终态：正常结束（线程被删 / 同一作用域被新订阅替换）时清理交给壳流，
-            // 这里只报真正的失败；自己发起的中断不需要提示。
-            ServerFrame::StreamEnd { error, .. } => match error {
+            // 流终态：正常结束（线程被删 / 同一作用域被新订阅替换）时清理交给壳流；
+            // 慢订阅只结束了这一条流——按本地游标把它接回来（server 会补增量或快照）；
+            // 自己发起的中断不需要提示，其余失败如实上报。
+            ServerFrame::StreamEnd { scope, error, .. } => match error {
+                Some(ResponseError::StreamBufferFull { .. }) => {
+                    match scope {
+                        StreamScope::Shell => self.subscribe_shell(),
+                        StreamScope::Thread { thread_id } => self.subscribe_thread(thread_id),
+                        StreamScope::ServerConfig => {
+                            self.send_method(Subscription::ServerConfig.to_method());
+                        }
+                    }
+                    Task::none()
+                }
                 Some(error) if error != ResponseError::Interrupted => {
                     self.show_error_toast(format!("错误: {}", error.message()))
                 }

@@ -106,6 +106,7 @@ pub(super) async fn subscribe_thread(
             connection,
             ServerFrame::StreamEnd {
                 request_id: stream,
+                scope: StreamScope::thread(&thread_id),
                 error: Some(ThreadError::thread_not_found(&thread_id).into_response_error()),
             },
         );
@@ -114,7 +115,7 @@ pub(super) async fn subscribe_thread(
     if !ctx
         .state
         .hub
-        .subscribe(connection, stream, StreamScope::Thread(thread_id.clone()))
+        .subscribe(connection, stream, StreamScope::thread(&thread_id))
     {
         return;
     }

@@ -119,13 +119,14 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
                         let Some(id) = connection else { continue };
                         // 订阅的 request_id 同时也是流 id：退订成功说明这是一条流，
                         // 终态走 StreamEnd；否则按一元请求回 Interrupted。
-                        if state.hub.unsubscribe(id, request_id) {
+                        if let Some(scope) = state.hub.unsubscribe(id, request_id) {
                             send_frame(
                                 &state,
                                 connection,
                                 &local,
                                 ServerFrame::StreamEnd {
                                     request_id,
+                                    scope,
                                     error: Some(ResponseError::Interrupted),
                                 },
                             );

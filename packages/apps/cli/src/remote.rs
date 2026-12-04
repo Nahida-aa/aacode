@@ -21,8 +21,9 @@ use aacode_contracts::{
     AgentAddRequest, AgentListSessionsRequest, CapabilitiesRequest, ClientKind, ClientMethod,
     ConfigOptionSetRequest, ElicitationDecideRequest, PermissionDecideRequest, Project,
     ProjectAddRequest, ProjectBrowseRequest, ProjectRemoveRequest, ProjectUpdateRequest,
-    PromptRequest, ResponseResult, ResponseValue, ServerFrame, ThreadCloseRequest, ThreadEvent,
-    ThreadForkRequest, ThreadImportRequest, ThreadNewRequest, ThreadShell,
+    PromptRequest, ResponseError, ResponseResult, ResponseValue, ServerFrame, StreamScope,
+    ThreadCloseRequest, ThreadEvent, ThreadForkRequest, ThreadImportRequest, ThreadNewRequest,
+    ThreadShell,
 };
 use aacode_storage::FileStorage;
 
@@ -354,13 +355,22 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteEvent::StateChanged(ConnectionState::Reconnecting { attempt, reason }) => {
                         eprintln!("{reason}（第 {attempt} 次重试）");
                     }
-                    // 流终态：正常结束（线程被删 / 被新订阅替换）不打扰；
-                    // 失败（订的线程不存在等）按错误打印。
-                    RemoteEvent::Host(ServerFrame::StreamEnd { error, .. }) => {
-                        if let Some(error) = error {
-                            eprintln!("error: {error}");
+                    // 流终态：正常结束（线程被删 / 被新订阅替换）不打扰；慢订阅只结束了
+                    // 这一条流，按本地游标重新订阅接上；其余失败按错误打印。
+                    RemoteEvent::Host(ServerFrame::StreamEnd { scope, error, .. }) => match error {
+                        Some(ResponseError::StreamBufferFull { .. }) => {
+                            let subscription = match scope {
+                                StreamScope::Shell => state.shell_subscription(),
+                                StreamScope::Thread { thread_id } => {
+                                    state.thread_subscription(&thread_id)
+                                }
+                                StreamScope::ServerConfig => Subscription::ServerConfig,
+                            };
+                            send(subscription.to_method())?;
                         }
-                    }
+                        Some(error) => eprintln!("error: {error}"),
+                        None => {}
+                    },
                     // 心跳应答：存活检测在传输层，CLI 不需要知道。
                     RemoteEvent::Host(ServerFrame::Pong) => {}
                     RemoteEvent::StateChanged(_) => {}

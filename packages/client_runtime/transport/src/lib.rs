@@ -149,11 +149,12 @@ const READ_TIMEOUT_MS: u32 = 15_000;
 /// `incoming` 的容量：消费方积压上限（见 [`RemoteConnection::incoming`]）。
 const INCOMING_QUEUE: usize = 1024;
 
-/// 每收到多少项发一次累计确认。
+/// 每收下多少项发一次累计确认。
 ///
 /// 逐项确认会把上游帧数翻倍，成批确认让「已收到」的粒度停在几十项，
-/// 远小于 server 端 [`aacode_rpc`] 的未确认预算。
-const ACK_BATCH: u64 = 16;
+/// 远小于 server 端 [`aacode_rpc`] 的未确认预算。项数而不是序号跨度：
+/// 快照 / 配置这类无序号项也要算进去，否则 server 永远释放不了它们的预算。
+const ACK_BATCH: usize = 16;
 
 /// 定时发心跳。发送通道关闭（连接已断）就停。
 #[cfg(feature = "native")]
@@ -552,7 +553,9 @@ async fn handshake(
                 return;
             }
         }
-        let mut acked: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        /// 每条流的确认进度：(累计确认到的序号, 已收下但还没确认的项数)。
+        let mut acks: std::collections::HashMap<u64, (u64, usize)> =
+            std::collections::HashMap::new();
         loop {
             // 心跳兜底：这么久没有任何帧（连 pong 都没有）= 半开连接，直接断。
             let frame = match tokio::time::timeout(READ_TIMEOUT, reader.next()).await {
@@ -570,21 +573,29 @@ async fn handshake(
             }
             // 确认信息要在帧被移动之前取出来。
             let consumed = match &frame {
-                ServerFrame::Stream { request_id, item } => {
-                    item.sequence().map(|sequence| (*request_id, sequence))
-                }
+                ServerFrame::Stream { request_id, item } => Some((*request_id, item.sequence())),
                 _ => None,
             };
             // 交给消费方**之后**才确认：卡住的消费方不会骗到确认游标。
             if incoming_tx.send(frame).await.is_err() {
                 break;
             }
-            if let Some((stream, sequence)) = consumed {
-                let through = acked.entry(stream).or_insert(0);
-                if sequence.saturating_sub(*through) >= ACK_BATCH {
-                    *through = sequence;
-                    let _ = ack_tx.send(ClientFrame::Ack { stream, through: sequence });
-                }
+            let Some((stream, sequence)) = consumed else {
+                continue;
+            };
+            // 按**项数**成批确认（不按序号跨度）：无序号项（快照 / 配置）也要让
+            // server 释放预算，`through` 保持上一次的序号即可。
+            let entry = acks.entry(stream).or_insert((0, 0));
+            if let Some(sequence) = sequence {
+                entry.0 = entry.0.max(sequence);
+            }
+            entry.1 += 1;
+            if entry.1 >= ACK_BATCH {
+                entry.1 = 0;
+                let _ = ack_tx.send(ClientFrame::Ack {
+                    stream,
+                    through: entry.0,
+                });
             }
         }
         // 连接断了：还在等的请求立刻失败，而不是各自等到超时。
@@ -676,7 +687,9 @@ async fn handshake(
                 return;
             }
         }
-        let mut acked: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        /// 每条流的确认进度：(累计确认到的序号, 已收下但还没确认的项数)。
+        let mut acks: std::collections::HashMap<u64, (u64, usize)> =
+            std::collections::HashMap::new();
         loop {
             // 心跳兜底：这么久没有任何帧（连 pong 都没有）= 半开连接，直接断。
             let frame = match select(
@@ -699,21 +712,29 @@ async fn handshake(
             }
             // 确认信息要在帧被移动之前取出来。
             let consumed = match &frame {
-                ServerFrame::Stream { request_id, item } => {
-                    item.sequence().map(|sequence| (*request_id, sequence))
-                }
+                ServerFrame::Stream { request_id, item } => Some((*request_id, item.sequence())),
                 _ => None,
             };
             // 交给消费方**之后**才确认：卡住的消费方不会骗到确认游标。
             if incoming_tx.send(frame).await.is_err() {
                 break;
             }
-            if let Some((stream, sequence)) = consumed {
-                let through = acked.entry(stream).or_insert(0);
-                if sequence.saturating_sub(*through) >= ACK_BATCH {
-                    *through = sequence;
-                    let _ = ack_tx.send(ClientFrame::Ack { stream, through: sequence });
-                }
+            let Some((stream, sequence)) = consumed else {
+                continue;
+            };
+            // 按**项数**成批确认（不按序号跨度）：无序号项（快照 / 配置）也要让
+            // server 释放预算，`through` 保持上一次的序号即可。
+            let entry = acks.entry(stream).or_insert((0, 0));
+            if let Some(sequence) = sequence {
+                entry.0 = entry.0.max(sequence);
+            }
+            entry.1 += 1;
+            if entry.1 >= ACK_BATCH {
+                entry.1 = 0;
+                let _ = ack_tx.send(ClientFrame::Ack {
+                    stream,
+                    through: entry.0,
+                });
             }
         }
         // 连接断了：还在等的请求立刻失败，而不是各自等到超时。

@@ -13,8 +13,9 @@ use aacode_client_state::{
     ClientState, EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription,
 };
 use aacode_contracts::{
-    ClientInfo, ClientKind, ClientMethod, PromptRequest, ResponseResult, ResponseValue,
-    ServerConfig, ServerDescriptor, ServerFrame, ShellSnapshot, ThreadEvent, ThreadNewRequest,
+    ClientInfo, ClientKind, ClientMethod, PromptRequest, ResponseError, ResponseResult,
+    ResponseValue, ServerConfig, ServerDescriptor, ServerFrame, ShellSnapshot, StreamScope,
+    ThreadEvent, ThreadNewRequest,
 };
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionHandle, ConnectionManager,
@@ -377,8 +378,19 @@ impl App {
                 ResponseResult::Ok { value } => self.on_value(value),
             },
             ServerFrame::Stream { item, .. } => self.on_stream(item),
-            // 流终态：正常结束（线程被删 / 被新订阅替换）由壳流收尾，这里只上报失败。
-            ServerFrame::StreamEnd { error, .. } => match error {
+            // 流终态：正常结束（线程被删 / 被新订阅替换）由壳流收尾；慢订阅只结束了
+            // 这一条流，按本地游标重新订阅即可接上；其余失败给提示。
+            ServerFrame::StreamEnd { scope, error, .. } => match error {
+                Some(ResponseError::StreamBufferFull { .. }) => {
+                    let subscription = match scope {
+                        StreamScope::Shell => self.projection.shell_subscription(),
+                        StreamScope::Thread { thread_id } => {
+                            self.projection.thread_subscription(&thread_id)
+                        }
+                        StreamScope::ServerConfig => Subscription::ServerConfig,
+                    };
+                    self.send(subscription.to_method())
+                }
                 Some(error) => {
                     self.notice = Some(error.message());
                     Task::none()
