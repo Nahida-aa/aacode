@@ -91,7 +91,7 @@ impl ThreadStatus {
             Self::Approval => "Approval",
             Self::Input => "Input",
             Self::Request => "Request",
-            Self::Preparing => "Preparing",
+            Self::Preparing => "Setting up",
             Self::Working => "Working",
             Self::Waiting => "Waiting",
             Self::Failed => "Failed",
@@ -102,21 +102,20 @@ impl ThreadStatus {
         }
     }
 
-    /// 没有图标资源，用字形近似 t3code 的 lucide 图标。
-    pub fn glyph(self) -> &'static str {
-        match self {
-            Self::Approval => "◈",
-            Self::Input => "?",
-            Self::Request => "@",
-            Self::Preparing => "◐",
-            Self::Working => "▶",
-            Self::Waiting => "◌",
-            Self::Failed => "!",
-            Self::Limited => "!",
-            Self::Connecting => "◐",
-            Self::Offline => "○",
-            Self::Ready => "",
-        }
+
+    /// t3code `TopStatusIcon` 的同款 lucide 图标。
+    pub fn icon(self) -> Option<aa_icons::IconName> {
+        use aa_icons::IconName;
+        Some(match self {
+            Self::Approval => IconName::ShieldQuestion,
+            Self::Input => IconName::MessageCircleQuestion,
+            Self::Request => IconName::UserRound,
+            Self::Preparing | Self::Working => IconName::CircleDashed,
+            Self::Waiting => IconName::CircleDotDashed,
+            Self::Failed | Self::Limited => IconName::CircleAlert,
+            Self::Connecting | Self::Offline => IconName::Unplug,
+            Self::Ready => return None,
+        })
     }
 
     /// 语义色，沿用主题的状态令牌。
@@ -239,8 +238,8 @@ mod tests {
         assert_eq!(ThreadStatus::Connecting.label(), "Connecting");
         assert_eq!(ThreadStatus::Offline.label(), "Offline");
         assert_eq!(ThreadStatus::Ready.label(), "");
-        assert_eq!(ThreadStatus::Connecting.glyph(), "◐");
-        assert_eq!(ThreadStatus::Offline.glyph(), "○");
+        assert_eq!(ThreadStatus::Connecting.icon(), Some(aa_icons::IconName::Unplug));
+        assert_eq!(ThreadStatus::Offline.icon(), Some(aa_icons::IconName::Unplug));
     }
 
     #[test]

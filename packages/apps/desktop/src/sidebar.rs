@@ -356,9 +356,13 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
                     // + 时长作为一个整体（glyph+label+duration），连接态也折叠进
                     // 同一个节点（Connected 不显示任何标记，见 thread_status）。
                     let mut status_node = row![].spacing(4).align_y(Alignment::Center);
-                    if !row_status.glyph().is_empty() {
+                    // t3code TopStatusIcon：lucide 图标（size-3 = 12px → XSmall）。
+                    if let Some(icon) = row_status.icon() {
                         status_node = status_node.push(
-                            text(row_status.glyph()).size(11).color(status_color).boxed(),
+                            Icon::new(icon)
+                                .size(IconSize::XSmall)
+                                .color(status_color)
+                                .into_element::<Message>(theme),
                         );
                     }
                     if !row_status.label().is_empty() {
