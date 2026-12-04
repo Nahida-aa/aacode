@@ -193,7 +193,11 @@ pub enum Event {
     Host(ServerFrame),
     /// 不可重试的失败（凭据被拒 / 协议或身份不匹配）：supervisor 已退出，
     /// 需要用户重新配对或改地址。
-    Failed { reason: String },
+    Failed {
+        reason: String,
+        /// 结构化失败（供 diagnosis 消费）。
+        failure: aacode_contracts::ConnectFailure,
+    },
     /// 可恢复的问题（目录 / 凭据落盘失败等），不影响当前连接。
     Warning(String),
 }
@@ -340,6 +344,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
                         self.transition(SupervisorConnectionPhase::Blocked, ConnectionState::Disconnected);
                         let _ = self.events.send(Event::Failed {
                             reason: error.to_string(),
+                            failure: error.failure().clone(),
                         });
                         return;
                     }
@@ -815,7 +820,7 @@ mod tests {
             Some(ConnectionState::Disconnected)
         );
         match next_event(&mut events).await {
-            Some(Event::Failed { reason }) => {
+            Some(Event::Failed { reason, .. }) => {
                 assert!(reason.contains("配对码错误"), "实际: {reason}");
             }
             other => panic!("期望 Failed，实际 {other:?}"),
@@ -947,7 +952,7 @@ mod tests {
             Some(ConnectionState::Disconnected)
         );
         match next_event(&mut events).await {
-            Some(Event::Failed { reason }) => {
+            Some(Event::Failed { reason, .. }) => {
                 assert!(reason.contains("missing"), "实际: {reason}");
             }
             other => panic!("期望 Failed，实际 {other:?}"),

@@ -6,7 +6,7 @@ use super::model::{
     Cause, ConnectionDiagnosis, ConnectionDiagnosisHop, ConnectionHopResult, DiagnosisInput,
     Located,
 };
-use crate::supervisor::{NetworkStatus, SupervisorConnectionPhase};
+use crate::supervisor::{NetworkStatus, SupervisorConnectionPhase, SupervisorConnectionState};
 
 /// "服务不回答"类 cause（对齐 t3code NOT_ANSWERING）。
 fn not_answering(cause: Option<Cause>) -> bool {
@@ -282,6 +282,30 @@ pub fn present(input: &DiagnosisInput<'_>) -> Option<ConnectionDiagnosis> {
         facts,
         more_info_url: None,
     })
+}
+
+/// 便捷入口：只有结构化失败时生成诊断文本（CLI 等没有完整 supervisor 快照的消费者）。
+pub fn text_for_failure(
+    host: &str,
+    failure: aacode_contracts::ConnectFailure,
+    via: aacode_contracts::ConnectionVia,
+) -> String {
+    let state = SupervisorConnectionState {
+        last_failure: Some(failure),
+        ..SupervisorConnectionState::default()
+    };
+    let input = DiagnosisInput {
+        host_label: host.to_owned(),
+        state: &state,
+        via,
+        relay_status: None,
+        client_version: None,
+        server_version: None,
+    };
+    match present(&input) {
+        Some(diagnosis) => text(host, &diagnosis),
+        None => format!("与 {host} 的连接失败"),
+    }
 }
 
 /// 纯文本诊断块（对齐 t3code connectionDiagnosisText，供复制举报）。

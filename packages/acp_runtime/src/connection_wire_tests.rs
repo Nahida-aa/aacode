@@ -275,24 +275,23 @@ async fn store_error_is_removed_so_next_request_reconnects() {
 }
 
 #[tokio::test]
-async fn closed_connection_reports_failed_and_reconnects() {
+async fn closed_connection_reports_disconnected_and_reconnects() {
     let opened = Arc::new(AtomicUsize::new(0));
     let store = in_memory_store(Arc::clone(&opened));
     let first = store.connection_for(&request()).await.expect("连接成功");
     assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
 
-    // 模拟 agent 进程退出：连接驱动结束，状态变为 Failed（与「从未打开过」
-    // 的 Disconnected 区分——侧边栏据此决定是否显示离线标记）。
+    // 模拟 agent 进程退出：连接驱动结束，投影回到 Disconnected。
     first.shutdown();
-    let mut failed = false;
+    let mut disconnected = false;
     for _ in 0..100 {
-        if store.status("fake") == AgentConnectionStatus::Failed {
-            failed = true;
+        if store.status("fake") == AgentConnectionStatus::Disconnected {
+            disconnected = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert!(failed, "连接断开后状态应为 Failed");
+    assert!(disconnected, "连接断开后状态应回到 Disconnected");
 
     // 下次请求重新建连接：断掉的连接不能再被复用。
     let second = store.connection_for(&request()).await.expect("重新连接成功");

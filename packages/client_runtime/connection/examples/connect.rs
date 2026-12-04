@@ -81,7 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::Host(_) => {}
-            Event::Failed { reason } => {
+            Event::Failed { reason, .. } => {
                 eprintln!("连接失败: {reason}");
                 break;
             }

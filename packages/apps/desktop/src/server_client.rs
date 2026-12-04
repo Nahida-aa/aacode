@@ -31,7 +31,7 @@ pub enum Event {
     /// 可重试的断开，manager 正在退避重连。
     Reconnecting { attempt: u32, reason: String },
     /// 不可重试的失败（凭据被拒 / 身份或协议不匹配），manager 已停止。
-    Failed(String),
+    Failed(aacode_contracts::ConnectFailure),
     /// 可恢复的问题（目录 / 凭据落盘失败等）。
     Warning(String),
 }
@@ -150,7 +150,7 @@ async fn forward(
             | ConnectionState::Authenticating,
         ) => return true,
         RuntimeEvent::Host(frame) => Event::Frame(frame),
-        RuntimeEvent::Failed { reason } => Event::Failed(reason),
+        RuntimeEvent::Failed { failure, .. } => Event::Failed(failure),
         RuntimeEvent::Warning(message) => Event::Warning(message),
     };
     output.send(event).await.is_ok()

@@ -346,9 +346,14 @@ impl App {
                 }
             }
             RuntimeEvent::Host(frame) => self.on_frame(frame),
-            RuntimeEvent::Failed { reason } => {
+            RuntimeEvent::Failed { failure, .. } => {
                 // 不可重试：supervisor 已退出，等用户重新配对或改地址。
-                self.error = Some(reason);
+                // 结构化诊断（窄屏优先：notice 区显示纯文本块）。
+                self.error = Some(aacode_connection::diagnosis::text_for_failure(
+                    "server",
+                    failure,
+                    aacode_contracts::ConnectionVia::Direct,
+                ));
                 self.handle = None;
                 self.connection = ConnectionState::Disconnected;
                 Task::none()
@@ -718,7 +723,6 @@ fn connection_label(status: AgentConnectionStatus) -> &'static str {
         AgentConnectionStatus::Connected => "已连",
         AgentConnectionStatus::Connecting => "连接中",
         AgentConnectionStatus::Disconnected => "未连",
-        AgentConnectionStatus::Failed => "连接失败",
     }
 }
 

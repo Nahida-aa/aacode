@@ -15,6 +15,7 @@ use aacode_client_state::{ClientState, EnvironmentCacheStore, Outcome, StorageCa
 use aacode_connection::{
     ClientConnector, ConnectRequest, ConnectionCatalog, ConnectionManager, ConnectionProfiles,
     ConnectionState, Credentials, Event as RemoteEvent, RetryPolicy, local_client,
+    diagnosis::text_for_failure,
 };
 use aacode_contracts::{
     AgentAddRequest, AgentListSessionsRequest, CapabilitiesRequest, ClientKind, ClientMethod,
@@ -120,7 +121,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                 // manager 退出（不可重试失败）：把排队的事件读完，给出退出原因。
                 while let Ok(event) = events.try_recv() {
                     match event {
-                        RemoteEvent::Failed { reason } => return Err(format!("连接失败: {reason}")),
+                        RemoteEvent::Failed { failure, .. } => {
+                        return Err(text_for_failure("server", failure, aacode_contracts::ConnectionVia::Direct));
+                    }
                         RemoteEvent::Warning(message) => eprintln!("warning: {message}"),
                         _ => {}
                     }
@@ -352,7 +355,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         eprintln!("{reason}（第 {attempt} 次重试）");
                     }
                     RemoteEvent::StateChanged(_) => {}
-                    RemoteEvent::Failed { reason } => return Err(format!("连接失败: {reason}")),
+                    RemoteEvent::Failed { failure, .. } => {
+                        return Err(text_for_failure("server", failure, aacode_contracts::ConnectionVia::Direct));
+                    }
                     RemoteEvent::Warning(message) => eprintln!("warning: {message}"),
                 }
             }
@@ -885,7 +890,6 @@ fn connection_label(status: acp_types::AgentConnectionStatus) -> &'static str {
         acp_types::AgentConnectionStatus::Connected => "已连",
         acp_types::AgentConnectionStatus::Connecting => "连接中",
         acp_types::AgentConnectionStatus::Disconnected => "未连",
-        acp_types::AgentConnectionStatus::Failed => "连接失败",
     }
 }
 

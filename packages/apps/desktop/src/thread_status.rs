@@ -43,7 +43,6 @@ pub fn sidebar_status(meta: &acp_types::ThreadMeta) -> ThreadStatus {
     // 都不显示连接标记（与 t3code「已连无标记」一致）。
     match meta.agent_connection {
         acp_types::AgentConnectionStatus::Connecting => return ThreadStatus::Connecting,
-        acp_types::AgentConnectionStatus::Failed => return ThreadStatus::Offline,
         _ => {}
     }
     match meta.pending_request.as_ref().map(|request| request.kind.as_str()) {
@@ -254,9 +253,6 @@ mod tests {
         };
         // 从未打开过：不影响 run 状态，不显示离线标记。
         assert_eq!(sidebar_status(&meta), ThreadStatus::Working);
-        // 连接失败：折叠为 Offline（t3code offline 语义），优先于 run 状态。
-        meta.agent_connection = acp_types::AgentConnectionStatus::Failed;
-        assert_eq!(sidebar_status(&meta), ThreadStatus::Offline);
         // 连接中：折叠为 Connecting。
         meta.agent_connection = acp_types::AgentConnectionStatus::Connecting;
         assert_eq!(sidebar_status(&meta), ThreadStatus::Connecting);

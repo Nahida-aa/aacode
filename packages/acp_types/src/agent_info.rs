@@ -182,8 +182,6 @@ pub enum AgentConnectionStatus {
     Connecting,
     /// 已连接，agent 会话可用。
     Connected,
-    /// 连接失败或进程已退出（对齐 t3code `offline`：显示标记）。
-    Failed,
 }
 
 /// 线程与父线程的关系。

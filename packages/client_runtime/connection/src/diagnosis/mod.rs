@@ -9,7 +9,7 @@
 mod diagnosis;
 mod model;
 
-pub use diagnosis::{locate, present, text};
+pub use diagnosis::{locate, present, text, text_for_failure};
 pub use model::{
     ConnectionDiagnosis, ConnectionDiagnosisHop, ConnectionHopResult, DiagnosisInput, Located,
     RelayStatus,

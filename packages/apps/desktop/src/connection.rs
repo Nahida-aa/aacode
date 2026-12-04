@@ -347,12 +347,18 @@ impl App {
                     self.connection.status = format!("{reason}（第 {attempt} 次重试）");
                     Task::none()
                 }
-                server_client::Event::Failed(reason) => {
+                server_client::Event::Failed(failure) => {
                     self.connection.server = None;
                     // manager 已停止，订阅也一并撤掉。
                     self.connection.active = None;
-                    self.connection.status = format!("连接失败: {reason}");
-                    self.show_error_toast(format!("连接失败: {reason}"))
+                    // 结构化诊断（对齐 t3code：显示原因 / 链路 / 建议步骤）。
+                    let diagnostic = aacode_connection::diagnosis::text_for_failure(
+                        "server",
+                        failure,
+                        aacode_contracts::ConnectionVia::Direct,
+                    );
+                    self.connection.status = diagnostic.clone();
+                    self.show_error_toast(diagnostic)
                 }
                 server_client::Event::Warning(message) => {
                     eprintln!("[desktop] {message}");

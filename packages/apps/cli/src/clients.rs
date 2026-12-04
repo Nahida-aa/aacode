@@ -174,7 +174,7 @@ async fn wait_for_list(
                 // manager 退出（不可重试失败）：把排队的事件读完，给出原因。
                 let mut reason = "连接已停止".to_owned();
                 while let Ok(event) = events.try_recv() {
-                    if let RuntimeEvent::Failed { reason: failed } = event {
+                    if let RuntimeEvent::Failed { reason: failed, .. } = event {
                         reason = failed;
                     }
                 }
@@ -204,7 +204,7 @@ async fn wait_for_list(
                         } => return Err(error.message()),
                         _ => {}
                     },
-                    RuntimeEvent::Failed { reason } => return Err(reason),
+                    RuntimeEvent::Failed { reason, .. } => return Err(reason),
                     RuntimeEvent::Warning(message) => eprintln!("warning: {message}"),
                     _ => {}
                 }
