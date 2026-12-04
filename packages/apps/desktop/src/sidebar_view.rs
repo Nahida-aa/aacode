@@ -77,6 +77,7 @@ pub fn derive_groups(app: &App) -> Vec<ProjectGroupInfo> {
                                         .selected_agent
                                         .clone()
                                         .unwrap_or_default(),
+                                    model_selection: None,
                                     cwd: project.path.clone(),
                                     title: None,
                                     updated_at: None,

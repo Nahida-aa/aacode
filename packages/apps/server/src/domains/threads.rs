@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use acp_runtime::SessionInput;
-use acp_types::ImportedThread;
+use acp_types::{ImportedThread, ModelSelection};
 use aacode_contracts::{
     CancelRequest, ConfigOptionSetRequest, ElicitationDecideRequest, NewThreadAndPromptRequest,
     PermissionDecideRequest, PromptRequest, ShellEvent, ThreadCloseRequest, ThreadContinueRequest,
@@ -13,7 +13,8 @@ use aacode_contracts::{
 use aacode_rpc::errors::{Never, ThreadError};
 use aacode_rpc::method::{
     Cancel, ConfigOptionSet, ElicitationDecide, NewThreadAndPrompt, PermissionDecide, Prompt,
-    ThreadClose, ThreadContinue, ThreadFork, ThreadImport, ThreadList, ThreadNew, ThreadSetTitle,
+    ThreadClose, ThreadContinue, ThreadFork, ThreadImport, ThreadList, ThreadModelSelectionSet,
+    ThreadNew, ThreadSetTitle,
 };
 use aacode_rpc::StreamScope;
 
@@ -37,7 +38,8 @@ impl Handler for ThreadNew {
         let Some(project) = ctx.state.projects.get(&request.project_id) else {
             return Err(ThreadError::project_not_found(request.project_id));
         };
-        let model = resolve_model(ctx.state, &request.agent, request.model);
+        let model_selection =
+            resolve_model_selection(ctx.state, &request.agent, request.model_selection);
         let id = ctx
             .state
             .threads
@@ -45,7 +47,7 @@ impl Handler for ThreadNew {
                 &request.agent,
                 &project.id,
                 PathBuf::from(&project.path),
-                model,
+                model_selection,
                 None,
             )
             .await
@@ -68,7 +70,8 @@ impl Handler for NewThreadAndPrompt {
         let Some(project) = ctx.state.projects.get(&request.project_id) else {
             return Err(ThreadError::project_not_found(request.project_id));
         };
-        let model = resolve_model(ctx.state, &request.agent, request.model);
+        let model_selection =
+            resolve_model_selection(ctx.state, &request.agent, request.model_selection);
         let title = title_seed_from_prompt(&request.text);
         let id = ctx
             .state
@@ -77,13 +80,13 @@ impl Handler for NewThreadAndPrompt {
                 &request.agent,
                 &project.id,
                 PathBuf::from(&project.path),
-                model,
+                model_selection,
                 title,
             )
             .await
             .map_err(ThreadError::rejected)?;
         let thread = publish_created_meta(ctx, &id)?;
-        // 首条消息固定 steer；model 已随建线程应用，不再单独 set_config_option。
+        // 首条消息固定 steer；模型已随建线程写进线程壳，会话循环应用后再发。
         if let Some(handle) = ctx.state.threads.handle(&id).await {
             let _ = handle.input_tx.send(SessionInput::steer(request.text));
         }
@@ -104,11 +107,12 @@ impl Handler for ThreadContinue {
             return Err(ThreadError::thread_not_found(request.parent_thread_id));
         }
         // 模型语义与 ThreadNew 一致：显式选择优先，否则用该 agent 的默认模型。
-        let model = resolve_model(ctx.state, &request.agent, request.model);
+        let model_selection =
+            resolve_model_selection(ctx.state, &request.agent, request.model_selection);
         let id = ctx
             .state
             .threads
-            .create_continued(&request.parent_thread_id, &request.agent, model)
+            .create_continued(&request.parent_thread_id, &request.agent, model_selection)
             .await
             .map_err(ThreadError::rejected)?;
         let thread = publish_created_meta(ctx, &id)?;
@@ -229,9 +233,15 @@ impl Handler for Prompt {
             } else {
                 SessionInput::follow_up(text)
             };
-            // 同 agent 的草稿模型随这条 prompt 提交：会话循环会先应用再发 prompt。
-            if let Some(value) = request.model {
-                input = input.with_model(value);
+            // 这一回合用的模型来自线程壳（对齐 t3code：run 用线程自己的选择，
+            // prompt 不再携带模型）。会话循环先应用它，再发 prompt。
+            let model_selection = ctx
+                .state
+                .threads
+                .summary(&request.thread_id)
+                .and_then(|thread| thread.model_selection);
+            if let Some(selection) = model_selection {
+                input = input.with_model_selection(selection);
             }
             let _ = handle.input_tx.send(input);
         }
@@ -292,8 +302,46 @@ impl Handler for ConfigOptionSet {
             // 模型选择要记在线程上：重开线程时按它重新应用；其它选项只影响当前会话。
             ctx.state
                 .threads
-                .remember_model_choice(&request.thread_id, &request.choice);
+                .remember_config_choice(&request.thread_id, &request.choice);
             let _ = handle.config_tx.send(request.choice);
+        }
+        Ok(())
+    }
+}
+
+impl Handler for ThreadModelSelectionSet {
+    async fn handle(
+        ctx: &Ctx<'_>,
+        request: aacode_contracts::ThreadModelSelectionSetRequest,
+    ) -> Result<(), ThreadError> {
+        // 对齐 t3code `thread.model-selection.set`：先校验再写线程状态。
+        let Some(thread) = ctx.state.threads.summary(&request.thread_id) else {
+            return Err(ThreadError::thread_not_found(request.thread_id));
+        };
+        if request.model_selection.agent_id != thread.agent_id {
+            return Err(ThreadError::invalid_params(format!(
+                "模型选择属于 agent {}，线程属于 {}",
+                request.model_selection.agent_id, thread.agent_id
+            )));
+        }
+        let options = ctx.state.threads.cached_config_options(&request.thread_id);
+        if !options.is_empty() {
+            // 有可选列表就按它校验（对齐 t3code `validateModelSelection` → invalid params）。
+            acp_runtime::validate_model_selection(&options, &request.model_selection)
+                .map_err(|error| ThreadError::invalid_params(error.to_string()))?;
+        }
+        // 线程壳是权威状态：先写并广播，活会话再应用（agent 确认后经 options 回调刷新）。
+        ctx.state
+            .threads
+            .record_model_selection(&request.thread_id, request.model_selection.clone());
+        if let Some(handle) = ctx.state.threads.handle(&request.thread_id).await {
+            if let Ok(choices) =
+                acp_runtime::model_selection_choices(&options, &request.model_selection)
+            {
+                for choice in acp_runtime::pending_choices(&options, choices) {
+                    let _ = handle.config_tx.send(choice);
+                }
+            }
         }
         Ok(())
     }
@@ -334,20 +382,27 @@ impl Handler for ElicitationDecide {
     }
 }
 
-/// 显式选择优先；没选就用设置里该 agent 的默认模型。它只是会话 model 字段的初值，
-/// 真正生效在 `session/new` 拿到 config options 之后。
-fn resolve_model(
+/// 线程的模型选择：显式选择优先，否则用设置里该 agent 的默认模型。
+///
+/// `agent` 是新建线程的 agent，是权威值：选择里的 `agent_id` 会被它覆盖（客户端可能
+/// 带着草稿 agent 的 id 过来）。它只是线程壳 `model_selection` 的初值，真正生效在
+/// `session/new` 拿到 config options 之后。
+fn resolve_model_selection(
     state: &ServerState,
     agent: &str,
-    explicit: Option<String>,
-) -> Option<String> {
+    explicit: Option<ModelSelection>,
+) -> Option<ModelSelection> {
+    if let Some(mut selection) = explicit {
+        selection.agent_id = agent.to_owned();
+        return Some(selection);
+    }
     let default = state
         .settings
         .read()
         .expect("settings 锁")
         .default_model(agent)
         .map(str::to_owned);
-    explicit.or(default)
+    default.map(|model| ModelSelection::new(agent, model))
 }
 
 /// 建线程 / 导入之后取它的壳并广播；拿不到元信息是 server 内部不一致。

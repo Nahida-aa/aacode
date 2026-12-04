@@ -8,6 +8,7 @@ pub mod connection;
 mod connection_wire_tests;
 pub mod discovery;
 pub mod elicitation;
+pub mod model;
 pub mod permission;
 pub mod probe;
 pub mod session;
@@ -23,6 +24,10 @@ pub use connection::{
 };
 pub use discovery::list_agent_sessions;
 pub use elicitation::{ElicitationChannels, ElicitationClient, elicitation_channels};
+pub use model::{
+    AcpModelSelectionError, find_model_config_option, model_selection_choices, pending_choices,
+    validate_model_selection,
+};
 pub use permission::{PermissionChannels, PermissionClient, permission_channels};
 pub use probe::probe_capabilities;
 pub use session::{PromptOutcome, SessionError, run_prompt, run_prompt_auto, spawn_prompt_command};

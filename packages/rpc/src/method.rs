@@ -22,8 +22,9 @@ use aacode_contracts::{
     ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest, ProjectUpdateRequest,
     PromptRequest, ResponseError, ResponseResult, ResponseValue, SettingsGetRequest,
     SettingsSetRequest, SubscribeShellRequest, SubscribeThreadRequest, ThreadCloseRequest,
-    ThreadContinueRequest, ThreadCreated, ThreadForkRequest, ThreadImportRequest, ThreadNewRequest,
-    ThreadSetTitleRequest, ThreadShell, ThreadTitleChanged, WorktreeCreateRequest, WorktreeCreated,
+    ThreadContinueRequest, ThreadCreated, ThreadForkRequest, ThreadImportRequest,
+    ThreadModelSelectionSetRequest, ThreadNewRequest, ThreadSetTitleRequest, ThreadShell,
+    ThreadTitleChanged, WorktreeCreateRequest, WorktreeCreated,
 };
 use acp_types::{AgentDescriptor, DiscoveredAgentSession, ImportedThread};
 
@@ -273,6 +274,9 @@ payload_ack_method! {
     ThreadClose: ThreadCloseRequest => Never;
     /// `ClientMethod::ConfigOptionSet`。
     ConfigOptionSet: ConfigOptionSetRequest => Never;
+    /// `ClientMethod::ThreadModelSelectionSet`：改线程的模型选择，结果走壳流 / 线程流。
+    /// 无效选择（模型不在可选列表）按 `InvalidParams` 拒绝（对齐 t3code）。
+    ThreadModelSelectionSet: ThreadModelSelectionSetRequest => ThreadError;
     /// `ClientMethod::Cancel`。
     Cancel: CancelRequest => Never;
     /// `ClientMethod::PermissionDecide`。

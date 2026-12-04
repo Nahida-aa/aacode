@@ -368,7 +368,7 @@ async fn typed_errors_classify_missing_targets() {
         .request(ClientMethod::ThreadNew(ThreadNewRequest {
             agent: "any".to_owned(),
             project_id: "missing".to_owned(),
-            model: None,
+            model_selection: None,
         }))
         .await
     {
@@ -644,7 +644,7 @@ async fn closing_a_thread_completes_its_stream() {
         .request(ClientMethod::ThreadNew(ThreadNewRequest {
             agent,
             project_id,
-            model: None,
+            model_selection: None,
         }))
         .await
     {

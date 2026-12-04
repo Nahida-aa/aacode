@@ -306,6 +306,7 @@ mod tests {
             project_id: "/tmp".into(),
             session_id: None,
             agent_id: "test".into(),
+            model_selection: None,
             cwd: "/tmp".into(),
             title: Some(id.to_owned()),
             updated_at: None,

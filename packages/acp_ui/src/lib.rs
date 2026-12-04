@@ -301,13 +301,14 @@ pub struct ThreadPanel {
     agent_icon_svg: Option<std::sync::Arc<Vec<u8>>>,
     /// 当前选中的模型 id，用于发送 ConfigOptionSelect。
     selected_model_id: Option<String>,
-    /// 这个选择是否是「明确的选择」（用户点选 / server 会话确认的当前值）。
+    /// 这个选择是否是「明确的选择」（对齐 t3code `modelSelectionExplicit`）：
     /// 为 true 时，模型目录刷新与设置默认模型都不得覆盖它。
-    explicit_model: bool,
+    model_selection_explicit: bool,
     /// 跨 agent 的待定选择（仅客户端草稿）：选中不通知 server，发送时由宿主新建线程。
     pending_agent: Option<String>,
-    /// 同 agent 的待定模型（仅客户端草稿）：随下次发送的 prompt 一起提交。
-    pending_model: Option<String>,
+    /// 用户刚点选、还没被 server 确认的模型 id（对齐 t3code 的待定草稿选择）：
+    /// 确认前不让线程壳 / 目录刷新把显示改回去。
+    pending_model_selection: Option<String>,
     /// server 下发的当前 agent 可选模型（UI 层简单结构，不依赖领域类型）。
     models: Vec<UiModel>,
     /// 所有 agent 的模型分组（按 agent 分组展示，跨 agent 切换待阶段 2）。
@@ -358,9 +359,9 @@ impl ThreadPanel {
             agent_icon: None,
             agent_icon_svg: None,
             selected_model_id: None,
-            explicit_model: false,
+            model_selection_explicit: false,
             pending_agent: None,
-            pending_model: None,
+            pending_model_selection: None,
             models: Vec::new(),
             model_groups: Vec::new(),
             favorites: Vec::new(),
@@ -395,12 +396,12 @@ impl ThreadPanel {
     /// 不能让它把会话确认的当前模型改回 agent 的默认值（那会让面板模型自己跳变）。
     pub fn set_models(&mut self, models: Vec<UiModel>) {
         let keep = self.pending_agent.is_none()
-            && self.pending_model.is_none()
+            && self.pending_model_selection.is_none()
             && self
                 .selected_model_id
                 .as_deref()
                 .is_some_and(|id| models.iter().any(|model| model.value == id));
-        if !keep && self.pending_agent.is_none() && self.pending_model.is_none() {
+        if !keep && self.pending_agent.is_none() && self.pending_model_selection.is_none() {
             // t3code 优先级：用户默认模型 > agent 上报的 current。
             let chosen = self
                 .default_model
@@ -411,25 +412,25 @@ impl ThreadPanel {
                 self.model = chosen.name.clone();
                 self.selected_model_id = Some(chosen.value.clone());
                 // 推断出来的选择：设置里的默认模型仍可以替换它。
-                self.explicit_model = false;
+                self.model_selection_explicit = false;
             }
         }
         self.models = models;
         self.rebuild_picker();
     }
 
-    /// 把用户配置的默认模型选择（含 agent）应用为新草稿的当前选择。
+    /// 给草稿线程注入默认模型选择（agent + model 来自同一份设置）。
+    ///
     /// 对齐 t3code `ModelSelection { instanceId, model }` —— 默认值本身就是
     /// agent + model 对，不需要「先选 agent 再查模型」两步。
-    pub fn set_pending_selection(&mut self, agent: Option<String>, model: Option<String>) {
+    pub fn set_draft_selection(&mut self, agent: Option<String>, model: Option<String>) {
         self.pending_agent = agent;
         if let Some(model) = model {
-            self.pending_model = Some(model.clone());
             if let Some(found) = self.models.iter().find(|m| m.value == model) {
                 self.model = found.name.clone();
             }
             self.selected_model_id = Some(model);
-            self.explicit_model = true;
+            self.model_selection_explicit = true;
         }
         self.rebuild_picker();
     }
@@ -439,9 +440,9 @@ impl ThreadPanel {
     pub fn set_default_model(&mut self, model: Option<String>) {
         self.default_model = model.clone();
         // 用户设置优先于 agent 的 current（set_models 刚设过）。
-        // pending_model 表示用户明确选过，保留它。
-        if !self.explicit_model
-            && self.pending_model.is_none()
+        // 明确选择（model_selection_explicit）表示用户选过，保留它。
+        if !self.model_selection_explicit
+            && self.pending_model_selection.is_none()
             && let Some(default) = model
             && let Some(found) = self.models.iter().find(|m| m.value == default)
         {
@@ -618,11 +619,6 @@ impl ThreadPanel {
         self.pending_agent.take()
     }
 
-    /// 同 agent 的待定模型（客户端草稿）：宿主在发送时取走，随 prompt 一起提交。
-    pub fn take_pending_model(&mut self) -> Option<String> {
-        self.pending_model.take()
-    }
-
     /// 当前显示的模型 id（可能来自跨 agent 草稿）。
     pub fn selected_model_id(&self) -> Option<&str> {
         self.selected_model_id.as_deref()
@@ -667,14 +663,21 @@ impl ThreadPanel {
         self.usage = Some(usage);
     }
 
-    /// server 回流 config options 后按模型 id 更新选中态与显示名。
+    /// 应用 server 权威的线程模型（线程壳 `model_selection`，对齐 t3code）。
     ///
-    /// 这是会话的权威当前值：标记为明确选择，后续的模型目录/默认模型刷新不覆盖它。
-    pub fn set_current_model(&mut self, id: &str) {
+    /// 用户刚点选、server 还没确认时保留用户的选择；确认（壳里出现同一个模型）
+    /// 后释放草稿，之后一律以线程壳为准。
+    pub fn apply_thread_model_selection(&mut self, id: &str) {
+        if self.pending_model_selection.as_deref() == Some(id) {
+            self.pending_model_selection = None;
+        }
+        if self.pending_model_selection.is_some() {
+            return;
+        }
         if let Some(model) = self.models.iter().find(|model| model.value == id) {
             self.model = model.name.clone();
             self.selected_model_id = Some(id.to_owned());
-            self.explicit_model = true;
+            self.model_selection_explicit = true;
             self.rebuild_picker();
         }
     }
@@ -702,7 +705,7 @@ impl ThreadPanel {
         self.mode_menu = None;
         self.overflow_menu = None;
         self.pending_agent = None;
-        self.pending_model = None;
+        self.pending_model_selection = None;
         self.expand_hovered = false;
     }
 
@@ -803,9 +806,10 @@ impl ThreadPanel {
                     .as_deref()
                     .map_or(true, |agent| self.agent_name.as_deref() == Some(agent));
                 if is_current {
-                    // 同 agent：只是客户端草稿——选中不改会话，随下次发送的 prompt 提交。
+                    // 同 agent：记为待确认的草稿选择；宿主会发
+                    // `ThreadModelSelectionSet`，server 确认后由线程壳释放它。
                     self.pending_agent = None;
-                    self.pending_model = Some(model.clone());
+                    self.pending_model_selection = Some(model.clone());
                     let found = self
                         .models
                         .iter()
@@ -822,17 +826,17 @@ impl ThreadPanel {
                     if let Some(found) = found {
                         self.model = found.name.clone();
                         self.selected_model_id = Some(found.value.clone());
-                        self.explicit_model = true;
+                        self.model_selection_explicit = true;
                         // 切换模型后思考档位候选会变，清掉旧档位。
                         self.selected_thought_level = None;
                     }
                 } else {
                     // 跨 agent：只是客户端草稿——只更新显示，不通知 server；
                     // 用户点发送时才由宿主用 handoff 新建线程。
-                    self.pending_model = None;
+                    self.pending_model_selection = None;
                     self.selected_thought_level = None;
                     self.selected_model_id = Some(model.clone());
-                    self.explicit_model = true;
+                    self.model_selection_explicit = true;
                     self.model = self
                         .model_groups
                         .iter()
@@ -1936,11 +1940,10 @@ mod bounds_tests {
         });
         assert_eq!(panel.pending_agent(), None);
         assert_eq!(panel.selected_model_id(), Some("opencode-model"));
-        // 同 agent 的选择也是草稿：宿主在发送时取走，随 prompt 提交。
-        assert_eq!(
-            panel.take_pending_model().as_deref(),
-            Some("opencode-model")
-        );
+        // 同 agent 的选择是待确认草稿：宿主发线程级模型命令，shell 确认后释放。
+        assert_eq!(panel.pending_model_selection.as_deref(), Some("opencode-model"));
+        panel.apply_thread_model_selection("opencode-model");
+        assert_eq!(panel.pending_model_selection, None);
     }
 
     /// 模型按钮左侧图标跟随「有效 agent」：跨 agent 选模型后按钮应显示那个 agent
@@ -2307,7 +2310,7 @@ mod model_selection_tests {
     fn explicit_user_selection_survives_default_model() {
         let mut panel = ThreadPanel::new("t");
         panel.set_models(vec![model("a", true), model("b", false)]);
-        panel.set_pending_selection(None, Some("b".to_owned()));
+        panel.set_draft_selection(None, Some("b".to_owned()));
         panel.set_default_model(Some("a".to_owned()));
         assert_eq!(panel.selected_model_id(), Some("b"), "用户明确选择优先于默认");
     }
@@ -2321,7 +2324,7 @@ mod model_selection_tests {
         let mut panel = ThreadPanel::new("t");
         let catalog = || vec![model("agent-default", true), model("session-choice", false)];
         panel.set_models(catalog());
-        panel.set_current_model("session-choice");
+        panel.apply_thread_model_selection("session-choice");
         panel.set_models(catalog());
         panel.set_default_model(Some("agent-default".to_owned()));
         assert_eq!(

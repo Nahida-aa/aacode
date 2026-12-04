@@ -49,26 +49,26 @@ pub enum Input {
     Prompt {
         text: String,
         mode: PromptMode,
-        /// 随本条输入一起提交的模型值（option 的 value id）：会话循环先应用它，
-        /// 再发 prompt。config id 只有 agent 的 options 里有，所以这里只带值。
-        model: Option<String>,
+        /// 这一回合要用的模型选择（线程壳里的权威值）：会话循环先应用它，
+        /// 再发 prompt。`None` = 沿用会话当前模型。
+        model_selection: Option<acp_types::ModelSelection>,
     },
     Stop,
 }
 
 impl Input {
     pub fn steer(text: impl Into<String>) -> Self {
-        Self::Prompt { text: text.into(), mode: PromptMode::Steer, model: None }
+        Self::Prompt { text: text.into(), mode: PromptMode::Steer, model_selection: None }
     }
 
     pub fn follow_up(text: impl Into<String>) -> Self {
-        Self::Prompt { text: text.into(), mode: PromptMode::FollowUp, model: None }
+        Self::Prompt { text: text.into(), mode: PromptMode::FollowUp, model_selection: None }
     }
 
-    /// 给输入附上模型值（同为草稿提交：先改 config option，再发 prompt）。
-    pub fn with_model(mut self, value: impl Into<String>) -> Self {
-        if let Self::Prompt { model, .. } = &mut self {
-            *model = Some(value.into());
+    /// 给输入附上线程的模型选择（先改 config option，再发 prompt）。
+    pub fn with_model_selection(mut self, selection: acp_types::ModelSelection) -> Self {
+        if let Self::Prompt { model_selection, .. } = &mut self {
+            *model_selection = Some(selection);
         }
         self
     }

@@ -261,9 +261,9 @@ impl App {
             return Task::none();
         }
         // 两种草稿都在发送时才提交：跨 agent 用 handoff 新建线程（新线程的
-        // `ThreadCreated` 应答到达后再补发 Prompt）；同 agent 随 prompt 提交模型。
+        // `ThreadCreated` 应答到达后再补发 Prompt）；同 agent 的模型选择已在点选时
+        // 作为线程级命令发出，prompt 不再携带模型。
         let pending_agent = self.active_panel_mut().take_pending_agent();
-        let pending_model = self.active_panel_mut().take_pending_model();
         // 以线程元数据里的 agent 为准（面板的 agent_name 只是展示用，可能未知）。
         let current_agent = self
             .sessions
@@ -290,23 +290,15 @@ impl App {
                 let _ = session.outgoing.send(aacode_contracts::ClientMethod::ThreadContinue(
                     aacode_contracts::ThreadContinueRequest {
                         parent_thread_id,
-                        agent: target_agent,
-                        model,
+                        agent: target_agent.clone(),
+                        model_selection: model
+                            .map(|model| acp_types::ModelSelection::new(target_agent, model)),
                     },
                 ));
             }
             return Task::none();
         }
         self.active_panel_mut().push_user(text.clone());
-        // 同 agent 的草稿模型：随这条 prompt 提交，由 server 在发输入前应用。
-        let model = pending_model.or(if pending_agent.is_some() {
-            self.active_panel().selected_model_id().map(str::to_owned)
-        } else {
-            None
-        });
-        let model = current_agent
-            .as_deref()
-            .and_then(|agent| self.validated_model(agent, model));
         let session = self.connection.server.as_ref().unwrap();
         let _ = session
             .outgoing
@@ -315,9 +307,50 @@ impl App {
                     thread_id: parent_thread_id,
                     text,
                     steer: true,
-                    model,
                 },
             ));
+        Task::none()
+    }
+
+    /// 用户点选模型：同 agent 的线程立刻发线程级命令。
+    ///
+    /// 对齐 t3code `thread.model-selection.set`：选择属于线程（写进线程壳），
+    /// 而不是随某条 prompt 临时提交。跨 agent 的选择仍是 handoff 草稿，
+    /// 只在发送时用 `ThreadContinue` 建新线程。
+    fn commit_model_selection(
+        &mut self,
+        agent: Option<String>,
+        model: String,
+    ) -> Task<AppMessage> {
+        let Some(thread_id) = self.sessions.current.clone() else {
+            // 还没有线程（项目草稿）：选择在 `NewThreadAndPrompt` 里带过去。
+            return Task::none();
+        };
+        let Some(thread) = self
+            .sessions
+            .server_sessions
+            .iter()
+            .find(|thread| thread.thread_id == thread_id)
+        else {
+            return Task::none();
+        };
+        let target_agent = agent.unwrap_or_else(|| thread.agent_id.clone());
+        if target_agent != thread.agent_id {
+            return Task::none();
+        }
+        if thread
+            .model_selection
+            .as_ref()
+            .is_some_and(|selection| selection.model == model)
+        {
+            return Task::none();
+        }
+        self.send_method(aacode_contracts::ClientMethod::ThreadModelSelectionSet(
+            aacode_contracts::ThreadModelSelectionSetRequest {
+                thread_id,
+                model_selection: acp_types::ModelSelection::new(thread.agent_id.clone(), model),
+            },
+        ));
         Task::none()
     }
 
@@ -342,8 +375,8 @@ impl App {
         let model = self
             .sessions
             .fallback_panel
-            .take_pending_model()
-            .or_else(|| self.sessions.fallback_panel.selected_model_id().map(str::to_owned));
+            .selected_model_id()
+            .map(str::to_owned);
         let model = self.validated_model(&agent, model);
         // 发送即进入 promoting 阶段（对齐 t3code markDraftThreadPromoting）：
         // 草稿行立即从列表消失，retained 条目保留到 ThreadCreated 确认后才移除。
@@ -353,9 +386,11 @@ impl App {
         // 请求里建线程（标题从 text 派生）并提交首条 prompt，不再分两次往返。
         self.send_method(aacode_contracts::ClientMethod::NewThreadAndPrompt(
             aacode_contracts::NewThreadAndPromptRequest {
-                agent,
+                agent: agent.clone(),
                 project_id,
-                model,
+                // 草稿的模型选择随建线程写入线程壳（对齐 t3code 建线程带 modelSelection）。
+                model_selection: model
+                    .map(|model| acp_types::ModelSelection::new(agent, model)),
                 text,
             },
         ));
@@ -509,8 +544,10 @@ impl App {
             Message::StopGeneration => Task::none(), // 宿主处理：发 Cancel
             Message::SelectModel { agent, model } => {
                 self.active_panel_mut()
-                    .update(acp_ui::Message::SelectModel { agent, model });
-                Task::none()
+                    .update(acp_ui::Message::SelectModel { agent: agent.clone(), model: model.clone() });
+                // 同 agent 的选择立刻写成线程级命令（对齐 t3code
+                // `thread.model-selection.set`）；跨 agent 只是 handoff 草稿。
+                self.commit_model_selection(agent, model)
             }
             Message::SelectThoughtLevel(level) => {
                 self.active_panel_mut()

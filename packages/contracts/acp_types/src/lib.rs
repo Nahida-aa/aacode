@@ -37,6 +37,7 @@ pub use agent_info::{
     AcpSessionCapabilitiesView, ActivityRunStatus, AgentDescriptor, AgentModelInfo,
     NewSessionResponse, AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
     ModelSelect,
+    ModelSelection,
     DistributionPreference, ImportedThread, ImportSelection, ParentThread, ThreadRelation,
     PendingRequestSummary, ThreadShell, ThreadStatus,
 };

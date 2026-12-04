@@ -1141,6 +1141,7 @@ mod tests {
             project_id: "p1".into(),
             session_id: None,
             agent_id: "fake".into(),
+            model_selection: None,
             cwd: "/tmp/aacode-p1".into(),
             title: None,
             updated_at: Some(updated_at.into()),
@@ -1301,10 +1302,18 @@ mod tests {
         let _ = app.send_prompt_text("你好".into());
         match rx.try_recv().expect("草稿发送应先建线程") {
             aacode_contracts::ClientMethod::NewThreadAndPrompt(
-                aacode_contracts::NewThreadAndPromptRequest { agent, model, text, .. },
+                aacode_contracts::NewThreadAndPromptRequest {
+                    agent,
+                    model_selection,
+                    text,
+                    ..
+                },
             ) => {
                 assert_eq!(agent, "codex", "跨 agent 选择应决定新线程的 agent");
-                assert_eq!(model.as_deref(), Some("codex-model"));
+                assert_eq!(
+                    model_selection.as_ref().map(|selection| selection.model.as_str()),
+                    Some("codex-model")
+                );
                 assert!(!text.is_empty());
             }
             other => panic!("期望 NewThreadAndPrompt，实际 {other:?}"),
@@ -1356,6 +1365,7 @@ mod tests {
                     project_id: "p1".into(),
                     session_id: None,
                     agent_id: "fake".into(),
+                    model_selection: None,
                     cwd: "/tmp/aacode-p1".into(),
                     title: None,
                     updated_at: None,
@@ -1565,6 +1575,7 @@ mod tests {
             project_id: project.to_owned(),
             session_id: None,
             agent_id: "opencode".to_owned(),
+            model_selection: None,
             cwd: path.to_string_lossy().into_owned(),
             title: None,
             updated_at: None,
@@ -2063,6 +2074,7 @@ mod tests {
             project_id: "p1".into(),
             session_id: Some(acp_types::V2SessionId::new("sess-1")),
             agent_id: "fake".into(),
+            model_selection: None,
             cwd: "/tmp/project".into(),
             title: None,
             updated_at: None,
@@ -2089,12 +2101,15 @@ mod tests {
                 aacode_contracts::ThreadContinueRequest {
                     parent_thread_id,
                     agent,
-                    model,
+                    model_selection,
                 },
             ) => {
                 assert_eq!(parent_thread_id, "s1");
                 assert_eq!(agent, "other");
-                assert_eq!(model.as_deref(), Some("other-model"));
+                assert_eq!(
+                    model_selection.as_ref().map(|selection| selection.model.as_str()),
+                    Some("other-model")
+                );
             }
             other => panic!("期望 ThreadContinue，实际 {other:?}"),
         }
@@ -2109,6 +2124,7 @@ mod tests {
                     project_id: "p1".into(),
                     session_id: None,
                     agent_id: "other".into(),
+                    model_selection: None,
                     cwd: "/tmp/project".into(),
                     title: None,
                     updated_at: None,
@@ -2143,9 +2159,10 @@ mod tests {
         assert!(app.sessions.pending_continue_text.is_none());
     }
 
-    /// 同 agent 选模型也只是草稿：选中不发请求，发送时随 prompt 提交。
+    /// 同 agent 选模型立刻写成线程级命令（对齐 t3code `thread.model-selection.set`），
+    /// prompt 本身不再携带模型。
     #[test]
-    fn same_agent_model_selection_commits_with_prompt() {
+    fn same_agent_model_selection_is_a_thread_command() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
         app.sessions.server_sessions = vec![acp_types::ThreadShell {
@@ -2153,6 +2170,7 @@ mod tests {
             project_id: "/tmp".into(),
             session_id: None,
             agent_id: "fake".into(),
+            model_selection: None,
             cwd: "/tmp/project".into(),
             title: None,
             updated_at: None,
@@ -2167,25 +2185,30 @@ mod tests {
             agent: Some("fake".into()),
             model: "fake-model".into(),
         }));
-        assert!(
-            outgoing.try_recv().is_err(),
-            "选中模型只是草稿，不应立刻通知 server"
-        );
-
-        let _ = app.send_prompt_text("问题".into());
-        match outgoing.try_recv().expect("应发出 Prompt") {
-            aacode_contracts::ClientMethod::Prompt(
-                aacode_contracts::PromptRequest {
+        match outgoing.try_recv().expect("应发出线程级模型命令") {
+            aacode_contracts::ClientMethod::ThreadModelSelectionSet(
+                aacode_contracts::ThreadModelSelectionSetRequest {
                     thread_id,
-                    text,
-                    steer,
-                    model,
+                    model_selection,
                 },
             ) => {
                 assert_eq!(thread_id, "s1");
+                assert_eq!(model_selection.agent_id, "fake");
+                assert_eq!(model_selection.model, "fake-model");
+            }
+            other => panic!("期望 ThreadModelSelectionSet，实际 {other:?}"),
+        }
+
+        let _ = app.send_prompt_text("问题".into());
+        match outgoing.try_recv().expect("应发出 Prompt") {
+            aacode_contracts::ClientMethod::Prompt(aacode_contracts::PromptRequest {
+                thread_id,
+                text,
+                steer,
+            }) => {
+                assert_eq!(thread_id, "s1");
                 assert_eq!(text, "问题");
                 assert!(steer);
-                assert_eq!(model.as_deref(), Some("fake-model"), "草稿模型随 prompt 提交");
             }
             other => panic!("期望 Prompt，实际 {other:?}"),
         }
@@ -2197,6 +2220,7 @@ mod tests {
             project_id: "p1".into(),
             session_id: None,
             agent_id: "fake".into(),
+            model_selection: None,
             cwd: "/tmp".into(),
             title: None,
             updated_at: None,

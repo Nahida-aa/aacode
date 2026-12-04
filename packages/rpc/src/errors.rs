@@ -84,6 +84,8 @@ pub enum ThreadError {
     Unsupported { detail: String },
     /// server 拒绝执行。
     Rejected { detail: String },
+    /// 请求参数不成立（模型不在可选列表、选择不属于该线程的 agent 等）。
+    InvalidParams { detail: String },
     /// 改名被 agent 拒绝，乐观写入已回滚；`title` 是回滚后的值。
     TitleRolledBack { title: String },
     /// server 内部不一致（建完线程却读不到元信息等）。
@@ -111,6 +113,12 @@ impl ThreadError {
         }
     }
 
+    pub fn invalid_params(detail: impl Into<String>) -> Self {
+        Self::InvalidParams {
+            detail: detail.into(),
+        }
+    }
+
     pub fn internal(detail: impl Into<String>) -> Self {
         Self::Internal {
             detail: detail.into(),
@@ -131,6 +139,7 @@ impl MethodError for ThreadError {
             },
             Self::Unsupported { detail } => ResponseError::Unsupported { detail },
             Self::Rejected { detail } => ResponseError::Rejected { detail },
+            Self::InvalidParams { detail } => ResponseError::InvalidParams { detail },
             Self::TitleRolledBack { title } => ResponseError::TitleRolledBack { title },
             Self::Internal { detail } => ResponseError::Internal { detail },
         }
@@ -148,6 +157,7 @@ impl MethodError for ThreadError {
             } => Self::ProjectNotFound { id },
             ResponseError::Unsupported { detail } => Self::Unsupported { detail },
             ResponseError::Rejected { detail } => Self::Rejected { detail },
+            ResponseError::InvalidParams { detail } => Self::InvalidParams { detail },
             ResponseError::TitleRolledBack { title } => Self::TitleRolledBack { title },
             ResponseError::Internal { detail } => Self::Internal { detail },
             other => return Err(other),

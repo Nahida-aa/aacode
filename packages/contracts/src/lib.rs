@@ -6,7 +6,7 @@ use acp_types::{
     ConfigOptionChoice, DiscoveredAgentSession, ElicitationDecision, ElicitationPrompt,
     ImportedThread, ImportSelection, PermissionDecision, PermissionPrompt, ThreadEntry,
 };
-pub use acp_types::ThreadShell;
+pub use acp_types::{ModelSelection, ThreadShell};
 use serde::{Deserialize, Serialize};
 
 /// 项目所在 git 仓库的摘要（server 用 `aacode_worktree` 探测，随 `Project` 下发）。
@@ -282,11 +282,15 @@ pub struct ThreadImportRequest {
 }
 
 /// `ThreadNew` 的请求载荷。
+///
+/// `model_selection` 是用户选中的模型（对齐 t3code 建线程时带 `modelSelection`）；
+/// `None` = 用该 agent 的默认模型。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThreadNewRequest {
     pub agent: String,
     pub project_id: String,
-    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_selection: Option<ModelSelection>,
 }
 
 /// `NewThreadAndPrompt` 的请求载荷：new_and_prompt 是一个用户动作，
@@ -295,7 +299,9 @@ pub struct ThreadNewRequest {
 pub struct NewThreadAndPromptRequest {
     pub agent: String,
     pub project_id: String,
-    pub model: Option<String>,
+    /// 同 `ThreadNew`：建线程时写入线程壳的模型选择。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_selection: Option<ModelSelection>,
     /// 首条提示词：既用于派生标题，也作为首次输入（steer）。
     pub text: String,
 }
@@ -308,8 +314,9 @@ pub struct ThreadContinueRequest {
     /// 交接上下文的来源线程。
     pub parent_thread_id: String,
     pub agent: String,
-    /// 新线程的模型；`None` = 用该 agent 的默认模型。
-    pub model: Option<String>,
+    /// 新线程的模型选择；`None` = 用该 agent 的默认模型。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_selection: Option<ModelSelection>,
 }
 
 /// `ProjectAdd` 的请求载荷（`path` 在 server 所在设备上校验）。
@@ -349,14 +356,14 @@ pub struct ProjectBrowseRequest {
 }
 
 /// `Prompt` 的请求载荷（默认 steer：插入当前回合）。
+///
+/// 不带模型：该回合用哪套模型由线程壳的 [`ThreadShell::model_selection`] 决定
+/// （对齐 t3code：run 用线程自己的选择，模型切换是线程级命令）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PromptRequest {
     pub thread_id: String,
     pub text: String,
     pub steer: bool,
-    /// 随本条消息提交的模型选择（同 agent 的草稿模型）：server 在发 prompt 前先应用。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
 }
 
 /// `PermissionDecide` 的请求载荷。
@@ -378,6 +385,16 @@ pub struct ElicitationDecideRequest {
 pub struct ConfigOptionSetRequest {
     pub thread_id: String,
     pub choice: ConfigOptionChoice,
+}
+
+/// `ThreadModelSelectionSet` 的请求载荷（对齐 t3code `thread.model-selection.set`）。
+///
+/// 模型切换是**线程级命令**：写进线程壳（`ThreadShell.model_selection`）并应用到
+/// 活会话，随后的 run 都用这套选择。结果通过壳流 / 线程流下发，应答只有 `Ack`。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadModelSelectionSetRequest {
+    pub thread_id: String,
+    pub model_selection: ModelSelection,
 }
 
 /// `Cancel` 的请求载荷。
@@ -473,6 +490,12 @@ pub enum ClientMethod {
     ElicitationDecide(ElicitationDecideRequest),
     /// 选择 session config option（模型 / 思考等级等）。
     ConfigOptionSet(ConfigOptionSetRequest),
+    /// 设置线程的模型选择（对齐 t3code `thread.model-selection.set`）。
+    ///
+    /// 与 `ConfigOptionSet` 的分工：这个改的是**线程级领域字段**（壳里的
+    /// `model_selection`，下一个 run 生效），`ConfigOptionSet` 是会话内的一次
+    /// config 选择。两者最终都落到 ACP `session/set_config_option`。
+    ThreadModelSelectionSet(ThreadModelSelectionSetRequest),
     /// 取消当前回合。
     Cancel(CancelRequest),
     /// 关闭会话（结算所有 pending 交互）。
@@ -492,26 +515,6 @@ pub struct AuthResult {
     pub client_id: Option<String>,
     pub client_token: Option<String>,
     pub default_cwd: String,
-}
-
-/// 某个 agent 的默认模型（用户设置，不是 ACP 协议事实）。
-///
-/// 名字对齐 t3code 的 `ModelSelection.instanceId`： ours 叫 `agent_id`，
-/// 与 `ThreadShell.agent` 保持一致。注意：这里的「agent」对我们应用来说
-/// 就是 **provider 实例**（一个配置好的 ACP provider：command/args/env），
-/// 而不是 ACP 协议里的 agent 类型/driver（t3code 的 `ProviderDriverKind`）。
-///
-/// 它**不参与协议协商**：只在 `session/new` 拿到 config options 之后作为会话
-/// 持久 model 字段的初值应用（见 `thread_store` 的 `apply_wanted_model`）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelSelection {
-    /// provider 实例 id（对外仍叫 agent_id，与 `ThreadShell.agent` 一致）。
-    pub agent_id: String,
-    /// 模型 id（即 ACP `session/set_config_option` 的 value）。
-    pub model: String,
-    /// 同一选择里要一起应用的其它 config 选项（思考等级等）。
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<ConfigOptionChoice>,
 }
 
 /// 一个收藏的模型（用户设置，不是 ACP 协议事实）。
@@ -904,6 +907,11 @@ pub enum ResponseError {
     Unsupported { detail: String },
     /// server 拒绝执行，`detail` 是它给的理由（路径不存在、重名、写配置失败等）。
     Rejected { detail: String },
+    /// 请求参数本身不成立（如模型不在该 agent 的可选列表里）。
+    ///
+    /// 对齐 ACP / t3code `AcpModelSelectionError`（JSON-RPC -32602 invalid params）：
+    /// 这是调用方给错了值，不是 server 的业务拒绝，客户端应修正后重试。
+    InvalidParams { detail: String },
     /// 改名被 agent 拒绝，乐观写入已回滚；`title` 是回滚后的值。
     TitleRolledBack { title: String },
     /// 客户端发来 RPC 级中断（[`ClientFrame::Interrupt`]），server 已停止执行该请求。
@@ -925,9 +933,10 @@ impl ResponseError {
         match self {
             Self::Unauthenticated => "未认证".to_owned(),
             Self::NotFound { resource, id } => format!("未知{}: {id}", resource.label()),
-            Self::Unsupported { detail } | Self::Rejected { detail } | Self::Internal { detail } => {
-                detail.clone()
-            }
+            Self::Unsupported { detail }
+            | Self::Rejected { detail }
+            | Self::InvalidParams { detail }
+            | Self::Internal { detail } => detail.clone(),
             Self::TitleRolledBack { title } => {
                 if title.is_empty() {
                     "标题同步失败，已回滚".to_owned()
@@ -1067,7 +1076,11 @@ impl ServerFrame {
 /// `kind`，见 `aacode_rpc::errors`）。方法与帧都变了，下限抬到 v11。
 /// v12：`StreamEnd` 带上作用域，并新增 [`ResponseError::StreamBufferFull`]——慢订阅
 /// 只结束该流（对齐 t3code 的缓冲预算），不再摘整条连接。帧形状变了，抬到 v12。
-pub const PROTOCOL_VERSION: u32 = 12;
+/// v13：模型改成线程级领域字段——`ThreadShell.model_selection`（对齐 t3code
+/// `ThreadShell.modelSelection`），建线程请求带 `model_selection`，`Prompt` 不再
+/// 携带模型；新增 `ThreadModelSelectionSet` 与 [`ResponseError::InvalidParams`]。
+/// 请求/应答形状变了，抬到 v13。
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// 客户端支持的最低协议版本（含）。
 ///
@@ -1075,8 +1088,9 @@ pub const PROTOCOL_VERSION: u32 = 12;
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
 /// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5；
 /// v10 换了客户端帧的 wire 形态，抬到 v10；v11 删了 `Unsubscribe`、新增流终态帧，
-/// 抬到 v11；v12 给流终态加作用域与「缓冲满」失败，抬到 v12。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 12;
+/// 抬到 v11；v12 给流终态加作用域与「缓冲满」失败，抬到 v12；v13 换了模型相关请求的
+/// 形状并新增线程级模型命令，抬到 v13。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 13;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {

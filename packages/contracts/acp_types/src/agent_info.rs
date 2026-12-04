@@ -178,6 +178,33 @@ pub enum ThreadRelation {
     Handoff,
 }
 
+/// 一次模型选择：agent（provider 实例）+ 模型 + 一并应用的其它 config 选项。
+///
+/// 命名对齐 t3code `ModelSelection { instanceId, model, options }`：我们的 `agent_id`
+/// 就是它的 `instanceId`（见 [`ThreadShell::agent_id`]）。它是**领域字段**，不是
+/// config option 的投影——线程壳、建线程请求、设置里的默认模型都用这一份类型。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ModelSelection {
+    /// provider 实例 id（对外叫 agent_id，与 [`ThreadShell::agent_id`] 一致）。
+    pub agent_id: String,
+    /// 模型 id（即 ACP `session/set_config_option` 的 value）。
+    pub model: String,
+    /// 同一次选择里要一起应用的其它 config 选项（思考等级等）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<crate::ConfigOptionChoice>,
+}
+
+impl ModelSelection {
+    /// 只要模型本身的选择（不带其它 config 选项）。
+    pub fn new(agent_id: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            agent_id: agent_id.into(),
+            model: model.into(),
+            options: Vec::new(),
+        }
+    }
+}
+
 /// 父线程：本线程从哪个线程分出来。
 ///
 /// 命名对齐 t3code 的 `parentThreadId` + `relationshipToParent`；
@@ -261,6 +288,12 @@ pub struct ThreadShell {
     pub session_id: Option<acp::SessionId>,
     /// provider 实例 id（对外叫 agent_id，与 ModelSelection.agent_id 一致）。
     pub agent_id: String,
+    /// 线程自己的模型选择（对齐 t3code `ThreadShell.modelSelection`）。
+    ///
+    /// 它由 server 维护并随线程壳下发：用户点选、agent 确认当前模型时都会更新。
+    /// `None` = 还没确定（草稿线程，或 agent 尚未上报当前模型）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_selection: Option<ModelSelection>,
     pub cwd: String,
     pub title: Option<String>,
     /// agent 报告的最近活跃时间（RFC3339），用于 Zed 式相对时间显示。

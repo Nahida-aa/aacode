@@ -507,6 +507,7 @@ mod tests {
             project_id: "p".into(),
             session_id: Some(acp_types::V2SessionId::new("s")),
             agent_id: "fake".into(),
+            model_selection: None,
             cwd: "/tmp".into(),
             title: None,
             updated_at: None,

@@ -26,7 +26,7 @@ use aacode_rpc::method::{
     ClientList, ClientRevoke, ConfigOptionSet, ElicitationDecide, FavoriteModelsSet,
     NewThreadAndPrompt, PermissionDecide, ProjectAdd, ProjectBrowse, ProjectList, ProjectRemove,
     ProjectUpdate, Prompt, SettingsGet, SettingsSet, ThreadClose, ThreadContinue, ThreadFork,
-    ThreadImport, ThreadList, ThreadNew, ThreadSetTitle, WorktreeCreate,
+    ThreadImport, ThreadList, ThreadModelSelectionSet, ThreadNew, ThreadSetTitle, WorktreeCreate,
 };
 
 use crate::state::ServerState;
@@ -120,6 +120,9 @@ pub(crate) async fn dispatch(
         ClientMethod::ThreadSetTitle(request) => call::<ThreadSetTitle>(&ctx, request).await,
         ClientMethod::ThreadClose(request) => call::<ThreadClose>(&ctx, request).await,
         ClientMethod::ConfigOptionSet(request) => call::<ConfigOptionSet>(&ctx, request).await,
+        ClientMethod::ThreadModelSelectionSet(request) => {
+            call::<ThreadModelSelectionSet>(&ctx, request).await
+        }
         ClientMethod::Cancel(request) => call::<Cancel>(&ctx, request).await,
         ClientMethod::PermissionDecide(request) => call::<PermissionDecide>(&ctx, request).await,
         ClientMethod::ElicitationDecide(request) => call::<ElicitationDecide>(&ctx, request).await,

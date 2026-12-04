@@ -587,7 +587,7 @@ impl App {
         self.send(ClientMethod::ThreadNew(ThreadNewRequest {
             agent,
             project_id: project.id,
-            model: None,
+            model_selection: None,
         }))
     }
 
@@ -603,7 +603,6 @@ impl App {
             thread_id: thread_id.clone(),
             text: text.clone(),
             steer: false,
-            model: None,
         }));
         self.draft.clear();
         // 用户输入不会由 server 广播回来（桌面端同样本地回显）。

@@ -594,7 +594,6 @@ impl App {
                                 thread_id,
                                 text,
                                 steer: true,
-                                model: None,
                             },
                         ));
                     }
@@ -867,22 +866,17 @@ impl App {
             .iter()
             .map(|thread| (thread.thread_id.clone(), thread.agent_id.clone()))
             .collect();
-        // 会话已确认的当前模型（config options 的 model current）：面板的权威值。
-        // 面板可能是 config options 到达之后才建的（打开线程），所以每次同步都补一遍。
+        // 线程自己的模型选择（线程壳的 `model_selection`）：面板的权威值。
+        // 面板可能是壳到达之后才建的（打开线程），所以每次同步都补一遍。
         let thread_models: std::collections::HashMap<String, String> = self
             .sessions
-            .config_options
+            .server_sessions
             .iter()
-            .filter_map(|(thread_id, options)| {
-                let model = options
-                    .iter()
-                    .find(|option| option.category == "model")
-                    .and_then(|option| match &option.kind {
-                        acp_types::ConfigOptionKind::Select { current_value, .. } =>
-                            current_value.clone(),
-                        _ => None,
-                    })?;
-                Some((thread_id.clone(), model))
+            .filter_map(|thread| {
+                thread
+                    .model_selection
+                    .as_ref()
+                    .map(|selection| (thread.thread_id.clone(), selection.model.clone()))
             })
             .collect();
         for (thread_id, panel) in self.sessions.panels.iter_mut() {
@@ -899,7 +893,7 @@ impl App {
             panel.set_model_groups(groups.clone());
             panel.set_favorites(favorites.clone());
             if let Some(model) = thread_models.get(thread_id) {
-                panel.set_current_model(model);
+                panel.apply_thread_model_selection(model);
             }
         }
         // fallback 用 selected_agent
@@ -1131,13 +1125,6 @@ impl App {
                 acp_types::ConfigOptionKind::Select { current_value, .. } => current_value.clone(),
                 _ => None,
             });
-        let model_id = options
-            .iter()
-            .find(|option| option.category == "model")
-            .and_then(|option| match &option.kind {
-                acp_types::ConfigOptionKind::Select { current_value, .. } => current_value.clone(),
-                _ => None,
-            });
         // Mode：ACP category=mode 的 select option（Zed mode_selector）。
         let mode = options.iter().find(|option| option.category == "mode");
         let modes = mode
@@ -1206,9 +1193,7 @@ impl App {
             .collect();
         if let Some(panel) = self.sessions.panels.get_mut(&thread_id) {
             panel.set_thought_level(thought_level);
-            if let Some(id) = model_id {
-                panel.set_current_model(&id);
-            }
+            // 模型不走这里：线程壳的 `model_selection` 才是权威值（见 sync_panel_catalog）。
             panel.set_fast_mode(fast_mode);
             panel.set_modes(modes, mode_current);
             panel.set_unknown_options(unknown_options);

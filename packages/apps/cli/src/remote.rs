@@ -19,8 +19,8 @@ use aacode_connection::{
 };
 use aacode_contracts::{
     AgentAddRequest, AgentListSessionsRequest, CapabilitiesRequest, ClientKind, ClientMethod,
-    ConfigOptionSetRequest, ElicitationDecideRequest, PermissionDecideRequest, Project,
-    ProjectAddRequest, ProjectBrowseRequest, ProjectRemoveRequest, ProjectUpdateRequest,
+    ConfigOptionSetRequest, ElicitationDecideRequest, ModelSelection, PermissionDecideRequest,
+    Project, ProjectAddRequest, ProjectBrowseRequest, ProjectRemoveRequest, ProjectUpdateRequest,
     PromptRequest, ResponseError, ResponseResult, ResponseValue, ServerFrame, StreamScope,
     ThreadCloseRequest, ThreadEvent, ThreadForkRequest, ThreadImportRequest, ThreadNewRequest,
     ThreadShell,
@@ -428,7 +428,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                     send(ClientMethod::ThreadNew(ThreadNewRequest {
                                         agent,
                                         project_id,
-                                        model: None,
+                                        model_selection: None,
                                     }))?;
                                 }
                                 Err(error) => eprintln!("{error}"),
@@ -463,9 +463,10 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match pick_agent(state.server_config().agents(), Some(agent)) {
                                 Ok(agent) => {
                                     send(ClientMethod::ThreadNew(ThreadNewRequest {
-                                        agent,
                                         project_id: project_id.to_owned(),
-                                        model,
+                                        model_selection: model
+                                            .map(|model| ModelSelection::new(agent.clone(), model)),
+                                        agent,
                                     }))?;
                                 }
                                 Err(error) => eprintln!("{error}"),
@@ -639,7 +640,6 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             thread_id,
                             text: line,
                             steer: true,
-                            model: None,
                         }))?;
                     }
                 }

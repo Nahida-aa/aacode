@@ -184,7 +184,7 @@ impl App {
                 .iter()
                 .find(|default| default.agent_id == agent);
             if let Some(default) = default {
-                self.sessions.fallback_panel.set_pending_selection(
+                self.sessions.fallback_panel.set_draft_selection(
                     Some(default.agent_id.clone()),
                     Some(default.model.clone()),
                 );

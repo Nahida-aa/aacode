@@ -36,8 +36,8 @@ use acp_runtime::{
 };
 use acp_types::{
     ActivityRunStatus, AcpThread, ConfigOption, ConfigOptionChoice, ConfigOptionKind,
-    ConfigOptionValueChoice, ElicitationDecision, ParentThread, PermissionDecision, ThreadEntry,
-    ThreadRelation, ThreadShell,
+    ConfigOptionValueChoice, ElicitationDecision, ModelSelection, ParentThread,
+    PermissionDecision, ThreadEntry, ThreadRelation, ThreadShell,
 };
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
@@ -109,9 +109,9 @@ struct StoredThread {
     /// 导入来源 key（`agent/agent_session_id`）；非导入线程为空。
     #[serde(default)]
     imported_key: String,
-    /// 用户选中的模型；首次连上 agent 后应用。
+    /// 用户选中的模型（对齐 t3code：线程壳的 `modelSelection`），重启后仍生效。
     #[serde(default)]
-    model: Option<String>,
+    model_selection: Option<ModelSelection>,
     /// 父线程（fork / handoff 的来源）。
     #[serde(default)]
     parent: Option<ParentThread>,
@@ -140,8 +140,6 @@ pub struct ThreadStore {
     config_options: Mutex<HashMap<String, Vec<ConfigOption>>>,
     /// 已导入的 agent 会话：`agent/thread_id` → 我们内部的 thread id。
     imported: Mutex<HashMap<String, String>>,
-    /// 用户选中的模型（内部 id → agent 模型 id），落盘后重启仍生效。
-    models: Mutex<HashMap<String, String>>,
     /// 待注入的 handoff：新线程 id → 父线程 id。首次 prompt 时才读父线程历史
     /// 渲染（对齐 t3code：交接在接手的那一回合开始时构建，不提前拍快照）。
     pending_handoffs: Mutex<HashMap<String, String>>,
@@ -195,15 +193,11 @@ impl ThreadStore {
         let stored = read_stored(&path)?;
         let mut meta = HashMap::new();
         let mut imported = HashMap::new();
-        let mut models = HashMap::new();
         let mut next_id = 0;
         for item in stored {
             next_id = next_id.max(id_number(&item.thread_id));
             if !item.imported_key.is_empty() {
                 imported.insert(item.imported_key.clone(), item.thread_id.clone());
-            }
-            if let Some(model) = &item.model {
-                models.insert(item.thread_id.clone(), model.clone());
             }
             meta.insert(
                 item.thread_id.clone(),
@@ -212,6 +206,7 @@ impl ThreadStore {
                     project_id: item.project_id.unwrap_or_default(),
                     session_id: item.agent_session_id.map(acp_types::V2SessionId::new),
                     agent_id: item.agent,
+                    model_selection: item.model_selection,
                     cwd: item.cwd,
                     title: item.title,
                     updated_at: item.updated_at,
@@ -236,7 +231,6 @@ impl ThreadStore {
             meta: Mutex::new(meta),
             config_options: Mutex::new(HashMap::new()),
             imported: Mutex::new(imported),
-            models: Mutex::new(models),
             pending_handoffs: Mutex::new(HashMap::new()),
             next_id: Mutex::new(next_id),
         })
@@ -249,7 +243,6 @@ impl ThreadStore {
         };
         let meta = self.meta.lock().expect("meta 锁被污染");
         let imported = self.imported.lock().expect("imported 锁被污染");
-        let models = self.models.lock().expect("model 锁被污染");
         let mut stored: Vec<StoredThread> = meta
             .values()
             .map(|summary| StoredThread {
@@ -266,7 +259,7 @@ impl ThreadStore {
                     .find(|(_, id)| *id == &summary.thread_id)
                     .map(|(key, _)| key.clone())
                     .unwrap_or_default(),
-                model: models.get(&summary.thread_id).cloned(),
+                model_selection: summary.model_selection.clone(),
                 parent: summary.parent.clone(),
             })
             .collect();
@@ -309,32 +302,70 @@ impl ThreadStore {
         self.publish_thread_event(id, || ThreadEvent::ConfigOptions { options });
     }
 
-    /// 用户改了 config option：模型选择记到线程上（重开线程时按它重新应用）。
-    ///
-    /// 其它类别的选项只属于当前会话，不落库；判断依据是缓存的 options 里那一项是不是
-    /// `category == "model"`（config id 由 agent 决定，不能靠名字猜）。
-    pub fn remember_model_choice(&self, id: &str, choice: &ConfigOptionChoice) {
-        let ConfigOptionValueChoice::Id { value } = &choice.value else {
-            return;
-        };
-        let is_model = self
-            .config_options
+    /// 线程当前缓存的 agent config options（没打开过会话时为空）。
+    pub fn cached_config_options(&self, id: &str) -> Vec<ConfigOption> {
+        self.config_options
             .lock()
             .expect("config options 锁被污染")
             .get(id)
-            .is_some_and(|options| {
-                options.iter().any(|option| {
-                    option.category == "model" && option.config_id == choice.config_id
-                })
-            });
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// 写线程的模型选择并广播线程壳（对齐 t3code `thread.model-selection.set`）。
+    pub fn record_model_selection(&self, id: &str, selection: ModelSelection) {
+        {
+            let mut meta = self.meta.lock().expect("meta 锁被污染");
+            let Some(summary) = meta.get_mut(id) else { return };
+            if summary.model_selection.as_ref() == Some(&selection) {
+                return;
+            }
+            summary.model_selection = Some(selection);
+        }
+        self.persist_or_warn();
+        self.publish_shell_update(id);
+    }
+
+    /// agent 确认了当前模型（config options 的 model current）：同步线程壳。
+    ///
+    /// 线程壳的 `model_selection` 是客户端显示模型与下一个 run 应用的唯一依据，
+    /// 所以 agent 的权威值必须写回去（agent 可能拒绝选择、或自己切换了模型）。
+    fn confirm_session_model(&self, id: &str, model: &str) {
+        {
+            let mut meta = self.meta.lock().expect("meta 锁被污染");
+            let Some(summary) = meta.get_mut(id) else { return };
+            let agent = summary.agent_id.clone();
+            let selection = summary
+                .model_selection
+                .get_or_insert_with(|| ModelSelection::new(agent, model));
+            if selection.model == model {
+                return;
+            }
+            selection.model = model.to_owned();
+        }
+        self.persist_or_warn();
+        self.publish_shell_update(id);
+    }
+
+    /// 用户改了 config option：模型选择写进线程壳（下一个 run 用它），其它类别的
+    /// 选项只属于当前会话，不落库。判断依据是缓存的 options 里那一项是不是
+    /// `category == "model"`（config id 由 agent 决定，不能靠名字猜）。
+    pub fn remember_config_choice(&self, id: &str, choice: &ConfigOptionChoice) {
+        let ConfigOptionValueChoice::Id { value } = &choice.value else {
+            return;
+        };
+        let is_model = self.cached_config_options(id).iter().any(|option| {
+            option.category == "model" && option.config_id == choice.config_id
+        });
         if !is_model {
             return;
         }
-        self.models
-            .lock()
-            .expect("model 锁被污染")
-            .insert(id.to_owned(), value.clone());
-        self.persist_or_warn();
+        let Some(thread) = self.summary(id) else { return };
+        let mut selection = thread
+            .model_selection
+            .unwrap_or_else(|| ModelSelection::new(thread.agent_id.clone(), value.clone()));
+        selection.model = value.clone();
+        self.record_model_selection(id, selection);
     }
 
     /// 线程当前条目快照与它对应的修订号。没有实体（还没连过 agent）时为空、序号 0：
@@ -517,10 +548,10 @@ impl ThreadStore {
 
     /// 新建线程只登记元信息，不 spawn agent（deferred session）。
     /// 首次交互（prompt/cancel/permission/...）经 `handle()` 才连 agent。
-    /// `model` 是用户选中的模型 id，连上后由 server 应用。
+    /// `model_selection` 是用户选中的模型，随线程壳保存，连上后应用。
     pub async fn create(
-        self: &Arc<Self>, agent: &str, project_id: &str, cwd: PathBuf, model: Option<String>,
-        title: Option<String>,
+        self: &Arc<Self>, agent: &str, project_id: &str, cwd: PathBuf,
+        model_selection: Option<ModelSelection>, title: Option<String>,
     ) -> Result<String, String> {
         // 立即校验 agent 可用：建一个永远连不上的线程没有意义。
         self.agents.spec(agent)?;
@@ -530,6 +561,7 @@ impl ThreadStore {
             project_id: project_id.to_owned(),
             session_id: None,
             agent_id: agent.to_owned(),
+            model_selection,
             cwd: cwd.to_string_lossy().into_owned(),
             title,
             updated_at: None,
@@ -540,9 +572,6 @@ impl ThreadStore {
             archived: false,
             parent: None,
         });
-        if let Some(model) = model {
-            self.models.lock().expect("model 锁被污染").insert(id.clone(), model);
-        }
         self.persist_or_warn();
         Ok(id)
     }
@@ -566,6 +595,8 @@ impl ThreadStore {
             project_id: parent.project_id.clone(),
             session_id: None,
             agent_id: agent.to_owned(),
+            // fork 继承父线程的模型选择（对齐 t3code：fork 出来的线程沿用选择）。
+            model_selection: parent.model_selection.clone(),
             cwd: parent.cwd.clone(),
             title: parent.title.as_ref().map(|title| format!("{title} fork")),
             updated_at: None,
@@ -594,7 +625,7 @@ impl ThreadStore {
     ///
     /// 新线程是惰性的：不 spawn agent，第一次交互才连。
     pub async fn create_continued(
-        self: &Arc<Self>, parent_id: &str, agent: &str, model: Option<String>,
+        self: &Arc<Self>, parent_id: &str, agent: &str, model_selection: Option<ModelSelection>,
     ) -> Result<String, String> {
         self.agents.spec(agent)?;
         let parent = self
@@ -606,6 +637,7 @@ impl ThreadStore {
             project_id: parent.project_id,
             session_id: None,
             agent_id: agent.to_owned(),
+            model_selection,
             cwd: parent.cwd,
             title: parent.title.as_ref().map(|title| format!("{title} → {agent}")),
             updated_at: None,
@@ -619,9 +651,6 @@ impl ThreadStore {
                 relation: ThreadRelation::Handoff,
             }),
         });
-        if let Some(model) = model {
-            self.models.lock().expect("model 锁被污染").insert(id.clone(), model);
-        }
         self.pending_handoffs
             .lock()
             .expect("handoff 锁被污染")
@@ -670,6 +699,8 @@ impl ThreadStore {
             project_id: project_id.to_owned(),
             session_id: Some(acp_types::V2SessionId::new(agent_session_id)),
             agent_id: agent.to_owned(),
+            // 导入会话的选择等 agent 重放后由 config options 确认。
+            model_selection: None,
             cwd: cwd.to_string_lossy().into_owned(),
             title,
             updated_at,
@@ -713,12 +744,12 @@ impl ThreadStore {
 
     /// 连 agent + 开会话 + 起会话循环。`fork_from` 只有 fork 新建时才有值。
     async fn open(self: &Arc<Self>, id: &str, fork_from: Option<String>) -> Option<ThreadHandle> {
-        let (summary, model) = {
+        let summary = {
             let meta = self.meta.lock().expect("meta 锁被污染");
-            let summary = meta.get(id)?.clone();
-            let model = self.models.lock().expect("model 锁被污染").get(id).cloned();
-            (summary, model)
+            meta.get(id)?.clone()
         };
+        // 线程壳里的模型选择：会话循环先应用再发布 options，界面不会闪默认值。
+        let model_selection = summary.model_selection.clone();
         let agent = summary.agent_id.clone();
         let spec = match self.agents.spec(&agent) {
             Ok(spec) => spec,
@@ -832,6 +863,17 @@ impl ThreadStore {
                     .lock()
                     .expect("config options 锁被污染")
                     .insert(id_for_options.clone(), options.clone());
+                // agent 确认的当前模型写回线程壳（客户端显示 / 下一个 run 的权威值）。
+                if let Some(model) = options
+                    .iter()
+                    .find(|option| option.category == "model")
+                    .and_then(|option| match &option.kind {
+                        ConfigOptionKind::Select { current_value, .. } => current_value.clone(),
+                        _ => None,
+                    })
+                {
+                    store_for_options.confirm_session_model(&id_for_options, &model);
+                }
                 store_for_options.publish_thread_event(&id_for_options, || {
                     ThreadEvent::ConfigOptions { options }
                 });
@@ -888,8 +930,8 @@ impl ThreadStore {
                     on_subagent: Some(on_subagent),
                     on_config_options: Some(on_config_options),
                 },
-                // 线程记着的模型：会话循环先应用再发布 options，界面不会闪默认值。
-                model,
+                // 线程壳里的模型选择：会话循环先应用再发布 options，界面不会闪默认值。
+                model_selection,
             )
             .await;
             if let Err(error) = &result {
@@ -1011,7 +1053,6 @@ impl ThreadStore {
             self.log.forget_thread(id);
         }
         self.meta.lock().expect("meta 锁被污染").remove(id);
-        self.models.lock().expect("model 锁被污染").remove(id);
         self.config_options.lock().expect("config options 锁被污染").remove(id);
         self.imported.lock().expect("imported 锁被污染").retain(|_, value| value != id);
         self.opening.lock().expect("打开锁被污染").remove(id);
@@ -1117,7 +1158,6 @@ mod tests {
             meta: Mutex::new(HashMap::new()),
             config_options: Mutex::new(HashMap::new()),
             imported: Mutex::new(HashMap::new()),
-            models: Mutex::new(HashMap::new()),
             pending_handoffs: Mutex::new(HashMap::new()),
             next_id: Mutex::new(0),
         })
@@ -1236,6 +1276,39 @@ mod tests {
         );
     }
 
+    /// 模型选择属于线程壳（对齐 t3code `ThreadShell.modelSelection`）：
+    /// 建线程时的初值与后续切换都写同一处。
+    #[tokio::test]
+    async fn model_selection_lives_on_the_thread_shell() {
+        let store = test_store(AgentConnectionStore::new());
+        let id = store
+            .create(
+                "fake",
+                "p1",
+                PathBuf::from("/tmp/cwd"),
+                Some(ModelSelection::new("fake", "a")),
+                None,
+            )
+            .await
+            .expect("建线程");
+        assert_eq!(
+            store
+                .summary(&id)
+                .and_then(|thread| thread.model_selection)
+                .map(|selection| selection.model),
+            Some("a".to_owned())
+        );
+
+        store.record_model_selection(&id, ModelSelection::new("fake", "b"));
+        assert_eq!(
+            store
+                .summary(&id)
+                .and_then(|thread| thread.model_selection)
+                .map(|selection| selection.model),
+            Some("b".to_owned())
+        );
+    }
+
     /// 无 `session/set_title` 能力（或还没连上）：不写标题，回 `Unsupported`（0009）。
     #[tokio::test]
     async fn set_title_is_unsupported_without_the_capability() {
@@ -1279,7 +1352,7 @@ mod tests {
             updated_at: Some("2026-12-01T00:00:00Z".to_owned()),
             archived: true,
             imported_key: "claude/abc".to_owned(),
-            model: Some("opus".to_owned()),
+            model_selection: Some(ModelSelection::new("claude", "opus")),
             parent: None,
         }];
         write_stored(&path, &stored).unwrap();
@@ -1288,7 +1361,10 @@ mod tests {
         assert_eq!(read[0].thread_id, "s7");
         assert_eq!(read[0].agent_session_id.as_deref(), Some("abc"));
         assert_eq!(read[0].imported_key, "claude/abc");
-        assert_eq!(read[0].model.as_deref(), Some("opus"));
+        assert_eq!(
+            read[0].model_selection.as_ref().map(|selection| selection.model.as_str()),
+            Some("opus")
+        );
         assert_eq!(read[0].title.as_deref(), Some("标题"));
         let _ = std::fs::remove_file(&path);
     }
@@ -1314,7 +1390,7 @@ mod tests {
         let before = store.summary(&parent).expect("父元信息");
 
         let child = store
-            .create_continued(&parent, "fake", Some("m2".to_owned()))
+            .create_continued(&parent, "fake", Some(ModelSelection::new("fake", "m2")))
             .await
             .expect("建继续线程");
         let child_summary = store.summary(&child).expect("子元信息");

@@ -551,7 +551,7 @@ async fn wanted_model_is_applied_before_the_options_are_published() {
                 let _ = options_tx.send(options);
             })),
         },
-        Some("b".to_owned()),
+        Some(acp_types::ModelSelection::new("fake", "b")),
     ));
 
     let published = tokio::time::timeout(
