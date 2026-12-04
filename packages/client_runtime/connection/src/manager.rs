@@ -20,13 +20,13 @@ use std::time::Duration;
 
 use aacode_transport::{CommandSender, ConnectError, Endpoint, RemoteConnection};
 use aacode_contracts::{
-    ConnectFailure, FailureReason,
-    ClientInfo, ClientKind, ClientMethod, ResponseError, ServerDescriptor, ServerFrame,
+    ClientInfo, ClientKind, ClientMethod, ServerDescriptor, ServerFrame,
 };
 use aacode_storage::Storage;
 use tokio::sync::mpsc;
 
 use crate::{
+    SupervisorConnectionPhase, SupervisorConnectionState,
     ConnectionCatalog, ConnectionId, ConnectionProfile, ConnectionProfiles, ConnectionTarget,
     Credentials, ProfileKind, clock,
 };
@@ -265,6 +265,8 @@ pub struct ConnectionManager<C: Connector, S: Storage> {
     policy: RetryPolicy,
     events: mpsc::UnboundedSender<Event>,
     commands: mpsc::UnboundedReceiver<ClientMethod>,
+    /// 完整连接状态（真相源，供 diagnosis 消费）；投影仍走 Event::StateChanged。
+    supervisor: SupervisorConnectionState,
 }
 
 impl<C: Connector, S: Storage> ConnectionManager<C, S> {
@@ -290,6 +292,10 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
             policy,
             events: events_tx,
             commands,
+            supervisor: SupervisorConnectionState {
+                desired: true,
+                ..SupervisorConnectionState::default()
+            },
         };
         Started {
             manager,
@@ -303,13 +309,15 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
     /// 一直跑到「不可重试的失败」或宿主丢弃事件流 / 命令句柄为止。
     pub async fn run(mut self) {
         let mut attempt: u32 = 0;
-        self.emit(ConnectionState::Disconnected);
+        self.transition(SupervisorConnectionPhase::Available, ConnectionState::Disconnected);
         loop {
-            self.emit(ConnectionState::Connecting);
+            self.supervisor.attempt = attempt;
+            self.transition(SupervisorConnectionPhase::Connecting, ConnectionState::Connecting);
             let reason = match self.connect_once().await {
                 Ok((connection, endpoint)) => {
                     let stable_since = clock::now_millis();
-                    self.emit(ConnectionState::Ready {
+                    self.supervisor.last_failure = None;
+                    self.transition(SupervisorConnectionPhase::Connected, ConnectionState::Ready {
                         descriptor: connection.descriptor.clone(),
                         client_id: connection.client_id.clone(),
                     });
@@ -328,17 +336,21 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
                 }
                 Err(error) => {
                     if !error.retryable() {
-                        self.emit(ConnectionState::Disconnected);
+                        self.supervisor.last_failure = Some(error.failure().clone());
+                        self.transition(SupervisorConnectionPhase::Blocked, ConnectionState::Disconnected);
                         let _ = self.events.send(Event::Failed {
                             reason: error.to_string(),
                         });
                         return;
                     }
+                    self.supervisor.last_failure = Some(error.failure().clone());
                     error.to_string()
                 }
             };
             attempt = attempt.saturating_add(1);
-            self.emit(ConnectionState::Reconnecting {
+            self.supervisor.attempt = attempt;
+            self.supervisor.retry_at = Some(clock::now_millis() + self.policy.delay(attempt).as_millis() as u64);
+            self.transition(SupervisorConnectionPhase::Backoff, ConnectionState::Reconnecting {
                 attempt,
                 reason,
             });
@@ -361,7 +373,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
             .connector
             .probe(&endpoint, self.request.expected_server_id.as_deref())
             .await?;
-        self.emit(ConnectionState::Authenticating);
+        self.transition(SupervisorConnectionPhase::Connecting, ConnectionState::Authenticating);
         let connection = self
             .connector
             .authenticate(
@@ -444,6 +456,12 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
                 break;
             }
         }
+    }
+
+    /// 更新 supervisor phase 并发出 UI 投影事件（单一入口，避免两处状态漂移）。
+    fn transition(&mut self, phase: SupervisorConnectionPhase, state: ConnectionState) {
+        self.supervisor.phase = phase;
+        self.emit(state);
     }
 
     fn emit(&self, state: ConnectionState) {

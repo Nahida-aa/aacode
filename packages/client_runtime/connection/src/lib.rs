@@ -20,6 +20,7 @@ mod clock;
 mod credentials;
 mod manager;
 mod profile;
+mod supervisor;
 mod target;
 
 pub use catalog::{CATALOG_KEY, ConnectionCatalog};
@@ -28,6 +29,10 @@ pub use credentials::{CREDENTIALS_KEY, Credentials};
 pub use profile::{
     PROFILES_KEY, ConnectionId, ConnectionProfile, ConnectionProfiles, ConnectionRegistration,
     ProfileKind, resolve,
+};
+pub use supervisor::{
+    ConnectionAttemptStage, ConnectionProjectionPhase, NetworkStatus, SupervisorConnectionPhase,
+    SupervisorConnectionState,
 };
 pub use manager::{
     ClientConnector, ConnectRequest, ConnectionHandle, ConnectionManager, ConnectionState, Connector,
