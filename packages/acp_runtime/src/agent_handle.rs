@@ -2,9 +2,12 @@
 //!
 //! 术语：一个「agent 句柄」（[`AgentHandle`]）代表一个活着的 agent 进程，
 //! 由 [`AgentHandleStore`] 按 agent id 持有；会话通过 [`SessionHandle`] 挂在句柄上。
-//! 这层在 Zed 叫 `AgentConnectionStore`（`crates/agent_ui/src/agent_connection_store.rs`），
-//! 我们叫句柄而不是连接：它是引用计数句柄（最后一个 `Arc` 释放即关闭），
-//! 而「连接」在 ACP 里已经是 `ConnectionTo` 那个传输对象。
+//!
+//! 角色对应（只换叫法，不是新概念）：[`AgentHandle`] ≙ Zed 的 `dyn AgentConnection`
+//! （能对 agent 操作，实现不在句柄里）；[`AgentHandleStore`] ≙ `AgentConnectionStore`；
+//! [`AgentHandleEntry`] ≙ `AgentConnectionEntry`。
+//! 之所以不叫「连接」：这层是引用计数句柄（最后一个 `Arc` 释放即关闭），
+//! 而「连接」在 ACP 里已经是 `ConnectionTo` 那个传输对象，两层同名会混。
 //!
 //! 拓扑提醒：Zed 是 client → agent（连接在 UI 进程里），我们是 client → server → agent
 //! （连接在 server 进程，多个客户端共享）。所以这里只做「句柄 / 会话」的分离与路由，
@@ -343,7 +346,13 @@ impl AcpHandle {
     }
 }
 
-/// agent 句柄：一个已建立的 agent 进程 + 一张会话表。
+/// agent 句柄：对着一个活着的 agent 做操作的入口（开会话、读能力、关掉它）。
+///
+/// 「句柄」的意思就是**能操作它，但实现不在这里**：拿到 `Arc<AgentHandle>` 就能
+/// 发命令，协议差异（v1 / v2、`ConnectionTo`、子进程）都在 [`AcpHandle`] 内部，
+/// 会话只持 `Arc<AgentHandle>` 而不关心协议。角色上等价于 Zed 的
+/// `dyn AgentConnection`（`crates/acp_thread/src/connection.rs`）——那边是 trait，
+/// 我们只有一个 ACP 实现、差异只是协议版本，所以用结构体 + 内部枚举分派。
 ///
 /// 句柄是引用计数的：`Arc` 的最后一份引用消失时连接随之关闭，所以会话
 /// 持有它（[`SessionHandle::agent`]）就等于保证 agent 进程不被回收。

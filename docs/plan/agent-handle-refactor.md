@@ -4,8 +4,16 @@
 > `AgentConnectionEntry` / `AgentConnectionStatus` 建模，并把 agent 存活状态通过协议暴露给客户端。
 >
 > 命名：aacode 侧统一叫**句柄**（`AgentHandleStore` / `AgentHandleEntry` /
-> `AgentHandleRequest` / `Module: agent_handle`）。Zed 的原名是 `AgentConnection*`，
-> 本文凡是引用 Zed 源码的地方保留原名，不要混淆。
+> `AgentHandleRequest` / `Module: agent_handle`）。这**只是把意思说明白，不是新概念**，
+> 角色与 Zed 一一对应：
+>
+> | aacode | Zed | 角色 |
+> |---|---|---|
+> | `AgentHandle` | `dyn AgentConnection`（trait） | 能对 agent 操作的句柄；实现（v1/v2、子进程）不在句柄里 |
+> | `AgentHandleStore` | `AgentConnectionStore` | 按 agent id 持有句柄 |
+> | `AgentHandleEntry` | `AgentConnectionEntry` | 句柄槽的 Connecting / Connected / Error |
+>
+> 本文凡是引用 Zed 源码的地方保留 `AgentConnection*` 原名，不要混淆。
 > 另：P1 阶段的 `AgentConnectionStatus` 与 `ThreadMetadata.agent_connection` 后来已并入
 > `AgentStatus`，以代码为准；下面的 P1 表格是当时的快照。
 >
