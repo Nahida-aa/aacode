@@ -1140,6 +1140,96 @@ pub struct LocalBootstrap {
     pub pairing_code: Option<String>,
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 连接诊断（对齐 t3code `ConnectionAttemptError` / `diagnosis` 的输入类型）。
+// 定义在 contracts 让 transport 与 connection 共用，避免 crate 反向依赖。
+
+/// 连接链路上的一跳（对齐 t3code `ConnectionHop`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionHop {
+    Device,
+    Relay,
+    Tunnel,
+    Server,
+}
+
+/// 连接走法（对齐 t3code `ConnectionAttemptError.via`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionVia {
+    Relay,
+    Direct,
+}
+
+/// 失败原因（对齐 t3code `ConnectionTransientError.reason` /
+/// `ConnectionBlockedError.reason` 的并集）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FailureReason {
+    Network,
+    Timeout,
+    Transport,
+    EndpointUnavailable,
+    RelayUnavailable,
+    RemoteUnavailable,
+    SessionPending,
+    ApprovalPending,
+    Authentication,
+    Configuration,
+    Permission,
+    Unsupported,
+    /// 未归类的失败（保留 detail 原文）。
+    Unknown,
+}
+
+/// 失败的具体成因（对齐 t3code `ConnectionFailureCause`）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureCause {
+    TunnelDown,
+    OriginUnreachable,
+    Dns,
+    Tls,
+    Refused,
+    Timeout,
+    InvalidResponse,
+    Unknown,
+    ClockSkew,
+    NotLinked,
+    RelayError,
+    TunnelPending,
+    TunnelNotEnabled,
+    ApprovalPending,
+}
+
+/// 结构化连接失败：分类 + 人类可读详情 + 可选的链路定位信息。
+///
+/// 对齐 t3code `ConnectionAttemptError`：hop/via/failure_cause/http_status
+/// 在错误产生处尽量填写；无数据源时保留 None（类型与 t3code 同构）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectFailure {
+    pub reason: FailureReason,
+    pub detail: String,
+    pub hop: Option<ConnectionHop>,
+    pub via: Option<ConnectionVia>,
+    pub failure_cause: Option<FailureCause>,
+    pub http_status: Option<u16>,
+}
+
+impl ConnectFailure {
+    pub fn new(reason: FailureReason, detail: impl Into<String>) -> Self {
+        Self {
+            reason,
+            detail: detail.into(),
+            hop: None,
+            via: None,
+            failure_cause: None,
+            http_status: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

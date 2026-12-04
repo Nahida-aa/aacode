@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use aacode_storage::Storage;
+use aacode_contracts::{ConnectFailure, FailureReason};
 use aacode_transport::{ConnectError, Endpoint};
 use serde::{Deserialize, Serialize};
 
@@ -196,18 +197,25 @@ pub fn resolve<S: Storage>(
                     ..
                 }) => Ok(Endpoint { host }),
                 // 缺失或类型不符（例如同一个 id 记的是 SSH）都要重新配对，不猜地址。
-                _ => Err(ConnectError::Misconfigured(format!(
-                    "连接配置 {connection_id} 不存在，请重新配对"
+                _ => Err(ConnectError::Misconfigured(ConnectFailure::new(
+                    FailureReason::Configuration,
+                    format!("连接配置 {connection_id} 不存在，请重新配对"),
                 ))),
             }
         }
         // TODO(relay)：拿到中转端点后复用同一条直连握手，这里才返回 Ok。
         ConnectionTarget::Relay { .. } => {
-            Err(ConnectError::Unsupported("relay 接入尚未实现".into()))
+            Err(ConnectError::Unsupported(ConnectFailure::new(
+                FailureReason::Unsupported,
+                "relay 接入尚未实现",
+            )))
         }
         // TODO(ssh)：建好隧道后把隧道监听地址作为 Endpoint 返回。
         ConnectionTarget::Ssh { .. } => {
-            Err(ConnectError::Unsupported("SSH 隧道接入尚未实现".into()))
+            Err(ConnectError::Unsupported(ConnectFailure::new(
+                FailureReason::Unsupported,
+                "SSH 隧道接入尚未实现",
+            )))
         }
     }
 }

@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use aacode_transport::{CommandSender, ConnectError, Endpoint, RemoteConnection};
 use aacode_contracts::{
+    ConnectFailure, FailureReason,
     ClientInfo, ClientKind, ClientMethod, ResponseError, ServerDescriptor, ServerFrame,
 };
 use aacode_storage::Storage;
@@ -462,7 +463,8 @@ mod tests {
 
     use super::*;
     use crate::test_support::MemoryStorage;
-    use aacode_contracts::{ClientRequest, ResponseError, ResponseResult};
+    use aacode_contracts::{
+    ConnectFailure, FailureReason,ClientRequest, ResponseError, ResponseResult};
 
     #[derive(Debug, Clone)]
     enum Step {
@@ -750,7 +752,7 @@ mod tests {
     #[tokio::test]
     async fn probe_failure_retries_then_connects() {
         let connector = FakeConnector::scripted([
-            Step::ProbeFails(ConnectError::Unreachable("拒绝连接".into())),
+            Step::ProbeFails(ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, "拒绝连接"))),
             Step::Connects,
         ]);
         let (_handle, mut events) = start(connector, MemoryStorage::default()).await;
@@ -777,9 +779,10 @@ mod tests {
 
     #[tokio::test]
     async fn auth_rejection_is_terminal() {
-        let connector = FakeConnector::scripted([Step::AuthFails(ConnectError::Rejected(
-            "认证失败: 配对码错误".into(),
-        ))]);
+        let connector = FakeConnector::scripted([Step::AuthFails(ConnectError::Rejected(ConnectFailure::new(
+            FailureReason::Authentication,
+            "认证失败: 配对码错误",
+        )))]);
         let (_handle, mut events) = start(connector, MemoryStorage::default()).await;
 
         assert_eq!(
@@ -838,7 +841,7 @@ mod tests {
     #[tokio::test]
     async fn commands_before_ready_are_queued_then_flushed() {
         let connector = FakeConnector::scripted([
-            Step::ProbeFails(ConnectError::Unreachable("还没起来".into())),
+            Step::ProbeFails(ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, "还没起来"))),
             Step::Connects,
         ]);
         let (handle, mut events) = start(connector.clone(), MemoryStorage::default()).await;

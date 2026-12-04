@@ -35,6 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aacode_contracts::{
+    ConnectFailure, FailureReason,
     AuthFailure, AuthRequest, ClientInfo, ClientMethod, ClientRequest, PROTOCOL_VERSION,
     ResponseResult, ResponseValue, SUPPORTED_PROTOCOL_MIN, ServerDescriptor, ServerFrame,
     protocol_compatible,
@@ -61,15 +62,15 @@ pub struct Endpoint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectError {
     /// 网络不可达 / 连接中断 / 认证超时：可重试。
-    Unreachable(String),
+    Unreachable(ConnectFailure),
     /// 地址上的服务不是预期的 aacode-server，或协议版本不在支持区间：不可重试。
-    Incompatible(String),
+    Incompatible(ConnectFailure),
     /// 凭据被 server 拒绝：不可重试，需要重新配对。
-    Rejected(String),
+    Rejected(ConnectFailure),
     /// 接入配置缺失或不匹配（例如 target 指向的连接配置已不存在）：不可重试。
-    Misconfigured(String),
+    Misconfigured(ConnectFailure),
     /// 该接入方式还没实现（relay / SSH）：不可重试。
-    Unsupported(String),
+    Unsupported(ConnectFailure),
 }
 
 impl ConnectError {
@@ -78,12 +79,24 @@ impl ConnectError {
     }
 
     pub fn message(&self) -> &str {
+        let failure = match self {
+            Self::Unreachable(failure)
+            | Self::Incompatible(failure)
+            | Self::Rejected(failure)
+            | Self::Misconfigured(failure)
+            | Self::Unsupported(failure) => failure,
+        };
+        &failure.detail
+    }
+
+    /// 结构化失败（供 diagnosis 模块消费）。
+    pub fn failure(&self) -> &ConnectFailure {
         match self {
-            Self::Unreachable(message)
-            | Self::Incompatible(message)
-            | Self::Rejected(message)
-            | Self::Misconfigured(message)
-            | Self::Unsupported(message) => message,
+            Self::Unreachable(failure)
+            | Self::Incompatible(failure)
+            | Self::Rejected(failure)
+            | Self::Misconfigured(failure)
+            | Self::Unsupported(failure) => failure,
         }
     }
 }
@@ -250,21 +263,21 @@ fn check_descriptor(
     expected_server_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
     if !protocol_compatible(descriptor.protocol_version) {
-        return Err(ConnectError::Incompatible(format!(
+        return Err(ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server {} 的协议版本 {} 不在客户端支持区间 {}..={}",
             descriptor.server_id,
             descriptor.protocol_version,
             SUPPORTED_PROTOCOL_MIN,
             PROTOCOL_VERSION
-        )));
+        ))));
     }
     if let Some(expected) = expected_server_id
         && expected != descriptor.server_id
     {
-        return Err(ConnectError::Incompatible(format!(
+        return Err(ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server 身份不匹配：期望 {expected}，地址上是 {}",
             descriptor.server_id
-        )));
+        ))));
     }
     Ok(descriptor)
 }
@@ -279,22 +292,22 @@ pub async fn fetch_descriptor(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
-        .map_err(|error| ConnectError::Unreachable(format!("创建 HTTP 客户端失败: {error}")))?;
+        .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, format!("创建 HTTP 客户端失败: {error}"))))?;
     let response = client
         .get(&url)
         .send()
         .await
-        .map_err(|error| ConnectError::Unreachable(format!("连接 {url} 失败: {error}")))?;
+        .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, format!("连接 {url} 失败: {error}"))))?;
     if !response.status().is_success() {
-        return Err(ConnectError::Incompatible(format!(
+        return Err(ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server 不兼容: {url} 返回 {}",
             response.status()
-        )));
+        ))));
     }
     let descriptor: ServerDescriptor = response.json().await.map_err(|error| {
-        ConnectError::Incompatible(format!(
+        ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server 不兼容: {url} 返回的不是 aacode-server 描述（{error}）"
-        ))
+        )))
     })?;
     check_descriptor(descriptor, expected_server_id)
 }
@@ -309,17 +322,17 @@ pub async fn fetch_descriptor(
     let response = gloo_net::http::Request::get(&url)
         .send()
         .await
-        .map_err(|error| ConnectError::Unreachable(format!("连接 {url} 失败: {error}")))?;
+        .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, format!("连接 {url} 失败: {error}"))))?;
     if !response.ok() {
-        return Err(ConnectError::Incompatible(format!(
+        return Err(ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server 不兼容: {url} 返回 {}",
             response.status()
-        )));
+        ))));
     }
     let descriptor: ServerDescriptor = response.json().await.map_err(|error| {
-        ConnectError::Incompatible(format!(
+        ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server 不兼容: {url} 返回的不是 aacode-server 描述（{error}）"
-        ))
+        )))
     })?;
     check_descriptor(descriptor, expected_server_id)
 }
@@ -383,7 +396,7 @@ async fn handshake(
     let url = format!("ws://{}/ws", host.trim_end_matches('/'));
     let (ws, _) = tokio_tungstenite::connect_async(&url)
         .await
-        .map_err(|error| ConnectError::Unreachable(format!("连接 {url} 失败: {error}")))?;
+        .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, format!("连接 {url} 失败: {error}"))))?;
     let (mut writer, mut reader) = ws.split();
 
     writer
@@ -396,7 +409,7 @@ async fn handshake(
             .into(),
         ))
         .await
-        .map_err(|error| ConnectError::Unreachable(error.to_string()))?;
+        .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, error.to_string())))?;
 
     // 等认证结果；其它帧先缓存，连接建立后按协议顺序回放。
     let mut pending = Vec::new();
@@ -404,10 +417,10 @@ async fn handshake(
         let frame = tokio::time::timeout(AUTH_TIMEOUT, reader.next())
             .await
             .map_err(|_| {
-                ConnectError::Unreachable("认证超时：server 没有回 AuthResult".to_owned())
+                ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, "认证超时：server 没有回 AuthResult".to_owned()))
             })?;
         let Some(Ok(Message::Text(text))) = frame else {
-            return Err(ConnectError::Unreachable("认证期间连接断开".into()));
+            return Err(ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, "认证期间连接断开".to_owned())));
         };
         let Some(frame) = ServerFrame::from_json(&text) else {
             continue;
@@ -477,7 +490,7 @@ async fn handshake(
 
     let url = format!("{}://{}/ws", ws_scheme(), host.trim_end_matches('/'));
     let mut socket = WebSocket::open(&url)
-        .map_err(|error| ConnectError::Unreachable(format!("连接 {url} 失败: {error}")))?;
+        .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, format!("连接 {url} 失败: {error}"))))?;
 
     socket
         .send(Message::Text(
@@ -488,7 +501,7 @@ async fn handshake(
             .to_json(),
         ))
         .await
-        .map_err(|error| ConnectError::Unreachable(error.to_string()))?;
+        .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, error.to_string())))?;
 
     // 等认证结果；其它帧先缓存，连接建立后按协议顺序回放。
     let mut pending = Vec::new();
@@ -502,13 +515,14 @@ async fn handshake(
         {
             Either::Left((frame, _)) => frame,
             Either::Right(_) => {
-                return Err(ConnectError::Unreachable(
+                return Err(ConnectError::Unreachable(ConnectFailure::new(
+                    FailureReason::Timeout,
                     "认证超时：server 没有回 AuthResult".to_owned(),
-                ));
+                )));
             }
         };
         let Some(Ok(Message::Text(text))) = frame else {
-            return Err(ConnectError::Unreachable("认证期间连接断开".into()));
+            return Err(ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, "认证期间连接断开".to_owned())));
         };
         let Some(frame) = ServerFrame::from_json(&text) else {
             continue;
@@ -573,13 +587,15 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
                 value: ResponseValue::Auth(result),
             } => {
                 if !result.ok {
-                    return Err(ConnectError::Rejected(
-                        result
-                            .reason
-                            .clone()
-                            .unwrap_or(AuthFailure::InvalidPairingCode)
-                            .message(),
-                    ));
+                    let failure = result
+                        .reason
+                        .clone()
+                        .unwrap_or(AuthFailure::InvalidPairingCode)
+                        .message();
+                    return Err(ConnectError::Rejected(ConnectFailure::new(
+                        FailureReason::Authentication,
+                        failure,
+                    )));
                 }
                 Ok(Some((
                     result.client_id.clone().unwrap_or_default(),
@@ -588,7 +604,7 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
             }
             ResponseResult::Ok { .. } => Ok(None),
             ResponseResult::Ack => Ok(None),
-            ResponseResult::Error(error) => Err(ConnectError::Rejected(error.message())),
+            ResponseResult::Error(error) => Err(ConnectError::Rejected(ConnectFailure::new(FailureReason::Authentication, error.message()))),
         },
     }
 }
@@ -596,7 +612,8 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
 #[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
-    use aacode_contracts::{AuthPolicy, ServerChannel, ThreadSetTitleRequest, ThreadTitleChanged};
+    use aacode_contracts::{
+    ConnectFailure, FailureReason,AuthPolicy, ServerChannel, ThreadSetTitleRequest, ThreadTitleChanged};
     use aacode_rpc::method::ThreadSetTitle;
 
     /// 只用来构造 [`RemoteConnection`]：一条假连接，命令从 `outgoing` 收、应答直接灌进等待者。
