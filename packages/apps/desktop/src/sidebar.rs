@@ -301,14 +301,16 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
         .into_element::<Message>(theme);
 
     // 横线紧贴 header 底部（Zed 的 border_b_1 零间距），间距放在横线下方。
-    let mut list = column![header, header_rule].spacing(0);
+    // header 固定，只有下面的线程列表滚动（线程多时不应把 header 顶出视口）。
+    let header_part = column![header, header_rule].spacing(0);
+    let mut content = column![].spacing(0);
 
     if groups.iter().all(|group| group.threads.is_empty()) {
         // Zed 线程侧栏与项目面板共用同一个 ProjectEmptyState 组件。
         // Clone Repository 尚无克隆能力，点击由宿主弹 toast 反馈。
         let open_project = Rc::clone(&on_message);
         let clone_repo = Rc::clone(&on_message);
-        list = list.push(
+        content = content.push(
             aa_ui_iced::ProjectEmptyState::new("Threads Sidebar")
                 .on_open_project(open_project(self::Message::OpenProject))
                 .on_clone_repo(clone_repo(self::Message::CloneRepository))
@@ -423,12 +425,17 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
                     })
                     .selected(selected)
                     .on_click(move || on_click(self::Message::OpenThread(id.clone())));
-            list = list.push(item.into_element());
+            content = content.push(item.into_element());
         }
     }
 
     // sidebar 占满窗口全高（含上面的 header），背景贯穿；靠主区一侧 1px 竖线。
     // Zed 用 `border_r_1`，iced Border 四面同宽，所以用 Divider 当兄弟节点。
+    let scrollable_content = iced::widget::scrollable(content)
+        .height(Length::Fill)
+        .width(Length::Fill);
+    let list = column![header_part, scrollable_content].spacing(0);
+
     let body = container(list)
         .width(Length::Fill)
         .height(Length::Fill)
