@@ -9,7 +9,10 @@ pub mod config_options;
 pub mod discovery;
 pub mod elicitation;
 pub mod entries;
+pub mod model;
 pub mod permission;
+pub mod probe;
+pub mod thread;
 
 // ACP schema 的对外门面：运行时与 server 需要直接命名这些类型，
 // 但不该各自直接依赖 agent-client-protocol。
@@ -33,13 +36,8 @@ pub use agent_client_protocol_schema::ProtocolVersion;
 pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2SessionNotification;
 
 pub use agent_info::{
-    AcpAgentCapabilitiesView, AcpProbeResult, AcpInitializeResponse,
-    AcpSessionCapabilitiesView, ActivityRunStatus, AgentDescriptor, AgentModelInfo,
-    NewSessionResponse, AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
-    ModelSelect,
-    ModelSelection,
-    DistributionPreference, ImportedThread, ImportSelection, ParentThread, ThreadRelation,
-    PendingRequestSummary, ThreadShell, ThreadStatus,
+    AgentDescriptor, AgentProviderInstance, AgentSource, AgentStatus, DiscoveredAgentSession,
+    DistributionPreference,
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,
@@ -51,4 +49,13 @@ pub use elicitation::{
     FieldKind as ElicitationFieldKind,
 };
 pub use entries::{AcpThread, ThreadEntry, ThreadState, ToolStatus, UsageCost, UsageInfo};
+pub use model::{AgentModelInfo, ModelSelect, ModelSelection};
 pub use permission::{PermissionDecision, PermissionOptionInfo, PermissionPrompt};
+pub use probe::{
+    AcpAgentCapabilitiesView, AcpInitializeResponse, AcpProbeResult, AcpSessionCapabilitiesView,
+    NewSessionResponse,
+};
+pub use thread::{
+    ActivityRunStatus, ImportSelection, ImportedThread, ParentThread, PendingRequestSummary,
+    ThreadRelation, ThreadShell, ThreadStatus,
+};
