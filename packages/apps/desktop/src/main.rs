@@ -23,6 +23,7 @@ mod settings_ui;
 mod sidebar;
 mod sidebar_header;
 mod theme;
+mod sync_indicator;
 mod thread_status;
 mod toast;
 mod notifications;

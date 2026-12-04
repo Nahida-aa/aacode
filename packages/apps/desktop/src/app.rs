@@ -18,6 +18,7 @@ use crate::right_sidebar::RightSidebar;
 use crate::threads::{self, Threads};
 use crate::settings::SettingsState;
 use crate::sidebar::ThreadSidebar;
+use crate::sync_indicator::DelayedIndicator;
 use crate::notifications::{self, NotificationState};
 
 use aacode_local_api::{ClientSettings, LocalApi, NativeLocalApi};
@@ -53,6 +54,8 @@ pub struct App {
     pub toast: ToastState,
     /// 右下角错误/警告通知（Zed `Workspace::notifications`）。
     pub notifications: NotificationState,
+    /// 同步状态指示器的防闪烁状态机（App 级调度，不写回 Threads）。
+    pub sync_indicator: DelayedIndicator,
 }
 
 impl Drop for App {
@@ -69,6 +72,10 @@ pub enum Message {
     Settings(settings_ui::Message),
     /// client settings 异步写盘完成（无 UI 动作，仅让 Task 有消息类型）。
     SettingsSaved,
+    /// 同步指示器 400ms 显示计时到点。
+    SyncIndicatorShow { epoch: u64 },
+    /// 同步指示器最小展示期到点。
+    SyncIndicatorHide { epoch: u64 },
     Projects(projects::Message),
     /// Pane（Agent 主区与右侧边栏之间的区域）。
     Pane(pane::Message),
@@ -334,6 +341,7 @@ impl App {
             projection,
             toast: ToastState::default(),
             notifications: NotificationState::default(),
+            sync_indicator: DelayedIndicator::default(),
         };
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
         let mut restore = Task::none();
@@ -387,6 +395,20 @@ impl App {
             }
             Message::FontsLoaded => Task::none(),
             Message::Tick => Task::none(),
+            Message::SyncIndicatorShow { epoch } => {
+                self.sync_indicator.on_show_timer(epoch, std::time::Instant::now());
+                // 最小展示期：400ms 后尝试隐藏（若期间没有新 pending）。
+                Task::perform(
+                    async {
+                        tokio::time::sleep(crate::sync_indicator::MIN_VISIBLE).await;
+                    },
+                    move |_| Message::SyncIndicatorHide { epoch },
+                )
+            }
+            Message::SyncIndicatorHide { epoch } => {
+                self.sync_indicator.on_hide_timer(epoch);
+                Task::none()
+            }
             Message::SystemThemeChanged(mode) => {
                 self.system_mode = mode;
                 if self.client_settings.theme.mode == "system"
@@ -397,9 +419,22 @@ impl App {
                 Task::none()
             }
         };
+        // 同步指示器：真相源派生值变化时启动 400ms 显示计时（防闪烁）。
+        // 放在 update 末尾统一检测，避免在每个写入点手动发消息。
+        let mut sync_task = Task::none();
+        let raw = self.derive_sync_phase();
+        if let Some((epoch, _)) = self.sync_indicator.on_raw_change(raw, std::time::Instant::now()) {
+            let show = Task::perform(
+                async {
+                    tokio::time::sleep(crate::sync_indicator::SHOW_DELAY).await;
+                },
+                move |_| Message::SyncIndicatorShow { epoch },
+            );
+            sync_task = show;
+        }
         // 面板共享字段集中同步（唯一写入点；纯派生在 view 时进行）。
         self.sync_panel_catalog();
-        task
+        Task::batch([task, sync_task])
     }
 
     /// 把 UI 的 config option 选择发给 server：从当前会话的 options 里按 category 找 config_id。
@@ -804,8 +839,8 @@ impl App {
     pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
         // Zed 的真实结构：MultiWorkspace 的 h_flex() = [sidebar(全高), workspace 列]。
         // 标题栏是 workspace 列的第一个 child，不横跨全宽。
-        // 同步阶段从真相源纯派生（对齐 ADR 0010：不物化到 panel 字段）。
-        let sync_phase = self.derive_sync_phase();
+        // 同步阶段用防闪烁后的展示值（真相源派生值在 update 末尾喂给状态机）。
+        let sync_phase = self.sync_indicator.displayed();
         let main_content = self
             .active_panel()
             .view(
