@@ -19,7 +19,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use acp_types::{
-    AcpInitializeResponse, AgentConnectionStatus, ConfigOption, ConfigOptionChoice,
+    AcpInitializeResponse, ConfigOption, ConfigOptionChoice,
     PermissionDecision, PermissionPrompt, config_options_from_v2,
 };
 
@@ -131,20 +131,6 @@ pub enum AgentConnectionEntry {
     Error { reason: String },
 }
 
-impl AgentConnectionEntry {
-    /// 投影为三态：Error 与「进程已退出」都回到 Disconnected（Zed 同款）。
-    /// 失败详情由服务端 supervisor 保留，通过 diagnosis 呈现，不塞进投影层。
-    pub fn status(&self) -> AgentConnectionStatus {
-        match self {
-            Self::Connecting => AgentConnectionStatus::Connecting,
-            Self::Connected(connected) if !connected.is_closed() => {
-                AgentConnectionStatus::Connected
-            }
-            Self::Connected(_) | Self::Error { .. } => AgentConnectionStatus::Disconnected,
-        }
-    }
-}
-
 /// 建立连接的方式：生产是 spawn 子进程；测试注入进程内 `Channel`。
 pub type Connector =
     Arc<dyn Fn(ConnectionRequest) -> BoxFuture<'static, Result<Arc<ConnectedAgent>, String>> + Send + Sync>;
@@ -224,18 +210,15 @@ impl AgentConnectionStore {
         }
     }
 
-    /// 连接当前状态；没有条目 = Disconnected。
-    ///
-    /// 不等连接锁：`connection_for` 在持锁期间 spawn + initialize，锁被占着就说明
-    /// 正在连接，直接报 `Connecting`——否则列表面板会被初始化卡住。
-    pub fn status(&self, agent: &str) -> AgentConnectionStatus {
+    /// agent 是否已连上（省略中间态投影——连接状态由 ThreadStatus / 诊断表达）。
+    pub fn is_connected(&self, agent: &str) -> bool {
         let slot = { self.entries.lock().expect("连接表锁被污染").get(agent).cloned() };
         let Some(slot) = slot else {
-            return AgentConnectionStatus::Disconnected;
+            return false;
         };
         match slot.entry.try_lock() {
-            Ok(entry) => entry.status(),
-            Err(_) => AgentConnectionStatus::Connecting,
+            Ok(entry) => matches!(&*entry, AgentConnectionEntry::Connected(connected) if !connected.is_closed()),
+            _ => false,
         }
     }
 

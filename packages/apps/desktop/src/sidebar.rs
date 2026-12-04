@@ -505,9 +505,9 @@ mod tests {
             updated_at: None,
             status: acp_types::ThreadStatus::Ready,
             status_started_at: None,
+            activity_run_status: None,
             pending_request: None,
             archived: false,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }
     }

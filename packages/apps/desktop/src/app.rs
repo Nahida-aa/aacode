@@ -1148,8 +1148,8 @@ mod tests {
             status: acp_types::ThreadStatus::default(),
             status_started_at: None,
            pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
+            activity_run_status: None,
         };
         app.sessions.server_sessions = vec![
             thread("old", "2027-01-01T00:00:00Z"),
@@ -1363,8 +1363,8 @@ mod tests {
                     status: acp_types::ThreadStatus::default(),
             status_started_at: None,
            pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                     parent: None,
+                    activity_run_status: None,
                 },
             }),
         ))));
@@ -1572,8 +1572,8 @@ mod tests {
             status: acp_types::ThreadStatus::default(),
             status_started_at: None,
            pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
+            activity_run_status: None,
         };
         app.projects.list = vec![project("p1", &alpha), project("p2", &beta)];
         app.sessions.server_sessions = vec![
@@ -2070,8 +2070,8 @@ mod tests {
             status: acp_types::ThreadStatus::default(),
             status_started_at: None,
            pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
+            activity_run_status: None,
         }];
         let _ = app.update(Message::ThreadPanel(acp_ui::Message::SelectModel {
             agent: Some("other".into()),
@@ -2116,8 +2116,8 @@ mod tests {
                     status: acp_types::ThreadStatus::default(),
             status_started_at: None,
            pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
                     parent: None,
+                    activity_run_status: None,
                 },
             }),
         ))));
@@ -2160,8 +2160,8 @@ mod tests {
             status: acp_types::ThreadStatus::default(),
             status_started_at: None,
            pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
+            activity_run_status: None,
         }];
         let _ = app.update(Message::ThreadPanel(acp_ui::Message::SelectModel {
             agent: Some("fake".into()),
@@ -2204,7 +2204,7 @@ mod tests {
             status_started_at: None,
            pending_request: None,
             archived: false,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            activity_run_status: None,
             parent: None,
         }
     }

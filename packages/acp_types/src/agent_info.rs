@@ -168,22 +168,6 @@ pub struct DiscoveredAgentSession {
     pub session: DiscoveredSession,
 }
 
-/// 与 agent 进程的连接状态（对应 Zed 的 `AgentConnectionStatus`）。
-///
-/// 和「与 server 的连接」无关：server 连接断了不代表 agent 断开，反之亦然。
-/// 这是线程维度的连接事实，客户端直接消费（列表上的「连接中 / 已连 / 未连」）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentConnectionStatus {
-    /// 没有连接：还没打开过（正常初始态，不显示离线标记）。
-    #[default]
-    Disconnected,
-    /// 正在 spawn / initialize（握手还没完成）。
-    Connecting,
-    /// 已连接，agent 会话可用。
-    Connected,
-}
-
 /// 线程与父线程的关系。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -250,6 +234,22 @@ pub enum ThreadStatus {
     Ready,
 }
 
+/// 当前活动 run 的状态（对齐 t3code `activityRunStatus`：只含 4 个活跃阶段）。
+/// 与 `ThreadStatus`（最近一次 run 的最终结果）正交：
+/// 一个线程可以有多个 run，activity 表示"现在有没有在跑、跑到哪一步了"。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityRunStatus {
+    /// 准备工作区 / 环境（对应 workspace preparation）。
+    Preparing,
+    /// 已开始、正在初始化 provider session。
+    Starting,
+    /// agent 正在执行（prompt 已发出）。
+    Running,
+    /// 等待用户输入 / 工具批准。
+    Waiting,
+}
+
 /// 会话摘要：client 列会话/切换会话用的元信息。
 /// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -266,9 +266,12 @@ pub struct ThreadMeta {
     /// agent 报告的最近活跃时间（RFC3339），用于 Zed 式相对时间显示。
     pub updated_at: Option<String>,
     pub archived: bool,
-    /// 线程工作态（服务端根据 ACP 事件维护并下发）。
+    /// 线程工作态（最近一次 run 的最终结果，服务端根据 ACP 事件维护并下发）。
     #[serde(default)]
     pub status: ThreadStatus,
+    /// 当前活动 run 的状态（对齐 t3code `activityRunStatus`；无活动 run 时为 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_run_status: Option<ActivityRunStatus>,
     /// 当前工作态的开始时间（unix 秒，server 下发；客户端据此算持续时间）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_started_at: Option<String>,
@@ -276,8 +279,6 @@ pub struct ThreadMeta {
     /// 与 status 正交：一个 run 可以还在 running，同时等待用户回答。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_request: Option<PendingRequestSummary>,
-    /// 该线程与 agent 进程的连接状态（服务端维护，客户端只读）。
-    pub agent_connection: AgentConnectionStatus,
     /// 父线程（fork / handoff 的来源）；独立新建的线程为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentThread>,

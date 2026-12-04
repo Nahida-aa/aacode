@@ -34,21 +34,19 @@ pub enum ThreadStatus {
     Ready,
 }
 
-/// 侧边栏显示状态：pending 请求优先于 run 状态（对齐 t3code
-/// `resolveSidebarThreadStatus`）。同 run 可同时 running + 等待用户（异步问题）。
+/// 侧边栏显示状态：pending 请求优先，其次活动 run 状态，最后回退到最新 run 结果。
+/// 对齐 t3code `models.ts:292` 的 `activityRunStatus ?? status` 投影规则。
 pub fn sidebar_status(meta: &acp_types::ThreadMeta) -> ThreadStatus {
-    // t3code 优先级：连接中 > pending 请求 > run 状态。
-    // aacode 的 Disconnected 包含「还没打开过」这一正常态（见 agent_info.rs:178），
-    // 不等于 t3code 的 offline，因此不折叠进 status；Connected/Disconnected
-    // 都不显示连接标记（与 t3code「已连无标记」一致）。
-    match meta.agent_connection {
-        acp_types::AgentConnectionStatus::Connecting => return ThreadStatus::Connecting,
-        _ => {}
-    }
     match meta.pending_request.as_ref().map(|request| request.kind.as_str()) {
         Some("approval") => ThreadStatus::Approval,
         Some("input") => ThreadStatus::Input,
-        _ => ThreadStatus::from(meta.status),
+        _ => match meta.activity_run_status {
+            Some(acp_types::ActivityRunStatus::Preparing) => ThreadStatus::Preparing,
+            Some(acp_types::ActivityRunStatus::Starting) => ThreadStatus::Working,
+            Some(acp_types::ActivityRunStatus::Running) => ThreadStatus::Working,
+            Some(acp_types::ActivityRunStatus::Waiting) => ThreadStatus::Waiting,
+            None => ThreadStatus::from(meta.status),
+        },
     }
 }
 
@@ -234,32 +232,6 @@ pub fn format_duration_since(since: SystemTime) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn sidebar_status_distinguishes_failed_from_never_connected() {
-        let mut meta = acp_types::ThreadMeta {
-            thread_id: "s1".into(),
-            project_id: "p".into(),
-            session_id: None,
-            agent_id: "fake".into(),
-            cwd: "/tmp".into(),
-            title: None,
-            updated_at: None,
-            status: acp_types::ThreadStatus::Working,
-            status_started_at: None,
-            pending_request: None,
-            archived: false,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
-            parent: None,
-        };
-        // 从未打开过：不影响 run 状态，不显示离线标记。
-        assert_eq!(sidebar_status(&meta), ThreadStatus::Working);
-        // 连接中：折叠为 Connecting。
-        meta.agent_connection = acp_types::AgentConnectionStatus::Connecting;
-        assert_eq!(sidebar_status(&meta), ThreadStatus::Connecting);
-        // 已连：不显示连接标记，回到 run 状态。
-        meta.agent_connection = acp_types::AgentConnectionStatus::Connected;
-        assert_eq!(sidebar_status(&meta), ThreadStatus::Working);
-    }
 
     #[test]
     fn connection_status_folds_into_top_status() {
@@ -280,6 +252,40 @@ mod tests {
         assert!(ThreadStatus::Waiting.shows_duration());
         assert!(ThreadStatus::Preparing.shows_duration());
         assert!(!ThreadStatus::Connecting.shows_duration());
+    }
+
+    #[test]
+    fn sidebar_status_uses_activity_run_status_then_falls_back() {
+        let mut meta = acp_types::ThreadMeta {
+            thread_id: "s1".into(),
+            project_id: "p".into(),
+            session_id: None,
+            agent_id: "fake".into(),
+            cwd: "/tmp".into(),
+            title: None,
+            updated_at: None,
+            status: acp_types::ThreadStatus::Ready,
+            status_started_at: None,
+            pending_request: None,
+            archived: false,
+            activity_run_status: None,
+            parent: None,
+        };
+        // 无活动 run：回退到 status（t3code `activityRunStatus ?? status`）。
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Ready);
+        // 有活动 run：优先用它，即使 latest status 是 Ready。
+        meta.activity_run_status = Some(acp_types::ActivityRunStatus::Preparing);
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Preparing);
+        meta.activity_run_status = Some(acp_types::ActivityRunStatus::Running);
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Working);
+        // pending 仍优先于活动状态。
+        meta.pending_request = Some(acp_types::PendingRequestSummary {
+            id: "s1:approval".into(),
+            kind: "approval".into(),
+            blocking: true,
+            created_at: "0".into(),
+        });
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Approval);
     }
 
     #[test]
@@ -347,9 +353,9 @@ mod tests {
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: None,
+            activity_run_status: None,
             pending_request: None,
             archived: false,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         };
         // run 在跑且无 pending → Working

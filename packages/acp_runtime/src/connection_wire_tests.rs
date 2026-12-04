@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::connection::*;
-use acp_types::AgentConnectionStatus;
 use agent_client_protocol::v1::schema as v1;
 use agent_client_protocol::v2::schema as v2;
 use std::sync::{Arc, Mutex};
@@ -232,7 +231,7 @@ async fn store_reuses_connection_for_the_same_agent() {
     let second = store.connection_for(&request()).await.expect("连接成功");
     assert!(Arc::ptr_eq(&first, &second), "同一 agent 必须复用连接");
     assert_eq!(opened.load(Ordering::SeqCst), 1);
-    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
+    assert!(store.is_connected("fake"));
 }
 
 #[tokio::test]
@@ -269,9 +268,9 @@ async fn store_error_is_removed_so_next_request_reconnects() {
     assert!(store.connection_for(&request()).await.is_err());
     // 错误不占键：条目被移除，状态回到 Disconnected（从未建立过连接），
     // 下一次请求可以重连。Failed 只用于「曾连上后断开」的场景。
-    assert_eq!(store.status("fake"), AgentConnectionStatus::Disconnected);
+    assert!(!store.is_connected("fake"));
     assert!(store.connection_for(&request()).await.is_ok());
-    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
+    assert!(store.is_connected("fake"));
 }
 
 #[tokio::test]
@@ -279,13 +278,13 @@ async fn closed_connection_reports_disconnected_and_reconnects() {
     let opened = Arc::new(AtomicUsize::new(0));
     let store = in_memory_store(Arc::clone(&opened));
     let first = store.connection_for(&request()).await.expect("连接成功");
-    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
+    assert!(store.is_connected("fake"));
 
     // 模拟 agent 进程退出：连接驱动结束，投影回到 Disconnected。
     first.shutdown();
     let mut disconnected = false;
     for _ in 0..100 {
-        if store.status("fake") == AgentConnectionStatus::Disconnected {
+        if !store.is_connected("fake") {
             disconnected = true;
             break;
         }
@@ -297,7 +296,7 @@ async fn closed_connection_reports_disconnected_and_reconnects() {
     let second = store.connection_for(&request()).await.expect("重新连接成功");
     assert!(!Arc::ptr_eq(&first, &second));
     assert_eq!(opened.load(Ordering::SeqCst), 2);
-    assert_eq!(store.status("fake"), AgentConnectionStatus::Connected);
+    assert!(store.is_connected("fake"));
 }
 
 /// 连接断开时正在跑的会话要自己退出：连接对象可能还被连接表强持有，

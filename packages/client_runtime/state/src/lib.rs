@@ -206,7 +206,6 @@ impl ClientState {
             .iter_mut()
             .chain(snapshot.archived_threads.iter_mut())
         {
-            thread.agent_connection = acp_types::AgentConnectionStatus::Disconnected;
         }
         self.shell.restore(snapshot);
     }
@@ -313,8 +312,8 @@ mod tests {
             archived: false,
             status: acp_types::ThreadStatus::default(),
             status_started_at: None,
+            activity_run_status: None,
            pending_request: None,
-            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
             parent: None,
         }
     }

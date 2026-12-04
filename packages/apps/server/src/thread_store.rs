@@ -35,7 +35,7 @@ use acp_runtime::{
     SessionInput, SessionRequest, elicitation_channels, permission_channels,
 };
 use acp_types::{
-    AcpThread, AgentConnectionStatus, ConfigOption, ConfigOptionChoice, ConfigOptionKind,
+    ActivityRunStatus, AcpThread, ConfigOption, ConfigOptionChoice, ConfigOptionKind,
     ConfigOptionValueChoice, ElicitationDecision, ParentThread, PermissionDecision, ThreadEntry,
     ThreadRelation, ThreadMeta,
 };
@@ -241,9 +241,9 @@ impl ThreadStore {
                     updated_at: item.updated_at,
                     status: acp_types::ThreadStatus::default(),
                     status_started_at: None,
+                    activity_run_status: None,
                    pending_request: None,
                     archived: item.archived,
-                    agent_connection: AgentConnectionStatus::Disconnected,
                     parent: item.parent,
                 },
             );
@@ -314,7 +314,6 @@ impl ThreadStore {
             .cloned()
             .collect();
         for summary in &mut summaries {
-            summary.agent_connection = self.connections.status(&summary.agent_id);
         }
         // 活跃在前，归档在后；同组按内部 id 排，列表稳定。
         summaries.sort_by(|a, b| {
@@ -398,6 +397,24 @@ impl ThreadStore {
             ThreadEvent::ThreadEnded { .. } => Some(None), // 结束即清 pending
             _ => None,
         };
+        // 活动 run 状态（对齐 t3code activityRunStatus：只含活跃阶段；
+        // run 结束 / 空闲时清空，让客户端回退到 status）。
+        let next_activity: Option<Option<ActivityRunStatus>> = match &event {
+            ThreadEvent::ThreadEnded { .. } => Some(None),
+            ThreadEvent::Entries { entries } => {
+                let mut activity = None;
+                for entry in entries {
+                    if let acp_types::ThreadEntry::State(acp_types::ThreadState::Running) = entry {
+                        activity = Some(ActivityRunStatus::Running);
+                    }
+                    if let acp_types::ThreadEntry::State(acp_types::ThreadState::Idle { .. }) = entry {
+                        activity = None;
+                    }
+                }
+                Some(activity)
+            }
+            _ => None,
+        };
         let mut updated_meta = None;
         {
             let mut meta_guard = self.meta.lock().expect("meta 锁被污染");
@@ -410,6 +427,10 @@ impl ThreadStore {
                 }
                 if let Some(pending) = next_pending {
                     meta.pending_request = pending;
+                    changed = true;
+                }
+                if let Some(activity) = next_activity {
+                    meta.activity_run_status = activity;
                     changed = true;
                 }
                 if changed {
@@ -444,7 +465,6 @@ impl ThreadStore {
 
     pub fn summary(&self, id: &str) -> Option<ThreadMeta> {
         let mut summary = self.meta.lock().expect("meta 锁被污染").get(id).cloned()?;
-        summary.agent_connection = self.connections.status(&summary.agent_id);
         Some(summary)
     }
 
@@ -458,6 +478,16 @@ impl ThreadStore {
         self.hub.publish_shell(ShellStreamItem::from_event(sequence, event));
     }
 
+    /// 写入当前活动 run 状态并广播（对齐 t3code activityRunStatus）。
+    fn set_activity_run_status(&self, id: &str, status: Option<ActivityRunStatus>) {
+        {
+            let mut meta = self.meta.lock().expect("meta 锁被污染");
+            let Some(thread) = meta.get_mut(id) else { return };
+            thread.activity_run_status = status;
+        }
+        self.publish_shell_update(id);
+    }
+
     fn publish_shell_update(&self, id: &str) {
         if let Some(thread) = self.summary(id) {
             self.publish_shell_thread(thread);
@@ -466,13 +496,11 @@ impl ThreadStore {
 
     /// 同一 agent 的线程状态一起变（连接是共享的）：逐个推新版线程壳。
     fn publish_shell_update_for_agent(&self, agent: &str) {
-        let status = self.connections.status(agent);
         let threads: Vec<ThreadMeta> = {
             let meta = self.meta.lock().expect("meta 锁被污染");
             meta.values().filter(|summary| summary.agent_id == agent).cloned().collect()
         };
         for mut thread in threads {
-            thread.agent_connection = status;
             self.publish_shell_thread(thread);
         }
     }
@@ -503,9 +531,9 @@ impl ThreadStore {
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: Some(unix_seconds_now()),
+            activity_run_status: None,
            pending_request: None,
             archived: false,
-            agent_connection: AgentConnectionStatus::Disconnected,
             parent: None,
         });
         if let Some(model) = model {
@@ -539,9 +567,9 @@ impl ThreadStore {
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: Some(unix_seconds_now()),
+            activity_run_status: None,
            pending_request: None,
             archived: false,
-            agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
                 thread_id: parent.thread_id.clone(),
                 relation: ThreadRelation::Fork,
@@ -579,9 +607,9 @@ impl ThreadStore {
             updated_at: None,
             status: acp_types::ThreadStatus::Working,
             status_started_at: Some(unix_seconds_now()),
+            activity_run_status: None,
            pending_request: None,
             archived: false,
-            agent_connection: AgentConnectionStatus::Disconnected,
             parent: Some(ParentThread {
                 thread_id: parent.thread_id,
                 relation: ThreadRelation::Handoff,
@@ -643,10 +671,10 @@ impl ThreadStore {
             updated_at,
             status: acp_types::ThreadStatus::Ready,
             status_started_at: None,
+            activity_run_status: None,
            pending_request: None,
             // 导入的会话直接进活跃列表：用户是主动把它们拉进来的，藏进归档看不见。
             archived: false,
-            agent_connection: AgentConnectionStatus::Disconnected,
             parent: None,
         });
         self.persist_or_warn();
@@ -696,13 +724,9 @@ impl ThreadStore {
             }
         };
 
-        // 连接期间状态是 Connecting：进程还没起来时先把这一版推出去，
-        // 客户端的状态点立刻变化（agent 已连着就只是开新会话，不发 Connecting）。
-        if self.connections.status(&agent) != AgentConnectionStatus::Connected {
-            let mut connecting = summary.clone();
-            connecting.agent_connection = AgentConnectionStatus::Connecting;
-            self.publish_shell_thread(connecting);
-        }
+        // 活动 run 开始：连接 agent / 初始化期间是 Preparing（对齐 t3code
+        // activityRunStatus=preparing）。已连着也要写——新 session 仍要走准备阶段。
+        self.set_activity_run_status(id, Some(ActivityRunStatus::Preparing));
 
         let connected = match self
             .connections
@@ -737,6 +761,8 @@ impl ThreadStore {
             }
         };
         let Session { handle, events } = session;
+        // session 已建立，进入 Starting（run 即将开始执行）。
+        self.set_activity_run_status(id, Some(ActivityRunStatus::Starting));
 
         // agent 侧 session id 是重连 / fork 的钥匙，随元数据落盘。
         {
@@ -1119,8 +1145,6 @@ mod tests {
         let first_summary = store.summary(&first).expect("元信息");
         let second_summary = store.summary(&second).expect("元信息");
         assert_ne!(first_summary.session_id, second_summary.session_id);
-        assert_eq!(first_summary.agent_connection, AgentConnectionStatus::Connected);
-        assert_eq!(second_summary.agent_connection, AgentConnectionStatus::Connected);
     }
 
     /// 删线程只关它自己的会话，进程留在池里给别的线程继续用。
@@ -1142,10 +1166,6 @@ mod tests {
         store.remove(&first).await;
 
         assert!(store.summary(&first).is_none(), "元数据要一起删掉");
-        assert_eq!(
-            store.summary(&second).expect("元信息").agent_connection,
-            AgentConnectionStatus::Connected,
-        );
         assert_eq!(opened.load(Ordering::SeqCst), 1, "进程要留在连接池里");
     }
 

@@ -866,17 +866,15 @@ fn print_threads(sessions: Vec<&ThreadShell>) {
     if !active.is_empty() {
         eprintln!("活跃会话 ({}):", active.len());
         for item in &active {
-            eprintln!("  {} — {} ({}) {} [{}]", item.thread_id,
-                item.title.as_deref().unwrap_or("(无标题)"), item.agent_id, item.cwd,
-                connection_label(item.agent_connection));
+            eprintln!("  {} — {} ({}) {}", item.thread_id,
+                item.title.as_deref().unwrap_or("(无标题)"), item.agent_id, item.cwd);
         }
     }
     if !archived.is_empty() {
         eprintln!("归档会话 ({}):", archived.len());
         for item in archived.iter().take(20) {
-            eprintln!("  {} — {} ({}) {} [{}]", item.thread_id,
-                item.title.as_deref().unwrap_or("(无标题)"), item.agent_id, item.cwd,
-                connection_label(item.agent_connection));
+            eprintln!("  {} — {} ({}) {}", item.thread_id,
+                item.title.as_deref().unwrap_or("(无标题)"), item.agent_id, item.cwd);
         }
         if archived.len() > 20 {
             eprintln!("  ... 还有 {} 个（/archive 看全部）", archived.len() - 20);
@@ -885,13 +883,6 @@ fn print_threads(sessions: Vec<&ThreadShell>) {
 }
 
 /// 与 agent 进程的连接状态（与「活动状态」无关）。
-fn connection_label(status: acp_types::AgentConnectionStatus) -> &'static str {
-    match status {
-        acp_types::AgentConnectionStatus::Connected => "已连",
-        acp_types::AgentConnectionStatus::Connecting => "连接中",
-        acp_types::AgentConnectionStatus::Disconnected => "未连",
-    }
-}
 
 fn print_projects(projects: &[Project]) {
     if projects.is_empty() {
