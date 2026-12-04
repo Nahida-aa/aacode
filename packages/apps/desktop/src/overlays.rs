@@ -8,7 +8,7 @@ use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
     ButtonLike, ContextMenu, ContextMenuEntry, Icon, IconSize, PopoverAnchor, PopoverMenuBase,
 };
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
 use crate::app::{App, Message as AppMessage};
@@ -803,7 +803,7 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
                 .boxed(),
         );
     }
-    let left = container(iced::widget::scrollable(tabs).height(260.))
+    let left = container(aa_ui_iced::AutohideScrollable::new(tabs.boxed()).height(iced::Length::Fixed(260.0)))
         .width(Length::Fixed(150.0))
         .height(Length::Fixed(260.0));
 
@@ -856,7 +856,7 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
             );
         }
     }
-    let list = iced::widget::scrollable(rows).height(216.);
+    let list = aa_ui_iced::AutohideScrollable::new(rows.boxed()).height(iced::Length::Fixed(216.0));
 
     // 底栏：导入当前 provider 的全部会话（`session_ids` 为空 = 全部）。
     let can_import = !loading && !sessions.is_empty();
