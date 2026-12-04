@@ -19,14 +19,14 @@ use workspace::{Sidebar, SidebarSide};
 use crate::thread_status::{self, ThreadStatus};
 
 /// 侧边栏一行线程的 UI 投影（对齐 t3code `EnvironmentThreadShell` = ThreadShell + runtime）。
-/// 保留完整 `ThreadMeta`（草稿为 None），只额外挂 UI 派生的环境/展示信息。
+/// 保留完整 `ThreadShell`（草稿为 None），只额外挂 UI 派生的环境/展示信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadMetaView {
+pub struct ThreadShellView {
     /// 环境归属（对齐 t3code `EnvironmentThreadShell.environmentId`）。
     /// aacode 单环境，值来自当前连接的 server_id；未连接时为空串。
     pub environment_id: String,
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
-    pub metadata: acp_types::ThreadMeta,
+    pub metadata: acp_types::ThreadShell,
     /// 草稿线程的未发送消息文本（与 metadata.title 正交：title 是线程名，
     /// draft_text 是输入框内容；草稿标题由它动态派生，对齐 Zed `display_label_for_draft`）。
     pub draft_text: Option<String>,
@@ -37,7 +37,7 @@ pub struct ThreadMetaView {
     pub server_machine: Option<String>,
 }
 
-impl ThreadMetaView {
+impl ThreadShellView {
     /// 标题只有一份数据源：metadata.title（对齐 t3code）。
     /// 草稿线程的 title 在构造 view 时由消息草稿派生后写入 metadata。
     /// 是否有未发送的消息草稿（对齐 t3code `hasUnsentDraft`）：
@@ -64,7 +64,7 @@ pub struct ProjectGroupInfo {
     pub title: String,
     /// server 探测到的项目 favicon 路径（缺失时渲染 Folder 图标）。
     pub favicon_data: Option<String>,
-    pub threads: Vec<ThreadMetaView>,
+    pub threads: Vec<ThreadShellView>,
     /// 当前选中的项目：标题用主文字色，否则用 muted（与 Zed 一致）。
     pub active: bool,
 }
@@ -494,8 +494,8 @@ pub const THREADS_LIST_MAX_WIDTH: f32 = 800.0;
 mod tests {
     use super::*;
 
-    fn test_metadata(id: &str) -> acp_types::ThreadMeta {
-        acp_types::ThreadMeta {
+    fn test_metadata(id: &str) -> acp_types::ThreadShell {
+        acp_types::ThreadShell {
             thread_id: id.into(),
             project_id: "p".into(),
             session_id: Some(acp_types::V2SessionId::new("s")),
@@ -512,8 +512,8 @@ mod tests {
         }
     }
 
-    fn test_view(id: &str, title: &str) -> ThreadMetaView {
-        ThreadMetaView {
+    fn test_view(id: &str, title: &str) -> ThreadShellView {
+        ThreadShellView {
             environment_id: String::new(),
             metadata: test_metadata(id),
             draft_text: Some(title.into()),

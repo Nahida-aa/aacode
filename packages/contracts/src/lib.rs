@@ -5,8 +5,8 @@ use acp_types::{
     AcpProbeResult, AgentDescriptor, AgentProviderInstance, ConfigOption,
     ConfigOptionChoice, DiscoveredAgentSession, ElicitationDecision, ElicitationPrompt,
     ImportedThread, ImportSelection, PermissionDecision, PermissionPrompt, ThreadEntry,
-    ThreadMeta,
 };
+pub use acp_types::ThreadShell;
 use serde::{Deserialize, Serialize};
 
 /// 项目所在 git 仓库的摘要（server 用 `aacode_worktree` 探测，随 `Project` 下发）。
@@ -497,7 +497,7 @@ pub struct AuthResult {
 /// 某个 agent 的默认模型（用户设置，不是 ACP 协议事实）。
 ///
 /// 名字对齐 t3code 的 `ModelSelection.instanceId`： ours 叫 `agent_id`，
-/// 与 `ThreadMeta.agent` 保持一致。注意：这里的「agent」对我们应用来说
+/// 与 `ThreadShell.agent` 保持一致。注意：这里的「agent」对我们应用来说
 /// 就是 **provider 实例**（一个配置好的 ACP provider：command/args/env），
 /// 而不是 ACP 协议里的 agent 类型/driver（t3code 的 `ProviderDriverKind`）。
 ///
@@ -505,7 +505,7 @@ pub struct AuthResult {
 /// 持久 model 字段的初值应用（见 `thread_store` 的 `apply_wanted_model`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelSelection {
-    /// provider 实例 id（对外仍叫 agent_id，与 `ThreadMeta.agent` 一致）。
+    /// provider 实例 id（对外仍叫 agent_id，与 `ThreadShell.agent` 一致）。
     pub agent_id: String,
     /// 模型 id（即 ACP `session/set_config_option` 的 value）。
     pub model: String,
@@ -517,7 +517,7 @@ pub struct ModelSelection {
 /// 一个收藏的模型（用户设置，不是 ACP 协议事实）。
 ///
 /// 对齐 t3code `ServerSettings.favorites`（`{provider, model}`），这里用
-/// `agent`：与 [`ModelSelection`] / `ThreadMeta.agent` 一致。收藏只影响
+/// `agent`：与 [`ModelSelection`] / `ThreadShell.agent` 一致。收藏只影响
 /// 模型选择器的展示（收藏分栏、行尾星标），不参与协议协商。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteModel {
@@ -586,7 +586,6 @@ impl ThreadLocation {
 }
 
 /// 线程壳：列表 / 侧边栏需要的元数据。条目不属于壳，走线程流。
-pub type ThreadShell = ThreadMeta;
 
 /// 壳快照：一次壳订阅的起点，`snapshot_sequence` 是它对应的序号。
 ///
@@ -1055,7 +1054,7 @@ impl ServerFrame {
 /// v6：server 配置增加用户设置子集（`ServerConfig.settings` / `settings_updated`），
 /// 用来下发按 agent 的默认模型。只加字段与一种事件，旧客户端解新 Snapshot 不受影响。
 /// v7：新增 `ThreadContinue`（跨 agent 用 handoff 新建线程）与
-/// `ThreadMeta.parent`（fork / handoff 的来源）。只加方法、字段与可选值。
+/// `ThreadShell.parent`（fork / handoff 的来源）。只加方法、字段与可选值。
 /// v8：server 设置增加 `favorites`，并新增 `FavoriteModelsSet` 写回收藏
 /// （`settings_updated` 通道早就存在，这次才有了运行时发送方）。
 /// v9：新增通用 `SettingsGet` / `SettingsSet`，按顶层键读写 server 设置；

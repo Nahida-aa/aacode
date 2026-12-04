@@ -188,22 +188,22 @@ pub struct ParentThread {
     pub relation: ThreadRelation,
 }
 
-impl ThreadMeta {
+impl ThreadShell {
     /// 是否为「草稿线程」（还没连上 agent session 的新线程，`session_id == None`）。
     ///
     /// 注意与「消息草稿」区分，两者是正交概念：
-    /// - 草稿线程：线程级属性（session_id 为空），由 ThreadMeta 表达；
+    /// - 草稿线程：线程级属性（session_id 为空），由 ThreadShell 表达；
     /// - 消息草稿：用户输入框里还没发送的文本，属于 ThreadPanel，任何线程都可能有。
     ///   草稿线程可以没有输入，真实线程也可以有未发送的消息草稿。
     ///
-    /// 对齐 Zed `ThreadMeta::is_draft()`；用 `is_draft_thread` 命名避免混淆。
+    /// 对齐 Zed `ThreadShell::is_draft()`；用 `is_draft_thread` 命名避免混淆。
     pub fn is_draft_thread(&self) -> bool {
         self.session_id.is_none()
     }
 }
 
 /// 线程待处理请求的摘要（对齐 t3code `PendingRuntimeRequestSummary`）。
-/// 只放展示/路由需要的元数据；完整 prompt 走 ThreadEvent，不下发到 ThreadMeta。
+/// 只放展示/路由需要的元数据；完整 prompt 走 ThreadEvent，不下发到 ThreadShell。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PendingRequestSummary {
     /// 请求 id（决策路由用）。
@@ -218,7 +218,7 @@ pub struct PendingRequestSummary {
 }
 
 /// 线程工作态（对齐 t3code `SidebarThreadStatus` / Zed 线程状态）。
-/// 由 server 根据 ACP 事件维护并随 `ThreadMeta` 下发，客户端只渲染。
+/// 由 server 根据 ACP 事件维护并随 `ThreadShell` 下发，客户端只渲染。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadStatus {
@@ -253,7 +253,7 @@ pub enum ActivityRunStatus {
 /// 会话摘要：client 列会话/切换会话用的元信息。
 /// 导入的会话 `archived = true`（对齐 Zed），与当前活跃会话分开呈现。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ThreadMeta {
+pub struct ThreadShell {
     pub thread_id: String,
     /// 所属项目（命名后的工作目录）。每个线程必有项目（导入/空窗口人为构造除外）。
     pub project_id: String,

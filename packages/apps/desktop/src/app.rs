@@ -974,7 +974,7 @@ mod tests {
     /// 测试用壳快照：项目 / 线程一次给全（agent 列表不在壳里）。
     fn shell_snapshot(
         projects: Vec<aacode_contracts::Project>,
-        threads: Vec<acp_types::ThreadMeta>,
+        threads: Vec<acp_types::ThreadShell>,
     ) -> crate::server_client::Event {
         shell_item(aacode_contracts::ShellStreamItem::Snapshot {
             snapshot: aacode_contracts::ShellSnapshot {
@@ -1136,7 +1136,7 @@ mod tests {
         let project = crate::overlays::test_project("p1", "tmp-project", None);
         app.projects.recent = vec![project.clone()];
         // 壳里的会话按 agent 报告的最近活跃时间排序（这里直接放两条）。
-        let thread = |id: &str, updated_at: &str| acp_types::ThreadMeta {
+        let thread = |id: &str, updated_at: &str| acp_types::ThreadShell {
             thread_id: id.into(),
             project_id: "p1".into(),
             session_id: None,
@@ -1351,7 +1351,7 @@ mod tests {
         let _ = app.update(Message::Connection(connection::Message::Event(response(
             aacode_contracts::ResponseValue::ThreadCreated(aacode_contracts::ThreadCreated {
                 thread_id: "s1".into(),
-                thread: acp_types::ThreadMeta {
+                thread: acp_types::ThreadShell {
                     thread_id: "s1".into(),
                     project_id: "p1".into(),
                     session_id: None,
@@ -1560,7 +1560,7 @@ mod tests {
             favicon_data: None,
             opened: true,
         };
-        let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadMeta {
+        let thread = |id: &str, project: &str, path: &std::path::Path| acp_types::ThreadShell {
             thread_id: id.to_owned(),
             project_id: project.to_owned(),
             session_id: None,
@@ -2058,7 +2058,7 @@ mod tests {
     fn cross_agent_model_selection_is_draft_until_sent() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
-        app.sessions.server_sessions = vec![acp_types::ThreadMeta {
+        app.sessions.server_sessions = vec![acp_types::ThreadShell {
             thread_id: "s1".into(),
             project_id: "p1".into(),
             session_id: Some(acp_types::V2SessionId::new("sess-1")),
@@ -2104,7 +2104,7 @@ mod tests {
         let _ = app.update(Message::Connection(connection::Message::Event(response(
             aacode_contracts::ResponseValue::ThreadCreated(aacode_contracts::ThreadCreated {
                 thread_id: "s2".into(),
-                thread: acp_types::ThreadMeta {
+                thread: acp_types::ThreadShell {
                     thread_id: "s2".into(),
                     project_id: "p1".into(),
                     session_id: None,
@@ -2148,7 +2148,7 @@ mod tests {
     fn same_agent_model_selection_commits_with_prompt() {
         let (mut app, mut outgoing) = connect_test_server();
         app.sessions.current = Some("s1".into());
-        app.sessions.server_sessions = vec![acp_types::ThreadMeta {
+        app.sessions.server_sessions = vec![acp_types::ThreadShell {
             thread_id: "s1".into(),
             project_id: "/tmp".into(),
             session_id: None,
@@ -2191,8 +2191,8 @@ mod tests {
         }
     }
 
-    fn test_thread_meta(id: &str) -> acp_types::ThreadMeta {
-        acp_types::ThreadMeta {
+    fn test_thread_meta(id: &str) -> acp_types::ThreadShell {
+        acp_types::ThreadShell {
             thread_id: id.into(),
             project_id: "p1".into(),
             session_id: None,

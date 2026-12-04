@@ -12,7 +12,7 @@ use workspace::SidebarSide;
 
 use crate::app::{App, Message as AppMessage};
 use crate::right_sidebar::{Entry, load_entries};
-use crate::sidebar::{ProjectGroupInfo, ThreadMetaView};
+use crate::sidebar::{ProjectGroupInfo, ThreadShellView};
 
 /// 应用状态：项目相关。
 #[derive(Debug, Default)]

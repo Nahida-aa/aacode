@@ -7,7 +7,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use crate::sidebar::{ProjectGroupInfo, ThreadMetaView};
+use crate::sidebar::{ProjectGroupInfo, ThreadShellView};
 use crate::App;
 
 /// 从真相源派生侧边栏行数据（纯函数，view 时调用）。
@@ -17,7 +17,7 @@ pub fn derive_groups(app: &App) -> Vec<ProjectGroupInfo> {
             .list
             .iter()
             .map(|project| {
-                let mut threads: Vec<ThreadMetaView> = app
+                let mut threads: Vec<ThreadShellView> = app
                     .sessions
                     .server_sessions
                     .iter()
@@ -31,7 +31,7 @@ pub fn derive_groups(app: &App) -> Vec<ProjectGroupInfo> {
                                 std::time::UNIX_EPOCH + Duration::from_secs(secs)
                             })
                             .unwrap_or_else(SystemTime::now);
-                        ThreadMetaView {
+                        ThreadShellView {
                             environment_id: app
                                 .connection
                                 .environment_id
@@ -62,13 +62,13 @@ pub fn derive_groups(app: &App) -> Vec<ProjectGroupInfo> {
                                 } else {
                                     panel.draft_text()
                                 };
-                            ThreadMetaView {
+                            ThreadShellView {
                                 environment_id: app
                                     .connection
                                     .environment_id
                                     .clone()
                                     .unwrap_or_default(),
-                                metadata: acp_types::ThreadMeta {
+                                metadata: acp_types::ThreadShell {
                                     thread_id: id.clone(),
                                     project_id: project.id.clone(),
                                     session_id: None,

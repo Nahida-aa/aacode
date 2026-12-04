@@ -36,7 +36,7 @@ pub enum ThreadStatus {
 
 /// 侧边栏显示状态：pending 请求优先，其次活动 run 状态，最后回退到最新 run 结果。
 /// 对齐 t3code `models.ts:292` 的 `activityRunStatus ?? status` 投影规则。
-pub fn sidebar_status(meta: &acp_types::ThreadMeta) -> ThreadStatus {
+pub fn sidebar_status(meta: &acp_types::ThreadShell) -> ThreadStatus {
     match meta.pending_request.as_ref().map(|request| request.kind.as_str()) {
         Some("approval") => ThreadStatus::Approval,
         Some("input") => ThreadStatus::Input,
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn sidebar_status_uses_activity_run_status_then_falls_back() {
-        let mut meta = acp_types::ThreadMeta {
+        let mut meta = acp_types::ThreadShell {
             thread_id: "s1".into(),
             project_id: "p".into(),
             session_id: None,
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn sidebar_status_pending_overrides_run_status() {
-        let mut meta = acp_types::ThreadMeta {
+        let mut meta = acp_types::ThreadShell {
             thread_id: "s1".into(),
             project_id: "p".into(),
             session_id: None,
