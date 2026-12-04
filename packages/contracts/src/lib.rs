@@ -244,6 +244,24 @@ pub struct FavoriteModelsSetRequest {
     pub favorites: Vec<FavoriteModel>,
 }
 
+/// `SettingsGet` 的请求载荷：按顶层键读 server 设置（稀疏返回）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsGetRequest {
+    /// 要读的顶层 section 名；空 = 全部。
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+/// `SettingsSet` 的请求载荷：按顶层键 patch server 设置。
+///
+/// 对齐 t3code `server.updateSettings { patch }`：wire 上没有 environment_id，
+/// 按连接路由；只接受 server 权威键（client 键由客户端本地存）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsSetRequest {
+    /// 顶层 section → 值；`null` = 回落默认。
+    pub patch: serde_json::Value,
+}
+
 /// `Capabilities` 的请求载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilitiesRequest {
@@ -426,6 +444,10 @@ pub enum ClientMethod {
     AgentProviderInstancesSet(AgentProviderInstancesSetRequest),
     /// 全量替换收藏的模型（用户设置）。
     FavoriteModelsSet(FavoriteModelsSetRequest),
+    /// 读 server 设置（按顶层键稀疏返回）。
+    SettingsGet(SettingsGetRequest),
+    /// patch server 设置（只接受 server 权威键）。
+    SettingsSet(SettingsSetRequest),
     /// 查询某个 agent 声明的 ACP 能力。
     Capabilities(CapabilitiesRequest),
     /// 从已有会话分叉（agent 必须声明 fork 能力）。
@@ -917,6 +939,8 @@ pub enum ResponseValue {
     ProjectEntries(ProjectEntries),
     WorktreeCreated(WorktreeCreated),
     ThreadTitleChanged(ThreadTitleChanged),
+    /// `SettingsGet` 的应答：请求的顶层键 → 值。
+    Settings(serde_json::Value),
 }
 
 impl ClientRequest {
@@ -955,7 +979,9 @@ impl ServerFrame {
 /// `ThreadMeta.parent`（fork / handoff 的来源）。只加方法、字段与可选值。
 /// v8：server 设置增加 `favorites`，并新增 `FavoriteModelsSet` 写回收藏
 /// （`settings_updated` 通道早就存在，这次才有了运行时发送方）。
-pub const PROTOCOL_VERSION: u32 = 8;
+/// v9：新增通用 `SettingsGet` / `SettingsSet`，按顶层键读写 server 设置；
+/// `FavoriteModelsSet` 保留为快捷方法。只加方法/变体，旧客户端忽略即可。
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// 客户端支持的最低协议版本（含）。
 ///

@@ -54,6 +54,49 @@ fn read_section<T: serde::de::DeserializeOwned>(
         .map_err(|error| format!("解析 {} 的 {section} 失败: {error}", path.display()))
 }
 
+/// server 权威的顶层 section 键（只允许这些键通过通用 `SettingsSet` 写入）。
+pub(crate) const SERVER_KEYS: &[&str] = &[SECTION, FAVORITES_SECTION];
+
+/// 通用 patch 写回：只接受 server 权威键，按顶层键做文本补丁保留注释。
+/// `null` 值表示删除该 section（回落默认）。
+pub(crate) fn apply_patch(patch: &serde_json::Value) -> Result<(), String> {
+    apply_patch_at(&aacode_util::settings_path(), patch)
+}
+
+fn apply_patch_at(path: &Path, patch: &serde_json::Value) -> Result<(), String> {
+    let object = patch
+        .as_object()
+        .ok_or_else(|| "settings patch 必须是 JSON 对象".to_owned())?;
+    for (key, value) in object {
+        if !SERVER_KEYS.contains(&key.as_str()) {
+            return Err(format!("设置键 {key} 不属于 server，客户端应本地保存"));
+        }
+        // 校验：写回前先按类型解析，防止把非法结构写进 settings.jsonc。
+        if key == SECTION && !value.is_null() {
+            let parsed: Vec<ModelSelection> = serde_json::from_value(value.clone())
+                .map_err(|error| format!("{SECTION} 格式错误: {error}"))?;
+            validate(&parsed)?;
+        }
+        if key == FAVORITES_SECTION && !value.is_null() {
+            let parsed: Vec<FavoriteModel> = serde_json::from_value(value.clone())
+                .map_err(|error| format!("{FAVORITES_SECTION} 格式错误: {error}"))?;
+            validate_favorites(&parsed)?;
+        }
+    }
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("创建 {} 失败: {error}", parent.display()))?;
+        }
+        std::fs::write(&path, "// aacode 用户设置（与内置默认值深合并）。\n{\n}\n")
+            .map_err(|error| error.to_string())?;
+    }
+    for (key, value) in object {
+        aacode_util::set_json_value(&path, key, value).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// 写回收藏（保留注释与其它设置）。
 pub(crate) fn save_favorites(favorites: &[FavoriteModel]) -> Result<(), String> {
     save_favorites_at(&aacode_util::settings_path(), favorites)
@@ -118,7 +161,7 @@ fn validate_favorites(favorites: &[FavoriteModel]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_at, save_favorites_at};
+    use super::{apply_patch_at, load_at, save_favorites_at};
     use aacode_contracts::{ModelSelection, FavoriteModel};
 
     fn temp_path() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -235,4 +278,22 @@ mod tests {
         assert!(super::validate_favorites(&[favorite("a", "m"), favorite("a", "m")]).is_err());
         assert!(super::validate_favorites(&[favorite("a", "m"), favorite("b", "m")]).is_ok());
     }
+    #[test]
+    fn apply_patch_writes_server_keys_and_rejects_client_keys() {
+        let (_dir, path) = temp_path();
+        let patch = serde_json::json!({
+            "agent_default_models": [{ "agent_id": "codex", "model": "o3" }],
+            "agent_favorite_models": [{ "agent": "codex", "model": "o3" }]
+        });
+        apply_patch_at(&path, &patch).unwrap();
+        let settings = load_at(&path).unwrap();
+        assert_eq!(settings.default_model("codex"), Some("o3"));
+        assert!(settings.is_favorite("codex", "o3"));
+
+        // client 键必须被拒绝（应存本地 client-settings.json）。
+        let bad = serde_json::json!({ "theme": { "mode": "dark" } });
+        let error = apply_patch_at(&path, &bad).unwrap_err();
+        assert!(error.contains("不属于 server"), "{error}");
+    }
+
 }

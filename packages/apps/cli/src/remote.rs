@@ -220,6 +220,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             }
                             // TODO(0009): CLI 暂不发起改名；收到也只忽略（标题由壳流更新）。
                             ResponseValue::ThreadTitleChanged(_) => {}
+                            // CLI 暂不发起 settings 查询；收到只忽略。
+                            ResponseValue::Settings(_) => {}
                         },
                     },
                     // 流项整条交给投影：顺序、快照 / 增量、缺口重订阅都在那一份里。

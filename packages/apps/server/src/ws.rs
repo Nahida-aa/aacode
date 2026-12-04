@@ -18,7 +18,7 @@ use aacode_contracts::{
     AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
     AuthRequest, CancelRequest, CapabilitiesRequest, ClientMethod, ClientRequest,
     ClientRevokeRequest, ConfigOptionSetRequest, ElicitationDecideRequest,
-    FavoriteModelsSetRequest, NewThreadAndPromptRequest,
+    FavoriteModelsSetRequest, NewThreadAndPromptRequest, SettingsGetRequest, SettingsSetRequest,
     PermissionDecideRequest, Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries,
     ProjectRemoveRequest, ProjectUpdateRequest, PromptRequest, ResourceKind, ResponseError,
     ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellEvent, ShellSnapshot,
@@ -353,12 +353,58 @@ async fn dispatch(
             }
         }
         ClientMethod::FavoriteModelsSet(FavoriteModelsSetRequest { favorites }) => {
-            // 全量替换：先校验 + 写回 settings.jsonc，成功后更新内存并整份广播。
-            // 写失败就什么都不改，避免「内存变了磁盘没变」的漂移。
-            match crate::settings::save_favorites(&favorites) {
+            // 快捷方法：转发到通用 patch 的写回逻辑（校验 + 写盘 + 广播一致）。
+            let patch = serde_json::json!({ "agent_favorite_models": favorites });
+            match crate::settings::apply_patch(&patch) {
                 Ok(()) => {
-                    if let Ok(mut settings) = state.settings.write() {
-                        settings.favorites = favorites;
+                    if let Ok(fresh) = crate::settings::load()
+                        && let Ok(mut settings) = state.settings.write()
+                    {
+                        *settings = fresh;
+                    }
+                    publish_settings(state);
+                    Ack
+                }
+                Err(message) => Error(ResponseError::rejected(message)),
+            }
+        }
+        ClientMethod::SettingsGet(SettingsGetRequest { keys }) => {
+            let settings = state.settings.read().expect("settings 锁被污染");
+            let mut result = serde_json::Map::new();
+            if keys.is_empty() {
+                result.insert(
+                    "agent_default_models".to_owned(),
+                    serde_json::to_value(&settings.default_models).unwrap_or_default(),
+                );
+                result.insert(
+                    "agent_favorite_models".to_owned(),
+                    serde_json::to_value(&settings.favorites).unwrap_or_default(),
+                );
+            } else {
+                for key in keys {
+                    match key.as_str() {
+                        "agent_default_models" => {
+                            result.insert(key, serde_json::to_value(&settings.default_models).unwrap_or_default());
+                        }
+                        "agent_favorite_models" => {
+                            result.insert(key, serde_json::to_value(&settings.favorites).unwrap_or_default());
+                        }
+                        _ => {} // 未知键不返回（client 键不归 server）
+                    }
+                }
+            }
+            OkResponse {
+                value: ResponseValue::Settings(serde_json::Value::Object(result)),
+            }
+        }
+        ClientMethod::SettingsSet(SettingsSetRequest { patch }) => {
+            // 通用 server 设置 patch：只接受 server 权威键，写盘成功后整份广播。
+            match crate::settings::apply_patch(&patch) {
+                Ok(()) => {
+                    if let Ok(fresh) = crate::settings::load()
+                        && let Ok(mut settings) = state.settings.write()
+                    {
+                        *settings = fresh;
                     }
                     publish_settings(state);
                     Ack
