@@ -21,6 +21,7 @@ mod credentials;
 mod manager;
 mod profile;
 mod supervisor;
+pub mod diagnosis;
 mod target;
 
 pub use catalog::{CATALOG_KEY, ConnectionCatalog};
