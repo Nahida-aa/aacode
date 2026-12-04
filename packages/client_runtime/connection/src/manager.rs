@@ -656,13 +656,15 @@ mod tests {
 
     fn descriptor() -> ServerDescriptor {
         ServerDescriptor {
-            server_id: "s1".into(),
-            label: "测试 server".into(),
-            platform: "linux".into(),
-            machine: None,
-            version: "2027.1.1".into(),
-            channel: aacode_contracts::ServerChannel::Stable,
-            protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            environment: aacode_contracts::EnvironmentDescriptor {
+                server_id: "s1".into(),
+                label: "测试 server".into(),
+                platform: "linux".into(),
+                machine: None,
+                version: "2027.1.1".into(),
+                channel: aacode_contracts::ServerChannel::Stable,
+                protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            },
             auth: aacode_contracts::AuthPolicy::RemoteReachable,
         }
     }
@@ -735,7 +737,7 @@ mod tests {
         assert_eq!(next_state(&mut events).await, Some(ConnectionState::Authenticating));
         match next_state(&mut events).await {
             Some(ConnectionState::Ready { descriptor, client_id }) => {
-                assert_eq!(descriptor.server_id, "s1");
+                assert_eq!(descriptor.environment.server_id, "s1");
                 assert_eq!(client_id, "client-1");
             }
             other => panic!("期望 Ready，实际 {other:?}"),

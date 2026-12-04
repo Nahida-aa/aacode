@@ -330,7 +330,7 @@ impl App {
                 if let ConnectionState::Ready { descriptor, .. } = &state {
                     self.server = Some(descriptor.clone());
                     // 握手结果是环境身份的唯一来源（缓存按它分环境）。
-                    self.environment_id = Some(descriptor.server_id.clone());
+                    self.environment_id = Some(descriptor.environment.server_id.clone());
                 }
                 self.connection = state;
                 if ready {
@@ -574,7 +574,7 @@ impl App {
         let Some(agent) = self
             .projection
             .server_config()
-            .agents()
+            .providers()
             .first()
             .map(|agent| agent.name.clone())
         else {
@@ -641,7 +641,10 @@ impl App {
             ConnectionState::Connecting => "正在连接…".to_owned(),
             ConnectionState::Authenticating => "正在认证…".to_owned(),
             ConnectionState::Ready { .. } => match &self.server {
-                Some(server) => format!("已连接 {}（{}）", server.label, self.host),
+                Some(server) => format!(
+                    "已连接 {}（{}）",
+                    server.environment.label, self.host
+                ),
                 None => format!("已连接 {}", self.host),
             },
             ConnectionState::Reconnecting { attempt, .. } => {

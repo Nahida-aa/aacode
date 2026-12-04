@@ -16,7 +16,7 @@ use crate::state::{publish_agents, spawn_agent_refresh};
 impl Handler for AgentList {
     async fn handle(ctx: &Ctx<'_>, _request: ()) -> Result<Vec<AgentDescriptor>, Never> {
         // 先回当前列表（可能是启动时探测的旧结果），再后台刷新；
-        // 探测有变化时会沿 server 配置流推一份 `agent_provider_statuses`。
+        // 探测有变化时会沿 server 配置流推一份 `provider_statuses`。
         // 应答只是拷贝：客户端不要用它覆盖投影（配置流才是权威来源）。
         let agents = ctx.state.agents.list();
         spawn_agent_refresh(ctx.state);

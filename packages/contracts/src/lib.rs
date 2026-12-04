@@ -567,12 +567,23 @@ impl ServerSettings {
 /// 建立基准，之后每种会独立变化的东西有自己的事件（见 [`ServerConfigItem`]）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ServerConfig {
-    /// agent provider 列表：静态描述 + 探测到的状态，一起下发。
-    pub agents: Vec<AgentDescriptor>,
+    /// 环境描述：server 跑在哪里。
+    pub environment: EnvironmentDescriptor,
+    /// 认证策略。
+    pub auth: AuthPolicy,
+    /// server 进程的工作目录。
+    pub cwd: String,
+    /// 机器名（原始 hostname，区别于可展示的 `environment.label`）。
+    pub hostname: String,
+    /// agent provider 列表：静态描述 + 探测到的状态，一起下发（运行态投影）。
+    pub providers: AgentProviders,
     /// 用户设置子集；未写过设置时是空结构，不是缺失。
     #[serde(default)]
     pub settings: ServerSettings,
 }
+
+/// 运行态 agent provider 列表（对齐 t3code `ServerProviders`）。
+pub type AgentProviders = Vec<AgentDescriptor>;
 
 /// 线程归属：活跃列表还是归档列表（serde: `active` / `archive`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -706,7 +717,7 @@ pub enum ThreadStreamItem {
 /// server 配置流的一项。
 ///
 /// 对齐 t3code 的 `ServerConfigStreamEvent`：`snapshot` 是订阅起点（也是重连起点），
-/// 其余按「变化的来源」分开——探测结果（`agent_provider_statuses`）与用户设置
+/// 其余按「变化的来源」分开——探测结果（`provider_statuses`）与用户设置
 /// （`settings_updated`）。没有序号、没有重放：**每条连接收到的第一项一定是 `Snapshot`**，
 /// 这条约定替代了版本号，所以客户端不需要（也不该）比较「哪一份更新」。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -717,8 +728,8 @@ pub enum ServerConfigItem {
     /// agent provider 列表整份覆盖（对齐 t3code `providerStatuses`）。
     ///
     /// 探测（PATH / registry 索引）会独立改变状态与成员，与用户改配置无关，
-    /// 所以单独成一种事件：只替换 `agents`，不动配置里的其它字段。
-    AgentProviderStatuses { agents: Vec<AgentDescriptor> },
+    /// 所以单独成一种事件：只替换 `providers`，不动配置里的其它字段。
+    ProviderStatuses { providers: AgentProviders },
     /// 用户设置整份覆盖（对齐 t3code `settingsUpdated`）。
     ///
     /// 通用通道：不按设置项各开一个事件（t3code 也没有 `ModelSelectionChanged`），
@@ -1080,7 +1091,10 @@ impl ServerFrame {
 /// `ThreadShell.modelSelection`），建线程请求带 `model_selection`，`Prompt` 不再
 /// 携带模型；新增 `ThreadModelSelectionSet` 与 [`ResponseError::InvalidParams`]。
 /// 请求/应答形状变了，抬到 v13。
-pub const PROTOCOL_VERSION: u32 = 13;
+/// v14：server 配置对齐 t3code 的 `ServerConfig`——新增 `environment` / `auth` / `cwd` /
+/// `hostname`，`agents` 改名 `providers`；探测事件改名 `provider_statuses`。
+/// `ServerDescriptor` 拆出 `EnvironmentDescriptor`（wire 仍是平铺字段）。抬到 v14。
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// 客户端支持的最低协议版本（含）。
 ///
@@ -1089,8 +1103,8 @@ pub const PROTOCOL_VERSION: u32 = 13;
 /// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5；
 /// v10 换了客户端帧的 wire 形态，抬到 v10；v11 删了 `Unsubscribe`、新增流终态帧，
 /// 抬到 v11；v12 给流终态加作用域与「缓冲满」失败，抬到 v12；v13 换了模型相关请求的
-/// 形状并新增线程级模型命令，抬到 v13。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 13;
+/// 形状并新增线程级模型命令，抬到 v13；v14 换了 `ServerConfig` 的形状与事件名，抬到 v14。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 14;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {
@@ -1201,12 +1215,11 @@ impl AuthPolicy {
     }
 }
 
-/// 未认证的 server 描述（GET /environment）。
+/// 环境描述：server 跑在哪里（对齐 t3code `ExecutionEnvironmentDescriptor`）。
 ///
-/// 不声明「server 支持哪些能力」：fork / 导入 / steering 都由具体 agent 决定，
-/// 客户端按 `AcpProbeResult` 逐 agent 降级。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerDescriptor {
+/// 不带认证策略：未认证的客户端也能拿到它，`auth` 单独一层。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EnvironmentDescriptor {
     pub server_id: String,
     pub label: String,
     /// OS 类型（ linux / macos / windows ...）。
@@ -1220,6 +1233,19 @@ pub struct ServerDescriptor {
     #[serde(default)]
     pub channel: ServerChannel,
     pub protocol_version: u32,
+}
+
+/// 未认证的 server 描述（GET /environment）。
+///
+/// 由环境描述 + 认证策略组成；wire 上仍是平铺字段（`environment` 用 `flatten`），
+/// 兼容既有客户端读取 `label` / `version` 等字段。
+///
+/// 不声明「server 支持哪些能力」：fork / 导入 / steering 都由具体 agent 决定，
+/// 客户端按 `AcpProbeResult` 逐 agent 降级。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerDescriptor {
+    #[serde(flatten)]
+    pub environment: EnvironmentDescriptor,
     /// 认证策略：客户端据此决定「要不要先配对」。
     pub auth: AuthPolicy,
 }
@@ -1356,7 +1382,7 @@ mod tests {
     #[test]
     fn missing_channel_defaults_to_stable() {
         let descriptor: ServerDescriptor = serde_json::from_value(descriptor_json()).unwrap();
-        assert_eq!(descriptor.channel, ServerChannel::Stable);
+        assert_eq!(descriptor.environment.channel, ServerChannel::Stable);
         assert_eq!(descriptor.auth, AuthPolicy::RemoteReachable);
     }
 
@@ -1577,11 +1603,23 @@ mod tests {
         assert_eq!(request.favorites[0].model, "o3");
     }
 
-    /// 设置子集是加法：没带 `settings` 的 Snapshot（旧 server）按空设置解析。
+    /// 设置子集是加法：没带 `settings` 的 Snapshot 按空设置解析。
     #[test]
     fn snapshot_without_settings_is_empty() {
-        let config: super::ServerConfig =
-            serde_json::from_value(serde_json::json!({ "agents": [] })).unwrap();
+        let config: super::ServerConfig = serde_json::from_value(serde_json::json!({
+            "environment": {
+                "server_id": "s1",
+                "label": "dev",
+                "platform": "linux",
+                "version": "2027.11.5",
+                "protocol_version": 2
+            },
+            "auth": "loopback",
+            "cwd": "/tmp",
+            "hostname": "dev",
+            "providers": []
+        }))
+        .unwrap();
         assert_eq!(config.settings, ServerSettings::default());
     }
 

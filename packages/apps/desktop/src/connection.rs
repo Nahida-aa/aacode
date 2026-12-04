@@ -242,10 +242,10 @@ impl App {
                     outgoing,
                 } => {
                     // 环境名/平台随握手拿到，线程列表第二行用（t3code 同款来源）。
-                    self.connection.server_label = Some(descriptor.label.clone());
-                    self.connection.server_machine = descriptor.machine.clone();
-                    self.connection.server_version = Some(descriptor.version.clone());
-                    self.connection.server_channel = Some(descriptor.channel);
+                    self.connection.server_label = Some(descriptor.environment.label.clone());
+                    self.connection.server_machine = descriptor.environment.machine.clone();
+                    self.connection.server_version = Some(descriptor.environment.version.clone());
+                    self.connection.server_channel = Some(descriptor.environment.channel);
                     // 版本不一致只在 stable 之间提示：dev 版本串带各自的编译时刻，永远不会相等。
                     // 兼容性不看版本号（那是 protocol_version 的活），这里只回答「谁更新」。
                     //
@@ -254,24 +254,24 @@ impl App {
                     // **不能**用它判断「server 是不是旧构建」。
                     let client_version = crate::version::app_version();
                     let version_note =
-                        if descriptor.channel == aacode_contracts::ServerChannel::Dev
+                        if descriptor.environment.channel == aacode_contracts::ServerChannel::Dev
                             || crate::version::channel() == aacode_contracts::ServerChannel::Dev
                         {
-                            format!(" · v{} · dev", descriptor.version)
+                            format!(" · v{} · dev", descriptor.environment.version)
                         } else {
                             match aacode_contracts::compare_versions(
-                                &descriptor.version,
+                                &descriptor.environment.version,
                                 &client_version,
                             ) {
                                 Some(std::cmp::Ordering::Less) => format!(
                                     " · v{}（server 较旧，客户端 {}）",
-                                    descriptor.version, client_version
+                                    descriptor.environment.version, client_version
                                 ),
                                 Some(std::cmp::Ordering::Greater) => format!(
                                     " · v{}（server 较新，客户端 {}）",
-                                    descriptor.version, client_version
+                                    descriptor.environment.version, client_version
                                 ),
-                                _ => format!(" · v{}", descriptor.version),
+                                _ => format!(" · v{}", descriptor.environment.version),
                             }
                         };
                     // dev 下把「连的是哪个本机进程」也显示出来：手动起的和桌面端起的很容易混。
@@ -289,16 +289,16 @@ impl App {
                     };
                     self.connection.status = format!(
                         "已连接 {} ({}){}{}",
-                        descriptor.label, descriptor.server_id, version_note, local_note
+                        descriptor.environment.label, descriptor.environment.server_id, version_note, local_note
                     );
                     eprintln!(
                         "[desktop] 已连接 server {} ({})",
-                        descriptor.label, descriptor.server_id
+                        descriptor.environment.label, descriptor.environment.server_id
                     );
                     // 目录与凭据由 manager 在连接就绪时落盘（失败走 Warning），这里不再重复写。
                     self.connection.server = Some(ServerSession { outgoing });
                     // 握手结果是环境身份的唯一来源：缓存按它分环境（自动连接时与期望值相同）。
-                    self.connection.environment_id = Some(descriptor.server_id.clone());
+                    self.connection.environment_id = Some(descriptor.environment.server_id.clone());
                     // 连接前登记在本地的项目补报到 server：壳快照才有它们。
                     for project in self
                         .projects
@@ -507,10 +507,13 @@ impl App {
                 Task::none()
             }
             Outcome::ThreadEvent { thread_id, event } => self.apply_thread_event(thread_id, event),
-            Outcome::ServerConfigChanged { agents, settings } => {
+            Outcome::ServerConfigChanged {
+                providers,
+                settings,
+            } => {
                 let mut icon_task = Task::none();
-                if agents {
-                    self.apply_agents();
+                if providers {
+                    self.apply_providers();
                     icon_task = self.agent_icon_download_task();
                 }
                 if settings {
@@ -929,8 +932,8 @@ impl App {
     pub(crate) fn apply_settings(&mut self) {}
 
     /// agent provider 列表变了：内容从投影读（去重与整份覆盖都在投影里）。
-    pub(crate) fn apply_agents(&mut self) {
-        let agents = self.projection.server_config().agents().to_vec();
+    pub(crate) fn apply_providers(&mut self) {
+        let agents = self.projection.server_config().providers().to_vec();
         // 用户当前选择的 agent 还在就保留；只有它消失了才回退。
         let keep_selection = self
             .sessions
@@ -972,7 +975,7 @@ impl App {
     /// [`Message::AgentIconDownloaded`]，设置页/线程按钮随即从本地 SVG 渲染。
     pub(crate) fn agent_icon_download_task(&self) -> Task<AppMessage> {
         let mut tasks = Vec::new();
-        for agent in self.projection.server_config().agents() {
+        for agent in self.projection.server_config().providers() {
             if agent.source != acp_types::AgentSource::Registry || agent.agent_id.is_empty() {
                 continue;
             }
@@ -998,7 +1001,7 @@ impl App {
         let agent_ids: std::collections::HashMap<String, String> = self
             .projection
             .server_config()
-            .agents()
+            .providers()
             .iter()
             .map(|descriptor| (descriptor.name.clone(), descriptor.agent_id.clone()))
             .collect();
@@ -1087,7 +1090,7 @@ impl App {
         let registry_id = self
             .projection
             .server_config()
-            .agents()
+            .providers()
             .iter()
             .find(|descriptor| descriptor.name == agent)
             .map(|descriptor| descriptor.agent_id.clone())

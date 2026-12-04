@@ -97,7 +97,9 @@ pub(crate) fn publish_agents(state: &ServerState, changed: Option<Vec<AgentDescr
     if let Some(agents) = changed {
         state
             .hub
-            .publish_server_config(ServerConfigItem::AgentProviderStatuses { agents });
+            .publish_server_config(ServerConfigItem::ProviderStatuses {
+                providers: agents,
+            });
     }
 }
 
@@ -105,7 +107,11 @@ pub(crate) fn publish_agents(state: &ServerState, changed: Option<Vec<AgentDescr
 pub(crate) fn server_config_snapshot(state: &ServerState) -> ServerConfigItem {
     ServerConfigItem::Snapshot {
         config: ServerConfig {
-            agents: state.agents.list(),
+            environment: state.descriptor.environment.clone(),
+            auth: state.descriptor.auth,
+            cwd: state.cwd.to_string_lossy().into_owned(),
+            hostname: crate::environment::hostname(),
+            providers: state.agents.list(),
             settings: state.settings.read().expect("settings 锁").clone(),
         },
     }
@@ -127,7 +133,9 @@ pub(crate) fn spawn_agent_refresh(state: &Arc<ServerState>) {
     let hub = Arc::clone(&state.hub);
     tokio::spawn(async move {
         if let Some(agents) = agents.refresh().await {
-            hub.publish_server_config(ServerConfigItem::AgentProviderStatuses { agents });
+            hub.publish_server_config(ServerConfigItem::ProviderStatuses {
+                providers: agents,
+            });
         }
     });
 }

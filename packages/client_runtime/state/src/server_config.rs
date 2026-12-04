@@ -4,7 +4,7 @@
 //! 每条连接的第一项一定是 `Snapshot`、server 侧内容去重（不变不发）、以及这里的
 //! 「内容相同就不算变化」（重连时 Snapshot 与随后的事件可能内容一致）。
 //!
-//! 每个字段有自己的一类事件（agent provider 列表 → `agent_provider_statuses`，
+//! 每个字段有自己的一类事件（agent provider 列表 → `provider_statuses`，
 //! 用户设置 → `settings_updated`），结构按「每种独立变化的东西一类事件」摆好：
 //! 以后加配置项时，只需要多一个 `apply_*` 分支，不必再动客户端。
 
@@ -16,13 +16,13 @@ use crate::Source;
 /// 一次 `apply` 带来的变化：客户端据此决定刷新什么（重新拉能力 / 重算默认模型标注）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Changes {
-    pub(crate) agents: bool,
+    pub(crate) providers: bool,
     pub(crate) settings: bool,
 }
 
 impl Changes {
     pub(crate) fn any(&self) -> bool {
-        self.agents || self.settings
+        self.providers || self.settings
     }
 }
 
@@ -35,8 +35,8 @@ pub struct ServerConfigState {
 }
 
 impl ServerConfigState {
-    pub fn agents(&self) -> &[AgentDescriptor] {
-        &self.config.agents
+    pub fn providers(&self) -> &[AgentDescriptor] {
+        &self.config.providers
     }
 
     /// 用户设置里客户端需要看到的那一份（目前只有按 agent 的默认模型）。
@@ -75,20 +75,20 @@ impl ServerConfigState {
             // 订阅起点 / 重连起点：整份替换。布局与字段都按它重置。
             ServerConfigItem::Snapshot { config } => {
                 let changes = Changes {
-                    agents: !self.is_loaded() || self.config.agents != config.agents,
+                    providers: !self.is_loaded() || self.config.providers != config.providers,
                     settings: !self.is_loaded() || self.config.settings != config.settings,
                 };
                 self.config = config;
                 changes
             }
-            // 探测结果：只换 agents，其它配置项不动。
-            ServerConfigItem::AgentProviderStatuses { agents } => Changes {
-                agents: self.replace_agents(agents),
+            // 探测结果：只换 providers，其它配置项不动。
+            ServerConfigItem::ProviderStatuses { providers } => Changes {
+                providers: self.replace_providers(providers),
                 settings: false,
             },
-            // 用户设置：整份覆盖，不动 agents。
+            // 用户设置：整份覆盖，不动 providers。
             ServerConfigItem::SettingsUpdated { settings } => Changes {
-                agents: false,
+                providers: false,
                 settings: self.replace_settings(settings),
             },
         };
@@ -96,7 +96,7 @@ impl ServerConfigState {
         if was_cached {
             // 缓存内容被 live 内容确认：两类副作用都重做一次。
             changes = Changes {
-                agents: true,
+                providers: true,
                 settings: true,
             };
         }
@@ -104,11 +104,11 @@ impl ServerConfigState {
     }
 
     /// 覆盖 agent provider 列表（一次查询的应答也走这里）。
-    pub(crate) fn replace_agents(&mut self, agents: Vec<AgentDescriptor>) -> bool {
-        if self.config.agents == agents {
+    pub(crate) fn replace_providers(&mut self, providers: Vec<AgentDescriptor>) -> bool {
+        if self.config.providers == providers {
             return false;
         }
-        self.config.agents = agents;
+        self.config.providers = providers;
         true
     }
 

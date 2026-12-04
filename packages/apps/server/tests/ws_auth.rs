@@ -300,7 +300,7 @@ async fn server_config_stream_pushes_agent_list() {
             // 临时 home 里没有配置，列表通常是空的；要验的是「整份状态」这个形状：
             // 每个条目都必须带名字（不是增量、不是 id 列表）。
             assert!(
-                config.agents.iter().all(|agent| !agent.name.is_empty()),
+                config.providers.iter().all(|agent| !agent.name.is_empty()),
                 "配置流给的是完整 agent 描述"
             );
         }

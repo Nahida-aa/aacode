@@ -74,21 +74,21 @@ impl<S: Storage> ConnectionCatalog<S> {
             let connected_at = Some(crate::clock::now_timestamp());
             let matched = entries
                 .iter_mut()
-                .find(|entry| entry.server_id == descriptor.server_id);
+                .find(|entry| entry.server_id == descriptor.environment.server_id);
             match matched {
                 Some(entry) => {
-                    entry.label = descriptor.label.clone();
-                    entry.machine = descriptor.machine.clone();
-                    entry.version = Some(descriptor.version.clone());
+                    entry.label = descriptor.environment.label.clone();
+                    entry.machine = descriptor.environment.machine.clone();
+                    entry.version = Some(descriptor.environment.version.clone());
                     entry.last_connected_at = connected_at.clone();
                     upsert_route(entry, target, host, connected_at);
                 }
                 None => {
                     let mut entry = Environment {
-                        server_id: descriptor.server_id.clone(),
-                        label: descriptor.label.clone(),
-                        machine: descriptor.machine.clone(),
-                        version: Some(descriptor.version.clone()),
+                        server_id: descriptor.environment.server_id.clone(),
+                        label: descriptor.environment.label.clone(),
+                        machine: descriptor.environment.machine.clone(),
+                        version: Some(descriptor.environment.version.clone()),
                         last_connected_at: connected_at.clone(),
                         routes: Vec::new(),
                     };
@@ -165,13 +165,15 @@ mod tests {
 
     fn descriptor(server_id: &str, label: &str) -> ServerDescriptor {
         ServerDescriptor {
-            server_id: server_id.into(),
-            label: label.into(),
-            platform: "linux".into(),
-            machine: Some("desktop".into()),
-            version: "2027.1.1".into(),
-            channel: aacode_contracts::ServerChannel::Stable,
-            protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            environment: aacode_contracts::EnvironmentDescriptor {
+                server_id: server_id.into(),
+                label: label.into(),
+                platform: "linux".into(),
+                machine: Some("desktop".into()),
+                version: "2027.1.1".into(),
+                channel: aacode_contracts::ServerChannel::Stable,
+                protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            },
             auth: aacode_contracts::AuthPolicy::RemoteReachable,
         }
     }

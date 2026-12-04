@@ -128,17 +128,17 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     eprintln!("aacode-server 已启动");
     // 版本戳来自编译期（`build-support/stamp.rs`）：排查「这会儿跑的是哪一次构建」时
     // 最直接的依据，所以启动就打印。它只表示构建时刻，不参与兼容性判断（那是协议版本）。
-    let channel = match descriptor.channel {
+    let channel = match descriptor.environment.channel {
         aacode_contracts::ServerChannel::Stable => "stable",
         aacode_contracts::ServerChannel::Dev => "dev",
     };
     eprintln!(
         "版本: {}（{channel}，协议 {}，pid {}）",
-        descriptor.version,
-        descriptor.protocol_version,
+        descriptor.environment.version,
+        descriptor.environment.protocol_version,
         std::process::id()
     );
-    eprintln!("server_id: {}", descriptor.server_id);
+    eprintln!("server_id: {}", descriptor.environment.server_id);
     eprintln!("监听: {local_addr}（认证策略: {}）", policy.label());
     eprintln!(
         "配对码: {}（一次性，10 分钟内有效；用掉或过期后自动更换）",
@@ -206,7 +206,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         local_addr.to_string()
     };
     write_local_bootstrap(
-        &descriptor.server_id,
+        &descriptor.environment.server_id,
         &bootstrap_host,
         &local_token,
         web_pairing_code.as_deref(),
@@ -360,9 +360,9 @@ fn write_server_runtime(
     let runtime = serde_json::json!({
         "pid": std::process::id(),
         "port": port,
-        "version": descriptor.version,
-        "channel": descriptor.channel,
-        "server_id": descriptor.server_id,
+        "version": descriptor.environment.version,
+        "channel": descriptor.environment.channel,
+        "server_id": descriptor.environment.server_id,
     });
     let text = serde_json::to_string_pretty(&runtime)
         .map_err(|error| format!("序列化运行态失败: {error}"))?;

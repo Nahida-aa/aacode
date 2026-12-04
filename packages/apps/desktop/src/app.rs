@@ -346,7 +346,7 @@ impl App {
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
         let mut restore = Task::none();
         if app.projection.shell().is_loaded() {
-            app.apply_agents();
+            app.apply_providers();
             restore = Task::batch([app.sync_shell_ui(), app.agent_icon_download_task()]);
             app.connection.status = format!(
                 "显示本地缓存 · {}",
@@ -996,7 +996,7 @@ mod tests {
             item: aacode_contracts::StreamItem::ServerConfig(
                 aacode_contracts::ServerConfigItem::Snapshot {
                     config: aacode_contracts::ServerConfig {
-                        agents,
+                        providers: agents,
                         ..Default::default()
                     },
                 },
@@ -1011,7 +1011,7 @@ mod tests {
         crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
             request_id: 4,
             item: aacode_contracts::StreamItem::ServerConfig(
-                aacode_contracts::ServerConfigItem::AgentProviderStatuses { agents },
+                aacode_contracts::ServerConfigItem::ProviderStatuses { providers: agents },
             ),
         })
     }
@@ -1025,13 +1025,15 @@ mod tests {
         let (mut app, _) = App::boot();
         let (outgoing, rx) = tokio::sync::mpsc::unbounded_channel();
         let descriptor = ServerDescriptor {
-            server_id: "test-server".into(),
-            label: "test".into(),
-            platform: "linux".into(),
-            machine: None,
-            version: "0.1.0".into(),
-            channel: aacode_contracts::ServerChannel::Stable,
-            protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            environment: aacode_contracts::EnvironmentDescriptor {
+                server_id: "test-server".into(),
+                label: "test".into(),
+                platform: "linux".into(),
+                machine: None,
+                version: "0.1.0".into(),
+                channel: aacode_contracts::ServerChannel::Stable,
+                protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            },
             auth: aacode_contracts::AuthPolicy::RemoteReachable,
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
@@ -2243,13 +2245,15 @@ mod tests {
         let (mut app, _) = App::boot();
         let (outgoing, _rx) = tokio::sync::mpsc::unbounded_channel();
         let descriptor = ServerDescriptor {
-            server_id: "test".into(),
-            label: "My Machine".into(),
-            platform: "linux".into(),
-            machine: None,
-            version: "0.1".into(),
-            channel: aacode_contracts::ServerChannel::Stable,
-            protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            environment: aacode_contracts::EnvironmentDescriptor {
+                server_id: "test".into(),
+                label: "My Machine".into(),
+                platform: "linux".into(),
+                machine: None,
+                version: "0.1".into(),
+                channel: aacode_contracts::ServerChannel::Stable,
+                protocol_version: aacode_contracts::PROTOCOL_VERSION,
+            },
             auth: aacode_contracts::AuthPolicy::RemoteReachable,
         };
         let _ = app.update(Message::Connection(connection::Message::Event(

@@ -193,7 +193,7 @@ impl App {
                     return self.show_error_toast("未连接 server，无法导入会话");
                 }
                 // 左栏列出 server 配置里的全部 provider，默认选第一个能用的。
-                let agents = self.projection.server_config().agents();
+                let agents = self.projection.server_config().providers();
                 let first = agents
                     .iter()
                     .find(|agent| agent.status == acp_types::AgentStatus::Ready)
@@ -752,7 +752,7 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
 
     // —— 左栏：竖直 tabs。一行一个 provider，选中项用 ghost 背景，与设置页 Providers 同款。
     let mut tabs = column![].spacing(0);
-    for agent in app.projection.server_config().agents() {
+    for agent in app.projection.server_config().providers() {
         let selected = agent.name == menu.selected;
         tabs = tabs.push(
             button(
@@ -795,7 +795,7 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
             .boxed(),
         );
     }
-    let agents_empty = app.projection.server_config().agents().is_empty();
+    let agents_empty = app.projection.server_config().providers().is_empty();
     if agents_empty {
         tabs = tabs.push(
             container(text("No providers").size(12.).color(colors.text_muted))

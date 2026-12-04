@@ -294,9 +294,9 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 }
                             }
                             // server 配置流：整份覆盖，内容没变时投影不会通知。
-                            Outcome::ServerConfigChanged { agents, .. } => {
-                                if agents {
-                                    print_agents(state.server_config().agents());
+                            Outcome::ServerConfigChanged { providers, .. } => {
+                                if providers {
+                                    print_agents(state.server_config().providers());
                                 }
                                 if let Some(environment_id) = &environment_id {
                                     if let Err(error) = cache
@@ -323,12 +323,15 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                     }
                     RemoteEvent::StateChanged(ConnectionState::Ready { descriptor, .. }) => {
-                        eprintln!("连接成功：{} ({})", descriptor.label, descriptor.server_id);
+                        eprintln!(
+                            "连接成功：{} ({})",
+                            descriptor.environment.label, descriptor.environment.server_id
+                        );
                         eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
                         // 先水合本地缓存：订阅带上缓存游标，server 只补增量（追不上会回快照）。
                         // 重连时壳已经是 live，不必再读一遍。
                         if !state.shell().is_loaded() {
-                            match cache.load_shell(&descriptor.server_id).await {
+                            match cache.load_shell(&descriptor.environment.server_id).await {
                                 Ok(Some(snapshot)) => {
                                     state.restore_shell(snapshot);
                                     eprintln!(
@@ -340,13 +343,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 Ok(None) => {}
                                 Err(error) => eprintln!("warning: 读取缓存壳失败: {error}"),
                             }
-                            match cache.load_server_config(&descriptor.server_id).await {
+                            match cache.load_server_config(&descriptor.environment.server_id).await {
                                 Ok(Some(config)) => state.restore_server_config(config),
                                 Ok(None) => {}
                                 Err(error) => eprintln!("warning: 读取缓存配置失败: {error}"),
                             }
                         }
-                        environment_id = Some(descriptor.server_id.clone());
+                        environment_id = Some(descriptor.environment.server_id.clone());
                         // 连上先订阅壳：带本地游标，断线期间漏的增量由 server 重放。
                         send(state.shell_subscription().to_method())?;
                         // agent provider 列表是 server 配置，另一条流：首项是整份 Snapshot。
@@ -416,14 +419,14 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 };
                                 pending_project = Some(project.id);
                                 eprintln!("选择 agent:");
-                                print_agents(state.server_config().agents());
+                                print_agents(state.server_config().providers());
                                 eprintln!("输入 agent 名（/cancel 取消）：");
                                 awaiting_new_agent = true;
                                 continue;
                             }
                             awaiting_new_agent = false;
                             let project_id = pending_project.take().unwrap_or_default();
-                            match pick_agent(state.server_config().agents(), Some(requested)) {
+                            match pick_agent(state.server_config().providers(), Some(requested)) {
                                 Ok(agent) => {
                                     send(ClientMethod::ThreadNew(ThreadNewRequest {
                                         agent,
@@ -460,7 +463,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 eprintln!("未知项目: {project_id}（先用 /projects 查看）");
                                 continue;
                             }
-                            match pick_agent(state.server_config().agents(), Some(agent)) {
+                            match pick_agent(state.server_config().providers(), Some(agent)) {
                                 Ok(agent) => {
                                     send(ClientMethod::ThreadNew(ThreadNewRequest {
                                         project_id: project_id.to_owned(),
@@ -543,7 +546,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                             match parse_import_selection(
                                 &line,
                                 &agent_sessions,
-                                state.server_config().agents(),
+                                state.server_config().providers(),
                             ) {
                                 Ok(selections) => {
                                     send(ClientMethod::ThreadImport(ThreadImportRequest {
@@ -576,7 +579,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         }
                         if line == "/capabilities" || line.starts_with("/capabilities ") {
                             let requested = line.strip_prefix("/capabilities ").map(str::trim);
-                            match pick_agent(state.server_config().agents(), requested) {
+                            match pick_agent(state.server_config().providers(), requested) {
                                 Ok(agent) => {
                                     send(ClientMethod::Capabilities(CapabilitiesRequest { agent }))?;
                                 }
@@ -593,7 +596,7 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 eprintln!("用法: /fork <agent> <parent_id>");
                                 continue;
                             }
-                            match pick_agent(state.server_config().agents(), Some(requested)) {
+                            match pick_agent(state.server_config().providers(), Some(requested)) {
                                 Ok(agent) => {
                                     send(ClientMethod::ThreadFork(ThreadForkRequest {
                                         agent,

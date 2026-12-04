@@ -4,7 +4,7 @@
 //! server_id 落到配置文件，跨重启稳定；客户端用它做连接目录的 key。
 
 pub use aacode_contracts::{
-    AuthPolicy, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
+    AuthPolicy, EnvironmentDescriptor, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
 };
 
 /// 身份文件路径：`$AACODE_SERVER_ID` 或 `{home}/server_id`。
@@ -238,15 +238,28 @@ fn version(channel: ServerChannel) -> String {
 pub fn descriptor(auth: AuthPolicy) -> Result<ServerDescriptor, String> {
     let channel = channel();
     Ok(ServerDescriptor {
-        server_id: load_or_create_server_id()?,
-        label: environment_label(),
-        platform: std::env::consts::OS.to_owned(),
-        machine: detect_machine(),
-        version: version(channel),
-        channel,
-        protocol_version: PROTOCOL_VERSION,
+        environment: EnvironmentDescriptor {
+            server_id: load_or_create_server_id()?,
+            label: environment_label(),
+            platform: std::env::consts::OS.to_owned(),
+            machine: detect_machine(),
+            version: version(channel),
+            channel,
+            protocol_version: PROTOCOL_VERSION,
+        },
         auth,
     })
+}
+
+/// 原始机器名（区别于可展示的 [`environment_label`]）。
+pub fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "aacode".to_owned())
 }
 
 #[cfg(test)]
