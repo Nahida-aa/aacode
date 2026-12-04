@@ -210,21 +210,57 @@ pub fn agent_initials(name: &str) -> String {
         .collect()
 }
 
-/// `SystemTime` → "now" / "2m" / "3h" / "5d"。
+/// `SystemTime` → "5s" / "2m" / "3h 4m"（对齐 t3code `formatWorkingDurationLabel`）。
 pub fn format_duration_since(since: SystemTime) -> String {
-    let Ok(elapsed) = since.elapsed() else {
-        return "now".into();
-    };
-    let seconds = elapsed.as_secs();
+    let seconds = since.elapsed().map(|e| e.as_secs()).unwrap_or(0);
     if seconds < 60 {
-        "now".into()
+        format!("{seconds}s")
     } else if seconds < 3600 {
         format!("{}m", seconds / 60)
-    } else if seconds < 86400 {
-        format!("{}h", seconds / 3600)
     } else {
-        format!("{}d", seconds / 86400)
+        format!("{}h {}m", seconds / 3600, (seconds / 60) % 60)
     }
+}
+
+/// 相对活动时间（对齐 t3code `RelativeTimeLabel`：分钟级 "5m ago" / "now"）。
+/// 解析 server 下发的 RFC3339（`YYYY-MM-DDTHH:MM:SSZ` 或带小数）。
+pub fn format_relative_time(updated_at: Option<&str>) -> String {
+    let Some(updated_at) = updated_at else { return "now".to_owned() };
+    let Some(secs) = parse_unix_seconds(updated_at) else { return "now".to_owned() };
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let elapsed = now.saturating_sub(secs);
+    if elapsed < 60 { "now".to_owned() }
+    else if elapsed < 3600 { format!("{}m ago", elapsed / 60) }
+    else if elapsed < 86400 { format!("{}h ago", elapsed / 3600) }
+    else { format!("{}d ago", elapsed / 86400) }
+}
+
+/// 极简 RFC3339 → unix 秒（server 只发 UTC `Z` 结尾）。
+fn parse_unix_seconds(text: &str) -> Option<u64> {
+    let text = text.strip_suffix('Z')?;
+    let date = text.get(0..10)?;
+    let time = text.get(11..19)?;
+    let year: i64 = date.get(0..4)?.parse().ok()?;
+    let month: u32 = date.get(5..7)?.parse().ok()?;
+    let day: u32 = date.get(8..10)?.parse().ok()?;
+    let hour: u64 = time.get(0..2)?.parse().ok()?;
+    let minute: u64 = time.get(3..5)?.parse().ok()?;
+    let second: u64 = time.get(6..8)?.parse().ok()?;
+    let days = days_from_civil(year, month, day);
+    Some((days as u64) * 86400 + hour * 3600 + minute * 60 + second)
+}
+
+/// Howard Hinnant 的 civil date → days since 1970-01-01。
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = year - if month <= 2 { 1 } else { 0 };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let doy = (153 * (month as i64 + if month > 2 { -3 } else { 9 }) + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
 }
 
 #[cfg(test)]
@@ -374,10 +410,14 @@ mod tests {
     #[test]
     fn duration_is_compact() {
         let now = SystemTime::now();
-        assert_eq!(format_duration_since(now), "now");
+        assert_eq!(format_duration_since(now), "0s");
         assert_eq!(
             format_duration_since(now - std::time::Duration::from_secs(125)),
             "2m"
+        );
+        assert_eq!(
+            format_duration_since(now - std::time::Duration::from_secs(5400)),
+            "1h 30m"
         );
     }
 }

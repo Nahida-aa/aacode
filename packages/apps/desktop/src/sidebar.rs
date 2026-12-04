@@ -356,27 +356,40 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
                     // + 时长作为一个整体（glyph+label+duration），连接态也折叠进
                     // 同一个节点（Connected 不显示任何标记，见 thread_status）。
                     let mut status_node = row![].spacing(4).align_y(Alignment::Center);
-                    // t3code TopStatusIcon：lucide 图标（size-3 = 12px → XSmall）。
-                    if let Some(icon) = row_status.icon() {
+                    // t3code：statusNode ?? activityTime——有状态就显示状态，
+                    // 没有状态（Ready）时显示相对时间，而不是留空。
+                    if row_status == ThreadStatus::Ready {
                         status_node = status_node.push(
-                            Icon::new(icon)
-                                .size(IconSize::XSmall)
-                                .color(status_color)
-                                .into_element::<Message>(theme),
+                            text(thread_status::format_relative_time(
+                                thread.metadata.updated_at.as_deref(),
+                            ))
+                            .size(11)
+                            .color(colors.text_muted)
+                            .boxed(),
                         );
-                    }
-                    if !row_status.label().is_empty() {
-                        status_node = status_node.push(
-                            text(row_status.label()).size(11).color(status_color).boxed(),
-                        );
-                    }
-                    if row_status.shows_duration() {
-                        status_node = status_node.push(
-                            text(thread_status::format_duration_since(thread.since))
-                                .size(11)
-                                .color(colors.text_muted)
-                                .boxed(),
-                        );
+                    } else {
+                        // t3code TopStatusIcon：lucide 图标（size-3 = 12px → XSmall）。
+                        if let Some(icon) = row_status.icon() {
+                            status_node = status_node.push(
+                                Icon::new(icon)
+                                    .size(IconSize::XSmall)
+                                    .color(status_color)
+                                    .into_element::<Message>(theme),
+                            );
+                        }
+                        if !row_status.label().is_empty() {
+                            status_node = status_node.push(
+                                text(row_status.label()).size(11).color(status_color).boxed(),
+                            );
+                        }
+                        if row_status.shows_duration() {
+                            status_node = status_node.push(
+                                text(thread_status::format_duration_since(thread.since))
+                                    .size(11)
+                                    .color(colors.text_muted)
+                                    .boxed(),
+                            );
+                        }
                     }
                     top_row = top_row.push(status_node.boxed());
                 }
@@ -396,13 +409,13 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
                     match thread_status::agent_icon(&thread.metadata.agent_id.as_str()) {
                         Some(icon) => Icon::new(icon)
                             .size(IconSize::XSmall)
-                            .color(colors.text_accent)
+                            .color(colors.text)
                             .into_element::<Message>(theme),
                         None => text(thread_status::agent_initials(
                             thread.metadata.agent_id.as_str(),
                         ))
                         .size(11)
-                        .color(colors.text_accent)
+                        .color(colors.text)
                         .boxed(),
                     };
                 let meta: Element<'_, Message> = row![]
