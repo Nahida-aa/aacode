@@ -184,30 +184,6 @@ fn write_stored(path: &std::path::Path, stored: &[StoredThread]) -> Result<(), S
         .map_err(|error| format!("重命名 {} 失败: {error}", path.display()))
 }
 
-/// 用户选中的模型变成一次 config 选择。
-///
-/// option id 只有 agent 推回 options 之后才知道，所以只能等回调里应用。
-fn apply_wanted_model(
-    options: &[ConfigOption],
-    wanted: Option<&str>,
-    config_tx: &mpsc::UnboundedSender<ConfigOptionChoice>,
-) {
-    let Some(wanted) = wanted else { return };
-    let Some(option) = options.iter().find(|option| option.category == "model") else {
-        return;
-    };
-    let ConfigOptionKind::Select { options: choices, .. } = &option.kind else {
-        return;
-    };
-    if !choices.iter().any(|choice| choice.value == wanted) {
-        return;
-    }
-    let _ = config_tx.send(ConfigOptionChoice {
-        config_id: option.config_id.clone(),
-        value: ConfigOptionValueChoice::Id { value: wanted.to_owned() },
-    });
-}
-
 impl ThreadStore {
     /// 启动加载：只读元数据。条目不在本地，所以这里完全不碰对话内容。
     pub fn load(
@@ -331,6 +307,34 @@ impl ThreadStore {
             return;
         }
         self.publish_thread_event(id, || ThreadEvent::ConfigOptions { options });
+    }
+
+    /// 用户改了 config option：模型选择记到线程上（重开线程时按它重新应用）。
+    ///
+    /// 其它类别的选项只属于当前会话，不落库；判断依据是缓存的 options 里那一项是不是
+    /// `category == "model"`（config id 由 agent 决定，不能靠名字猜）。
+    pub fn remember_model_choice(&self, id: &str, choice: &ConfigOptionChoice) {
+        let ConfigOptionValueChoice::Id { value } = &choice.value else {
+            return;
+        };
+        let is_model = self
+            .config_options
+            .lock()
+            .expect("config options 锁被污染")
+            .get(id)
+            .is_some_and(|options| {
+                options.iter().any(|option| {
+                    option.category == "model" && option.config_id == choice.config_id
+                })
+            });
+        if !is_model {
+            return;
+        }
+        self.models
+            .lock()
+            .expect("model 锁被污染")
+            .insert(id.to_owned(), value.clone());
+        self.persist_or_warn();
     }
 
     /// 线程当前条目快照与它对应的修订号。没有实体（还没连过 agent）时为空、序号 0：
@@ -819,12 +823,10 @@ impl ThreadStore {
             }
         });
 
-        let config_tx = handle.config_tx.clone();
         let id_for_options = id.to_owned();
         let store_for_options = Arc::clone(self);
         let on_config_options: Arc<dyn Fn(Vec<ConfigOption>) + Send + Sync> =
             Arc::new(move |options: Vec<ConfigOption>| {
-                apply_wanted_model(&options, model.as_deref(), &config_tx);
                 store_for_options
                     .config_options
                     .lock()
@@ -886,6 +888,8 @@ impl ThreadStore {
                     on_subagent: Some(on_subagent),
                     on_config_options: Some(on_config_options),
                 },
+                // 线程记着的模型：会话循环先应用再发布 options，界面不会闪默认值。
+                model,
             )
             .await;
             if let Err(error) = &result {

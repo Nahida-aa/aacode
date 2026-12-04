@@ -49,8 +49,9 @@ pub enum Input {
     Prompt {
         text: String,
         mode: PromptMode,
-        /// 随本条输入一起提交的模型选择：会话循环先应用它，再发 prompt。
-        model: Option<ConfigOptionChoice>,
+        /// 随本条输入一起提交的模型值（option 的 value id）：会话循环先应用它，
+        /// 再发 prompt。config id 只有 agent 的 options 里有，所以这里只带值。
+        model: Option<String>,
     },
     Stop,
 }
@@ -64,10 +65,10 @@ impl Input {
         Self::Prompt { text: text.into(), mode: PromptMode::FollowUp, model: None }
     }
 
-    /// 给输入附上模型选择（同为草稿提交：先改 config option，再发 prompt）。
-    pub fn with_model(mut self, choice: ConfigOptionChoice) -> Self {
+    /// 给输入附上模型值（同为草稿提交：先改 config option，再发 prompt）。
+    pub fn with_model(mut self, value: impl Into<String>) -> Self {
         if let Self::Prompt { model, .. } = &mut self {
-            *model = Some(choice);
+            *model = Some(value.into());
         }
         self
     }

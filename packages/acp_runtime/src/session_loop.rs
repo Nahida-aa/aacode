@@ -13,8 +13,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::Mutex as AsyncMutex;
 
 use acp_types::{
-    AcpThread, ConfigOption, ConfigOptionChoice, ConfigOptionValueChoice, ThreadEntry,
-    config_options_from_v2,
+    AcpThread, ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValueChoice,
+    ThreadEntry, config_options_from_v2,
 };
 
 use crate::connection::{
@@ -38,18 +38,55 @@ fn record_user_text(thread: &Arc<Mutex<AcpThread>>, text: &str) {
 }
 
 /// 把一次 config 选择应用到 v2 会话（`session/set_config_option`）。
-async fn apply_config_choice(driver: &ActiveSession<Agent>, choice: ConfigOptionChoice) {
+///
+/// 返回 agent 确认后的完整 options：协议规定响应里就带当前值，**必须**把它推给
+/// 客户端。否则界面会停在 `session/new` 报的默认值上（用户选的模型其实已经生效），
+/// 表现就是「发完消息后模型突然变成另一个」。
+async fn apply_config_choice(
+    driver: &ActiveSession<Agent>,
+    choice: ConfigOptionChoice,
+) -> Option<Vec<ConfigOption>> {
     let value = match choice.value {
         ConfigOptionValueChoice::Id { value } =>
             v2::SessionConfigOptionValue::id(v2::SessionConfigValueId::new(value)),
         ConfigOptionValueChoice::Boolean { value } =>
             v2::SessionConfigOptionValue::boolean(value),
     };
-    // 客户端已校验模型属于当前 agent；这里不额外处理拒绝（agent 可能不支持该 config）。
-    let _ = driver
+    // 客户端已校验模型属于当前 agent；agent 可能不支持该 config，失败就不推。
+    let response = driver
         .set_config_option(v2::SessionConfigId::new(choice.config_id), value)
         .block_task()
-        .await;
+        .await
+        .ok()?;
+    Some(config_options_from_v2(&response.config_options))
+}
+
+/// 把一版 options 推给界面。回调不跨 await 持有（`SessionCallbacks` 不是 `Sync`）。
+fn publish_options(callbacks: &SessionCallbacks, options: &[ConfigOption]) {
+    if let Some(callback) = &callbacks.on_config_options {
+        callback(options.to_vec());
+    }
+}
+
+/// 把「用户想用的模型值」翻译成一次 config 选择。
+///
+/// 模型只是 `category: "model"` 的 select option，config id 只有 agent 的 options
+/// 里有；值不在可选列表里、或已经是当前值时不发（避免多余往返）。
+fn model_choice(options: &[ConfigOption], wanted: &str) -> Option<ConfigOptionChoice> {
+    let option = options.iter().find(|option| option.category == "model")?;
+    let ConfigOptionKind::Select { current_value, options: choices } = &option.kind else {
+        return None;
+    };
+    if current_value.as_deref() == Some(wanted) {
+        return None;
+    }
+    if !choices.iter().any(|choice| choice.value == wanted) {
+        return None;
+    }
+    Some(ConfigOptionChoice {
+        config_id: option.config_id.clone(),
+        value: ConfigOptionValueChoice::Id { value: wanted.to_owned() },
+    })
 }
 
 /// 一条线程的会话回调。条目回调串行调用（同一 task 内），无需互斥。
@@ -61,18 +98,26 @@ pub struct SessionCallbacks {
 }
 
 /// 跑一个会话，直到输入结束或连接断开。
+///
+/// `wanted_model` 是线程记着的模型值（用户建线程 / 上次切模型时选的）。会话建立后
+/// 先把它应用成 config option，再发布 options——界面因此不会先闪一版 agent 默认模型。
 pub async fn run_session(
     session: Session,
     thread: Arc<Mutex<AcpThread>>,
     mut callbacks: SessionCallbacks,
+    wanted_model: Option<String>,
 ) -> Result<(), SessionError> {
     let Session { handle, events } = session;
-    if let Some(callback) = &callbacks.on_config_options {
-        callback(events.config_options.clone());
-    }
     match handle.protocol() {
-        Protocol::V1 => run_v1_session(handle, events, thread, callbacks).await,
-        Protocol::V2 => run_v2_session(handle, events, thread, &mut callbacks).await,
+        Protocol::V1 => {
+            // v1 没有 config options；回调照旧给一版空列表，调用方不必区分协议。
+            if let Some(callback) = &callbacks.on_config_options {
+                callback(Vec::new());
+            }
+            run_v1_session(handle, events, thread, callbacks).await
+        }
+        Protocol::V2 =>
+            run_v2_session(handle, events, thread, &mut callbacks, wanted_model).await,
     }
 }
 
@@ -82,6 +127,7 @@ async fn run_v2_session(
     events: SessionEvents,
     thread: Arc<Mutex<AcpThread>>,
     callbacks: &mut SessionCallbacks,
+    wanted_model: Option<String>,
 ) -> Result<(), SessionError> {
     let driver = match handle.driver() {
         SessionDriver::V2(session) => session.clone(),
@@ -89,6 +135,16 @@ async fn run_v2_session(
             return Err(SessionError::Protocol("会话不是 ACP v2".to_owned()));
         }
     };
+    // 第一版 options：agent 在 session/new 报的默认值；线程有模型选择就立刻应用，
+    // 只发布应用后的那一版（否则界面会先闪默认模型再跳回用户选的）。
+    let mut options = events.config_options;
+    if let Some(wanted) = wanted_model
+        && let Some(choice) = model_choice(&options, &wanted)
+        && let Some(confirmed) = apply_config_choice(&driver, choice).await
+    {
+        options = confirmed;
+    }
+    publish_options(callbacks, &options);
     let own_session_id = handle.session_id.clone();
     // 连接断开时退出：连接对象可能还被连接表强持有，通道不会自己关掉。
     let agent = handle.agent().clone();
@@ -122,9 +178,8 @@ async fn run_v2_session(
                 }
                 let update = notification.update;
                 if let v2::SessionUpdate::ConfigOptionUpdate(config_update) = &update {
-                    if let Some(callback) = &callbacks.on_config_options {
-                        callback(config_options_from_v2(&config_update.config_options));
-                    }
+                    options = config_options_from_v2(&config_update.config_options);
+                    publish_options(callbacks, &options);
                     continue;
                 }
                 let is_idle = matches!(
@@ -156,8 +211,12 @@ async fn run_v2_session(
                     Input::Prompt { text, mode, model } => {
                         // 草稿模型随本条输入提交：先改 config option，再发 prompt，
                         // 保证这一回合就用新模型（两条通道各自 select，不能分开送）。
-                        if let Some(choice) = model {
-                            apply_config_choice(&driver, choice).await;
+                        if let Some(wanted) = model
+                            && let Some(choice) = model_choice(&options, &wanted)
+                            && let Some(confirmed) = apply_config_choice(&driver, choice).await
+                        {
+                            options = confirmed;
+                            publish_options(callbacks, &options);
                         }
                         // v2 的 session/prompt 在回合运行时也可发送，agent 会 hold 并在
                         // 下一次模型调用前插入（steering）；idle 由更新流统一处理。
@@ -177,7 +236,10 @@ async fn run_v2_session(
             }
             choice = recv(&events.config) => {
                 let Some(choice) = choice else { break };
-                apply_config_choice(&driver, choice).await;
+                if let Some(confirmed) = apply_config_choice(&driver, choice).await {
+                    options = confirmed;
+                    publish_options(callbacks, &options);
+                }
             }
         }
     }

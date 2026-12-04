@@ -35,6 +35,30 @@ fn fake_v2() -> (Channel, Recording) {
 
 /// 用调用方给的记录起 v2 agent（测试要在外面读连接句柄/记录时用）。
 fn fake_v2_recording(recording: Recording) -> Channel {
+    fake_v2_builder(recording, false)
+}
+
+/// 带一个 model select option 的 v2 agent：`session/new` 报默认 `a`，
+/// `session/set_config_option` 按请求值返回确认后的 options。
+fn fake_v2_with_model(recording: Recording) -> Channel {
+    fake_v2_builder(recording, true)
+}
+
+/// 模型 option：category 是 `model`，可选 `a` / `b`。
+fn model_option(current: &str) -> v2::SessionConfigOption {
+    v2::SessionConfigOption::select(
+        "model",
+        "Model",
+        v2::SessionConfigValueId::new(current),
+        v2::SessionConfigSelectOptions::Ungrouped(vec![
+            v2::SessionConfigSelectOption::new(v2::SessionConfigValueId::new("a"), "A"),
+            v2::SessionConfigSelectOption::new(v2::SessionConfigValueId::new("b"), "B"),
+        ]),
+    )
+    .category(v2::SessionConfigOptionCategory::Model)
+}
+
+fn fake_v2_builder(recording: Recording, advertise_model: bool) -> Channel {
     let (client, agent) = Channel::duplex();
     let counter = Arc::new(AtomicUsize::new(0));
 
@@ -74,7 +98,27 @@ fn fake_v2_recording(recording: Recording) -> Channel {
                             "{session_id}-early"
                         ))),
                     ));
-                    responder.respond(v2::NewSessionResponse::new(session_id))
+                    let response = v2::NewSessionResponse::new(session_id);
+                    let response = if advertise_model {
+                        response.config_options(vec![model_option("a")])
+                    } else {
+                        response
+                    };
+                    responder.respond(response)
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: v2::SetSessionConfigOptionRequest,
+                            responder: agent_client_protocol::v2::Responder<v2::SetSessionConfigOptionResponse>,
+                            _connection: agent_client_protocol::v2::ConnectionTo<agent_client_protocol::Client>| {
+                    let current = match &request.value {
+                        v2::SessionConfigOptionValue::Id { value } => value.to_string(),
+                        other => panic!("模型是 id 值，实际 {other:?}"),
+                    };
+                    responder.respond(v2::SetSessionConfigOptionResponse::new(vec![
+                        model_option(&current),
+                    ]))
                 },
                 agent_client_protocol::on_receive_request!(),
             )
@@ -203,14 +247,33 @@ fn in_memory_store(opened: Arc<AtomicUsize>) -> AgentConnectionStore {
 
 /// 同上，但把 fake agent 的记录留给测试读（断言协议层行为时用）。
 fn in_memory_store_recording(recording: Recording) -> AgentConnectionStore {
+    in_memory_store_from(fake_v2_recording, recording)
+}
+
+/// 用指定的 fake agent 构造函数起连接（验证 config options 行为时用）。
+fn in_memory_store_from(
+    factory: fn(Recording) -> Channel,
+    recording: Recording,
+) -> AgentConnectionStore {
     AgentConnectionStore::with_connector(Arc::new(move |request| {
-        let channel = fake_v2_recording(Arc::clone(&recording));
+        let channel = factory(Arc::clone(&recording));
         Box::pin(async move {
             let mut channel = Some(channel);
-            ConnectedAgent::connect(request, || channel.take().ok_or_else(|| "只连一次".to_owned()))
-                .await
+            ConnectedAgent::connect(request, || {
+                channel.take().ok_or_else(|| "只连一次".to_owned())
+            })
+            .await
         })
     }))
+}
+
+/// 一版 options 里 model option 的当前值。
+fn model_current(options: &[acp_types::ConfigOption]) -> Option<String> {
+    let option = options.iter().find(|option| option.category == "model")?;
+    match &option.kind {
+        acp_types::ConfigOptionKind::Select { current_value, .. } => current_value.clone(),
+        _ => None,
+    }
 }
 
 fn session_request() -> SessionRequest {
@@ -315,6 +378,7 @@ async fn session_loop_exits_when_the_connection_dies() {
             on_subagent: None,
             on_config_options: None,
         },
+        None,
     ));
     connected.shutdown();
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
@@ -465,4 +529,98 @@ async fn v1_connection_serves_multiple_sessions() {
     assert_eq!(first_updates.recv().await.expect("自有 update").session_id(), first_id);
     assert_eq!(second_updates.recv().await.expect("自有 update").session_id(), second_id);
     assert_eq!(recorded(&recording).prompts.len(), 2);
+}
+
+/// 线程记着的模型必须**先生效再发布**：否则界面会先闪一版 agent 默认模型，
+/// 看起来就像「发完消息后模型突然变成另一个」。
+#[tokio::test]
+async fn wanted_model_is_applied_before_the_options_are_published() {
+    let recording: Recording = Arc::new(Mutex::new(Recorded::default()));
+    let store = in_memory_store_from(fake_v2_with_model, Arc::clone(&recording));
+    let connected = store.connection_for(&request()).await.expect("连接成功");
+    let session = connected.open_session(session_request()).await.expect("开会话");
+
+    let (options_tx, mut options_rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(crate::session_loop::run_session(
+        session,
+        Arc::new(Mutex::new(acp_types::AcpThread::new())),
+        crate::session_loop::SessionCallbacks {
+            on_entry: Box::new(|_, _| {}),
+            on_subagent: None,
+            on_config_options: Some(Arc::new(move |options| {
+                let _ = options_tx.send(options);
+            })),
+        },
+        Some("b".to_owned()),
+    ));
+
+    let published = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        options_rx.recv(),
+    )
+    .await
+    .expect("建立会话后必须发布 options")
+    .expect("回调通道还活着");
+    assert_eq!(
+        model_current(&published).as_deref(),
+        Some("b"),
+        "第一版就必须是线程记着的模型，不能先发 agent 默认值"
+    );
+    assert!(options_rx.try_recv().is_err(), "只应发布应用后的那一版");
+    task.abort();
+}
+
+/// 用户切模型后必须把 agent 确认的 options 推给界面：`session/set_config_option`
+/// 的响应里就带当前值，丢掉它界面会一直停在旧模型。
+#[tokio::test]
+async fn config_choice_publishes_the_agents_confirmed_options() {
+    let recording: Recording = Arc::new(Mutex::new(Recorded::default()));
+    let store = in_memory_store_from(fake_v2_with_model, Arc::clone(&recording));
+    let connected = store.connection_for(&request()).await.expect("连接成功");
+    let session = connected.open_session(session_request()).await.expect("开会话");
+    let config_tx = session.handle.config_tx.clone();
+
+    let (options_tx, mut options_rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(crate::session_loop::run_session(
+        session,
+        Arc::new(Mutex::new(acp_types::AcpThread::new())),
+        crate::session_loop::SessionCallbacks {
+            on_entry: Box::new(|_, _| {}),
+            on_subagent: None,
+            on_config_options: Some(Arc::new(move |options| {
+                let _ = options_tx.send(options);
+            })),
+        },
+        None,
+    ));
+
+    let initial = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        options_rx.recv(),
+    )
+    .await
+    .expect("建立会话后必须发布 options")
+    .expect("回调通道还活着");
+    assert_eq!(model_current(&initial).as_deref(), Some("a"), "没有选择时用 agent 默认值");
+
+    config_tx
+        .send(acp_types::ConfigOptionChoice {
+            config_id: "model".to_owned(),
+            value: acp_types::ConfigOptionValueChoice::Id { value: "b".to_owned() },
+        })
+        .expect("发送模型选择");
+
+    let confirmed = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        options_rx.recv(),
+    )
+    .await
+    .expect("应用选择后必须推送确认后的 options")
+    .expect("回调通道还活着");
+    assert_eq!(
+        model_current(&confirmed).as_deref(),
+        Some("b"),
+        "必须推送 agent 确认后的当前值"
+    );
+    task.abort();
 }

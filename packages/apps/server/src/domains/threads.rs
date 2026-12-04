@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use acp_runtime::SessionInput;
-use acp_types::{ConfigOptionChoice, ConfigOptionValueChoice, ImportedThread};
+use acp_types::ImportedThread;
 use aacode_contracts::{
     CancelRequest, ConfigOptionSetRequest, ElicitationDecideRequest, NewThreadAndPromptRequest,
     PermissionDecideRequest, PromptRequest, ShellEvent, ThreadCloseRequest, ThreadContinueRequest,
@@ -231,10 +231,7 @@ impl Handler for Prompt {
             };
             // 同 agent 的草稿模型随这条 prompt 提交：会话循环会先应用再发 prompt。
             if let Some(value) = request.model {
-                input = input.with_model(ConfigOptionChoice {
-                    config_id: "model".to_owned(),
-                    value: ConfigOptionValueChoice::Id { value },
-                });
+                input = input.with_model(value);
             }
             let _ = handle.input_tx.send(input);
         }
@@ -292,6 +289,10 @@ impl Handler for ConfigOptionSet {
         request: ConfigOptionSetRequest,
     ) -> Result<(), Never> {
         if let Some(handle) = ctx.state.threads.handle(&request.thread_id).await {
+            // 模型选择要记在线程上：重开线程时按它重新应用；其它选项只影响当前会话。
+            ctx.state
+                .threads
+                .remember_model_choice(&request.thread_id, &request.choice);
             let _ = handle.config_tx.send(request.choice);
         }
         Ok(())

@@ -171,6 +171,8 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
                 }
             })),
         },
+        // CLI 不选模型：用 agent 的默认值。
+        None,
     )
     .await;
 
