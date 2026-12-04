@@ -775,21 +775,53 @@ impl StreamItem {
 
 /// 客户端 → 服务端的一帧。
 ///
-/// `request_id` 只用于把应答/流项归到具体请求（并发请求不会错配），不代表顺序；
-/// 订阅方法的 `request_id` 就是那条流的 id。
+/// 分两类：
+/// - **数据帧** `request`：一元方法或订阅。`request_id` 只用于把应答/流项归到具体
+///   请求（并发请求不会错配），不代表顺序；订阅方法的 `request_id` 就是那条流的 id。
+/// - **控制帧** `interrupt` / `ack` / `ping`：不改业务状态，只管 RPC 层的中断、
+///   流控与存活检测（对齐 Effect RPC 的 `Interrupt` / `Ack` / `Ping`，见
+///   `docs/compare/communication-architecture-and-default-model.md`）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ClientRequest {
-    pub request_id: u64,
-    pub method: ClientMethod,
+#[serde(tag = "frame", rename_all = "snake_case")]
+pub enum ClientFrame {
+    /// 调用一个方法；应答（或流项）用同一个 `request_id` 回。
+    Request { request_id: u64, method: ClientMethod },
+    /// RPC 级中断：停止执行某个**还在跑**的请求。
+    ///
+    /// 只针对一次性的方法调用；订阅的结束是业务方法 `Unsubscribe`（语义不同：
+    /// 一个是「这次调用我不等了」，一个是「这条流我不订了」）。
+    /// server 收到后停止执行，并回一条 [`ResponseError::Interrupted`] 应答；
+    /// 请求已经结束（或不存在）时忽略。
+    Interrupt { request_id: u64 },
+    /// 流项累计确认：这条流已收到 `through` 及之前的项。
+    ///
+    /// 只针对带序号的流（壳 / 线程）；server 配置流整份覆盖、没有序号，不确认。
+    /// 它是**传输层已收下**的确认（不是应用层已处理），用来让 server 知道
+    /// 「这条连接还在真的读」，而不是只看自己写队列剩多少。
+    Ack { stream: u64, through: u64 },
+    /// 心跳：server 回 [`ServerFrame::Pong`]。客户端定时发，用来发现半开连接。
+    Ping,
 }
 
-/// 服务端 → 客户端的一帧：一元方法的应答，或订阅方法之后的流项。
+impl ClientFrame {
+    /// 数据帧：一次方法调用 / 订阅。
+    pub fn request(request_id: u64, method: ClientMethod) -> Self {
+        Self::Request {
+            request_id,
+            method,
+        }
+    }
+}
+
+/// 服务端 → 客户端的一帧：一元方法的应答、订阅方法之后的流项，或心跳应答。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
 pub enum ServerFrame {
     Response { request_id: u64, result: ResponseResult },
     /// `request_id` = 发起订阅时的请求号。
     Stream { request_id: u64, item: StreamItem },
+    /// 心跳应答（对应 [`ClientFrame::Ping`]）。不关业务，客户端收到就刷新存活计时。
+    Pong,
 }
 
 /// 应答结果。`Ok` 带一元方法的返回值，`Ack` 用于无载荷的成功应答。
@@ -841,6 +873,9 @@ pub enum ResponseError {
     Rejected { detail: String },
     /// 改名被 agent 拒绝，乐观写入已回滚；`title` 是回滚后的值。
     TitleRolledBack { title: String },
+    /// 客户端发来 RPC 级中断（[`ClientFrame::Interrupt`]），server 已停止执行该请求。
+    /// 已经产生的副作用不回滚：中断只取消「还没做完的部分」。
+    Interrupted,
     /// server 内部不一致（缺元信息等）：不是调用方的问题。
     Internal { detail: String },
 }
@@ -861,6 +896,7 @@ impl ResponseError {
                     format!("标题同步失败，已回滚为「{title}」")
                 }
             }
+            Self::Interrupted => "请求已被中断".to_owned(),
         }
     }
 
@@ -943,7 +979,7 @@ pub enum ResponseValue {
     Settings(serde_json::Value),
 }
 
-impl ClientRequest {
+impl ClientFrame {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("协议消息可序列化")
     }
@@ -981,14 +1017,18 @@ impl ServerFrame {
 /// （`settings_updated` 通道早就存在，这次才有了运行时发送方）。
 /// v9：新增通用 `SettingsGet` / `SettingsSet`，按顶层键读写 server 设置；
 /// `FavoriteModelsSet` 保留为快捷方法。只加方法/变体，旧客户端忽略即可。
-pub const PROTOCOL_VERSION: u32 = 9;
+/// v10：客户端帧改成带 `frame` 标记的 [`ClientFrame`]，新增 RPC 级控制帧
+/// `interrupt` / `ack` / `ping`，server 增加 [`ServerFrame::Pong`] 与
+/// [`ResponseError::Interrupted`]。客户端帧的 wire 形态变了，下限一起抬到 v10。
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// 客户端支持的最低协议版本（含）。
 ///
 /// 用区间而不是等值判断：只要协议改动是向后兼容的（加字段、加可选消息），
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
-/// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 5;
+/// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5；
+/// v10 换了客户端帧的 wire 形态，抬到 v10。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 10;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {
@@ -1233,7 +1273,7 @@ impl ConnectFailure {
 #[cfg(test)]
 mod tests {
     use super::{
-        ModelSelection, AuthFailure, AuthPolicy, ClientMethod, ClientRequest, FavoriteModel,
+        ModelSelection, AuthFailure, AuthPolicy, ClientFrame, ClientMethod, FavoriteModel,
         FavoriteModelsSetRequest, ServerChannel, ServerConfigItem, ServerDescriptor,
         ServerSettings, ThreadSetTitleRequest, UnsubscribeRequest, compare_versions,
         protocol_compatible,
@@ -1318,16 +1358,17 @@ mod tests {
     /// v5 的 wire 形态：方法名在 `method`，载荷嵌套在 `payload`；无载荷方法只有方法名。
     #[test]
     fn client_method_wire_shape_is_adjacent_tagged() {
-        let request = ClientRequest {
-            request_id: 7,
-            method: ClientMethod::ThreadSetTitle(ThreadSetTitleRequest {
+        let request = ClientFrame::request(
+            7,
+            ClientMethod::ThreadSetTitle(ThreadSetTitleRequest {
                 thread_id: "t1".to_owned(),
                 title: "新标题".to_owned(),
             }),
-        };
+        );
         assert_eq!(
             serde_json::to_value(&request).unwrap(),
             serde_json::json!({
+                "frame": "request",
                 "request_id": 7,
                 "method": {
                     "method": "thread_set_title",
@@ -1341,11 +1382,39 @@ mod tests {
             serde_json::to_value(ClientMethod::ClientList).unwrap(),
             serde_json::json!({ "method": "client_list" })
         );
+    }
+
+    /// v10 的控制帧：中断、累计确认与心跳各有自己的标记，不混进方法调用。
+    #[test]
+    fn client_control_frames_are_tagged() {
+        assert_eq!(
+            serde_json::to_value(ClientFrame::Interrupt { request_id: 9 }).unwrap(),
+            serde_json::json!({ "frame": "interrupt", "request_id": 9 })
+        );
+        assert_eq!(
+            serde_json::to_value(ClientFrame::Ack {
+                stream: 3,
+                through: 42
+            })
+            .unwrap(),
+            serde_json::json!({ "frame": "ack", "stream": 3, "through": 42 })
+        );
+        assert_eq!(
+            serde_json::to_value(ClientFrame::Ping).unwrap(),
+            serde_json::json!({ "frame": "ping" })
+        );
 
         // 反序列化认同一种形状。
-        let text = r#"{"request_id":1,"method":{"method":"unsubscribe","payload":{"stream":3}}}"#;
-        match ClientRequest::from_json(text).expect("wire 可解析").method {
-            ClientMethod::Unsubscribe(UnsubscribeRequest { stream }) => assert_eq!(stream, 3),
+        let text =
+            r#"{"frame":"request","request_id":1,"method":{"method":"unsubscribe","payload":{"stream":3}}}"#;
+        match ClientFrame::from_json(text).expect("wire 可解析") {
+            ClientFrame::Request {
+                request_id,
+                method: ClientMethod::Unsubscribe(UnsubscribeRequest { stream }),
+            } => {
+                assert_eq!(request_id, 1);
+                assert_eq!(stream, 3);
+            }
             other => panic!("应解出 Unsubscribe：{other:?}"),
         }
     }

@@ -417,6 +417,8 @@ impl App {
                 // 重复 / 越序 / 无变化：投影已经判断过，UI 什么都不用做。
                 None => Task::none(),
             },
+            // 心跳应答：存活检测在传输层，UI 不需要知道。
+            ServerFrame::Pong => Task::none(),
         }
     }
 

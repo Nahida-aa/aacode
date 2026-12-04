@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aacode_contracts::{
-    AuthFailure, AuthRequest, AuthResult, ClientInfo, ClientKind, ClientMethod, ClientRequest,
+    AuthFailure, AuthRequest, AuthResult, ClientFrame, ClientInfo, ClientKind, ClientMethod,
     ClientRevokeRequest, PROTOCOL_VERSION, ProjectAddRequest, ProjectRemoveRequest, ResourceKind,
     ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellStreamItem,
     StreamItem, SubscribeShellRequest, SubscribeThreadRequest, ThreadNewRequest,
@@ -163,10 +163,10 @@ impl Client {
         self.next_request += 1;
         self.socket
             .send(Message::Text(
-                ClientRequest { request_id, method }.to_json().into(),
+                ClientFrame::request(request_id, method).to_json().into(),
             ))
             .await
-            .expect("发送 ClientRequest");
+            .expect("发送 ClientFrame");
         request_id
     }
 
@@ -193,7 +193,7 @@ impl Client {
                     request_id: id,
                     result,
                 } if id == request_id => return result,
-                ServerFrame::Response { .. } => continue,
+                ServerFrame::Response { .. } | ServerFrame::Pong => continue,
                 ServerFrame::Stream { item, .. } => self.buffered.push_back(item),
             }
         }
@@ -206,7 +206,7 @@ impl Client {
         loop {
             match self.next_frame().await {
                 ServerFrame::Stream { item, .. } => return item,
-                ServerFrame::Response { .. } => continue,
+                ServerFrame::Response { .. } | ServerFrame::Pong => continue,
             }
         }
     }
@@ -656,3 +656,57 @@ async fn shared_server_serves_many_clients_and_quits_after_last_leaves() {
     );
 }
 
+/// 心跳：`ping` 立刻回 `pong`（认证前后都一样——它不属于方法调用）。
+#[tokio::test]
+async fn ping_gets_pong() {
+    let _guard = lock_ws_test().await;
+    let server = Server::start().await;
+    let mut client = Client::connect(server.port).await;
+
+    // 认证前：心跳不该被当成「未认证调用」。
+    client
+        .socket
+        .send(Message::Text(ClientFrame::Ping.to_json().into()))
+        .await
+        .expect("发送 ping");
+    assert!(matches!(client.next_frame().await, ServerFrame::Pong));
+
+    assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
+    client
+        .socket
+        .send(Message::Text(ClientFrame::Ping.to_json().into()))
+        .await
+        .expect("发送 ping");
+    assert!(matches!(client.next_frame().await, ServerFrame::Pong));
+}
+
+/// 控制帧不改变连接状态：未知请求的中断、未知流的确认都被忽略，连接继续可用。
+#[tokio::test]
+async fn unknown_control_frames_are_ignored() {
+    let _guard = lock_ws_test().await;
+    let server = Server::start().await;
+    let mut client = Client::connect(server.port).await;
+    assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
+
+    // 请求号 / 流 id 都不存在：没有可取消、可推进的东西，不该有额外应答或断连。
+    for frame in [
+        ClientFrame::Interrupt { request_id: 9999 },
+        ClientFrame::Ack {
+            stream: 4242,
+            through: 7,
+        },
+    ] {
+        client
+            .socket
+            .send(Message::Text(frame.to_json().into()))
+            .await
+            .expect("发送控制帧");
+    }
+
+    match client.request(ClientMethod::ThreadList).await {
+        ResponseResult::Ok {
+            value: ResponseValue::Threads(_),
+        } => {}
+        other => panic!("控制帧之后连接应照常工作: {other:?}"),
+    }
+}

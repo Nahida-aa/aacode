@@ -251,6 +251,8 @@ New Thread 用当前项目 + 当前 agent 发 `ThreadNew`。
   `ServerFrame::Response { request_id, result }` 与 `ServerFrame::Stream { request_id, item }`。
   订阅方法的 `request_id` 就是那条流的 id。请求的应答（含错误）只回发起方，
   错误不再混进全局推送。
+  （v10 起客户端帧是 `ClientFrame` 枚举，另含 `interrupt` / `ack` / `ping` 控制帧，
+  服务端多一个 `ServerFrame::Pong`；数据帧形状不变。）
 - 订阅：`SubscribeShell { after_sequence, request_completion_marker }` 收项目与线程壳；
   `SubscribeThread { thread_id, after_sequence, ... }` 收该线程的条目与回合事件。
   首帧是 `snapshot`（`ShellSnapshot` / `ThreadSnapshot` 带 `snapshot_sequence`），之后是带

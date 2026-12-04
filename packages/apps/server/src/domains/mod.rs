@@ -61,13 +61,19 @@ pub(crate) fn not_found(resource: ResourceKind, id: impl Into<String>) -> Respon
 }
 
 /// 分发一条已认证方法。返回 `None` 表示订阅分支自己发了流项。
+///
+/// 拿走 `Arc`（而不是借用）：调用方把它放进独立任务里跑，让慢方法不挡住
+/// 同一连接上的控制帧（中断 / 心跳 / 确认）。
 pub(crate) async fn dispatch(
-    state: &Arc<ServerState>,
+    state: Arc<ServerState>,
     connection: u64,
     request_id: u64,
     method: ClientMethod,
 ) -> Option<ResponseResult> {
-    let ctx = Ctx { state, connection };
+    let ctx = Ctx {
+        state: &state,
+        connection,
+    };
     Some(match method {
         // Auth 由连接层处理（要登记 hub、换掉本地发送端）；这里只可能是重复认证。
         ClientMethod::Auth(_) => ResponseResult::Ack,

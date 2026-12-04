@@ -39,7 +39,7 @@
 ### 1.2 aacode：wire 契约 + aacode_rpc 运行时 + StreamItem
 
 - **分层**（对应 t3code 的 contracts + rpc 运行时）：
-  - `aacode_contracts`（`packages/contracts`）：wire 类型（`ClientRequest` / `ServerFrame` /
+  - `aacode_contracts`（`packages/contracts`）：wire 类型（`ClientFrame` / `ServerFrame` /
     `ClientMethod` / `StreamItem`），两端共用同一份，不另立第二套。
   - **`aacode_rpc`（`packages/rpc`）**：两端共用的连接层**运行时**——
     `Hub`（服务端流注册表 / 背压 / `publish_server_config`）、
@@ -57,6 +57,42 @@
   **约定：每条连接第一项一定是 Snapshot**（:429-431 注释），替代版本号。
 - `ServerConfig` 现有 `agents: Vec<AgentDescriptor>` + `settings: ServerSettings`（默认模型，协议 v6，见 §3.2）。
 
+#### 1.2.1 控制帧（协议 v10）
+
+Effect RPC 的 wire 消息分数据帧与控制帧（`RpcMessage.ts`）：
+客户端发 `Request` / `Ack` / `Interrupt` / `Ping` / `Eof`，服务端发
+`Chunk` / `Exit` / `Defect` / `Pong` / `ClientProtocolError`。aacode 的对应关系：
+
+| Effect RPC | aacode（v10） | 说明 |
+| --- | --- | --- |
+| `Request` | `ClientFrame::Request { request_id, method }` | 原 `ClientRequest`，只是从裸结构改成带 `frame` 标记的枚举 |
+| `Ack` | `ClientFrame::Ack { stream, through }` | **累计确认**：这条流已收到 `through` 及之前的项 |
+| `Interrupt` | `ClientFrame::Interrupt { request_id }` | 取消还在跑的方法调用 |
+| `Ping` / `Pong` | `ClientFrame::Ping` / `ServerFrame::Pong` | 心跳；客户端每 5s 发，15s 没有任何帧就断 |
+| `Chunk` | `ServerFrame::Stream` | 流项（本项目是持久订阅，不是按请求的流） |
+| `Exit` | `ServerFrame::Response` | 一元应答；中断的终态是 `ResponseError::Interrupted` |
+| `Eof` | —— | 没实现（TCP/WS 关闭已能表达半关闭，且服务端没有「请求全部发完」的用例） |
+
+三处**有意不同**（都是因为流模型不同，不是漏做）：
+
+1. **确认是累计游标，不是逐请求逐 chunk**。t3code 每条 RPC 是一次性的流，
+   Effect 用 latch 让产生方等客户端确认。aacode 的流是**持久订阅 + 游标重放**，
+   「确认到哪个序号」天然等于客户端的消费游标，所以一次确认就够；
+   客户端每 16 项（`ACK_BATCH`）发一次，避免把上游帧数翻倍。
+2. **未确认超限摘连接，而不是阻塞产生方**。`Hub` 的 `deliver` 是同步广播
+   （状态变更后立即推），不能 `await` 某个慢客户端——否则一个慢客户端会拖住
+   agent 会话循环。所以超预算（`STREAM_UNACKED_BUDGET`，与写队列同为 1024）
+   就摘掉连接，由重连 + `after_sequence` 自愈（与写队列满的处理一致）。
+3. **`Interrupt` 只针对一元方法**，订阅的结束是业务方法 `Unsubscribe`
+   （语义不同：一个是「这次调用我不等了」，一个是「这条流我不订了」）。
+   客户端在请求超时（10s）时自动发 `Interrupt`，避免 server 为一个没人等的
+   请求继续干活。
+
+为了让控制帧真的能被处理，server 把每个已认证方法放到独立任务里跑
+（`ws.rs` 的 `in_flight`）：慢方法（连 agent / fork / 导入）不再挡住同一连接上的
+心跳、确认与中断。客户端 `incoming` 也改成**有界**（1024），消费方不读时读循环
+就停手，不会在客户端无界堆帧。
+
 ### 1.3 明确的不同做法（不强行照搬 t3code）
 
 1. **RPC 框架不同**：t3code 用 Effect RPC。注意 **Schema 校验本身与我们的 serde derive 差不多**
@@ -73,7 +109,7 @@
    已覆盖全部方法（无载荷方法 `Request = ()`，Ack 型 `Response = ()`）；请求载荷是独立结构，
    wire 改成相邻标记（`method` + `payload`，协议 v5）。错误侧由 `ResponseError`
    （`unauthenticated` / `not_found` / `unsupported` / `rejected` / `title_rolled_back` /
-   `internal`）取代原来的裸 `message: String`。server 的分发
+   `interrupted` / `internal`）取代原来的裸 `message: String`。server 的分发
    （`packages/apps/server/src/domains/mod.rs`）仍是手写 match（已定案：不做宏生成
    dispatch），但每个分支只有一行 `call::<M>(&ctx, request)`，方法体按领域拆在
    `domains/*`；对 `ClientMethod` 的穷尽 match + `M: Handler: Method` 让「新增方法忘了

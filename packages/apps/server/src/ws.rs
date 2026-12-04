@@ -4,17 +4,26 @@
 //! 发送端交给 [`Hub`] 登记；之后一元方法回 [`ServerFrame::Response`]（按 `request_id`
 //! 归属），订阅方法回 [`ServerFrame::Stream`]（`request_id` 就是流 id）。
 //!
+//! 控制帧（[`ClientFrame::Ping`] / `Interrupt` / `Ack`）只影响这一层：
+//! - `ping`：立刻回 `pong`，不经过方法分发；
+//! - `interrupt`：取消还在跑的方法调用，回 [`ResponseError::Interrupted`]；
+//! - `ack`：把累计确认交给 [`Hub::ack`]，用于识别「没在读」的客户端。
+//!
+//! 每个已认证方法在自己的任务里跑（`in_flight` 记着它们的句柄）：一个慢方法
+//! （连 agent、fork、导入）不能挡住同一连接上的控制帧与其它请求，中断也才有落点。
+//!
 //! 这里只管**连接**：认证、分发入口、帧的写出与撤销断连。方法语义在
 //! [`crate::domains`] 里按领域实现；流的快照 / 重放在其 `subscriptions` 子模块。
 //!
 //! 发送队列有界，慢连接直接被摘除，由客户端重连 + 新订阅的快照自愈，不再静默丢消息。
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use aacode_contracts::{
-    AuthRequest, AuthResult, ClientMethod, ClientRequest, ResponseError, ResponseResult,
+    AuthRequest, AuthResult, ClientFrame, ClientMethod, ResponseError, ResponseResult,
     ResponseValue, ServerFrame,
 };
 use aacode_rpc::Hub;
@@ -27,6 +36,7 @@ use axum::{
 };
 use futures::{SinkExt, StreamExt};
 use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
 
 use crate::auth::AuthAttempt;
 use crate::domains::dispatch;
@@ -55,6 +65,8 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
     let (tx, mut rx) = Hub::channel();
     let mut local: Option<LocalSender> = Some(tx);
     let mut revocations = state.auth.revocations();
+    // 还在跑的方法调用：`interrupt` 取消它们，顺带在每次新请求时清掉已完成的。
+    let mut in_flight: HashMap<u64, JoinHandle<()>> = HashMap::new();
 
     loop {
         tokio::select! {
@@ -82,8 +94,40 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
             },
             incoming = reader.next() => {
                 let Some(Ok(WsMessage::Text(text))) = incoming else { break };
-                let Some(ClientRequest { request_id, method }) = ClientRequest::from_json(&text)
-                    else { continue };
+                let Some(frame) = ClientFrame::from_json(&text) else { continue };
+                // 控制帧先处理：它们不参与授权判定，也不产生业务侧副作用。
+                let (request_id, method) = match frame {
+                    ClientFrame::Request { request_id, method } => (request_id, method),
+                    ClientFrame::Ping => {
+                        send_frame(&state, connection, &local, ServerFrame::Pong);
+                        continue;
+                    }
+                    ClientFrame::Ack { stream, through } => {
+                        if let Some(id) = connection {
+                            state.hub.ack(id, stream, through);
+                        }
+                        continue;
+                    }
+                    ClientFrame::Interrupt { request_id } => {
+                        // 已经结束的请求没有句柄：忽略（客户端可能先收到了应答）。
+                        if let Some(task) = in_flight.remove(&request_id) {
+                            task.abort();
+                            // 万一被中断的是订阅（正常协议里不该发生），别把它留在
+                            // 「还在等历史」的状态里：连它一起退掉。
+                            if let Some(id) = connection {
+                                state.hub.unsubscribe(id, request_id);
+                            }
+                            respond(
+                                &state,
+                                connection,
+                                &local,
+                                request_id,
+                                ResponseResult::Error(ResponseError::Interrupted),
+                            );
+                        }
+                        continue;
+                    }
+                };
                 match method {
                     // 一条连接只认证一次：重复认证不会刷新凭据，也不该再消耗配对码。
                     ClientMethod::Auth(_) if connection.is_some() => {
@@ -158,16 +202,27 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
                     }
                     method => {
                         let id = connection.expect("已认证连接必须有 hub 登记号");
-                        // `None` = 订阅分支自己发了流项（先缓冲，再 flush 历史）。
-                        if let Some(result) = dispatch(&state, id, request_id, method).await {
-                            let _ = state.hub.send(
-                                id,
-                                ServerFrame::Response {
-                                    request_id,
-                                    result,
-                                },
-                            );
-                        }
+                        // 每个方法独立跑：慢方法（连 agent / fork / 导入）不能挡住
+                        // 同一连接上的控制帧，中断也才有可以取消的落点。
+                        in_flight.retain(|_, task| !task.is_finished());
+                        let task_state = Arc::clone(&state);
+                        in_flight.insert(
+                            request_id,
+                            tokio::spawn(async move {
+                                // `None` = 订阅分支自己发了流项（先缓冲，再 flush 历史）。
+                                if let Some(result) =
+                                    dispatch(Arc::clone(&task_state), id, request_id, method).await
+                                {
+                                    let _ = task_state.hub.send(
+                                        id,
+                                        ServerFrame::Response {
+                                            request_id,
+                                            result,
+                                        },
+                                    );
+                                }
+                            }),
+                        );
                     }
                 }
             }
@@ -196,10 +251,24 @@ fn respond(
     request_id: u64,
     result: ResponseResult,
 ) {
-    let frame = ServerFrame::Response {
-        request_id,
-        result,
-    };
+    send_frame(
+        state,
+        connection,
+        local,
+        ServerFrame::Response {
+            request_id,
+            result,
+        },
+    );
+}
+
+/// 往这条连接写一帧（应答或心跳应答）。未认证时 hub 里还没有它，用本地发送端。
+fn send_frame(
+    state: &ServerState,
+    connection: Option<u64>,
+    local: &Option<LocalSender>,
+    frame: ServerFrame,
+) {
     match connection {
         Some(id) => {
             let _ = state.hub.send(id, frame);

@@ -487,7 +487,7 @@ mod tests {
     use super::*;
     use crate::test_support::MemoryStorage;
     use aacode_contracts::{
-    ConnectFailure, FailureReason,ClientRequest, ResponseError, ResponseResult};
+    ConnectFailure, FailureReason, ClientFrame, ResponseError, ResponseResult};
 
     #[derive(Debug, Clone)]
     enum Step {
@@ -499,8 +499,8 @@ mod tests {
     /// server 端：往 `events` 推帧，从 `commands` 收客户端帧。
     struct Peer {
         /// `None` = 模拟掉线（发送端已丢弃）。
-        events: Option<mpsc::UnboundedSender<ServerFrame>>,
-        commands: mpsc::UnboundedReceiver<ClientRequest>,
+        events: Option<mpsc::Sender<ServerFrame>>,
+        commands: mpsc::UnboundedReceiver<ClientFrame>,
     }
 
     #[derive(Clone, Default)]
@@ -536,22 +536,24 @@ mod tests {
                 .and_then(|peer| peer.events.as_ref())
                 .expect("连接不存在或已断开");
             sender
-                .send(ServerFrame::Response {
+                .try_send(ServerFrame::Response {
                     request_id: 1,
                     result: ResponseResult::Error(ResponseError::rejected(message)),
                 })
                 .expect("server 端事件通道已关闭");
         }
 
-        /// 等 server 端收到一条命令（manager 还没轮询命令通道时不要抢跑）。
-        async fn take_command(&self, index: usize) -> ClientRequest {
+        /// 等 server 端收到一条方法调用（控制帧不是这里要等的东西，跳过）。
+        async fn take_command(&self, index: usize) -> ClientMethod {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
             loop {
                 {
                     let mut peers = self.peers_guard();
                     let peer = peers.get_mut(index).expect("连接不存在");
-                    if let Ok(command) = peer.commands.try_recv() {
-                        return command;
+                    if let Ok(frame) = peer.commands.try_recv() {
+                        if let ClientFrame::Request { method, .. } = frame {
+                            return method;
+                        }
                     }
                 }
                 assert!(
@@ -633,8 +635,8 @@ mod tests {
             if let Some(Step::AuthFails(error)) = next {
                 return Err(error);
             }
-            let (events_tx, events_rx) = mpsc::unbounded_channel();
-            let (commands_tx, commands_rx) = mpsc::unbounded_channel::<ClientRequest>();
+            let (events_tx, events_rx) = mpsc::channel(64);
+            let (commands_tx, commands_rx) = mpsc::unbounded_channel::<ClientFrame>();
             self.peers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -754,7 +756,7 @@ mod tests {
             .send(ClientMethod::ThreadList)
             .expect("连接就绪后命令应能发出");
         assert!(matches!(
-            connector.take_command(0).await.method,
+            connector.take_command(0).await,
             ClientMethod::ThreadList
         ));
 
@@ -880,7 +882,7 @@ mod tests {
             }
         }
         let command = connector.take_command(0).await;
-        assert!(matches!(command.method, ClientMethod::AgentList));
+        assert!(matches!(command, ClientMethod::AgentList));
     }
 
     #[tokio::test]

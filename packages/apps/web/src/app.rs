@@ -377,6 +377,8 @@ impl App {
                 ResponseResult::Ok { value } => self.on_value(value),
             },
             ServerFrame::Stream { item, .. } => self.on_stream(item),
+            // 心跳应答：存活检测在传输层，UI 不需要知道。
+            ServerFrame::Pong => Task::none(),
         }
     }
 

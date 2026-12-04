@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use aacode_contracts::{
     ConnectFailure, FailureReason,
-    AuthFailure, AuthRequest, ClientInfo, ClientMethod, ClientRequest, PROTOCOL_VERSION,
+    AuthFailure, AuthRequest, ClientFrame, ClientInfo, ClientMethod, PROTOCOL_VERSION,
     ResponseResult, ResponseValue, SUPPORTED_PROTOCOL_MIN, ServerDescriptor, ServerFrame,
     protocol_compatible,
 };
@@ -118,7 +118,10 @@ pub struct RemoteConnection {
     pub client_id: String,
     pub outgoing: CommandSender,
     /// 服务端帧：一元方法的应答（带 `request_id`）与订阅流项（`request_id` = 流 id）。
-    pub incoming: mpsc::UnboundedReceiver<ServerFrame>,
+    ///
+    /// **有界**：读循环往里写，消费方不读时它就停手，socket 缓冲随之涨满，
+    /// server 端再靠确认游标 / 写队列发现这条连接跟不上。客户端不会无界堆帧。
+    pub incoming: mpsc::Receiver<ServerFrame>,
 }
 
 /// 请求应答超时：server 不回就明确失败，别让调用方一直挂着。
@@ -128,6 +131,61 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(feature = "browser")]
 const REQUEST_TIMEOUT_MS: u32 = 10_000;
 
+/// 心跳间隔：每这么久发一条 `ping`（server 回 `pong`）。
+#[cfg(feature = "native")]
+const PING_INTERVAL: Duration = Duration::from_secs(5);
+#[cfg(feature = "browser")]
+const PING_INTERVAL_MS: u32 = 5_000;
+
+/// 多久没收到**任何**帧就认定连接已死（半开 TCP 不会自己报错）。
+///
+/// 比心跳间隔宽：server 忙一小会儿、或者网络抖一下不该被误判。对齐 t3code
+/// 的 `PING_TIMEOUT = 15 seconds`。
+#[cfg(feature = "native")]
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(feature = "browser")]
+const READ_TIMEOUT_MS: u32 = 15_000;
+
+/// `incoming` 的容量：消费方积压上限（见 [`RemoteConnection::incoming`]）。
+const INCOMING_QUEUE: usize = 1024;
+
+/// 每收到多少项发一次累计确认。
+///
+/// 逐项确认会把上游帧数翻倍，成批确认让「已收到」的粒度停在几十项，
+/// 远小于 server 端 [`aacode_rpc`] 的未确认预算。
+const ACK_BATCH: u64 = 16;
+
+/// 定时发心跳。发送通道关闭（连接已断）就停。
+#[cfg(feature = "native")]
+fn spawn_pinger(tx: mpsc::UnboundedSender<ClientFrame>) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(PING_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // `interval` 的第一次 tick 立即完成：先吞掉它，认证后隔一个间隔再发。
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            if tx.send(ClientFrame::Ping).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+#[cfg(feature = "browser")]
+fn spawn_pinger(tx: mpsc::UnboundedSender<ClientFrame>) {
+    use gloo_timers::future::TimeoutFuture;
+
+    wasm_bindgen_futures::spawn_local(async move {
+        loop {
+            TimeoutFuture::new(PING_INTERVAL_MS).await;
+            if tx.send(ClientFrame::Ping).is_err() {
+                break;
+            }
+        }
+    });
+}
+
 impl RemoteConnection {
     /// 发一条请求并等它的应答。
     ///
@@ -136,12 +194,18 @@ impl RemoteConnection {
     /// 客户端（桌面端 / Web）靠那条流更新界面。
     #[cfg(feature = "native")]
     pub async fn request(&self, method: ClientMethod) -> Result<Reply, RequestError> {
-        let mut rx = self.begin_request(method)?;
-        let result = tokio::time::timeout(REQUEST_TIMEOUT, &mut rx)
-            .await
-            .map_err(|_| RequestError::Timeout)?
-            .map_err(|_| RequestError::Closed)?;
-        Reply::from_result(result)
+        let (request_id, mut rx) = self.begin_request(method)?;
+        match tokio::time::timeout(REQUEST_TIMEOUT, &mut rx).await {
+            Ok(result) => Reply::from_result(result.map_err(|_| RequestError::Closed)?),
+            Err(_) => {
+                // 超时 = 调用方不要这个结果了：让 server 别再为它干活（RPC 级中断）。
+                // 中断失败（连接已关）不影响这里的返回值。
+                let _ = self
+                    .outgoing
+                    .send_frame(ClientFrame::Interrupt { request_id });
+                Err(RequestError::Timeout)
+            }
+        }
     }
 
     #[cfg(feature = "browser")]
@@ -150,12 +214,17 @@ impl RemoteConnection {
         use gloo_timers::future::TimeoutFuture;
 
         // 浏览器没有 tokio 定时器，超时用 gloo-timers。
-        let rx = self.begin_request(method)?;
+        let (request_id, rx) = self.begin_request(method)?;
         match select(rx, Box::pin(TimeoutFuture::new(REQUEST_TIMEOUT_MS))).await {
             Either::Left((result, _)) => {
                 Reply::from_result(result.map_err(|_| RequestError::Closed)?)
             }
-            Either::Right(_) => Err(RequestError::Timeout),
+            Either::Right(_) => {
+                let _ = self
+                    .outgoing
+                    .send_frame(ClientFrame::Interrupt { request_id });
+                Err(RequestError::Timeout)
+            }
         }
     }
 
@@ -173,14 +242,14 @@ impl RemoteConnection {
     fn begin_request(
         &self,
         method: ClientMethod,
-    ) -> Result<oneshot::Receiver<ResponseResult>, RequestError> {
+    ) -> Result<(u64, oneshot::Receiver<ResponseResult>), RequestError> {
         let rpc = self.outgoing.rpc();
         let request_id = rpc.next_request_id();
         let rx = rpc.wait(request_id);
         self.outgoing
             .send_with(request_id, method)
             .map_err(|_| RequestError::Closed)?;
-        Ok(rx)
+        Ok((request_id, rx))
     }
 }
 
@@ -190,18 +259,18 @@ impl RemoteConnection {
 /// [`RemoteConnection::request`] 才登记等待者；订阅方法拿返回的号当流 id。
 #[derive(Clone)]
 pub struct CommandSender {
-    tx: mpsc::UnboundedSender<ClientRequest>,
+    tx: mpsc::UnboundedSender<ClientFrame>,
     rpc: Arc<ClientRpc>,
 }
 
 impl CommandSender {
     /// 包一条已建立的新通道（测试替身也用它；自带一份请求号）。
-    pub fn new(tx: mpsc::UnboundedSender<ClientRequest>) -> Self {
+    pub fn new(tx: mpsc::UnboundedSender<ClientFrame>) -> Self {
         Self::with_rpc(tx, Arc::new(ClientRpc::new()))
     }
 
     /// 与读循环共用同一份请求号/等待者表，应答才能归到发起方。
-    pub fn with_rpc(tx: mpsc::UnboundedSender<ClientRequest>, rpc: Arc<ClientRpc>) -> Self {
+    pub fn with_rpc(tx: mpsc::UnboundedSender<ClientFrame>, rpc: Arc<ClientRpc>) -> Self {
         Self { tx, rpc }
     }
 
@@ -217,8 +286,13 @@ impl CommandSender {
     }
 
     fn send_with(&self, request_id: u64, method: ClientMethod) -> Result<(), String> {
+        self.send_frame(ClientFrame::request(request_id, method))
+    }
+
+    /// 发一条原样帧（心跳 / 确认 / 中断也走这里，和请求共用一条有序通道）。
+    pub fn send_frame(&self, frame: ClientFrame) -> Result<(), String> {
         self.tx
-            .send(ClientRequest { request_id, method })
+            .send(frame)
             .map_err(|_| "连接已关闭，命令未发送".to_owned())
     }
 }
@@ -401,12 +475,9 @@ async fn handshake(
 
     writer
         .send(Message::Text(
-            ClientRequest {
-                request_id: 0,
-                method: auth_method(credential, client),
-            }
-            .to_json()
-            .into(),
+            ClientFrame::request(0, auth_method(credential, client))
+                .to_json()
+                .into(),
         ))
         .await
         .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, error.to_string())))?;
@@ -432,8 +503,8 @@ async fn handshake(
     };
 
     let rpc = Arc::new(ClientRpc::new());
-    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientRequest>();
-    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<ServerFrame>();
+    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientFrame>();
+    let (incoming_tx, incoming_rx) = mpsc::channel::<ServerFrame>(INCOMING_QUEUE);
 
     tokio::spawn(async move {
         while let Some(frame) = outgoing_rx.recv().await {
@@ -446,20 +517,49 @@ async fn handshake(
             }
         }
     });
+    spawn_pinger(outgoing_tx.clone());
     let reader_rpc = Arc::clone(&rpc);
+    let ack_tx = outgoing_tx.clone();
     tokio::spawn(async move {
         for frame in pending {
-            let _ = incoming_tx.send(frame);
+            if incoming_tx.send(frame).await.is_err() {
+                reader_rpc.close();
+                return;
+            }
         }
-        while let Some(Ok(Message::Text(text))) = reader.next().await {
+        let mut acked: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        loop {
+            // 心跳兜底：这么久没有任何帧（连 pong 都没有）= 半开连接，直接断。
+            let frame = match tokio::time::timeout(READ_TIMEOUT, reader.next()).await {
+                Ok(frame) => frame,
+                Err(_) => break,
+            };
+            let Some(Ok(Message::Text(text))) = frame else {
+                break;
+            };
             let Some(frame) = ServerFrame::from_json(&text) else {
                 continue;
             };
             if let ServerFrame::Response { request_id, result } = &frame {
                 reader_rpc.resolve(*request_id, result.clone());
             }
-            if incoming_tx.send(frame).is_err() {
+            // 确认信息要在帧被移动之前取出来。
+            let consumed = match &frame {
+                ServerFrame::Stream { request_id, item } => {
+                    item.sequence().map(|sequence| (*request_id, sequence))
+                }
+                _ => None,
+            };
+            // 交给消费方**之后**才确认：卡住的消费方不会骗到确认游标。
+            if incoming_tx.send(frame).await.is_err() {
                 break;
+            }
+            if let Some((stream, sequence)) = consumed {
+                let through = acked.entry(stream).or_insert(0);
+                if sequence.saturating_sub(*through) >= ACK_BATCH {
+                    *through = sequence;
+                    let _ = ack_tx.send(ClientFrame::Ack { stream, through: sequence });
+                }
             }
         }
         // 连接断了：还在等的请求立刻失败，而不是各自等到超时。
@@ -494,11 +594,7 @@ async fn handshake(
 
     socket
         .send(Message::Text(
-            ClientRequest {
-                request_id: 0,
-                method: auth_method(credential, client),
-            }
-            .to_json(),
+            ClientFrame::request(0, auth_method(credential, client)).to_json(),
         ))
         .await
         .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, error.to_string())))?;
@@ -534,8 +630,8 @@ async fn handshake(
     };
 
     let rpc = Arc::new(ClientRpc::new());
-    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientRequest>();
-    let (incoming_tx, incoming_rx) = mpsc::unbounded_channel::<ServerFrame>();
+    let (outgoing_tx, mut outgoing_rx) = mpsc::unbounded_channel::<ClientFrame>();
+    let (incoming_tx, incoming_rx) = mpsc::channel::<ServerFrame>(INCOMING_QUEUE);
     let (mut writer, mut reader) = socket.split();
 
     wasm_bindgen_futures::spawn_local(async move {
@@ -545,20 +641,54 @@ async fn handshake(
             }
         }
     });
+    spawn_pinger(outgoing_tx.clone());
     let reader_rpc = Arc::clone(&rpc);
+    let ack_tx = outgoing_tx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         for frame in pending {
-            let _ = incoming_tx.send(frame);
+            if incoming_tx.send(frame).await.is_err() {
+                reader_rpc.close();
+                return;
+            }
         }
-        while let Some(Ok(Message::Text(text))) = reader.next().await {
+        let mut acked: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        loop {
+            // 心跳兜底：这么久没有任何帧（连 pong 都没有）= 半开连接，直接断。
+            let frame = match select(
+                Box::pin(reader.next()),
+                Box::pin(TimeoutFuture::new(READ_TIMEOUT_MS)),
+            )
+            .await
+            {
+                Either::Left((frame, _)) => frame,
+                Either::Right(_) => break,
+            };
+            let Some(Ok(Message::Text(text))) = frame else {
+                break;
+            };
             let Some(frame) = ServerFrame::from_json(&text) else {
                 continue;
             };
             if let ServerFrame::Response { request_id, result } = &frame {
                 reader_rpc.resolve(*request_id, result.clone());
             }
-            if incoming_tx.send(frame).is_err() {
+            // 确认信息要在帧被移动之前取出来。
+            let consumed = match &frame {
+                ServerFrame::Stream { request_id, item } => {
+                    item.sequence().map(|sequence| (*request_id, sequence))
+                }
+                _ => None,
+            };
+            // 交给消费方**之后**才确认：卡住的消费方不会骗到确认游标。
+            if incoming_tx.send(frame).await.is_err() {
                 break;
+            }
+            if let Some((stream, sequence)) = consumed {
+                let through = acked.entry(stream).or_insert(0);
+                if sequence.saturating_sub(*through) >= ACK_BATCH {
+                    *through = sequence;
+                    let _ = ack_tx.send(ClientFrame::Ack { stream, through: sequence });
+                }
             }
         }
         // 连接断了：还在等的请求立刻失败，而不是各自等到超时。
@@ -580,8 +710,8 @@ async fn handshake(
 /// 成功时返回 (client_id, client_token)——`client_token` 是该客户端自己的长期凭据。
 fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectError> {
     match frame {
-        // 认证期间不该有流项；真来了也说明还没到认证应答。
-        ServerFrame::Stream { .. } => Ok(None),
+        // 认证期间不该有流项 / 心跳应答；真来了也说明还没到认证应答。
+        ServerFrame::Stream { .. } | ServerFrame::Pong => Ok(None),
         ServerFrame::Response { result, .. } => match result {
             ResponseResult::Ok {
                 value: ResponseValue::Auth(result),
@@ -619,9 +749,9 @@ mod tests {
     /// 只用来构造 [`RemoteConnection`]：一条假连接，命令从 `outgoing` 收、应答直接灌进等待者。
     fn fake_connection(
         rpc: Arc<ClientRpc>,
-    ) -> (RemoteConnection, mpsc::UnboundedReceiver<ClientRequest>) {
+    ) -> (RemoteConnection, mpsc::UnboundedReceiver<ClientFrame>) {
         let (outgoing_tx, outgoing_rx) = mpsc::unbounded_channel();
-        let (_incoming_tx, incoming) = mpsc::unbounded_channel();
+        let (_incoming_tx, incoming) = mpsc::channel(1);
         let connection = RemoteConnection {
             descriptor: ServerDescriptor {
                 server_id: "test".to_owned(),
@@ -648,6 +778,14 @@ mod tests {
         })
     }
 
+    /// 假 server 只关心一元请求：从帧里取请求号。
+    fn request_id(frame: &ClientFrame) -> u64 {
+        match frame {
+            ClientFrame::Request { request_id, .. } => *request_id,
+            other => panic!("期望 request 帧，实际 {other:?}"),
+        }
+    }
+
     /// 类型化调用：应答按方法契约解码，调用方拿到的就是载荷本身。
     #[tokio::test]
     async fn call_decodes_into_method_response() {
@@ -656,10 +794,7 @@ mod tests {
         let responder = Arc::clone(&rpc);
         let server = tokio::spawn(async move {
             let request = outgoing.recv().await.expect("应发出请求");
-            responder.resolve(
-                request.request_id,
-                ResponseResult::Ok { value: renamed() },
-            );
+            responder.resolve(request_id(&request), ResponseResult::Ok { value: renamed() });
         });
 
         let changed = connection
@@ -682,7 +817,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let request = outgoing.recv().await.expect("应发出请求");
             responder.resolve(
-                request.request_id,
+                request_id(&request),
                 ResponseResult::Ok {
                     value: ResponseValue::Threads(Vec::new()),
                 },

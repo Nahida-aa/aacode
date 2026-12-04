@@ -58,7 +58,7 @@ aacode_contracts ──► aacode_client_state ──► desktop / cli / web / m
 缓存只作初值，live 先到时不会被盖回去。
 
 RPC 的运行时是**两端共有**的，所以不放在 `client_runtime` 下：`aacode_contracts` 是 schema
-（`ClientRequest` / `ClientMethod` / `ServerFrame` / `StreamItem`），`aacode_rpc` 是两端各自的机制
+（`ClientFrame` / `ClientMethod` / `ServerFrame` / `StreamItem`），`aacode_rpc` 是两端各自的机制
 （服务端 `Hub` 的流注册表 + `EventLog` 的事件日志、客户端 `ClientRpc`）；`aacode_transport` 只管
 一条连接的 wire 机制。对应 Zed 的 `crates/proto` + `crates/rpc`。
 
@@ -225,6 +225,8 @@ ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cw
 
 - **帧**：`ClientRequest { request_id, method }` + `ServerFrame::{Response, Stream}`。
   删除 `ClientFrame` / `HostFrame` / `HostMessage` / `EventScope`。
+  （v10 又把客户端帧收成 `ClientFrame` 枚举以承载控制帧：`Request` / `Interrupt` /
+  `Ack` / `Ping`，见 `docs/compare/communication-architecture-and-default-model.md` §1.2.1。）
 - **流**：`SubscribeShell` / `SubscribeThread` / `SubscribeServerConfig` / `Unsubscribe`。
   壳与线程是有游标、可重放的流：订阅是两段式的（`Hub::subscribe` 进缓冲 → 准备历史
   （快照或重放）→ `Hub::flush` 一次放进队列），顺序永远是「快照 → 重放 → 实时」；

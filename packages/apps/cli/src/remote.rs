@@ -354,6 +354,8 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteEvent::StateChanged(ConnectionState::Reconnecting { attempt, reason }) => {
                         eprintln!("{reason}（第 {attempt} 次重试）");
                     }
+                    // 心跳应答：存活检测在传输层，CLI 不需要知道。
+                    RemoteEvent::Host(ServerFrame::Pong) => {}
                     RemoteEvent::StateChanged(_) => {}
                     RemoteEvent::Failed { failure, .. } => {
                         return Err(text_for_failure("server", failure, aacode_contracts::ConnectionVia::Direct));
