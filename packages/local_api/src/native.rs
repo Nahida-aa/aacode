@@ -3,100 +3,82 @@
 //! client settings 落 `{aacode_home}/client-settings.json`，与 server 的
 //! `settings.jsonc` 分开（谁拥有谁写，避免双写漂移）。
 
-use std::future::Future;
 use std::path::PathBuf;
 
-use super::LocalApiError;
+use super::{LocalApi, LocalApiError};
 
 #[derive(Debug, Clone)]
-pub struct LocalApi;
+pub struct NativeLocalApi;
 
-impl LocalApi {
+impl NativeLocalApi {
     pub fn new() -> Self {
         Self
     }
-
-    fn client_settings_path() -> PathBuf {
-        aacode_util::paths::client_settings_path()
-    }
 }
 
-impl Default for LocalApi {
+impl Default for NativeLocalApi {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl LocalApi {
-    pub fn pick_folder(&self) -> impl Future<Output = Result<Option<String>, LocalApiError>> {
-        async {
-            let picked = rfd::AsyncFileDialog::new()
-                .pick_folder()
-                .await
-                .ok_or(LocalApiError::Cancelled)?;
-            Ok(Some(picked.path().to_string_lossy().into_owned()))
-        }
+impl LocalApi for NativeLocalApi {
+    async fn pick_folder(&self) -> Result<Option<String>, LocalApiError> {
+        let picked = rfd::AsyncFileDialog::new()
+            .pick_folder()
+            .await
+            .ok_or(LocalApiError::Cancelled)?;
+        Ok(Some(picked.path().to_string_lossy().into_owned()))
     }
 
-    pub fn confirm(
-        &self,
-        message: &str,
-        _destructive: bool,
-    ) -> impl Future<Output = Result<bool, LocalApiError>> {
+    async fn confirm(&self, message: &str, _destructive: bool) -> Result<bool, LocalApiError> {
         // native 的确认弹窗由 iced overlay 承担（见 apps/desktop），这里没有
         // 独立于 UI 的原生 dialog；返回 false 表示"调用方需自行弹 UI 确认"。
         let _ = message;
-        async { Ok(false) }
+        Ok(false)
     }
 
-    pub fn open_external(&self, url: &str) -> impl Future<Output = Result<(), LocalApiError>> {
-        let url = url.to_owned();
-        async move {
-            open_with_platform(&url).map_err(|error| LocalApiError::Unavailable(error.to_string()))
-        }
+    async fn open_external(&self, url: &str) -> Result<(), LocalApiError> {
+        open_with_platform(url).map_err(|error| LocalApiError::Unavailable(error.to_string()))
     }
 
-    pub fn open_system_settings(
-        &self,
-        pane: &str,
-    ) -> impl Future<Output = Result<(), LocalApiError>> {
+    async fn open_system_settings(&self, pane: &str) -> Result<(), LocalApiError> {
         let _ = pane;
-        async {
-            Err(LocalApiError::Unavailable(
-                "native 系统设置入口尚未接入".to_owned(),
-            ))
+        Err(LocalApiError::Unavailable(
+            "native 系统设置入口尚未接入".to_owned(),
+        ))
+    }
+
+    async fn load_client_settings(&self) -> Result<Option<String>, LocalApiError> {
+        let path = Self::path();
+        match tokio::fs::read_to_string(&path).await {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(LocalApiError::Storage(error.to_string())),
         }
     }
 
-    pub fn load_client_settings(&self) -> impl Future<Output = Result<Option<String>, LocalApiError>> {
-        let path = aacode_util::paths::client_settings_path();
-        async move {
-            match tokio::fs::read_to_string(&path).await {
-                Ok(text) => Ok(Some(text)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(LocalApiError::Storage(error.to_string())),
-            }
-        }
-    }
-
-    pub fn save_client_settings(&self, value: &str) -> impl Future<Output = Result<(), LocalApiError>> {
-        let path = aacode_util::paths::client_settings_path();
-        let value = value.to_owned();
-        async move {
-            if let Some(parent) = path.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .map_err(|error| LocalApiError::Storage(error.to_string()))?;
-            }
-            // 原子写：临时文件 + rename，避免中途崩溃留下半份设置。
-            let temp = path.with_extension("json.tmp");
-            tokio::fs::write(&temp, value)
+    async fn save_client_settings(&self, value: &str) -> Result<(), LocalApiError> {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|error| LocalApiError::Storage(error.to_string()))?;
-            tokio::fs::rename(&temp, &path)
-                .await
-                .map_err(|error| LocalApiError::Storage(error.to_string()))
         }
+        // 原子写：临时文件 + rename，避免中途崩溃留下半份设置。
+        let temp = path.with_extension("json.tmp");
+        tokio::fs::write(&temp, value)
+            .await
+            .map_err(|error| LocalApiError::Storage(error.to_string()))?;
+        tokio::fs::rename(&temp, &path)
+            .await
+            .map_err(|error| LocalApiError::Storage(error.to_string()))
+    }
+}
+
+impl NativeLocalApi {
+    fn path() -> PathBuf {
+        aacode_util::paths::client_settings_path()
     }
 }
 
@@ -130,12 +112,11 @@ fn open_with_platform(_url: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::LocalApi;
-    use crate::LocalApiError;
+    use super::*;
 
     #[tokio::test]
     async fn client_settings_round_trip() {
-        let api = LocalApi::new();
+        let api = NativeLocalApi::new();
         // 用独立 AACODE_HOME 隔离测试，避免碰用户真实设置。
         let dir = std::env::temp_dir().join(format!("aacode-local-api-test-{}", std::process::id()));
         unsafe { std::env::set_var("AACODE_HOME", &dir); }

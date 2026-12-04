@@ -1,13 +1,18 @@
 //! 本机能力注入层（对齐 t3code `LocalApi`，见 t3code
 //! `packages/contracts/src/ipc.ts` 的 `LocalApi` 契约）。
 //!
-//! 统一异步契约，按平台用 `cfg` **在编译期选同名 struct 的实现**，不是运行时
-//! trait 分叉：web / desktop 是两个独立二进制，编译期就确定目标，调用方直接
-//! `LocalApi::new()`，不需要泛型/ dyn。
+//! `trait LocalApi` 定义统一契约。真实实现按平台用 `cfg` 编译期选定
+//! （`NativeLocalApi` / `WebLocalApi`），调用方泛型注入。
+//!
+//! 保留 trait 不是为了运行时分流，而是**副作用隔离**：本机能力（文件/网络/
+//! 系统弹窗）是副作用，测试要能替换成 [`FakeLocalApi`]。这与项目里
+//! `Credentials` + `FakeCredentials`、`Connector` + `FakeConnector` 同一范式。
 //!
 //! - native：文件存储 + `rfd` 文件夹选择 + 平台外链
 //! - wasm：localStorage（同步 API 包成"假 future"，与 t3code 浏览器路径一致）
 //!   + `window.open` 兜底
+
+use std::future::Future;
 
 /// 本机能力错误。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -20,13 +25,168 @@ pub enum LocalApiError {
     Cancelled,
 }
 
-// 平台实现整块被 cfg 选中，对外暴露同一个 `LocalApi` 名字和同一组方法。
+/// 统一异步契约。真实实现条件编译选定，测试用 [`FakeLocalApi`] 替换。
+pub trait LocalApi: Clone {
+    /// 选择文件夹；用户取消返回 `None`。
+    fn pick_folder(&self) -> impl Future<Output = Result<Option<String>, LocalApiError>>;
+    /// 确认弹窗。
+    fn confirm(
+        &self,
+        message: &str,
+        destructive: bool,
+    ) -> impl Future<Output = Result<bool, LocalApiError>>;
+    /// 打开外部链接。
+    fn open_external(&self, url: &str) -> impl Future<Output = Result<(), LocalApiError>>;
+    /// 打开系统设置。
+    fn open_system_settings(&self, pane: &str)
+        -> impl Future<Output = Result<(), LocalApiError>>;
+    /// 读取 client settings（整份 JSON 文本）；不存在返回 `None`。
+    fn load_client_settings(&self) -> impl Future<Output = Result<Option<String>, LocalApiError>>;
+    /// 覆盖写入 client settings（整份 JSON 文本）。
+    fn save_client_settings(&self, value: &str) -> impl Future<Output = Result<(), LocalApiError>>;
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::LocalApi;
+pub use native::NativeLocalApi;
 
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub use web::LocalApi;
+pub use web::WebLocalApi;
+
+/// 测试替身：纯内存、无副作用，可脚本化返回值与记录调用。
+///
+/// 与 `FakeConnector` 同范式：用 `Arc<Mutex<...>>` 记录观察到的调用，
+/// 让测试断言"UI 是否请求了某个本机能力"，而不真的弹窗/写盘/开链接。
+#[derive(Debug, Clone, Default)]
+pub struct FakeLocalApi {
+    state: std::sync::Arc<std::sync::Mutex<FakeState>>,
+}
+
+#[derive(Debug, Default)]
+struct FakeState {
+    client_settings: Option<String>,
+    pick_folder_result: Option<String>,
+    confirm_result: Option<bool>,
+    opened_external: Vec<String>,
+    opened_system_settings: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl FakeLocalApi {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 脚本化：下次 pick_folder 返回该值（None = 用户取消）。
+    pub fn set_pick_folder_result(&self, value: Option<String>) {
+        self.state.lock().expect("fake 锁").pick_folder_result = value;
+    }
+
+    /// 脚本化：下次 confirm 返回该值。
+    pub fn set_confirm_result(&self, value: bool) {
+        self.state.lock().expect("fake 锁").confirm_result = Some(value);
+    }
+
+    /// 脚本化：下次 client settings 读写返回该错误（如模拟磁盘满）。
+    pub fn set_error(&self, message: impl Into<String>) {
+        self.state.lock().expect("fake 锁").errors.push(message.into());
+    }
+
+    pub fn opened_external(&self) -> Vec<String> {
+        self.state.lock().expect("fake 锁").opened_external.clone()
+    }
+
+    pub fn opened_system_settings(&self) -> Vec<String> {
+        self.state.lock().expect("fake 锁").opened_system_settings.clone()
+    }
+}
+
+impl LocalApi for FakeLocalApi {
+    async fn pick_folder(&self) -> Result<Option<String>, LocalApiError> {
+        let mut state = self.state.lock().expect("fake 锁");
+        if !state.errors.is_empty() {
+            return Err(LocalApiError::Unavailable(state.errors.remove(0)));
+        }
+        Ok(state.pick_folder_result.take())
+    }
+
+    async fn confirm(&self, _message: &str, _destructive: bool) -> Result<bool, LocalApiError> {
+        let mut state = self.state.lock().expect("fake 锁");
+        if !state.errors.is_empty() {
+            return Err(LocalApiError::Unavailable(state.errors.remove(0)));
+        }
+        Ok(state.confirm_result.unwrap_or(false))
+    }
+
+    async fn open_external(&self, url: &str) -> Result<(), LocalApiError> {
+        let mut state = self.state.lock().expect("fake 锁");
+        if !state.errors.is_empty() {
+            return Err(LocalApiError::Unavailable(state.errors.remove(0)));
+        }
+        state.opened_external.push(url.to_owned());
+        Ok(())
+    }
+
+    async fn open_system_settings(&self, pane: &str) -> Result<(), LocalApiError> {
+        let mut state = self.state.lock().expect("fake 锁");
+        state.opened_system_settings.push(pane.to_owned());
+        Ok(())
+    }
+
+    async fn load_client_settings(&self) -> Result<Option<String>, LocalApiError> {
+        let mut state = self.state.lock().expect("fake 锁");
+        if !state.errors.is_empty() {
+            return Err(LocalApiError::Storage(state.errors.remove(0)));
+        }
+        Ok(state.client_settings.clone())
+    }
+
+    async fn save_client_settings(&self, value: &str) -> Result<(), LocalApiError> {
+        let mut state = self.state.lock().expect("fake 锁");
+        if !state.errors.is_empty() {
+            return Err(LocalApiError::Storage(state.errors.remove(0)));
+        }
+        state.client_settings = Some(value.to_owned());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fake_records_and_scripts() {
+        let api = FakeLocalApi::new();
+        assert!(api.load_client_settings().await.unwrap().is_none());
+
+        api.save_client_settings("{\"theme\":\"dark\"}").await.unwrap();
+        assert_eq!(
+            api.load_client_settings().await.unwrap().as_deref(),
+            Some("{\"theme\":\"dark\"}")
+        );
+
+        api.set_pick_folder_result(Some("/projects/app".to_owned()));
+        assert_eq!(
+            api.pick_folder().await.unwrap().as_deref(),
+            Some("/projects/app")
+        );
+        // 一次性脚本消费后回到默认（取消）。
+        assert!(api.pick_folder().await.unwrap().is_none());
+
+        api.open_external("https://example.com").await.unwrap();
+        assert_eq!(api.opened_external(), ["https://example.com"]);
+
+        api.set_confirm_result(true);
+        assert!(api.confirm("删除?", true).await.unwrap());
+
+        api.set_error("disk full");
+        assert!(matches!(
+            api.save_client_settings("{}").await,
+            Err(LocalApiError::Storage(_))
+        ));
+    }
+}
