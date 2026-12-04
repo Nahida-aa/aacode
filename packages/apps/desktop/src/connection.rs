@@ -827,7 +827,7 @@ impl App {
     }
 
     /// 设置里的收藏模型，转成选择器认识的 UI 结构。
-    /// 集中同步所有面板的共享字段（唯一写入点，由 derive_view_model 调用）。
+    /// 集中同步所有面板的共享字段（唯一写入点，由 App::update 末尾调用）。
     /// 真相源：agent_models（capability 探测）+ server settings + projection。
     pub(crate) fn sync_panel_catalog(&mut self) {
         let settings = self.projection.server_config().settings().clone();
@@ -882,7 +882,7 @@ impl App {
     }
 
     /// 设置变了（默认模型 / 收藏）：只重算模型选择器的标注与星标，不重新探测能力。
-    /// 设置变更：共享字段由 derive_view_model → sync_panel_catalog 统一刷新。
+    /// 设置变更：共享字段由 App::update → sync_panel_catalog 统一刷新。
     pub(crate) fn apply_settings(&mut self) {}
 
     /// agent provider 列表变了：内容从投影读（去重与整份覆盖都在投影里）。
@@ -975,7 +975,7 @@ impl App {
             .collect()
     }
 
-    /// 图标下载完成后由 derive_view_model 统一刷新模型分组。
+    /// 图标下载完成后由 App::update 统一刷新模型分组。
     fn refresh_model_groups(&mut self) {}
 
     /// 能力探测结果：模型列表 + 每个模型专属的思考等级。
@@ -1037,7 +1037,7 @@ impl App {
                 }
             })
             .collect();
-        // 真相源：capability 探测结果。面板共享字段由 derive_view_model 统一填充。
+        // 真相源：capability 探测结果。面板共享字段由 App::update 统一填充。
         self.sessions.agent_models.insert(agent.clone(), models.clone());
         // ACP Registry 品牌图标：按 agent_id（registry agent）拼官方 CDN URL，
         // 已有缓存直接用，否则后台下载；失败时保留上面的通用 glyph fallback。
@@ -1208,7 +1208,7 @@ impl App {
             left.activate(thread_id.clone());
         }
         self.sessions.current = Some(thread_id.clone());
-        // panel 共享字段由 derive_view_model → sync_panel_catalog 统一填充。
+        // panel 共享字段由 App::update → sync_panel_catalog 统一填充。
         self.sessions
             .panels
             .entry(thread_id.clone())

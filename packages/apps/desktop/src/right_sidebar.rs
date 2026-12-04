@@ -408,6 +408,7 @@ pub fn view<'a, Message: Clone + 'a>(
 
 impl Sidebar for RightSidebar {
     type Message = Message;
+    type ViewData = ();
 
     fn header_height(&self) -> f32 {
         aa_ui_iced::platform_title_bar_height(16.0)
@@ -415,6 +416,7 @@ impl Sidebar for RightSidebar {
 
     fn view<'a>(
         &'a self,
+        _data: &Self::ViewData,
         theme: &'a AppTheme,
         button_layout: &'a WindowButtonLayout,
         map_window_control: Option<&'a dyn Fn(WindowControl) -> Self::Message>,

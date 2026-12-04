@@ -74,7 +74,6 @@ pub struct ProjectGroupInfo {
 pub struct ThreadSidebar {
     width: f32,
     default_width: f32,
-    groups: Vec<ProjectGroupInfo>,
     active: Option<String>,
     /// 项目范围过滤：None = All Projects（显示全部线程），Some(id) = 只显示该项目线程。
     scope: Option<String>,
@@ -91,20 +90,9 @@ impl ThreadSidebar {
         Self {
             width: 260.0,
             default_width: 260.0,
-            groups: Vec::new(),
             active: None,
             scope: None,
         }
-    }
-
-    /// 用「项目 → 会话」替换列表（Zed 式层级）。
-    pub fn set_groups(&mut self, groups: Vec<ProjectGroupInfo>) {
-        self.groups = groups;
-    }
-
-    /// 当前渲染用的分组（只读）。
-    pub fn groups(&self) -> &[ProjectGroupInfo] {
-        &self.groups
     }
 
     /// 就地更新某条草稿线程的 draft_text（输入时只改这一行，不重建列表）。
@@ -250,8 +238,9 @@ pub(crate) fn project_icon_element<'a, Message: Clone + 'a>(
 }
 
 /// 渲染整条侧边栏。`on_message` 把组件消息映射成宿主消息。
-pub fn view<'a, Message: Clone + 'a>(
+pub fn view_with_groups<'a, Message: Clone + 'a>(
     state: &'a ThreadSidebar,
+    groups: &[ProjectGroupInfo],
     theme: &'a AppTheme,
     on_message: impl Fn(self::Message) -> Message + 'a,
     map_window_control: Option<&'a dyn Fn(WindowControl) -> Message>,
@@ -314,7 +303,7 @@ pub fn view<'a, Message: Clone + 'a>(
     // 横线紧贴 header 底部（Zed 的 border_b_1 零间距），间距放在横线下方。
     let mut list = column![header, header_rule].spacing(0);
 
-    if state.groups.iter().all(|group| group.threads.is_empty()) {
+    if groups.iter().all(|group| group.threads.is_empty()) {
         // Zed 线程侧栏与项目面板共用同一个 ProjectEmptyState 组件。
         // Clone Repository 尚无克隆能力，点击由宿主弹 toast 反馈。
         let open_project = Rc::clone(&on_message);
@@ -327,7 +316,7 @@ pub fn view<'a, Message: Clone + 'a>(
         );
     } else {
         // 平铺所有线程，不按项目分组（项目仍是线程的数据归属，但侧边栏不做分组头）。
-        for (group, thread) in state.groups.iter().flat_map(|group| {
+        for (group, thread) in groups.iter().flat_map(|group| {
             group.threads.iter().map(move |thread| (group, thread))
         }).filter(|(group, _)| {
             state.scope.as_deref().is_none_or(|scope| group.id == scope)
@@ -466,6 +455,7 @@ pub fn view<'a, Message: Clone + 'a>(
 
 impl Sidebar for ThreadSidebar {
     type Message = Message;
+    type ViewData = Vec<ProjectGroupInfo>;
 
     fn header_height(&self) -> f32 {
         aa_ui_iced::platform_title_bar_height(16.0)
@@ -473,13 +463,15 @@ impl Sidebar for ThreadSidebar {
 
     fn view<'a>(
         &'a self,
+        groups: &Self::ViewData,
         theme: &'a AppTheme,
         button_layout: &'a WindowButtonLayout,
         map_window_control: Option<&'a dyn Fn(WindowControl) -> Self::Message>,
         disable_tooltips: bool,
     ) -> Element<'a, Self::Message> {
-        view(
+        view_with_groups(
             self,
+            groups,
             theme,
             |message| message,
             map_window_control,
@@ -539,16 +531,6 @@ mod tests {
     #[test]
     fn activate_tracks_current_thread() {
         let mut sidebar = ThreadSidebar::new();
-        sidebar.set_groups(vec![ProjectGroupInfo {
-            id: "p".into(),
-            title: "Project".into(),
-            favicon_data: None,
-            threads: vec![
-                test_view("a", "First"),
-                test_view("b", "Second"),
-            ],
-            active: true,
-        }]);
         sidebar.activate("b".into());
         assert_eq!(sidebar.active(), Some("b"));
     }
@@ -590,8 +572,10 @@ mod tests {
     fn empty_sidebar_renders_project_empty_state() {
         let sidebar = ThreadSidebar::new();
         let theme = AppTheme::dark();
-        let element = view(
+        let no_groups: Vec<crate::sidebar::ProjectGroupInfo> = Vec::new();
+        let element = view_with_groups(
             &sidebar,
+            &no_groups,
             &theme,
             |message| message,
             None,

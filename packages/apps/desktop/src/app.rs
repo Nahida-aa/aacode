@@ -47,8 +47,6 @@ pub struct App {
     pub toast: ToastState,
     /// 右下角错误/警告通知（Zed `Workspace::notifications`）。
     pub notifications: NotificationState,
-    /// 只读视图模型（由 derive_view_model 在 update 末尾重建）。
-    pub view_state: crate::view_state::ViewState,
 }
 
 impl Drop for App {
@@ -289,7 +287,6 @@ impl App {
             projection,
             toast: ToastState::default(),
             notifications: NotificationState::default(),
-            view_state: crate::view_state::ViewState { groups: Vec::new() },
         };
         // 缓存先上屏：项目 / 会话 / agent 立刻可见；连上后同一条订阅流负责纠正。
         let mut restore = Task::none();
@@ -301,7 +298,6 @@ impl App {
                 app.connection.connected_host
             );
         }
-        app.view_state = app.derive_view_model();
         (
             app,
             Task::batch([
@@ -351,8 +347,8 @@ impl App {
                 Task::none()
             }
         };
-        // 唯一派生入口：所有经 App::update 的状态变更都在这里统一刷新视图模型。
-        self.view_state = self.derive_view_model();
+        // 面板共享字段集中同步（唯一写入点；纯派生在 view 时进行）。
+        self.sync_panel_catalog();
         task
     }
 
@@ -795,7 +791,12 @@ impl App {
             &crate::sidebar::Message::WindowControl;
         let right_controls: &dyn Fn(aa_ui_iced::WindowControl) -> crate::right_sidebar::Message =
             &crate::right_sidebar::Message::WindowControl;
+        // 侧边栏数据渲染时从真相源纯派生（对齐 t3code：不物化成组件字段）。
+        let groups = crate::sidebar_view::derive_groups(self);
+        let no_view_data = ();
         let sidebars = self.workspace.sidebar_views(
+            &groups,
+            &no_view_data,
             &self.theme_palette,
             &self.chrome.button_layout,
             move |message| Message::LeftSidebar(window_id, message),
@@ -1090,7 +1091,7 @@ mod tests {
             "左栏应高亮打开的会话"
         );
         assert!(
-            app.workspace.left().expect("左栏存在").groups()[0].active,
+            crate::sidebar_view::derive_groups(&app)[0].active,
             "项目分组也应高亮"
         );
         assert!(app.projects.adding.is_none(), "路径认领后应清掉");
@@ -1226,9 +1227,7 @@ mod tests {
         assert!(app.sessions.retained_new_threads.len() == 1, "promoting 期间草稿仍在");
         assert!(app.sessions.active_new_thread.is_none());
         // promoting 期间草稿行仍在（等待 ThreadCreated 原子切换，避免"先消失再出现"）。
-        // 测试直接调用内部方法绕过 App::update，需显式派生一次。
-        app.derive_view_model();
-        let groups = app.workspace.left().expect("左栏存在").groups();
+        let groups = crate::sidebar_view::derive_groups(&app);
         assert!(
             groups.iter().any(|g| g.threads.iter().any(|t| t.metadata.thread_id.starts_with("draft:"))),
             "promoting 期间草稿行应保留到 ThreadCreated"

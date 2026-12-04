@@ -636,9 +636,8 @@ mod tests {
         assert_eq!(app.sessions.retained_new_threads.len(), 2);
         assert!(app.active_panel().draft_text().is_empty(), "新线程是空的");
         // 侧边栏里能看到 park 的草稿条目；标题取草稿首行。
-        let left = app.workspace.left().unwrap();
-        let draft_row = left
-            .groups()
+        let groups = crate::sidebar_view::derive_groups(&app);
+        let draft_row = groups
             .iter()
             .flat_map(|g| g.threads.iter())
             .find(|t| t.metadata.thread_id.starts_with("draft:"))
@@ -656,8 +655,7 @@ mod tests {
             iced::widget::text_editor::Edit::Insert('B'),
         );
         let _ = app.update(AppMessage::Threads(Message::PromptEdit(insert_b)));
-        let left = app.workspace.left().unwrap();
-        assert!(left.groups().iter().flat_map(|g| g.threads.iter())
+        assert!(crate::sidebar_view::derive_groups(&app).iter().flat_map(|g| g.threads.iter())
             .any(|t| t.metadata.thread_id == draft_id && t.display_title() == "AB"));
     }
 

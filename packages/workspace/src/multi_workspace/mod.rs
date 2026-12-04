@@ -36,11 +36,14 @@ impl SidebarSide {
 pub trait Sidebar {
     /// 组件抛给宿主的消息类型。
     type Message;
+    /// 渲染所需的外部数据（由宿主在 view 时派生并传入，组件不自己持有）。
+    type ViewData;
 
     /// header 高度 = 标题栏高度（Zed `platform_title_bar_height`）。
     fn header_height(&self) -> f32;
     fn view<'a>(
         &'a self,
+        data: &Self::ViewData,
         theme: &'a AppTheme,
         button_layout: &'a aa_ui_iced::WindowButtonLayout,
         map_window_control: Option<&'a dyn Fn(aa_ui_iced::WindowControl) -> Self::Message>,
@@ -146,6 +149,8 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
     #[allow(clippy::too_many_arguments)]
     pub fn sidebar_views<'a, Message: Clone + 'a + 'static>(
         &'a self,
+        left_data: &L::ViewData,
+        right_data: &R::ViewData,
         theme: &'a AppTheme,
         button_layout: &'a aa_ui_iced::WindowButtonLayout,
         map_left: impl Fn(L::Message) -> Message + 'a,
@@ -161,7 +166,7 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         let left = if self.is_open(SidebarSide::Left) {
             let sidebar = self.left.as_ref().expect("is_open 已确认存在");
             let content = sidebar
-                .view(theme, button_layout, map_left_controls, disable_tooltips)
+                .view(left_data, theme, button_layout, map_left_controls, disable_tooltips)
                 .map(map_left);
             Some(
                 iced::widget::container(content)
@@ -175,7 +180,7 @@ impl<L: Sidebar, R: Sidebar> MultiWorkspace<L, R> {
         let right = if self.is_open(SidebarSide::Right) {
             let sidebar = self.right.as_ref().expect("is_open 已确认存在");
             let content = sidebar
-                .view(theme, button_layout, map_right_controls, disable_tooltips)
+                .view(right_data, theme, button_layout, map_right_controls, disable_tooltips)
                 .map(map_right);
             Some(
                 iced::widget::container(content)

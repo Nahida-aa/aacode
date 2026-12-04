@@ -27,7 +27,7 @@ mod thread_status;
 mod toast;
 mod notifications;
 mod version;
-mod view_state;
+mod sidebar_view;
 
 use app::{App, Message};
 
