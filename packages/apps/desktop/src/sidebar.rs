@@ -431,18 +431,11 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
 
     // sidebar 占满窗口全高（含上面的 header），背景贯穿；靠主区一侧 1px 竖线。
     // Zed 用 `border_r_1`，iced Border 四面同宽，所以用 Divider 当兄弟节点。
-    // Zed 风格：滚动条只有浮动 thumb，不画轨道背景/边框。
+    // 复用 aa_ui_iced 的默认无轨道样式（模型选择器同款）。
     let scrollable_content = iced::widget::scrollable(content)
         .height(Length::Fill)
         .width(Length::Fill)
-        .style(|theme, status| {
-            let mut style = iced::widget::scrollable::default(theme, status);
-            style.vertical_rail.background = None;
-            style.vertical_rail.border = iced::Border::default();
-            style.horizontal_rail.background = None;
-            style.horizontal_rail.border = iced::Border::default();
-            style
-        });
+        .style(aa_ui_iced::no_rail_style);
     let list = column![header_part, scrollable_content].spacing(0);
 
     let body = container(list)
