@@ -45,7 +45,7 @@ use futures::{SinkExt, StreamExt};
 use tokio::sync::{mpsc, oneshot};
 
 /// 请求的应答类型由 `aacode_rpc` 定义：调用方不必再单独依赖它。
-pub use aacode_rpc::{Method, Reply, RequestError};
+pub use aacode_rpc::{CallError, Method, Reply, RequestError};
 
 /// 已解析的直连地址（host:port）。凭据仍由调用方单独给。
 ///
@@ -194,9 +194,15 @@ impl RemoteConnection {
     /// 客户端（桌面端 / Web）靠那条流更新界面。
     #[cfg(feature = "native")]
     pub async fn request(&self, method: ClientMethod) -> Result<Reply, RequestError> {
+        Reply::from_result(self.request_result(method).await?)
+    }
+
+    /// 与 [`Self::request`] 相同，但保留 server 原始应答：类型化调用要自己解错误。
+    #[cfg(feature = "native")]
+    async fn request_result(&self, method: ClientMethod) -> Result<ResponseResult, RequestError> {
         let (request_id, mut rx) = self.begin_request(method)?;
         match tokio::time::timeout(REQUEST_TIMEOUT, &mut rx).await {
-            Ok(result) => Reply::from_result(result.map_err(|_| RequestError::Closed)?),
+            Ok(result) => result.map_err(|_| RequestError::Closed),
             Err(_) => {
                 // 超时 = 调用方不要这个结果了：让 server 别再为它干活（RPC 级中断）。
                 // 中断失败（连接已关）不影响这里的返回值。
@@ -210,15 +216,19 @@ impl RemoteConnection {
 
     #[cfg(feature = "browser")]
     pub async fn request(&self, method: ClientMethod) -> Result<Reply, RequestError> {
+        Reply::from_result(self.request_result(method).await?)
+    }
+
+    /// 与 [`Self::request`] 相同，但保留 server 原始应答：类型化调用要自己解错误。
+    #[cfg(feature = "browser")]
+    async fn request_result(&self, method: ClientMethod) -> Result<ResponseResult, RequestError> {
         use futures::future::{Either, select};
         use gloo_timers::future::TimeoutFuture;
 
         // 浏览器没有 tokio 定时器，超时用 gloo-timers。
         let (request_id, rx) = self.begin_request(method)?;
         match select(rx, Box::pin(TimeoutFuture::new(REQUEST_TIMEOUT_MS))).await {
-            Either::Left((result, _)) => {
-                Reply::from_result(result.map_err(|_| RequestError::Closed)?)
-            }
+            Either::Left((result, _)) => result.map_err(|_| RequestError::Closed),
             Either::Right(_) => {
                 let _ = self
                     .outgoing
@@ -231,11 +241,26 @@ impl RemoteConnection {
     /// 类型化调用：请求按 [`Method`] 契约封装，应答按同一契约解码。
     ///
     /// 与 [`Self::request`] 只差两步：请求载荷由 `M::encode` 封成 [`ClientMethod`]，
-    /// 应答再由 `M::decode` 取出载荷。形状不对是两端契约漂移，
-    /// 归到 [`RequestError::Malformed`]，不和 server 的业务拒绝混在一起。
-    pub async fn call<M: Method>(&self, request: M::Request) -> Result<M::Response, RequestError> {
-        let reply = self.request(M::encode(request)).await?;
-        M::decode(reply).map_err(RequestError::Malformed)
+    /// 应答再由 `M::decode` 取出载荷。失败分两类：`M::Error` 是方法声明的领域拒绝，
+    /// 其余（未认证 / 被中断 / 形状不符）归 [`CallError::Server`] / [`CallError::Request`]。
+    pub async fn call<M: Method>(
+        &self,
+        request: M::Request,
+    ) -> Result<M::Response, CallError<M::Error>> {
+        let result = self
+            .request_result(M::encode(request))
+            .await
+            .map_err(CallError::Request)?;
+        match result {
+            ResponseResult::Ok { value } => M::decode(Reply::Value(value))
+                .map_err(|message| CallError::Request(RequestError::Malformed(message))),
+            ResponseResult::Ack => M::decode(Reply::Ack)
+                .map_err(|message| CallError::Request(RequestError::Malformed(message))),
+            ResponseResult::Error(error) => Err(match M::decode_error(error) {
+                Ok(error) => CallError::Rejected(error),
+                Err(server) => CallError::Server(server),
+            }),
+        }
     }
 
     /// 先登记等待者再发送：两步用同一个请求号，应答不会错配。
@@ -710,8 +735,8 @@ async fn handshake(
 /// 成功时返回 (client_id, client_token)——`client_token` 是该客户端自己的长期凭据。
 fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectError> {
     match frame {
-        // 认证期间不该有流项 / 心跳应答；真来了也说明还没到认证应答。
-        ServerFrame::Stream { .. } | ServerFrame::Pong => Ok(None),
+        // 认证期间不该有流项 / 心跳应答 / 流终态；真来了也说明还没到认证应答。
+        ServerFrame::Stream { .. } | ServerFrame::StreamEnd { .. } | ServerFrame::Pong => Ok(None),
         ServerFrame::Response { result, .. } => match result {
             ResponseResult::Ok {
                 value: ResponseValue::Auth(result),
@@ -743,7 +768,10 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
 mod tests {
     use super::*;
     use aacode_contracts::{
-    ConnectFailure, FailureReason,AuthPolicy, ServerChannel, ThreadSetTitleRequest, ThreadTitleChanged};
+        AuthPolicy, ConnectFailure, FailureReason, ResponseError, ServerChannel,
+        ThreadSetTitleRequest, ThreadTitleChanged,
+    };
+    use aacode_rpc::errors::ThreadError;
     use aacode_rpc::method::ThreadSetTitle;
 
     /// 只用来构造 [`RemoteConnection`]：一条假连接，命令从 `outgoing` 收、应答直接灌进等待者。
@@ -831,7 +859,67 @@ mod tests {
             })
             .await
             .expect_err("错变体应报错");
-        assert!(matches!(error, RequestError::Malformed(_)), "{error:?}");
+        assert!(
+            matches!(error, CallError::Request(RequestError::Malformed(_))),
+            "{error:?}"
+        );
+        server.await.unwrap();
+    }
+
+    /// server 按方法契约拒绝：解成该方法声明的领域错误。
+    #[tokio::test]
+    async fn call_decodes_method_scoped_rejection() {
+        let rpc = Arc::new(ClientRpc::new());
+        let (connection, mut outgoing) = fake_connection(Arc::clone(&rpc));
+        let responder = Arc::clone(&rpc);
+        let server = tokio::spawn(async move {
+            let request = outgoing.recv().await.expect("应发出请求");
+            responder.resolve(
+                request_id(&request),
+                ResponseResult::Error(ResponseError::TitleRolledBack {
+                    title: "旧标题".to_owned(),
+                }),
+            );
+        });
+
+        let error = connection
+            .call::<ThreadSetTitle>(ThreadSetTitleRequest {
+                thread_id: "t1".to_owned(),
+                title: "新标题".to_owned(),
+            })
+            .await
+            .expect_err("server 拒绝应报错");
+        assert_eq!(
+            error,
+            CallError::Rejected(ThreadError::TitleRolledBack {
+                title: "旧标题".to_owned()
+            })
+        );
+        server.await.unwrap();
+    }
+
+    /// 不属于方法集合的错误（未认证 / 被中断）保持框架级，不冒充领域拒绝。
+    #[tokio::test]
+    async fn call_keeps_framework_errors_separate() {
+        let rpc = Arc::new(ClientRpc::new());
+        let (connection, mut outgoing) = fake_connection(Arc::clone(&rpc));
+        let responder = Arc::clone(&rpc);
+        let server = tokio::spawn(async move {
+            let request = outgoing.recv().await.expect("应发出请求");
+            responder.resolve(
+                request_id(&request),
+                ResponseResult::Error(ResponseError::Interrupted),
+            );
+        });
+
+        let error = connection
+            .call::<ThreadSetTitle>(ThreadSetTitleRequest {
+                thread_id: "t1".to_owned(),
+                title: "新标题".to_owned(),
+            })
+            .await
+            .expect_err("框架级错误应报错");
+        assert_eq!(error, CallError::Server(ResponseError::Interrupted));
         server.await.unwrap();
     }
 }

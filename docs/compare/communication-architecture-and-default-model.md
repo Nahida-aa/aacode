@@ -57,23 +57,35 @@
   **约定：每条连接第一项一定是 Snapshot**（:429-431 注释），替代版本号。
 - `ServerConfig` 现有 `agents: Vec<AgentDescriptor>` + `settings: ServerSettings`（默认模型，协议 v6，见 §3.2）。
 
-#### 1.2.1 控制帧（协议 v10）
+#### 1.2.1 控制帧、流终态与按方法错误（协议 v11）
 
 Effect RPC 的 wire 消息分数据帧与控制帧（`RpcMessage.ts`）：
 客户端发 `Request` / `Ack` / `Interrupt` / `Ping` / `Eof`，服务端发
 `Chunk` / `Exit` / `Defect` / `Pong` / `ClientProtocolError`。aacode 的对应关系：
 
-| Effect RPC | aacode（v10） | 说明 |
+| Effect RPC | aacode（v11） | 说明 |
 | --- | --- | --- |
 | `Request` | `ClientFrame::Request { request_id, method }` | 原 `ClientRequest`，只是从裸结构改成带 `frame` 标记的枚举 |
 | `Ack` | `ClientFrame::Ack { stream, through }` | **累计确认**：这条流已收到 `through` 及之前的项 |
-| `Interrupt` | `ClientFrame::Interrupt { request_id }` | 取消还在跑的方法调用 |
+| `Interrupt` | `ClientFrame::Interrupt { request_id }` | 取消还在跑的方法调用；**也用于结束订阅**（订阅方法的 `request_id` 就是流 id） |
 | `Ping` / `Pong` | `ClientFrame::Ping` / `ServerFrame::Pong` | 心跳；客户端每 5s 发，15s 没有任何帧就断 |
 | `Chunk` | `ServerFrame::Stream` | 流项（本项目是持久订阅，不是按请求的流） |
-| `Exit` | `ServerFrame::Response` | 一元应答；中断的终态是 `ResponseError::Interrupted` |
+| `Exit`（一元） | `ServerFrame::Response` | 一元应答；中断的终态是 `ResponseError::Interrupted` |
+| `Exit`（流式） | `ServerFrame::StreamEnd { request_id, error }` | 流的终态：`error = None` 正常结束，`Some(..)` 失败（含 `Interrupted`） |
 | `Eof` | —— | 没实现（TCP/WS 关闭已能表达半关闭，且服务端没有「请求全部发完」的用例） |
 
-三处**有意不同**（都是因为流模型不同，不是漏做）：
+「一次请求一个终态」与 Effect RPC 一致：一元方法以 `Response` 结束，订阅以
+`StreamEnd` 结束，此后该 `request_id` 不再有任何帧。订阅的终态来源有三处：
+
+- 客户端中断（`Interrupt`）→ `StreamEnd { error: Some(Interrupted) }`；
+- 作用域没了（线程关闭 / 删除）→ `Hub::end_scope` 给每个订阅者发 `StreamEnd { error: None }`；
+- 同一作用域被新订阅替换（重连后重订阅）→ 旧流先收到 `StreamEnd { error: None }`，
+  再让位给新流。
+
+订阅根本立不住（线程不存在）时，server 直接以 `StreamEnd { error: Some(NotFound) }`
+结束它，而不是挂一条永远安静的空流。
+
+两处**有意不同**（都是因为流模型不同，不是漏做）：
 
 1. **确认是累计游标，不是逐请求逐 chunk**。t3code 每条 RPC 是一次性的流，
    Effect 用 latch 让产生方等客户端确认。aacode 的流是**持久订阅 + 游标重放**，
@@ -83,10 +95,20 @@ Effect RPC 的 wire 消息分数据帧与控制帧（`RpcMessage.ts`）：
    （状态变更后立即推），不能 `await` 某个慢客户端——否则一个慢客户端会拖住
    agent 会话循环。所以超预算（`STREAM_UNACKED_BUDGET`，与写队列同为 1024）
    就摘掉连接，由重连 + `after_sequence` 自愈（与写队列满的处理一致）。
-3. **`Interrupt` 只针对一元方法**，订阅的结束是业务方法 `Unsubscribe`
-   （语义不同：一个是「这次调用我不等了」，一个是「这条流我不订了」）。
-   客户端在请求超时（10s）时自动发 `Interrupt`，避免 server 为一个没人等的
-   请求继续干活。
+
+方法级错误也按 `Rpc.make({ error })` 的方式绑在方法上（v11 前是所有方法共用
+一个 `ResponseError` 联合）：
+
+- `Method::Error` 声明该方法可能返回的那一组：线程域 `ThreadError`、项目域
+  `ProjectError`、通用拒绝 `RejectedError`、只回成功的方法 `Never`。
+  server 的 `Handler::handle` 返回 `Result<Self::Response, Self::Error>`，
+  `Method::encode_error` 把它翻成同一个扁平 `kind` 的 wire 错误。
+- 客户端 `RemoteConnection::call::<M>` 按同一契约解失败：属于方法集合的进
+  `CallError::Rejected(M::Error)`，其余（未认证 / 被中断 / 分类漂移）进
+  `CallError::Server` / `CallError::Request`。框架级错误**不塞进**方法的错误集合。
+- 按领域分组而不是每条方法各开一个枚举：同一领域的方法共用一份，和 server 的
+  `domains` 模块一一对应；`from_response_error` 只接受该领域的 `kind`，
+  其它分类原样退回。
 
 为了让控制帧真的能被处理，server 把每个已认证方法放到独立任务里跑
 （`ws.rs` 的 `in_flight`）：慢方法（连 agent / fork / 导入）不再挡住同一连接上的
@@ -102,14 +124,17 @@ Effect RPC 的 wire 消息分数据帧与控制帧（`RpcMessage.ts`）：
 
    aacode 的分层是 `aacode_contracts`（serde wire 类型）+ `aacode_rpc`
    （Hub/EventLog/ClientRpc 运行时），与 Zed `proto` + `rpc` 同构。
-   已补的两块（对齐 `Rpc.make` 的「方法 → payload / 成功 / 错误类型」声明）：
-   `aacode_rpc::method` 的 `Method` trait 把**方法 → 请求 / 应答类型**绑在编译期
-   （`type Request` + `encode`、`type Response` + `decode` / `encode_response`；
-   `RemoteConnection::call::<M>(request)` 直接拿载荷，形状不符归 `RequestError::Malformed`），
+   已补两轮（对齐 `Rpc.make` 的「方法 → payload / 成功 / 错误类型」声明）：
+   `aacode_rpc::method` 的 `Method` trait 把**方法 → 请求 / 应答 / 失败类型**绑在编译期
+   （`type Request` + `encode`、`type Response` + `decode` / `encode_response`、
+   `type Error`（v11 加入）+ `encode_error` / `decode_error`）；
+   `RemoteConnection::call::<M>(request)` 直接拿载荷与类型化失败
+   （形状不符归 `CallError::Request(RequestError::Malformed)`），
    已覆盖全部方法（无载荷方法 `Request = ()`，Ack 型 `Response = ()`）；请求载荷是独立结构，
-   wire 改成相邻标记（`method` + `payload`，协议 v5）。错误侧由 `ResponseError`
+   wire 改成相邻标记（`method` + `payload`，协议 v5）。错误侧 wire 仍是扁平 `ResponseError`
    （`unauthenticated` / `not_found` / `unsupported` / `rejected` / `title_rolled_back` /
-   `interrupted` / `internal`）取代原来的裸 `message: String`。server 的分发
+   `interrupted` / `internal`），但每个方法只声明并接受自己领域的那一组
+   （见 §1.2.1）。server 的分发
    （`packages/apps/server/src/domains/mod.rs`）仍是手写 match（已定案：不做宏生成
    dispatch），但每个分支只有一行 `call::<M>(&ctx, request)`，方法体按领域拆在
    `domains/*`；对 `ClientMethod` 的穷尽 match + `M: Handler: Method` 让「新增方法忘了

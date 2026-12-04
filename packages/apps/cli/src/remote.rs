@@ -354,6 +354,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteEvent::StateChanged(ConnectionState::Reconnecting { attempt, reason }) => {
                         eprintln!("{reason}（第 {attempt} 次重试）");
                     }
+                    // 流终态：正常结束（线程被删 / 被新订阅替换）不打扰；
+                    // 失败（订的线程不存在等）按错误打印。
+                    RemoteEvent::Host(ServerFrame::StreamEnd { error, .. }) => {
+                        if let Some(error) = error {
+                            eprintln!("error: {error}");
+                        }
+                    }
                     // 心跳应答：存活检测在传输层，CLI 不需要知道。
                     RemoteEvent::Host(ServerFrame::Pong) => {}
                     RemoteEvent::StateChanged(_) => {}

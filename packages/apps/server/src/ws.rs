@@ -2,11 +2,13 @@
 //!
 //! 一条连接的生命周期都在 [`handle_client`] 里：认证前只放行 `Auth`，认证成功后把
 //! 发送端交给 [`Hub`] 登记；之后一元方法回 [`ServerFrame::Response`]（按 `request_id`
-//! 归属），订阅方法回 [`ServerFrame::Stream`]（`request_id` 就是流 id）。
+//! 归属），订阅方法回 [`ServerFrame::Stream`]（`request_id` 就是流 id），流的终态是
+//! [`ServerFrame::StreamEnd`]。
 //!
 //! 控制帧（[`ClientFrame::Ping`] / `Interrupt` / `Ack`）只影响这一层：
 //! - `ping`：立刻回 `pong`，不经过方法分发；
-//! - `interrupt`：取消还在跑的方法调用，回 [`ResponseError::Interrupted`]；
+//! - `interrupt`：取消还在跑的方法调用；若这个请求号是一条流，则退订并给它
+//!   [`ServerFrame::StreamEnd`]（仍在跑的任务先 abort）；
 //! - `ack`：把累计确认交给 [`Hub::ack`]，用于识别「没在读」的客户端。
 //!
 //! 每个已认证方法在自己的任务里跑（`in_flight` 记着它们的句柄）：一个慢方法
@@ -109,14 +111,25 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
                         continue;
                     }
                     ClientFrame::Interrupt { request_id } => {
-                        // 已经结束的请求没有句柄：忽略（客户端可能先收到了应答）。
-                        if let Some(task) = in_flight.remove(&request_id) {
+                        // 还在跑的任务先取消（已结束的请求没有句柄）。
+                        let task = in_flight.remove(&request_id);
+                        if let Some(task) = &task {
                             task.abort();
-                            // 万一被中断的是订阅（正常协议里不该发生），别把它留在
-                            // 「还在等历史」的状态里：连它一起退掉。
-                            if let Some(id) = connection {
-                                state.hub.unsubscribe(id, request_id);
-                            }
+                        }
+                        let Some(id) = connection else { continue };
+                        // 订阅的 request_id 同时也是流 id：退订成功说明这是一条流，
+                        // 终态走 StreamEnd；否则按一元请求回 Interrupted。
+                        if state.hub.unsubscribe(id, request_id) {
+                            send_frame(
+                                &state,
+                                connection,
+                                &local,
+                                ServerFrame::StreamEnd {
+                                    request_id,
+                                    error: Some(ResponseError::Interrupted),
+                                },
+                            );
+                        } else if task.is_some() {
                             respond(
                                 &state,
                                 connection,

@@ -417,6 +417,14 @@ impl App {
                 // 重复 / 越序 / 无变化：投影已经判断过，UI 什么都不用做。
                 None => Task::none(),
             },
+            // 流终态：正常结束（线程被删 / 同一作用域被新订阅替换）时清理交给壳流，
+            // 这里只报真正的失败；自己发起的中断不需要提示。
+            ServerFrame::StreamEnd { error, .. } => match error {
+                Some(error) if error != ResponseError::Interrupted => {
+                    self.show_error_toast(format!("错误: {}", error.message()))
+                }
+                _ => Task::none(),
+            },
             // 心跳应答：存活检测在传输层，UI 不需要知道。
             ServerFrame::Pong => Task::none(),
         }
@@ -510,6 +518,10 @@ impl App {
             // 请求失败只影响发起方。按 `kind` 分流：改名回滚 / 能力不支持只是提示
             // （标题与状态由壳流纠正），其它错误把失败落到当前线程上。
             ResponseResult::Error(error) => {
+                // 客户端自己发起的中断（超时 / 主动结束）不是错误，不打扰用户。
+                if error == ResponseError::Interrupted {
+                    return Task::none();
+                }
                 // 草稿发送失败（对齐 t3code restoreFailedDraftThread）：
                 // 清掉 promoting 标记，草稿行恢复可编辑，用户能重试。
                 if let Some(draft_id) = self.sessions.pending_promoting_draft.take() {

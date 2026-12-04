@@ -197,13 +197,6 @@ pub struct SubscribeThreadRequest {
     pub request_completion_marker: Option<bool>,
 }
 
-/// `Unsubscribe` 的请求载荷。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UnsubscribeRequest {
-    /// 发起订阅时的 `request_id`。
-    pub stream: u64,
-}
-
 /// `Auth` 的请求载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRequest {
@@ -426,8 +419,6 @@ pub enum ClientMethod {
     /// `ServerConfigItem::Snapshot`**（整份配置），之后每次变化推一项对应的事件。
     /// 顺序由连接保证，所以客户端不需要版本号：拿到 Snapshot 即建立基准。
     SubscribeServerConfig,
-    /// 退订。
-    Unsubscribe(UnsubscribeRequest),
     /// 认证：凭据 + 客户端身份 + 工作目录。
     Auth(AuthRequest),
     /// 列出已登记的客户端（不含凭据）。需要已认证。
@@ -786,11 +777,13 @@ impl StreamItem {
 pub enum ClientFrame {
     /// 调用一个方法；应答（或流项）用同一个 `request_id` 回。
     Request { request_id: u64, method: ClientMethod },
-    /// RPC 级中断：停止执行某个**还在跑**的请求。
+    /// RPC 级中断：停止执行某个**还在跑**的请求，或提前结束一条订阅。
     ///
-    /// 只针对一次性的方法调用；订阅的结束是业务方法 `Unsubscribe`（语义不同：
-    /// 一个是「这次调用我不等了」，一个是「这条流我不订了」）。
-    /// server 收到后停止执行，并回一条 [`ResponseError::Interrupted`] 应答；
+    /// 对齐 Effect RPC 的 `Interrupt`：流式请求同样是「一次请求」，客户端不再需要
+    /// 某条流时中断它的 `request_id`（订阅方法的 `request_id` 就是流 id）。server
+    /// 收到后停止执行 / 退订，并回该请求的终态——一元方法是
+    /// [`ResponseError::Interrupted`] 应答，订阅是
+    /// [`ServerFrame::StreamEnd`]（`error = Some(Interrupted)`）。
     /// 请求已经结束（或不存在）时忽略。
     Interrupt { request_id: u64 },
     /// 流项累计确认：这条流已收到 `through` 及之前的项。
@@ -813,13 +806,27 @@ impl ClientFrame {
     }
 }
 
-/// 服务端 → 客户端的一帧：一元方法的应答、订阅方法之后的流项，或心跳应答。
+/// 服务端 → 客户端的一帧：一元方法的应答、订阅流项 / 流终态，或心跳应答。
+///
+/// 对齐 Effect RPC 的「一次请求一个终态」：一元方法以 [`ServerFrame::Response`]
+/// 结束，订阅以 [`ServerFrame::StreamEnd`] 结束；此后该 `request_id` 不再有任何帧。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
 pub enum ServerFrame {
     Response { request_id: u64, result: ResponseResult },
     /// `request_id` = 发起订阅时的请求号。
     Stream { request_id: u64, item: StreamItem },
+    /// 流的终态：之后这条流不会再有 [`ServerFrame::Stream`]（对齐 Effect RPC 的
+    /// `Exit` 之于流式请求）。
+    ///
+    /// `error = None` 表示正常结束——线程被关闭 / 删除，或同一作用域被新的订阅替换；
+    /// `Some(error)` 表示以失败结束（订阅时目标不存在、被客户端中断等）。
+    /// 客户端中断订阅（[`ClientFrame::Interrupt`]）的终态是 `Some(Interrupted)`。
+    StreamEnd {
+        request_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<ResponseError>,
+    },
     /// 心跳应答（对应 [`ClientFrame::Ping`]）。不关业务，客户端收到就刷新存活计时。
     Pong,
 }
@@ -1020,15 +1027,19 @@ impl ServerFrame {
 /// v10：客户端帧改成带 `frame` 标记的 [`ClientFrame`]，新增 RPC 级控制帧
 /// `interrupt` / `ack` / `ping`，server 增加 [`ServerFrame::Pong`] 与
 /// [`ResponseError::Interrupted`]。客户端帧的 wire 形态变了，下限一起抬到 v10。
-pub const PROTOCOL_VERSION: u32 = 10;
+/// v11：订阅的结束统一走 `Interrupt`（删掉业务方法 `Unsubscribe`），server 新增
+/// [`ServerFrame::StreamEnd`] 主动宣布流终态；失败类型按方法绑定（wire 仍是扁平
+/// `kind`，见 `aacode_rpc::errors`）。方法与帧都变了，下限抬到 v11。
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// 客户端支持的最低协议版本（含）。
 ///
 /// 用区间而不是等值判断：只要协议改动是向后兼容的（加字段、加可选消息），
 /// 就把上限抬高，旧 server 仍可被新客户端连接，不必把所有旧版本一起踢掉。
 /// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5；
-/// v10 换了客户端帧的 wire 形态，抬到 v10。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 10;
+/// v10 换了客户端帧的 wire 形态，抬到 v10；v11 删了 `Unsubscribe`、新增流终态帧，
+/// 抬到 v11。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 11;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {
@@ -1275,7 +1286,7 @@ mod tests {
     use super::{
         ModelSelection, AuthFailure, AuthPolicy, ClientFrame, ClientMethod, FavoriteModel,
         FavoriteModelsSetRequest, ServerChannel, ServerConfigItem, ServerDescriptor,
-        ServerSettings, ThreadSetTitleRequest, UnsubscribeRequest, compare_versions,
+        ServerSettings, ServerFrame, ThreadSetTitleRequest, compare_versions,
         protocol_compatible,
     };
 
@@ -1406,17 +1417,42 @@ mod tests {
 
         // 反序列化认同一种形状。
         let text =
-            r#"{"frame":"request","request_id":1,"method":{"method":"unsubscribe","payload":{"stream":3}}}"#;
+            r#"{"frame":"request","request_id":1,"method":{"method":"prompt","payload":{"thread_id":"t1","text":"hi","steer":true,"model":null}}}"#;
         match ClientFrame::from_json(text).expect("wire 可解析") {
             ClientFrame::Request {
                 request_id,
-                method: ClientMethod::Unsubscribe(UnsubscribeRequest { stream }),
+                method: ClientMethod::Prompt(request),
             } => {
                 assert_eq!(request_id, 1);
-                assert_eq!(stream, 3);
+                assert_eq!(request.thread_id, "t1");
             }
-            other => panic!("应解出 Unsubscribe：{other:?}"),
+            other => panic!("应解出 Prompt：{other:?}"),
         }
+    }
+
+    /// v11 的流终态：正常结束不带 `error`，失败结束带错误分类。
+    #[test]
+    fn stream_end_is_a_typed_terminal() {
+        assert_eq!(
+            serde_json::to_value(ServerFrame::StreamEnd {
+                request_id: 4,
+                error: None,
+            })
+            .unwrap(),
+            serde_json::json!({ "frame": "stream_end", "request_id": 4 })
+        );
+        assert_eq!(
+            serde_json::to_value(ServerFrame::StreamEnd {
+                request_id: 4,
+                error: Some(super::ResponseError::Interrupted),
+            })
+            .unwrap(),
+            serde_json::json!({
+                "frame": "stream_end",
+                "request_id": 4,
+                "error": { "kind": "interrupted" }
+            })
+        );
     }
 
     /// 设置整份覆盖事件：`kind` 是 `settings_updated`，载荷是完整的 `settings`。

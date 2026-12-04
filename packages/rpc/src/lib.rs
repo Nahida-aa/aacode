@@ -9,10 +9,12 @@
 //!
 //! 这里刻意不带定时器：native 用 tokio、浏览器用 gloo-timers，超时由 transport 决定。
 
+pub mod errors;
 pub mod hub;
 pub mod log;
 pub mod method;
 
+pub use errors::{CallError, MethodError, Never, ProjectError, RejectedError, ThreadError};
 pub use hub::{Hub, StreamScope};
 pub use log::{
     EventLog, Replay, SHELL_REPLAY_PAYLOAD_BUDGET_BYTES, SHELL_RESUME_MAX_GAP,

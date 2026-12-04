@@ -226,11 +226,13 @@ ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cw
 - **帧**：`ClientRequest { request_id, method }` + `ServerFrame::{Response, Stream}`。
   删除 `ClientFrame` / `HostFrame` / `HostMessage` / `EventScope`。
   （v10 又把客户端帧收成 `ClientFrame` 枚举以承载控制帧：`Request` / `Interrupt` /
-  `Ack` / `Ping`，见 `docs/compare/communication-architecture-and-default-model.md` §1.2.1。）
-- **流**：`SubscribeShell` / `SubscribeThread` / `SubscribeServerConfig` / `Unsubscribe`。
+  `Ack` / `Ping`；v11 加 `ServerFrame::StreamEnd` 表达流终态，见
+  `docs/compare/communication-architecture-and-default-model.md` §1.2.1。）
+- **流**：`SubscribeShell` / `SubscribeThread` / `SubscribeServerConfig`。
   壳与线程是有游标、可重放的流：订阅是两段式的（`Hub::subscribe` 进缓冲 → 准备历史
   （快照或重放）→ `Hub::flush` 一次放进队列），顺序永远是「快照 → 重放 → 实时」；
-  同一连接对同一作用域只保留一条流（重订阅替换）。`SubscribeServerConfig` 对齐
+  同一连接对同一作用域只保留一条流（重订阅替换旧流，旧流收到 `StreamEnd`）。
+  结束订阅走 RPC 级 `Interrupt`（v11 删掉了业务方法 `Unsubscribe`）。`SubscribeServerConfig` 对齐
   t3code 的 `subscribeServerConfig`：**整份覆盖**（订阅即推一份 `configured`，
   变化再推一份），没有游标、不落事件日志，客户端按 `revision` 丢旧。
 - **事件日志**（`aacode_rpc::EventLog`）：壳与每线程两条游标命名空间。线程序号由

@@ -115,13 +115,26 @@ impl Hub {
     }
 
     /// 登记一条流并进入缓冲。同一连接对同一作用域只保留一条流：重订阅替换旧的
-    /// （客户端重连后重新订阅同一个线程就是这个路径）。
+    /// （客户端重连后重新订阅同一个线程就是这个路径）。旧流会先收到
+    /// [`ServerFrame::StreamEnd`]（正常结束），客户端据此知道那个请求号已经作废。
     pub fn subscribe(&self, connection: u64, stream: u64, scope: StreamScope) -> bool {
         let mut inner = self.inner.lock().expect("hub 锁被污染");
         let Some(conn) = inner.connections.get_mut(&connection) else {
             return false;
         };
-        conn.streams.retain(|_, existing| existing.scope != scope);
+        let replaced: Vec<u64> = conn
+            .streams
+            .iter()
+            .filter(|(id, existing)| **id != stream && existing.scope == scope)
+            .map(|(id, _)| *id)
+            .collect();
+        for old in replaced {
+            conn.streams.remove(&old);
+            let _ = conn.tx.try_send(ServerFrame::StreamEnd {
+                request_id: old,
+                error: None,
+            });
+        }
         conn.streams.insert(
             stream,
             Stream {
@@ -205,10 +218,45 @@ impl Hub {
         }
     }
 
-    pub fn unsubscribe(&self, connection: u64, stream: u64) {
+    /// 退掉一条流（客户端中断订阅）。返回它是否真的是一条流。
+    pub fn unsubscribe(&self, connection: u64, stream: u64) -> bool {
         let mut inner = self.inner.lock().expect("hub 锁被污染");
-        if let Some(conn) = inner.connections.get_mut(&connection) {
-            conn.streams.remove(&stream);
+        inner
+            .connections
+            .get_mut(&connection)
+            .is_some_and(|conn| conn.streams.remove(&stream).is_some())
+    }
+
+    /// 主动结束一个作用域上的所有流，并给它们发 [`ServerFrame::StreamEnd`]。
+    ///
+    /// 用于「作用域本身没了」的场景：线程关闭 / 删除。发不出去的连接直接摘掉，
+    /// 与 [`Hub::deliver`] 一致（慢连接靠重连 + 新订阅自愈）。
+    pub fn end_scope(&self, scope: &StreamScope) {
+        let mut inner = self.inner.lock().expect("hub 锁被污染");
+        let mut slow = Vec::new();
+        for (id, conn) in inner.connections.iter_mut() {
+            let streams: Vec<u64> = conn
+                .streams
+                .iter()
+                .filter(|(_, stream)| &stream.scope == scope)
+                .map(|(stream_id, _)| *stream_id)
+                .collect();
+            for stream in streams {
+                conn.streams.remove(&stream);
+                if conn
+                    .tx
+                    .try_send(ServerFrame::StreamEnd {
+                        request_id: stream,
+                        error: None,
+                    })
+                    .is_err()
+                {
+                    slow.push(*id);
+                }
+            }
+        }
+        for id in slow {
+            inner.connections.remove(&id);
         }
     }
 
@@ -288,7 +336,7 @@ impl Hub {
 /// 只看数据帧：`Response` 从不进流队列。
 fn frame_sequence(frame: &ServerFrame) -> Option<u64> {
     match frame {
-        ServerFrame::Response { .. } | ServerFrame::Pong => None,
+        ServerFrame::Response { .. } | ServerFrame::StreamEnd { .. } | ServerFrame::Pong => None,
         ServerFrame::Stream { item, .. } => item.sequence(),
     }
 }
@@ -336,8 +384,13 @@ mod tests {
     fn next_stream(rx: &mut tokio::sync::mpsc::Receiver<ServerFrame>) -> Option<(u64, StreamItem)> {
         match rx.try_recv().ok()? {
             ServerFrame::Stream { request_id, item } => Some((request_id, item)),
-            ServerFrame::Response { .. } | ServerFrame::Pong => None,
+            ServerFrame::Response { .. } | ServerFrame::StreamEnd { .. } | ServerFrame::Pong => None,
         }
+    }
+
+    /// 收下一帧原样（含终态），用于断言流的结束。
+    fn next_frame(rx: &mut tokio::sync::mpsc::Receiver<ServerFrame>) -> Option<ServerFrame> {
+        rx.try_recv().ok()
     }
 
     /// 壳与线程各自只发给订阅了对应作用域的流。
@@ -403,7 +456,7 @@ mod tests {
         assert!(next_stream(&mut rx).is_none(), "序号 3 重复，应被丢掉");
     }
 
-    /// 重订阅同一作用域替换旧流；退订后不再收到该作用域的事件。
+    /// 重订阅同一作用域替换旧流（旧流先收到终态）；退订后不再收到该作用域的事件。
     #[tokio::test]
     async fn resubscribe_replaces_and_unsubscribe_stops() {
         let hub = Hub::new();
@@ -411,13 +464,47 @@ mod tests {
         let connection = hub.register(tx);
         hub.subscribe(connection, 1, StreamScope::Shell);
         hub.subscribe(connection, 2, StreamScope::Shell);
+        // 旧流先收到终态，然后才轮到新流的内容。
+        assert!(matches!(
+            next_frame(&mut rx),
+            Some(ServerFrame::StreamEnd {
+                request_id: 1,
+                error: None
+            })
+        ));
         hub.flush(connection, 2, 0, Vec::new());
         hub.publish_shell(shell_update(1));
         assert_eq!(next_stream(&mut rx).map(|(id, _)| id), Some(2));
         assert!(next_stream(&mut rx).is_none(), "旧流应已被替换");
 
-        hub.unsubscribe(connection, 2);
+        assert!(hub.unsubscribe(connection, 2), "2 是一条已登记的流");
+        assert!(!hub.unsubscribe(connection, 2), "重复退订是幂等的");
         hub.publish_shell(shell_update(2));
+        assert!(next_stream(&mut rx).is_none());
+    }
+
+    /// 作用域没了（线程关闭）：订阅它的流收到正常终态并被摘除。
+    #[tokio::test]
+    async fn end_scope_completes_its_streams() {
+        let hub = Hub::new();
+        let (tx, mut rx) = Hub::channel();
+        let connection = hub.register(tx);
+        hub.subscribe(connection, 5, StreamScope::Thread("s1".into()));
+        hub.subscribe(connection, 6, StreamScope::Thread("s2".into()));
+        hub.flush(connection, 5, 0, Vec::new());
+        hub.flush(connection, 6, 0, Vec::new());
+
+        hub.end_scope(&StreamScope::Thread("s1".into()));
+        assert!(matches!(
+            next_frame(&mut rx),
+            Some(ServerFrame::StreamEnd {
+                request_id: 5,
+                error: None
+            })
+        ));
+        // 别的作用域不受影响。
+        hub.publish_thread("s2", thread_event(1));
+        assert_eq!(next_stream(&mut rx).map(|(id, _)| id), Some(6));
         assert!(next_stream(&mut rx).is_none());
     }
 

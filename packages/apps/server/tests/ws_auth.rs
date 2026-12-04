@@ -11,11 +11,11 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aacode_contracts::{
-    AuthFailure, AuthRequest, AuthResult, ClientFrame, ClientInfo, ClientKind, ClientMethod,
-    ClientRevokeRequest, PROTOCOL_VERSION, ProjectAddRequest, ProjectRemoveRequest, ResourceKind,
-    ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame, ShellStreamItem,
-    StreamItem, SubscribeShellRequest, SubscribeThreadRequest, ThreadNewRequest,
-    ThreadSetTitleRequest, ThreadStreamItem, UnsubscribeRequest,
+    AgentAddRequest, AuthFailure, AuthRequest, AuthResult, ClientFrame, ClientInfo, ClientKind,
+    ClientMethod, ClientRevokeRequest, PROTOCOL_VERSION, ProjectAddRequest, ProjectRemoveRequest,
+    ResourceKind, ResponseError, ResponseResult, ResponseValue, ServerConfigItem, ServerFrame,
+    ShellStreamItem, StreamItem, SubscribeShellRequest, SubscribeThreadRequest, ThreadCloseRequest,
+    ThreadNewRequest, ThreadSetTitleRequest, ThreadStreamItem,
 };
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -193,7 +193,9 @@ impl Client {
                     request_id: id,
                     result,
                 } if id == request_id => return result,
-                ServerFrame::Response { .. } | ServerFrame::Pong => continue,
+                ServerFrame::Response { .. }
+                | ServerFrame::StreamEnd { .. }
+                | ServerFrame::Pong => continue,
                 ServerFrame::Stream { item, .. } => self.buffered.push_back(item),
             }
         }
@@ -206,7 +208,9 @@ impl Client {
         loop {
             match self.next_frame().await {
                 ServerFrame::Stream { item, .. } => return item,
-                ServerFrame::Response { .. } | ServerFrame::Pong => continue,
+                ServerFrame::Response { .. }
+                | ServerFrame::StreamEnd { .. }
+                | ServerFrame::Pong => continue,
             }
         }
     }
@@ -215,13 +219,6 @@ impl Client {
         match self.next_stream().await {
             StreamItem::Shell(item) => item,
             other => panic!("期望壳流项，实际 {other:?}"),
-        }
-    }
-
-    async fn next_thread(&mut self) -> (String, ThreadStreamItem) {
-        match self.next_stream().await {
-            StreamItem::Thread { thread_id, item } => (thread_id, item),
-            other => panic!("期望线程流项，实际 {other:?}"),
         }
     }
 
@@ -406,7 +403,7 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
         other => panic!("认证后应能列会话: {other:?}"),
     }
 
-    // 订阅一个还没连 agent 的线程：先快照（空条目、序号 0），再 Synchronized。
+    // 订阅一个不存在的线程：流不成立，直接回终态（而不是永远挂一条空流）。
     first
         .send(ClientMethod::SubscribeThread(SubscribeThreadRequest {
             thread_id: "s1".to_owned(),
@@ -414,19 +411,16 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
             request_completion_marker: Some(true),
         }))
         .await;
-    let (thread_id, item) = first.next_thread().await;
-    assert_eq!(thread_id, "s1");
-    match item {
-        ThreadStreamItem::Snapshot { snapshot } => {
-            assert!(snapshot.entries.is_empty());
-            assert_eq!(snapshot.snapshot_sequence, 0);
+    match first.next_frame().await {
+        ServerFrame::StreamEnd {
+            error: Some(ResponseError::NotFound { resource, id }),
+            ..
+        } => {
+            assert_eq!(resource, ResourceKind::Thread);
+            assert_eq!(id, "s1");
         }
-        other => panic!("订阅线程应先回快照: {other:?}"),
+        other => panic!("未知线程的订阅应以 NotFound 结束: {other:?}"),
     }
-    assert!(matches!(
-        first.next_thread().await.1,
-        ThreadStreamItem::Synchronized
-    ));
 
     // 凭据复用：第二次连接直接用 client_token，不再消耗配对码，且是同一条记录（R5）。
     let mut second = Client::connect(server.port).await;
@@ -542,7 +536,7 @@ async fn shell_subscription_snapshot_increment_and_resume() {
     }
 
     // 4) 游标超前（例如客户端来自另一个进程）：重放不了，回 snapshot-required。
-    client
+    let shell_stream = client
         .send(ClientMethod::SubscribeShell(SubscribeShellRequest {
             after_sequence: Some(9_999),
             request_completion_marker: None,
@@ -553,7 +547,7 @@ async fn shell_subscription_snapshot_increment_and_resume() {
         ShellStreamItem::SnapshotRequired
     ));
 
-    // 5) 线程流同理：未知线程 + 超前游标 → snapshot-required。
+    // 5) 订阅不存在的线程：流不成立，直接以 NotFound 结束（不留下永远安静的流）。
     client
         .send(ClientMethod::SubscribeThread(SubscribeThreadRequest {
             thread_id: "s1".to_owned(),
@@ -561,16 +555,40 @@ async fn shell_subscription_snapshot_increment_and_resume() {
             request_completion_marker: None,
         }))
         .await;
-    let (thread_id, item) = client.next_thread().await;
-    assert_eq!(thread_id, "s1");
-    assert!(matches!(item, ThreadStreamItem::SnapshotRequired));
+    match client.next_frame().await {
+        ServerFrame::StreamEnd {
+            error: Some(ResponseError::NotFound { resource, id }),
+            ..
+        } => {
+            assert_eq!(resource, ResourceKind::Thread);
+            assert_eq!(id, "s1");
+        }
+        other => panic!("未知线程的订阅应以 NotFound 结束: {other:?}"),
+    }
 
-    // 6) 退订是幂等的，退订后一元命令照常可用。
+    // 6) 中断订阅 = 结束这条流（对齐 Effect RPC 的 Interrupt）：收到终态，
+    //    之后一元命令照常可用。
     client
-        .send(ClientMethod::Unsubscribe(UnsubscribeRequest {
-            stream: shell_stream,
-        }))
-        .await;
+        .socket
+        .send(Message::Text(
+            ClientFrame::Interrupt {
+                request_id: shell_stream,
+            }
+            .to_json()
+            .into(),
+        ))
+        .await
+        .expect("发送中断");
+    match client.next_frame().await {
+        ServerFrame::StreamEnd {
+            request_id,
+            error: Some(error),
+        } => {
+            assert_eq!(request_id, shell_stream);
+            assert_eq!(error, ResponseError::Interrupted);
+        }
+        other => panic!("中断订阅应回流的终态: {other:?}"),
+    }
     assert!(matches!(
         client.request(ClientMethod::ClientList).await,
         ResponseResult::Ok {
@@ -579,6 +597,111 @@ async fn shell_subscription_snapshot_increment_and_resume() {
     ));
     let _ = std::fs::remove_dir_all(&project_dir);
 }
+
+/// P2：线程关闭 = 订阅它的流收到终态，而不是永远安静地挂着。
+#[tokio::test]
+async fn closing_a_thread_completes_its_stream() {
+    let _guard = lock_ws_test().await;
+    let server = Server::start().await;
+    let mut client = Client::connect(server.port).await;
+    assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
+
+    let project_dir = temp_project_dir();
+    assert!(matches!(
+        client
+            .request(ClientMethod::ProjectAdd(ProjectAddRequest {
+                path: project_dir.to_string_lossy().into_owned(),
+                title: Some("ws 测试".to_owned()),
+            }))
+            .await,
+        ResponseResult::Ack
+    ));
+    let project_id = match client.request(ClientMethod::ProjectList).await {
+        ResponseResult::Ok {
+            value: ResponseValue::Projects(projects),
+        } => projects[0].id.clone(),
+        other => panic!("应能列出项目: {other:?}"),
+    };
+    // 建线程要求 agent 已登记：加一个不会被真正拉起的自定义 agent。
+    assert!(matches!(
+        client
+            .request(ClientMethod::AgentAdd(AgentAddRequest {
+                command: "/bin/true".to_owned(),
+                args: Vec::new(),
+                name: Some("noop".to_owned()),
+            }))
+            .await,
+        ResponseResult::Ack
+    ));
+    let agent = match client.request(ClientMethod::AgentList).await {
+        ResponseResult::Ok {
+            value: ResponseValue::Agents(agents),
+        } => agents[0].name.clone(),
+        other => panic!("应能列出 agent: {other:?}"),
+    };
+    let thread_id = match client
+        .request(ClientMethod::ThreadNew(ThreadNewRequest {
+            agent,
+            project_id,
+            model: None,
+        }))
+        .await
+    {
+        ResponseResult::Ok {
+            value: ResponseValue::ThreadCreated(created),
+        } => created.thread_id,
+        other => panic!("建线程应成功: {other:?}"),
+    };
+
+    let thread_stream = client
+        .send(ClientMethod::SubscribeThread(SubscribeThreadRequest {
+            thread_id: thread_id.clone(),
+            after_sequence: None,
+            request_completion_marker: Some(true),
+        }))
+        .await;
+    assert!(matches!(
+        client.next_stream().await,
+        StreamItem::Thread {
+            item: ThreadStreamItem::Snapshot { .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        client.next_stream().await,
+        StreamItem::Thread {
+            item: ThreadStreamItem::Synchronized,
+            ..
+        }
+    ));
+
+    // 关闭线程：流的终态与 ThreadClose 的 Ack 都到（顺序不保证）。
+    let close_id = client
+        .send(ClientMethod::ThreadClose(ThreadCloseRequest {
+            thread_id: thread_id.clone(),
+        }))
+        .await;
+    let (mut ended, mut acked) = (false, false);
+    for _ in 0..2 {
+        match client.next_frame().await {
+            ServerFrame::StreamEnd {
+                request_id,
+                error: None,
+            } => {
+                assert_eq!(request_id, thread_stream);
+                ended = true;
+            }
+            ServerFrame::Response {
+                request_id,
+                result: ResponseResult::Ack,
+            } if request_id == close_id => acked = true,
+            other => panic!("关闭线程只该产生终态与 Ack: {other:?}"),
+        }
+    }
+    assert!(ended && acked);
+    let _ = std::fs::remove_dir_all(&project_dir);
+}
+
 
 /// 读引导文件。server 是先打印启动信息再写文件，测试要等一下。
 async fn bootstrap(server: &Server) -> aacode_contracts::LocalBootstrap {

@@ -42,9 +42,9 @@ use acp_types::{
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
 use aacode_contracts::{
-    ResourceKind, ResponseError, ShellEvent, ShellStreamItem, ThreadEvent, ThreadLocation,
-    ThreadStreamItem,
+    ShellEvent, ShellStreamItem, ThreadEvent, ThreadLocation, ThreadStreamItem,
 };
+use aacode_rpc::errors::ThreadError;
 use aacode_rpc::{EventLog, Hub};
 
 use crate::agents::AgentRegistry;
@@ -917,9 +917,9 @@ impl ThreadStore {
     /// 改标题（0009）：能力检测 → 乐观写入 meta → agent 规范化回填 / 失败回滚。
     ///
     /// 只有 agent 接受改名才算成功（返回规范化后的标题）；没有打开会话 / agent 无
-    /// `session/set_title` 能力回 [`ResponseError::Unsupported`]，agent 调用失败已回滚则回
-    /// [`ResponseError::TitleRolledBack`]（带回滚后的标题）。
-    pub async fn set_title(&self, id: &str, title: String) -> Result<String, ResponseError> {
+    /// `session/set_title` 能力回 [`ThreadError::Unsupported`]，agent 调用失败已回滚则回
+    /// [`ThreadError::TitleRolledBack`]（带回滚后的标题）。
+    pub async fn set_title(&self, id: &str, title: String) -> Result<String, ThreadError> {
         let session = {
             let sessions = self.sessions.lock().await;
             sessions.get(id).map(|entry| entry.session.clone())
@@ -927,16 +927,11 @@ impl ThreadStore {
         let old = {
             let meta = self.meta.lock().expect("meta 锁被污染");
             let Some(summary) = meta.get(id) else {
-                return Err(ResponseError::NotFound {
-                    resource: ResourceKind::Thread,
-                    id: id.to_owned(),
-                });
+                return Err(ThreadError::thread_not_found(id));
             };
             summary.title.clone()
         };
-        let unsupported = || ResponseError::Unsupported {
-            detail: "该 agent 不支持标题同步".to_owned(),
-        };
+        let unsupported = || ThreadError::unsupported("该 agent 不支持标题同步");
         let Some(session) = session else {
             return Err(unsupported());
         };
@@ -956,7 +951,7 @@ impl ThreadStore {
                 eprintln!("线程 {id} 改标题失败，回滚: {reason}");
                 let rolled_back = old.clone().unwrap_or_default();
                 self.write_title(id, old);
-                Err(ResponseError::TitleRolledBack {
+                Err(ThreadError::TitleRolledBack {
                     title: rolled_back,
                 })
             }
@@ -1248,7 +1243,7 @@ mod tests {
             .await
             .expect_err("无能力应报「不支持」");
         assert!(
-            matches!(error, ResponseError::Unsupported { .. }),
+            matches!(error, ThreadError::Unsupported { .. }),
             "应当是 Unsupported：{error:?}",
         );
         assert!(

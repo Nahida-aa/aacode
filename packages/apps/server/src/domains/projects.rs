@@ -4,19 +4,19 @@ use std::path::Path;
 
 use aacode_contracts::{
     Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest,
-    ProjectUpdateRequest, ResourceKind, ResponseError, ShellEvent, WorktreeCreateRequest,
-    WorktreeCreated,
+    ProjectUpdateRequest, ShellEvent, WorktreeCreateRequest, WorktreeCreated,
 };
+use aacode_rpc::errors::{Never, ProjectError};
 use aacode_rpc::method::{
     ProjectAdd, ProjectBrowse, ProjectList, ProjectRemove, ProjectUpdate, WorktreeCreate,
 };
 use aacode_worktree::{create_linked_worktree, repository_summary};
 
-use super::{Ctx, Handler, not_found};
+use super::{Ctx, Handler};
 use crate::state::{publish_project, publish_shell};
 
 impl Handler for ProjectList {
-    async fn handle(ctx: &Ctx<'_>, _request: ()) -> Result<Vec<Project>, ResponseError> {
+    async fn handle(ctx: &Ctx<'_>, _request: ()) -> Result<Vec<Project>, Never> {
         // picker 用：**全部**登记过的项目（含已移出侧边栏的），
         // 客户端自己减去当前打开的项目就是「Recently Opened」。
         Ok(with_repositories(ctx.state.projects.list()).await)
@@ -24,24 +24,24 @@ impl Handler for ProjectList {
 }
 
 impl Handler for ProjectAdd {
-    async fn handle(ctx: &Ctx<'_>, request: ProjectAddRequest) -> Result<(), ResponseError> {
+    async fn handle(ctx: &Ctx<'_>, request: ProjectAddRequest) -> Result<(), ProjectError> {
         let project = ctx
             .state
             .projects
             .add(&request.path, request.title)
-            .map_err(ResponseError::rejected)?;
+            .map_err(ProjectError::rejected)?;
         publish_project(ctx.state, project).await;
         Ok(())
     }
 }
 
 impl Handler for ProjectUpdate {
-    async fn handle(ctx: &Ctx<'_>, request: ProjectUpdateRequest) -> Result<(), ResponseError> {
+    async fn handle(ctx: &Ctx<'_>, request: ProjectUpdateRequest) -> Result<(), ProjectError> {
         let project = ctx
             .state
             .projects
             .update(&request.id, request.title)
-            .map_err(ResponseError::rejected)?;
+            .map_err(ProjectError::rejected)?;
         publish_project(ctx.state, project).await;
         Ok(())
     }
@@ -51,19 +51,19 @@ impl Handler for WorktreeCreate {
     async fn handle(
         ctx: &Ctx<'_>,
         request: WorktreeCreateRequest,
-    ) -> Result<WorktreeCreated, ResponseError> {
+    ) -> Result<WorktreeCreated, ProjectError> {
         let Some(source) = ctx.state.projects.get(&request.project_id) else {
-            return Err(not_found(ResourceKind::Project, request.project_id));
+            return Err(ProjectError::project_not_found(request.project_id));
         };
         let worktree = create_linked_worktree(&source.path, &request.name, &request.base_branch)
             .await
-            .map_err(ResponseError::rejected)?;
+            .map_err(ProjectError::rejected)?;
         let title = request.name.trim().to_owned();
         let project = ctx
             .state
             .projects
             .add(&worktree.to_string_lossy(), Some(title))
-            .map_err(ResponseError::rejected)?;
+            .map_err(ProjectError::rejected)?;
         // 其它客户端靠壳流里的 project.updated 更新项目表；发起方拿应答
         // 切过去并新建会话（应答只发给它，天然就是 origin）。
         publish_project(ctx.state, project.clone()).await;
@@ -72,11 +72,11 @@ impl Handler for WorktreeCreate {
 }
 
 impl Handler for ProjectRemove {
-    async fn handle(ctx: &Ctx<'_>, request: ProjectRemoveRequest) -> Result<(), ResponseError> {
+    async fn handle(ctx: &Ctx<'_>, request: ProjectRemoveRequest) -> Result<(), ProjectError> {
         ctx.state
             .projects
             .close(&request.id)
-            .map_err(ResponseError::rejected)?;
+            .map_err(ProjectError::rejected)?;
         publish_shell(
             ctx.state,
             ShellEvent::ProjectRemoved {
@@ -91,12 +91,12 @@ impl Handler for ProjectBrowse {
     async fn handle(
         ctx: &Ctx<'_>,
         request: ProjectBrowseRequest,
-    ) -> Result<ProjectEntries, ResponseError> {
+    ) -> Result<ProjectEntries, ProjectError> {
         let (entries, truncated) = ctx
             .state
             .projects
             .browse(&request.path)
-            .map_err(ResponseError::rejected)?;
+            .map_err(ProjectError::rejected)?;
         Ok(ProjectEntries { entries, truncated })
     }
 }

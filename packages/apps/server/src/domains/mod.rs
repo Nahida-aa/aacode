@@ -2,11 +2,12 @@
 //!
 //! 一个方法要在三处留下痕迹，缺一处编译不过：
 //! 1. [`aacode_contracts::ClientMethod`] 的变体（wire 契约）；
-//! 2. [`aacode_rpc::Method`] 的实现（请求 / 应答类型绑定）；
+//! 2. [`aacode_rpc::Method`] 的实现（请求 / 应答 / 失败类型绑定）；
 //! 3. 本模块 [`Handler`] 的实现与 [`dispatch`] 里的分支（server 行为）。
 //!
 //! [`dispatch`] 对 `ClientMethod` 的 match 是穷尽的：新增变体时编译器会指出缺哪个分支；
 //! 分支里的 `call::<M>` 要求 `M: Handler`（进而 `M: Method`），所以三者不会各自漂移。
+//! handler 的失败类型就是方法声明的 [`Method::Error`]，不会漏成 wire 上的其它分类。
 
 mod agents;
 mod clients;
@@ -17,14 +18,15 @@ mod threads;
 
 use std::sync::Arc;
 
-use aacode_contracts::{ClientMethod, ResourceKind, ResponseError, ResponseResult};
+use aacode_contracts::{ClientMethod, ResponseResult};
 use aacode_rpc::Method;
+use aacode_rpc::errors::MethodError;
 use aacode_rpc::method::{
     AgentAdd, AgentList, AgentListSessions, AgentProviderInstancesSet, Cancel, Capabilities,
     ClientList, ClientRevoke, ConfigOptionSet, ElicitationDecide, FavoriteModelsSet,
     NewThreadAndPrompt, PermissionDecide, ProjectAdd, ProjectBrowse, ProjectList, ProjectRemove,
     ProjectUpdate, Prompt, SettingsGet, SettingsSet, ThreadClose, ThreadContinue, ThreadFork,
-    ThreadImport, ThreadList, ThreadNew, ThreadSetTitle, Unsubscribe, WorktreeCreate,
+    ThreadImport, ThreadList, ThreadNew, ThreadSetTitle, WorktreeCreate,
 };
 
 use crate::state::ServerState;
@@ -32,8 +34,6 @@ use crate::state::ServerState;
 /// 一次已认证方法调用的上下文。
 pub(crate) struct Ctx<'a> {
     pub(crate) state: &'a Arc<ServerState>,
-    /// 发起调用的连接：退订这类连接级操作需要它。
-    pub(crate) connection: u64,
 }
 
 /// server 侧的一个方法实现：`Method` 给出 wire 契约，这里给行为。
@@ -41,22 +41,18 @@ pub(crate) trait Handler: Method {
     async fn handle(
         ctx: &Ctx<'_>,
         request: Self::Request,
-    ) -> Result<Self::Response, ResponseError>;
+    ) -> Result<Self::Response, Self::Error>;
 }
 
 /// 调一个 handler 并把结果封成 wire 应答。
-async fn call<M: Handler>(ctx: &Ctx<'_>, request: M::Request) -> ResponseResult {
+async fn call<M>(ctx: &Ctx<'_>, request: M::Request) -> ResponseResult
+where
+    M: Handler,
+    M::Error: MethodError,
+{
     match M::handle(ctx, request).await {
         Ok(response) => M::encode_response(response),
-        Err(error) => ResponseResult::Error(error),
-    }
-}
-
-/// 找不到目标：`id` 原样带回，客户端据此知道自己给的是什么。
-pub(crate) fn not_found(resource: ResourceKind, id: impl Into<String>) -> ResponseError {
-    ResponseError::NotFound {
-        resource,
-        id: id.into(),
+        Err(error) => M::encode_error(error),
     }
 }
 
@@ -70,30 +66,26 @@ pub(crate) async fn dispatch(
     request_id: u64,
     method: ClientMethod,
 ) -> Option<ResponseResult> {
-    let ctx = Ctx {
-        state: &state,
-        connection,
-    };
+    let ctx = Ctx { state: &state };
     Some(match method {
         // Auth 由连接层处理（要登记 hub、换掉本地发送端）；这里只可能是重复认证。
         ClientMethod::Auth(_) => ResponseResult::Ack,
 
         // —— 流 ——：先订阅进缓冲，再补快照 / 重放，见 `subscriptions`。
         ClientMethod::SubscribeShell(request) => {
-            subscriptions::subscribe_shell(&ctx, request_id, request).await;
+            subscriptions::subscribe_shell(&ctx, connection, request_id, request).await;
             return None;
         }
         ClientMethod::SubscribeThread(request) => {
-            subscriptions::subscribe_thread(&ctx, request_id, request).await;
+            subscriptions::subscribe_thread(&ctx, connection, request_id, request).await;
             return None;
         }
         ClientMethod::SubscribeServerConfig => {
-            subscriptions::subscribe_server_config(&ctx, request_id);
+            subscriptions::subscribe_server_config(&ctx, connection, request_id);
             return None;
         }
 
-        // —— 一元方法 ——：方法名 ↔ handler 一一对应，全部走 `Method` 的请求/应答契约。
-        ClientMethod::Unsubscribe(request) => call::<Unsubscribe>(&ctx, request).await,
+        // —— 一元方法 ——：方法名 ↔ handler 一一对应，全部走 `Method` 的契约。
         ClientMethod::ClientList => call::<ClientList>(&ctx, ()).await,
         ClientMethod::ClientRevoke(request) => call::<ClientRevoke>(&ctx, request).await,
         ClientMethod::ThreadList => call::<ThreadList>(&ctx, ()).await,
