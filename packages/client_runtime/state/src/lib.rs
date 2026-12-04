@@ -17,6 +17,7 @@
 pub mod cache;
 mod cursor;
 mod server_config;
+mod settings;
 mod shell;
 
 use std::collections::HashMap;
@@ -29,6 +30,10 @@ use aacode_contracts::{
 pub use cache::{CACHE_SCHEMA_VERSION, EnvironmentCacheStore, StorageCacheStore};
 pub use server_config::ServerConfigState;
 pub use shell::ShellState;
+pub use settings::{
+    EnvironmentAvailability, SettingsWriteError, SERVER_SETTINGS_KEYS, guard_server_settings_patch,
+    merge_settings, split_patch,
+};
 
 use crate::cursor::{Cursor, Step};
 
