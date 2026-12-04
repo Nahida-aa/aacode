@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use acp_runtime::{AcpAgentSpec, list_agent_sessions, probe_capabilities};
 use acp_types::{
-    AcpProbeResult, AgentDescriptor, AgentProviderInstance, AgentStatus,
+    AcpProbeResult, AgentDescriptor, AgentProviderInstanceSettings, AgentStatus,
     DiscoveredAgentSession, ImportSelection,
 };
 use aacode_agents::{
@@ -35,9 +35,9 @@ struct Current {
 
 pub struct AgentRegistry {
     /// 用户配置：增删改都在它上面做，再整体落盘。
-    configured: Mutex<Vec<AgentProviderInstance>>,
+    configured: Mutex<Vec<AgentProviderInstanceSettings>>,
     /// PATH 探测结果：只存内存，不落盘。
-    discovered: Mutex<Vec<AgentProviderInstance>>,
+    discovered: Mutex<Vec<AgentProviderInstanceSettings>>,
     /// ACP Registry 索引；启动时先用本地缓存，后台刷新再替换。
     index: Mutex<Option<RegistryIndex>>,
     current: Mutex<Current>,
@@ -76,7 +76,7 @@ impl AgentRegistry {
     /// 返回值只在列表真的变化时非空（调用方据此决定是否广播）。
     pub fn set(
         &self,
-        instances: Vec<AgentProviderInstance>,
+        instances: Vec<AgentProviderInstanceSettings>,
     ) -> Result<Option<Vec<AgentDescriptor>>, String> {
         validate_instances(&instances)?;
         // 先落盘再换内存：写失败时运行态保持原样，不会「看着生效了，重启就丢」。
@@ -105,7 +105,7 @@ impl AgentRegistry {
             .lock()
             .expect("agents 配置锁被污染")
             .clone();
-        configured.push(AgentProviderInstance::custom(id, command, args));
+        configured.push(AgentProviderInstanceSettings::custom(id, command, args));
         self.set(configured)
     }
 
@@ -254,7 +254,7 @@ impl AgentRegistry {
     }
 
     fn has_registry_instances(&self) -> bool {
-        let is_registry = |instance: &AgentProviderInstance| {
+        let is_registry = |instance: &AgentProviderInstanceSettings| {
             instance.enabled && instance.source == acp_types::AgentSource::Registry
         };
         self.configured
@@ -292,7 +292,7 @@ impl AgentRegistry {
 impl AgentRegistry {
     /// 测试用：只装一个本地 agent，不读设置、不扫 PATH。
     pub(crate) fn for_tests(name: &str, command: &str) -> Self {
-        let instances = vec![AgentProviderInstance::custom(name, command, Vec::new())];
+        let instances = vec![AgentProviderInstanceSettings::custom(name, command, Vec::new())];
         let agents = merge(&instances, &[], None);
         Self {
             configured: Mutex::new(instances),
@@ -318,8 +318,8 @@ fn ttl_expired(last: &Mutex<Option<Instant>>, ttl: Duration) -> bool {
 ///
 /// 停用的配置只保留在磁盘里，不解析、不上报。
 fn merge(
-    configured: &[AgentProviderInstance],
-    discovered: &[AgentProviderInstance],
+    configured: &[AgentProviderInstanceSettings],
+    discovered: &[AgentProviderInstanceSettings],
     index: Option<&RegistryIndex>,
 ) -> Vec<AgentDescriptor> {
     let mut agents: Vec<AgentDescriptor> = configured
@@ -372,13 +372,13 @@ fn status_label(status: AgentStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::merge;
-    use acp_types::AgentProviderInstance;
+    use acp_types::AgentProviderInstanceSettings;
 
     /// 用户配置已经指定了同一个可执行文件：PATH 探测的重复条目不出现。
     #[test]
     fn discovered_duplicate_of_configured_is_hidden() {
-        let configured = vec![AgentProviderInstance::custom("my-shell", "/bin/sh", vec![])];
-        let discovered = vec![AgentProviderInstance::custom("sh", "/bin/sh", vec![])];
+        let configured = vec![AgentProviderInstanceSettings::custom("my-shell", "/bin/sh", vec![])];
+        let discovered = vec![AgentProviderInstanceSettings::custom("sh", "/bin/sh", vec![])];
         let agents = merge(&configured, &discovered, None);
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].name, "my-shell");
@@ -388,7 +388,7 @@ mod tests {
     /// 同 id 也不同重复；探测到的条目带 discovered 标记。
     #[test]
     fn discovered_entries_are_marked() {
-        let discovered = vec![AgentProviderInstance::custom("sh", "/bin/sh", vec![])];
+        let discovered = vec![AgentProviderInstanceSettings::custom("sh", "/bin/sh", vec![])];
         let agents = merge(&[], &discovered, None);
         assert_eq!(agents.len(), 1);
         assert!(agents[0].discovered);
@@ -406,7 +406,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut instance = AgentProviderInstance::custom(
+        let mut instance = AgentProviderInstanceSettings::custom(
             "opencode",
             script.to_string_lossy().into_owned(),
             vec!["acp".into()],
@@ -427,7 +427,7 @@ mod tests {
     /// 停用的配置不解析、不上报。
     #[test]
     fn disabled_configured_instances_are_skipped() {
-        let mut instance = AgentProviderInstance::custom("sh", "/bin/sh", vec![]);
+        let mut instance = AgentProviderInstanceSettings::custom("sh", "/bin/sh", vec![]);
         instance.enabled = false;
         assert!(merge(&[instance], &[], None).is_empty());
     }

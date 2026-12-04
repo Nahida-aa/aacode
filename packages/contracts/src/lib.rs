@@ -2,7 +2,7 @@
 //! 载荷直接复用 acp_types 领域类型；server / CLI / GUI 共用这一份，两端都依赖它。
 
 use acp_types::{
-    AcpProbeResult, AgentDescriptor, AgentProviderInstance, ConfigOption,
+    AcpProbeResult, AgentDescriptor, AgentProviderInstanceSettings, ConfigOption,
     ConfigOptionChoice, DiscoveredAgentSession, ElicitationDecision, ElicitationPrompt,
     ImportedThread, ImportSelection, PermissionDecision, PermissionPrompt, ThreadEntry,
 };
@@ -225,7 +225,7 @@ pub struct AgentAddRequest {
 /// （写回 settings.jsonc 的 `agent_provider_instances` 段并重新解析）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentProviderInstancesSetRequest {
-    pub instances: Vec<AgentProviderInstance>,
+    pub instances: Vec<AgentProviderInstanceSettings>,
 }
 
 /// `FavoriteModelsSet` 的请求载荷：全量替换收藏的模型

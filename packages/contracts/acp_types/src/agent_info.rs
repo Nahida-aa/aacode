@@ -42,13 +42,16 @@ pub enum DistributionPreference {
     Uvx,
 }
 
-/// `settings.jsonc` 的 `agent_provider_instances` 段里的一条 agent provider 实例：
+/// `settings.jsonc` 的 `agent_provider_instances` 段里的一条设置：
 /// server 侧的唯一来源。
+///
+/// 名字带 `Settings`：它是用户配置的持久化表示，与运行态解析出来的
+/// [`AgentDescriptor`] 区分开。
 ///
 /// 只放用户显式配置的实例；PATH 探测 / 默认值只是运行态兜底，不落盘。
 /// 兼容旧写法（只有 `id` / `command` / `args`）：字段缺省时按 `custom` 处理。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentProviderInstance {
+pub struct AgentProviderInstanceSettings {
     /// 稳定标识（会话与协议里都记它）。
     pub id: String,
     /// 展示名（缺省时用 id）。
@@ -78,7 +81,7 @@ fn enabled_by_default() -> bool {
     true
 }
 
-impl Default for AgentProviderInstance {
+impl Default for AgentProviderInstanceSettings {
     fn default() -> Self {
         Self {
             id: String::new(),
@@ -94,7 +97,7 @@ impl Default for AgentProviderInstance {
     }
 }
 
-impl AgentProviderInstance {
+impl AgentProviderInstanceSettings {
     /// 用户自定义 ACP：一条命令 + 参数。
     pub fn custom(
         id: impl Into<String>,

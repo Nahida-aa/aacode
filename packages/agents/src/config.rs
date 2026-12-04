@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use acp_types::{AgentProviderInstance, AgentSource};
+use acp_types::{AgentProviderInstanceSettings, AgentSource};
 
 /// 设置文件里的顶层段名。
 pub const SECTION: &str = "agent_provider_instances";
@@ -36,7 +36,7 @@ pub fn settings_path() -> PathBuf {
 
 /// 读 `agent_provider_instances`；文件或段不存在返回空列表（server 不依赖 agent 存在，
 /// 对齐 t3code 的空状态）。
-pub fn load_instances(path: &Path) -> Result<Vec<AgentProviderInstance>, String> {
+pub fn load_instances(path: &Path) -> Result<Vec<AgentProviderInstanceSettings>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -48,7 +48,7 @@ pub fn load_instances(path: &Path) -> Result<Vec<AgentProviderInstance>, String>
     if section.is_null() {
         return Ok(Vec::new());
     }
-    let instances: Vec<AgentProviderInstance> = serde_json::from_value(section.clone())
+    let instances: Vec<AgentProviderInstanceSettings> = serde_json::from_value(section.clone())
         .map_err(|error| format!("解析 {} 的 {SECTION} 失败: {error}", path.display()))?;
     validate_instances(&instances)?;
     Ok(instances)
@@ -57,7 +57,7 @@ pub fn load_instances(path: &Path) -> Result<Vec<AgentProviderInstance>, String>
 /// 写回 `agent_provider_instances`（保留注释与其它设置）。
 ///
 /// 文件不存在时新建一份最小设置；`env` 里可能带 API key，新文件用 0600。
-pub fn save_instances(path: &Path, instances: &[AgentProviderInstance]) -> Result<(), String> {
+pub fn save_instances(path: &Path, instances: &[AgentProviderInstanceSettings]) -> Result<(), String> {
     if !path.exists() {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -79,7 +79,7 @@ pub fn save_instances(path: &Path, instances: &[AgentProviderInstance]) -> Resul
 /// 配置合法性：id 唯一非空；custom 必须有 command，registry 必须有 agent_id。
 ///
 /// 已停用（`enabled = false`）的条目也要合法：它的配置会被保留下来。
-pub fn validate_instances(instances: &[AgentProviderInstance]) -> Result<(), String> {
+pub fn validate_instances(instances: &[AgentProviderInstanceSettings]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     for instance in instances {
         if instance.id.trim().is_empty() {
@@ -109,17 +109,17 @@ pub fn validate_instances(instances: &[AgentProviderInstance]) -> Result<(), Str
 /// 能被自动发现的只有 registry 里登记过的 agent（`CANDIDATES` 全是），所以探测
 /// 出来的条目就是 `Registry` 来源：`agent_id` 填 registry id，`command` 填找到的
 /// 本地可执行文件。它按本机已装的可执行文件启动，不需要走 npx/uvx 分发。
-pub fn discover_local() -> Vec<AgentProviderInstance> {
+pub fn discover_local() -> Vec<AgentProviderInstanceSettings> {
     let mut found = Vec::new();
     for (command, args, registry_id) in CANDIDATES {
         if let Some(path) = find_in_path(command) {
-            found.push(AgentProviderInstance {
+            found.push(AgentProviderInstanceSettings {
                 id: (*command).to_owned(),
                 command: path.to_string_lossy().into_owned(),
                 args: args.iter().map(|arg| (*arg).to_owned()).collect(),
                 source: AgentSource::Registry,
                 agent_id: (*registry_id).to_owned(),
-                ..AgentProviderInstance::default()
+                ..AgentProviderInstanceSettings::default()
             });
         }
     }
@@ -167,7 +167,7 @@ fn is_executable_meta(path: &Path, _meta: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{load_instances, save_instances, validate_instances};
-    use acp_types::{AgentProviderInstance, AgentSource};
+    use acp_types::{AgentProviderInstanceSettings, AgentSource};
 
     fn temp_path() -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -196,7 +196,7 @@ mod tests {
         let (_dir, path) = temp_path();
         std::fs::write(&path, "{\n  // 主题\n  \"theme\": { \"mode\": \"dark\" }\n}\n").unwrap();
         let instances = vec![
-            AgentProviderInstance::custom("opencode", "opencode", vec!["acp".into()]),
+            AgentProviderInstanceSettings::custom("opencode", "opencode", vec!["acp".into()]),
             serde_json::from_str(r#"{"id":"devin","source":"registry","agent_id":"devin"}"#)
                 .unwrap(),
         ];
@@ -231,7 +231,7 @@ mod tests {
     /// registry 条目只认 agent_id，不要求 command。
     #[test]
     fn registry_entry_needs_only_agent_id() {
-        let instances: Vec<AgentProviderInstance> = serde_json::from_str(
+        let instances: Vec<AgentProviderInstanceSettings> = serde_json::from_str(
             r#"[{"id":"devin","source":"registry","agent_id":"devin"}]"#,
         )
         .unwrap();
@@ -242,20 +242,20 @@ mod tests {
 
     #[test]
     fn invalid_entries_are_rejected() {
-        let empty_command = AgentProviderInstance {
+        let empty_command = AgentProviderInstanceSettings {
             id: "x".into(),
-            ..AgentProviderInstance::default()
+            ..AgentProviderInstanceSettings::default()
         };
         assert!(validate_instances(&[empty_command]).is_err());
-        let missing_id = AgentProviderInstance {
+        let missing_id = AgentProviderInstanceSettings {
             id: "x".into(),
             source: AgentSource::Registry,
-            ..AgentProviderInstance::default()
+            ..AgentProviderInstanceSettings::default()
         };
         assert!(validate_instances(&[missing_id]).is_err());
         let duplicated = vec![
-            AgentProviderInstance::custom("a", "a", vec![]),
-            AgentProviderInstance::custom("a", "b", vec![]),
+            AgentProviderInstanceSettings::custom("a", "a", vec![]),
+            AgentProviderInstanceSettings::custom("a", "b", vec![]),
         ];
         assert!(validate_instances(&duplicated).is_err());
     }

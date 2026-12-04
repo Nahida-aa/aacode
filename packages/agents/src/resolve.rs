@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use acp_types::{
-    AgentProviderInstance, AgentDescriptor, AgentSource, AgentStatus, DistributionPreference,
+    AgentProviderInstanceSettings, AgentDescriptor, AgentSource, AgentStatus, DistributionPreference,
 };
 
 use crate::config::{find_in_path, is_executable};
@@ -23,7 +23,7 @@ enum Choice<'a> {
 }
 
 /// 解析一条配置；不可用时 `status != Ready`，`status_detail` 给原因。
-pub fn resolve(config: &AgentProviderInstance, registry: Option<&RegistryIndex>) -> AgentDescriptor {
+pub fn resolve(config: &AgentProviderInstanceSettings, registry: Option<&RegistryIndex>) -> AgentDescriptor {
     let mut descriptor = AgentDescriptor {
         name: config.id.clone(),
         command: String::new(),
@@ -49,7 +49,7 @@ pub fn resolve(config: &AgentProviderInstance, registry: Option<&RegistryIndex>)
 
 fn resolve_custom(
     descriptor: &mut AgentDescriptor,
-    config: &AgentProviderInstance,
+    config: &AgentProviderInstanceSettings,
 ) -> Option<(AgentStatus, String)> {
     match executable(&config.command) {
         Some(path) => descriptor.command = path.to_string_lossy().into_owned(),
@@ -66,7 +66,7 @@ fn resolve_custom(
 
 fn resolve_registry(
     descriptor: &mut AgentDescriptor,
-    config: &AgentProviderInstance,
+    config: &AgentProviderInstanceSettings,
     registry: Option<&RegistryIndex>,
 ) -> Option<(AgentStatus, String)> {
     // 已经装好的可执行文件（PATH 自动发现的 registry agent，或用户显式配了
@@ -192,7 +192,7 @@ fn choose_distribution<'a>(
 /// args / env 仍取 registry（对齐 t3code 的 commandPath 语义）。
 fn launch_package(
     descriptor: &mut AgentDescriptor,
-    config: &AgentProviderInstance,
+    config: &AgentProviderInstanceSettings,
     runner: &str,
     package: &RegistryPackage,
 ) -> Option<(AgentStatus, String)> {
@@ -238,7 +238,7 @@ fn executable(command: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::resolve;
-    use acp_types::{AgentProviderInstance, AgentSource, AgentStatus, DistributionPreference};
+    use acp_types::{AgentProviderInstanceSettings, AgentSource, AgentStatus, DistributionPreference};
     use std::collections::BTreeMap;
 
     fn registry_index() -> crate::registry::RegistryIndex {
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn custom_agent_outside_path_is_not_found() {
-        let config = AgentProviderInstance::custom("ghost", "definitely-not-an-agent-xyz", vec![]);
+        let config = AgentProviderInstanceSettings::custom("ghost", "definitely-not-an-agent-xyz", vec![]);
         let descriptor = resolve(&config, None);
         assert_eq!(descriptor.status, AgentStatus::NotFound);
         assert!(descriptor.status_detail.is_some());
@@ -289,7 +289,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let config = AgentProviderInstance::custom("mine", script.to_string_lossy().into_owned(), vec!["acp".into()]);
+        let config = AgentProviderInstanceSettings::custom("mine", script.to_string_lossy().into_owned(), vec!["acp".into()]);
         let descriptor = resolve(&config, None);
         assert_eq!(descriptor.status, AgentStatus::Ready);
         assert_eq!(descriptor.command, script.to_string_lossy());
@@ -298,11 +298,11 @@ mod tests {
 
     #[test]
     fn registry_agent_without_index_is_not_found() {
-        let config = AgentProviderInstance {
+        let config = AgentProviderInstanceSettings {
             id: "devin".into(),
             source: AgentSource::Registry,
             agent_id: "devin".into(),
-            ..AgentProviderInstance::default()
+            ..AgentProviderInstanceSettings::default()
         };
         assert_eq!(resolve(&config, None).status, AgentStatus::NotFound);
     }
@@ -310,11 +310,11 @@ mod tests {
     #[test]
     fn registry_agent_with_unknown_id_is_not_found() {
         let index = registry_index();
-        let config = AgentProviderInstance {
+        let config = AgentProviderInstanceSettings {
             id: "x".into(),
             source: AgentSource::Registry,
             agent_id: "missing".into(),
-            ..AgentProviderInstance::default()
+            ..AgentProviderInstanceSettings::default()
         };
         let descriptor = resolve(&config, Some(&index));
         assert_eq!(descriptor.status, AgentStatus::NotFound);
@@ -324,12 +324,12 @@ mod tests {
     #[test]
     fn registry_package_distribution_resolves_to_runner() {
         let index = registry_index();
-        let config = AgentProviderInstance {
+        let config = AgentProviderInstanceSettings {
             id: "devin".into(),
             source: AgentSource::Registry,
             agent_id: "devin".into(),
             env: BTreeMap::from([("A".to_owned(), "2".to_owned())]),
-            ..AgentProviderInstance::default()
+            ..AgentProviderInstanceSettings::default()
         };
         let descriptor = resolve(&config, Some(&index));
         // 测试机没有 npx 时状态是 missing_runner，命令仍然是空的。
@@ -348,12 +348,12 @@ mod tests {
     #[test]
     fn binary_distribution_without_command_is_unprepared() {
         let index = registry_index();
-        let config = AgentProviderInstance {
+        let config = AgentProviderInstanceSettings {
             id: "bin".into(),
             source: AgentSource::Registry,
             agent_id: "binary-only".into(),
             distribution: DistributionPreference::Binary,
-            ..AgentProviderInstance::default()
+            ..AgentProviderInstanceSettings::default()
         };
         let descriptor = resolve(&config, Some(&index));
         assert_eq!(descriptor.status, AgentStatus::Unprepared);
