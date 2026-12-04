@@ -164,6 +164,18 @@ impl App {
         }
         Some(id)
     }
+    /// 线程是否处于权威 Live 状态（用于"跟随最新"门槛，防止重放冲掉锚点）。
+    pub(crate) fn is_thread_live(&self, id: &str) -> bool {
+        self.sessions.thread_sync_statuses.get(id)
+            == Some(&EnvironmentThreadSyncStatus::Live)
+    }
+
+    /// 线程是否已被删除（禁止发送）。
+    pub(crate) fn is_thread_deleted(&self, id: &str) -> bool {
+        self.sessions.thread_sync_statuses.get(id)
+            == Some(&EnvironmentThreadSyncStatus::Deleted)
+    }
+
     /// 当前会话的面板实例（每会话一份状态，Zed ConversationView 同款）。
     /// 从真相源派生当前线程的同步阶段（view 时调用，纯函数，不物化）。
     ///
@@ -244,6 +256,10 @@ impl App {
             return self.new_and_prompt(text);
         }
         let parent_thread_id = self.sessions.current.clone().unwrap();
+        if self.is_thread_deleted(&parent_thread_id) {
+            self.connection.status = "该会话已被删除，无法发送".to_owned();
+            return Task::none();
+        }
         // 两种草稿都在发送时才提交：跨 agent 用 handoff 新建线程（新线程的
         // `ThreadCreated` 应答到达后再补发 Prompt）；同 agent 随 prompt 提交模型。
         let pending_agent = self.active_panel_mut().take_pending_agent();

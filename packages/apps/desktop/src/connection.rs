@@ -472,10 +472,7 @@ impl App {
                 self.upsert_thread_shell(thread);
                 Task::none()
             }
-            Outcome::ShellThreadRemoved(thread_id) => {
-                self.remove_thread(&thread_id);
-                Task::none()
-            }
+            Outcome::ShellThreadRemoved(thread_id) => self.remove_thread(&thread_id),
             // 追平标记：线程表已权威，但没有需要立刻做的事（订阅在选中 / 创建时发）。
             Outcome::ShellSynchronized => Task::none(),
             Outcome::ThreadSnapshot { thread_id, snapshot } => {
@@ -1296,13 +1293,13 @@ impl App {
     }
 
     /// `thread.removed`：从列表和条目缓存里去掉；当前会话被别处删掉就回到空白状态。
-    fn remove_thread(&mut self, thread_id: &str) {
+    fn remove_thread(&mut self, thread_id: &str) -> Task<AppMessage> {
+        let was_current = self.sessions.current.as_deref() == Some(thread_id);
         self.sessions
             .server_sessions
             .retain(|thread| thread.thread_id != thread_id);
-        if self.sessions.current.as_deref() == Some(thread_id) {
-            self.sessions.current = None;
-        }
+        // 删除当前线程时保留 current（让状态行能显示 Deleted 提示）；
+        // 用户切走别的线程后自然清除。同步状态机记录 Deleted。
         self.sessions
             .thread_sync_statuses
             .insert(thread_id.to_owned(), EnvironmentThreadSyncStatus::Deleted);
@@ -1314,6 +1311,11 @@ impl App {
             |result| AppMessage::Connection(Message::CacheSaved(result)),
         );
         self.forget_thread(thread_id);
+        if was_current {
+            self.show_status_toast(aa_ui_iced::Toast::new("This thread was deleted"))
+        } else {
+            Task::none()
+        }
     }
 
     /// 丢掉一个会话的全部本地缓存（面板、待处理请求、状态、游标）。

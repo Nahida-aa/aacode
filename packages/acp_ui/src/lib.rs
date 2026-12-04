@@ -1555,8 +1555,26 @@ impl ThreadPanel {
         // Zed ThreadPanel / ConversationView 根都用 panel_background（侧边栏同色）；
         // 只有输入区 strip 用 editor_background。这里显式给根上色，
         // 否则半透明主题下窗口底色会露出来。
+        // 已删除的线程：不渲染编辑器（输入无处可发），用一条提示代替。
+        let bottom: Element<'a, Message> = if sync_phase == Some(SyncPhase::Deleted) {
+            iced::widget::container(
+                iced::widget::text("This thread was deleted; switch to another thread.")
+                    .size(12)
+                    .color(colors.text_muted),
+            )
+            .width(Length::Fill)
+            .padding(iced::Padding {
+                top: 12.0,
+                right: 16.0,
+                bottom: 12.0,
+                left: 16.0,
+            })
+            .boxed()
+        } else {
+            composer_strip.boxed()
+        };
         let content: Element<'a, Message> = iced::widget::container(
-            iced::widget::column![chat, top_rule, composer_strip]
+            iced::widget::column![chat, top_rule, bottom]
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
