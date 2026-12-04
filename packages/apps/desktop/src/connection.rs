@@ -867,6 +867,24 @@ impl App {
             .iter()
             .map(|thread| (thread.thread_id.clone(), thread.agent_id.clone()))
             .collect();
+        // 会话已确认的当前模型（config options 的 model current）：面板的权威值。
+        // 面板可能是 config options 到达之后才建的（打开线程），所以每次同步都补一遍。
+        let thread_models: std::collections::HashMap<String, String> = self
+            .sessions
+            .config_options
+            .iter()
+            .filter_map(|(thread_id, options)| {
+                let model = options
+                    .iter()
+                    .find(|option| option.category == "model")
+                    .and_then(|option| match &option.kind {
+                        acp_types::ConfigOptionKind::Select { current_value, .. } =>
+                            current_value.clone(),
+                        _ => None,
+                    })?;
+                Some((thread_id.clone(), model))
+            })
+            .collect();
         for (thread_id, panel) in self.sessions.panels.iter_mut() {
             let owner = thread_agents.get(thread_id).cloned();
             if let Some(owner) = &owner {
@@ -880,6 +898,9 @@ impl App {
             }
             panel.set_model_groups(groups.clone());
             panel.set_favorites(favorites.clone());
+            if let Some(model) = thread_models.get(thread_id) {
+                panel.set_current_model(model);
+            }
         }
         // fallback 用 selected_agent
         if let Some(owner) = self.sessions.selected_agent.clone() {
