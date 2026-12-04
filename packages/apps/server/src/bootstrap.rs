@@ -268,10 +268,21 @@ const IDLE_EXIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// 二进制被替换后自己退出（dev）：`cargo build` 不需要手动重启 server 就能生效。
 const WATCH_BINARY_ENV: &str = "AACODE_SERVER_WATCH_BINARY";
 
+/// 判断二进制是否变化：mtime 从有到不同 ⇒ 变化；读不到（替换瞬间）⇒ 没变，不误退。
+///
+/// 抽成纯函数是为了单测：端到端起进程测 mtime 轮询会被启动时序与文件系统精度
+/// 干扰（tmpfs vs overlayfs），不适合放在 WS 集成测试里。
+fn binary_changed(
+    baseline: Option<std::time::SystemTime>,
+    current: Option<std::time::SystemTime>,
+) -> bool {
+    current.is_some() && current != baseline
+}
+
 /// 盯住自己的可执行文件：mtime 变了（重新构建）就退出，交给桌面端用新构建拉起。
 ///
 /// 路径在启动时取一次：Linux 上 `/proc/self/exe` 在文件被替换后会带 "(deleted)"，
-/// 那时再取就查不到新文件了。读元数据失败（替换瞬间）当作「没变」，不要误退。
+/// 那时再取就查不到新文件了。
 fn watch_binary_and_exit() {
     let Ok(path) = std::env::current_exe() else {
         return;
@@ -285,7 +296,7 @@ fn watch_binary_and_exit() {
             let current = std::fs::metadata(&path)
                 .ok()
                 .and_then(|meta| meta.modified().ok());
-            if current.is_some() && current != baseline {
+            if binary_changed(baseline, current) {
                 eprintln!("可执行文件已更新，退出（dev）");
                 std::process::exit(0);
             }
@@ -361,7 +372,7 @@ fn write_server_runtime(
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_PORT, parse_args};
+    use super::{DEFAULT_PORT, binary_changed, parse_args};
 
     fn args(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
@@ -413,4 +424,30 @@ mod tests {
             Some(std::path::PathBuf::from("/tmp/aacode-web"))
         );
     }
+    #[test]
+    fn binary_changed_detects_new_mtime() {
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(100);
+        assert!(binary_changed(Some(base), Some(base + std::time::Duration::from_secs(10))));
+    }
+
+    #[test]
+    fn binary_changed_ignores_same_mtime() {
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(100);
+        assert!(!binary_changed(Some(base), Some(base)));
+    }
+
+    #[test]
+    fn binary_changed_ignores_unreadable_file() {
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(100);
+        // 替换瞬间 metadata 读不到（None）：当作没变，不要误退。
+        assert!(!binary_changed(Some(base), None));
+    }
+
+    #[test]
+    fn binary_changed_handles_missing_baseline() {
+        let now = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(200);
+        // baseline 读不到但后来读到了：视为变化（新文件出现）。
+        assert!(binary_changed(None, Some(now)));
+    }
+
 }

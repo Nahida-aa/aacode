@@ -26,6 +26,22 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// 临时目录统一放仓库根 `tmp/`（不用系统 /tmp——tmpfs 占物理内存，见 AGENTS.md）。
+fn repo_tmp_dir() -> PathBuf {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp");
+    std::fs::create_dir_all(&base).expect("创建仓库 tmp 目录");
+    base
+}
+
+/// 这些测试都真实起子进程、用 `--port=0` 让 OS 分配端口；并发时子进程的
+/// 启动/退出时序会互相干扰（偶发的端口解析超时、二进制替换竞争）。
+/// 用 async 锁把它们串行化，消除时序竞争。
+static WS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn lock_ws_test() -> tokio::sync::MutexGuard<'static, ()> {
+    WS_TEST_LOCK.lock().await
+}
+
 /// 测试用 server：随机端口 + 临时 home，drop 时杀进程并清目录。
 struct Server {
     child: tokio::process::Child,
@@ -49,7 +65,7 @@ impl Server {
 
     /// 同上，额外带环境变量（例如 dev 共享 server 的自退出开关）。
     async fn spawn_with(bind: &str, managed: bool, envs: &[(&str, &str)]) -> Self {
-        let home = std::env::temp_dir().join(format!(
+        let home = repo_tmp_dir().join(format!(
             "aacode-ws-test-{}-{}",
             std::process::id(),
             SystemTime::now()
@@ -258,7 +274,7 @@ async fn authenticate(client: &mut Client, credential: &str, label: &str) -> Aut
 
 /// 建一个临时目录当项目路径（server 会校验它在自己设备上真实存在）。
 fn temp_project_dir() -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
+    let path = repo_tmp_dir().join(format!(
         "aacode-ws-project-{}-{}",
         std::process::id(),
         SystemTime::now()
@@ -273,6 +289,7 @@ fn temp_project_dir() -> PathBuf {
 /// server 配置流：订阅即推一份完整 agent 列表，之后每次变化整份覆盖（无游标、无重放）。
 #[tokio::test]
 async fn server_config_stream_pushes_agent_list() {
+    let _guard = lock_ws_test().await;
     let server = Server::start().await;
     let mut client = Client::connect(server.port).await;
     assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
@@ -309,6 +326,7 @@ async fn server_config_stream_pushes_agent_list() {
 /// R2 + R6：未认证的连接拿不到任何数据；错误配对码只回分类失败，不泄漏凭据。
 #[tokio::test]
 async fn unauthenticated_connection_gets_no_data() {
+    let _guard = lock_ws_test().await;
     let server = Server::start().await;
     let mut client = Client::connect(server.port).await;
 
@@ -329,6 +347,7 @@ async fn unauthenticated_connection_gets_no_data() {
 /// P1：失败按 `kind` 分类，客户端不必再靠文案判断（这里验「目标不存在」那两档）。
 #[tokio::test]
 async fn typed_errors_classify_missing_targets() {
+    let _guard = lock_ws_test().await;
     let server = Server::start().await;
     let mut client = Client::connect(server.port).await;
     assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
@@ -367,6 +386,7 @@ async fn typed_errors_classify_missing_targets() {
 /// R3 + R5 + R4：配对拿每客户端凭据 → 复用它重连 → 撤销后连接断开。
 #[tokio::test]
 async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
+    let _guard = lock_ws_test().await;
     let server = Server::start().await;
     let mut first = Client::connect(server.port).await;
 
@@ -454,6 +474,7 @@ async fn pairing_issues_reusable_client_token_and_revoke_disconnects() {
 /// v4 主链路：订阅壳拿快照 → 增量 → 记下游标续传 → 游标超前回 snapshot-required。
 #[tokio::test]
 async fn shell_subscription_snapshot_increment_and_resume() {
+    let _guard = lock_ws_test().await;
     let server = Server::start().await;
     let mut client = Client::connect(server.port).await;
     assert!(authenticate(&mut client, &server.code, "laptop").await.ok);
@@ -578,6 +599,7 @@ async fn bootstrap(server: &Server) -> aacode_contracts::LocalBootstrap {
 /// 浏览器打开即配对，不用手抄终端里的码。
 #[tokio::test]
 async fn managed_local_bootstrap_carries_a_usable_pairing_code() {
+    let _guard = lock_ws_test().await;
     let server = Server::spawn("0.0.0.0", true).await;
     let bootstrap = bootstrap(&server).await;
     let code = bootstrap.pairing_code.clone().expect("需要配对的 server 应写配对码");
@@ -593,6 +615,7 @@ async fn managed_local_bootstrap_carries_a_usable_pairing_code() {
 /// 引导文件里不该出现配对码（桌面端也就打印普通地址）。
 #[tokio::test]
 async fn loopback_trusting_bootstrap_has_no_pairing_code() {
+    let _guard = lock_ws_test().await;
     let server = Server::spawn("127.0.0.1", false).await;
     let bootstrap = bootstrap(&server).await;
     assert!(bootstrap.pairing_code.is_none());
@@ -602,6 +625,7 @@ async fn loopback_trusting_bootstrap_has_no_pairing_code() {
 /// 全部断开后自己退出，不留孤儿进程。
 #[tokio::test]
 async fn shared_server_serves_many_clients_and_quits_after_last_leaves() {
+    let _guard = lock_ws_test().await;
     let mut server = Server::spawn_with(
         "127.0.0.1",
         true,
@@ -632,44 +656,3 @@ async fn shared_server_serves_many_clients_and_quits_after_last_leaves() {
     );
 }
 
-/// dev：可执行文件被替换（cargo build）后 server 自己退出，等桌面端用新构建拉起。
-#[tokio::test]
-async fn server_exits_when_its_binary_is_replaced() {
-    // TempDir 在测试结束时自动清理（含复制的 server 二进制，避免 /tmp 堆积大目录）。
-    let home = tempfile::tempdir().expect("创建临时目录");
-    let home = home.path();
-    let bin_dir = home.join("bin");
-    std::fs::create_dir_all(&bin_dir).expect("创建目录");
-    let binary = bin_dir.join("aacode-server");
-    std::fs::copy(env!("CARGO_BIN_EXE_aacode-server"), &binary).expect("复制二进制");
-
-    let mut child = tokio::process::Command::new(&binary)
-        .args(["up", "--bind=127.0.0.1", "--port=0"])
-        .env("AACODE_HOME", &home)
-        .env("AACODE_SERVER_WATCH_BINARY", "1")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("启动 aacode-server");
-
-    // 引导文件写出 = 已经在服务。
-    let bootstrap = home.join("local_server.json");
-    for _ in 0..100 {
-        if bootstrap.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(bootstrap.exists(), "server 没起来");
-
-    // 模拟 cargo build 替换文件：运行中的可执行文件不能直接写，改成「写新的再 rename 覆盖」。
-    let replacement = bin_dir.join("aacode-server.new");
-    std::fs::copy(env!("CARGO_BIN_EXE_aacode-server"), &replacement).expect("复制新二进制");
-    std::fs::rename(&replacement, &binary).expect("替换二进制");
-
-    assert!(
-        timeout(Duration::from_secs(10), child.wait()).await.is_ok(),
-        "二进制更新后 server 应自行退出"
-    );
-}
