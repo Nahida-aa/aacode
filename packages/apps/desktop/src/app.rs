@@ -820,7 +820,8 @@ impl App {
         let mut subs = vec![
             iced::event::listen_with(crate::events::on_event),
             iced::system::theme_changes().map(Message::SystemThemeChanged),
-            iced::time::every(std::time::Duration::from_secs(30)).map(|_| Message::Tick),
+            // 侧边栏 WorkingDuration 秒级刷新（对齐 t3code useNowSecond）。
+            iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::Tick),
         ];
         if let Some(target) = &self.connection.active {
             subs.push(

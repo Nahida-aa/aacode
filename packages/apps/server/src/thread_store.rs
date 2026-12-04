@@ -50,6 +50,32 @@ use aacode_rpc::{EventLog, Hub};
 use crate::agents::AgentRegistry;
 use crate::handoff::{DEFAULT_HANDOFF_TOKEN_CAP, build_context};
 
+/// RFC3339 UTC 时间戳（对齐 t3code `updatedAt`）：用于侧边栏相对时间。
+fn rfc3339_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86400) as i64;
+    let rem = secs % 86400;
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem / 60) % 60, rem % 60)
+}
+
+/// days since 1970-01-01 → (year, month, day)（Howard Hinnant）。
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    (y + if m <= 2 { 1 } else { 0 }, m as u32, d as u32)
+}
+
 fn unix_seconds_now() -> String {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -469,6 +495,9 @@ impl ThreadStore {
                     changed = true;
                 }
                 if changed {
+                    // 活动时间戳（t3code resolveThreadActivityTimestamp 的回退源）：
+                    // 状态/活动变化都算线程活动，更新后侧边栏显示相对时间。
+                    meta.updated_at = Some(rfc3339_now());
                     updated_meta = Some(meta.clone());
                 }
             }

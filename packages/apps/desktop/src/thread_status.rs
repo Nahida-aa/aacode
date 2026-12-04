@@ -226,7 +226,12 @@ pub fn format_duration_since(since: SystemTime) -> String {
 /// 解析 server 下发的 RFC3339（`YYYY-MM-DDTHH:MM:SSZ` 或带小数）。
 pub fn format_relative_time(updated_at: Option<&str>) -> String {
     let Some(updated_at) = updated_at else { return "now".to_owned() };
-    let Some(secs) = parse_unix_seconds(updated_at) else { return "now".to_owned() };
+    // 兼容两种 server 时间：RFC3339（updated_at）与 unix 秒（status_started_at）。
+    let secs = updated_at
+        .parse::<u64>()
+        .ok()
+        .or_else(|| parse_unix_seconds(updated_at))
+        .unwrap_or(0);
     let now = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

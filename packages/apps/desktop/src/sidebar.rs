@@ -361,7 +361,9 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
                     if row_status == ThreadStatus::Ready {
                         status_node = status_node.push(
                             text(thread_status::format_relative_time(
-                                thread.metadata.updated_at.as_deref(),
+                                thread.metadata.updated_at.as_deref().or(
+                                    thread.metadata.status_started_at.as_deref(),
+                                ),
                             ))
                             .size(11)
                             .color(colors.text_muted)
