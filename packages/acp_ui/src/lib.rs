@@ -9,7 +9,7 @@ pub use model_selector_popover::{Event as ModelSelectorEvent, ModelSelectorPopov
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{
-    Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, ModelPickerMessage,
+    AutohideScrollable, Button, ContextMenu, ContextMenuEntry, IconButton, IconSize, ModelPickerMessage,
     ModelPickerRow, ModelPickerTab, ModelPickerTabItem, Tooltip, message_editor,
 };
 use iced::widget::text_editor;
@@ -1033,7 +1033,7 @@ impl ThreadPanel {
         // 用户：右对齐气泡、最长 4/5、Zed 的 12px buffer 字体 + editor_background。
         // 助手：t3code 式纯文本（无背景/边框、左对齐通栏、14px UI 字体、宽松行距）。
         // 工具/系统：独立成行，不塞进助手正文。
-        let chat = iced::widget::scrollable(
+        let chat = AutohideScrollable::new(
             iced::widget::column(self.entries.iter().map(|entry| match entry {
                 ChatEntry::User(text) => {
                     let bubble = iced::widget::container(
@@ -1115,11 +1115,10 @@ impl ThreadPanel {
                 .boxed(),
             }))
             .spacing(12)
-            .padding([16, 20]),
+            .padding([16, 20])
+            .boxed(),
         )
-        .height(Length::Fill)
-        // 复用 aa_ui_iced 默认无轨道样式（模型选择器/侧边栏同款）。
-        .style(aa_ui_iced::no_rail_style);
+        .height(Length::Fill);
         let chat: iced::Element<'a, Message> = match sync_row {
             Some(row) => iced::widget::column![row, chat].height(Length::Fill).boxed(),
             None => chat.boxed(),
