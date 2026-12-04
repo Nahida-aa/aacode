@@ -14,6 +14,58 @@
 
 use std::future::Future;
 
+/// 客户端本地设置（只放本端偏好，不放任何 server 权威字段）。
+///
+/// 对齐 t3code `ClientSettings` 的语义：主题、标题栏、编辑器布局——
+/// 纯渲染/交互偏好，跨环境共享，存本地（native 文件 / wasm localStorage）。
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ClientSettings {
+    #[serde(default)]
+    pub theme: ThemeSettings,
+    #[serde(default)]
+    pub title_bar: TitleBarSettings,
+    #[serde(default)]
+    pub agent: AgentSettings,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ThemeSettings {
+    #[serde(default = "default_theme_selection")]
+    pub selection: String,
+    #[serde(default = "default_theme_name")]
+    pub name: String,
+    #[serde(default = "default_light_theme")]
+    pub light: String,
+    #[serde(default = "default_dark_theme")]
+    pub dark: String,
+    #[serde(default = "default_theme_mode")]
+    pub mode: String,
+}
+
+fn default_theme_selection() -> String { "dynamic".to_owned() }
+fn default_theme_name() -> String { "".to_owned() }
+fn default_light_theme() -> String { "light".to_owned() }
+fn default_dark_theme() -> String { "dark".to_owned() }
+fn default_theme_mode() -> String { "system".to_owned() }
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TitleBarSettings {
+    #[serde(default = "default_button_layout")]
+    pub button_layout: String,
+}
+
+fn default_button_layout() -> String { "platform_default".to_owned() }
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentSettings {
+    #[serde(default = "default_message_editor_min_lines")]
+    pub message_editor_min_lines: usize,
+    #[serde(default)]
+    pub max_content_width: Option<usize>,
+}
+
+fn default_message_editor_min_lines() -> usize { 4 }
+
 /// 本机能力错误。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LocalApiError {
@@ -40,10 +92,10 @@ pub trait LocalApi: Clone {
     /// 打开系统设置。
     fn open_system_settings(&self, pane: &str)
         -> impl Future<Output = Result<(), LocalApiError>>;
-    /// 读取 client settings（整份 JSON 文本）；不存在返回 `None`。
-    fn load_client_settings(&self) -> impl Future<Output = Result<Option<String>, LocalApiError>>;
-    /// 覆盖写入 client settings（整份 JSON 文本）。
-    fn save_client_settings(&self, value: &str) -> impl Future<Output = Result<(), LocalApiError>>;
+    /// 读取 client settings；不存在返回 `None`。
+    fn get_client_settings(&self) -> impl Future<Output = Result<Option<ClientSettings>, LocalApiError>>;
+    /// 覆盖写入 client settings。
+    fn set_client_settings(&self, settings: &ClientSettings) -> impl Future<Output = Result<(), LocalApiError>>;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,7 +119,7 @@ pub struct FakeLocalApi {
 
 #[derive(Debug, Default)]
 struct FakeState {
-    client_settings: Option<String>,
+    client_settings: Option<ClientSettings>,
     pick_folder_result: Option<String>,
     confirm_result: Option<bool>,
     opened_external: Vec<String>,
@@ -136,7 +188,7 @@ impl LocalApi for FakeLocalApi {
         Ok(())
     }
 
-    async fn load_client_settings(&self) -> Result<Option<String>, LocalApiError> {
+    async fn get_client_settings(&self) -> Result<Option<ClientSettings>, LocalApiError> {
         let mut state = self.state.lock().expect("fake 锁");
         if !state.errors.is_empty() {
             return Err(LocalApiError::Storage(state.errors.remove(0)));
@@ -144,12 +196,12 @@ impl LocalApi for FakeLocalApi {
         Ok(state.client_settings.clone())
     }
 
-    async fn save_client_settings(&self, value: &str) -> Result<(), LocalApiError> {
+    async fn set_client_settings(&self, settings: &ClientSettings) -> Result<(), LocalApiError> {
         let mut state = self.state.lock().expect("fake 锁");
         if !state.errors.is_empty() {
             return Err(LocalApiError::Storage(state.errors.remove(0)));
         }
-        state.client_settings = Some(value.to_owned());
+        state.client_settings = Some(settings.clone());
         Ok(())
     }
 }
@@ -161,12 +213,12 @@ mod tests {
     #[tokio::test]
     async fn fake_records_and_scripts() {
         let api = FakeLocalApi::new();
-        assert!(api.load_client_settings().await.unwrap().is_none());
+        assert!(api.get_client_settings().await.unwrap().is_none());
 
-        api.save_client_settings("{\"theme\":\"dark\"}").await.unwrap();
+        api.set_client_settings(&ClientSettings { theme: ThemeSettings { mode: "dark".to_owned(), ..Default::default() }, ..Default::default() }).await.unwrap();
         assert_eq!(
-            api.load_client_settings().await.unwrap().as_deref(),
-            Some("{\"theme\":\"dark\"}")
+            api.get_client_settings().await.unwrap().map(|s| s.theme.mode),
+            Some("dark".to_owned())
         );
 
         api.set_pick_folder_result(Some("/projects/app".to_owned()));
@@ -185,7 +237,7 @@ mod tests {
 
         api.set_error("disk full");
         assert!(matches!(
-            api.save_client_settings("{}").await,
+            api.set_client_settings(&ClientSettings::default()).await,
             Err(LocalApiError::Storage(_))
         ));
     }
