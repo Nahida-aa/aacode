@@ -127,9 +127,9 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
 ### 服务端状态机
 
 - 连接池 `AgentConnectionStore`（`packages/acp_runtime/src/connection.rs`）：键 = **agent id**，
-  条目 `AgentConnectionEntry::{ Connecting, Connected(Arc<ConnectedAgent>), Error{reason} }`；
+  条目 `AgentConnectionEntry::{ Connecting, Connected(Arc<AgentHandle>), Error{reason} }`；
   `Error` 与「进程已退出」都映射成 `Disconnected`（与 Zed 同款三态）。
-- `ConnectedAgent`：一个 agent 进程 + 一张会话表；能力快照只在它身上
+- `AgentHandle`：一个 agent 进程 + 一张会话表；能力快照只在它身上
   （`initialize_response`），会话句柄只持连接引用。
 - `ThreadStore`（`packages/apps/server/src/thread_store.rs`）：`sessions: thread_id → SessionHandle`
   + `threads: thread_id → Arc<Mutex<AcpThread>>`（条目投影）+ `meta`（元数据，落盘）。
@@ -150,7 +150,7 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
 
 ### 断：进程结束或用户关线程
 
-- agent 进程退出 / 崩溃：连接断开 → 会话循环退出（`ConnectedAgent::wait_closed`）→ 发
+- agent 进程退出 / 崩溃：连接断开 → 会话循环退出（`AgentHandle::wait_closed`）→ 发
   `ThreadEnded` → 丢实体 → 状态回 `Disconnected`；线程与 `agent_session_id` 保留，下次打开重连。
 - 用户关线程（`ThreadClose`）：`close_session`（agent 声明 `session/close` 时）+ 删 `meta` +
   `ThreadRemoved`；进程留在连接池里，别的线程继续用。
@@ -207,7 +207,7 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
 aacode（相对仓库根）：
 
 - `packages/acp_runtime/src/connection.rs`：`AgentConnectionStore::connection_for`（连接复用 /
-  spec 变化换连接）、`ConnectedAgent::open_session`、`close_session`、`wait_closed`、
+  spec 变化换连接）、`AgentHandle::open_session`、`close_session`、`wait_closed`、
   `elicitation_client_v1/v2`（按 scope 路由）
 - `packages/acp_runtime/src/session_loop.rs`：每会话 task，`run_session` 的退出条件
   （输入关闭 / 连接断开）

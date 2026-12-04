@@ -31,7 +31,7 @@
 | 项 | 实现 | 与计划的差异 |
 |---|---|---|
 | 连接表 | `AgentConnectionStore`：键 = agent id，`connection_for` 槽内 `tokio::Mutex` 排队；`Connected` 且 spec 一致就复用，spec 变了换新连接、旧连接不杀；`Error` 先置后删 | `AgentConnectionEntry` 多一个 `Connecting` 占位（P3 用来发状态） |
-| 能力 | `ConnectedAgent.initialize_response: AcpInitializeResponse` 唯一来源；`SessionHandle::capabilities()` 只转发 | — |
+| 能力 | `AgentHandle.initialize_response: AcpInitializeResponse` 唯一来源；`SessionHandle::capabilities()` 只转发 | — |
 | 会话 | `open_session(new / resume / fork)`；`Session { handle, events }`；`SessionDriver::{V1, V2}` 承载发送器 | **没有独立 idle 通道**：v2 的 idle 直接从 `StateUpdate::Idle` 得出，少一条通道 |
 | 暂存 | `PendingSessionUpdates`：只有「会话未注册且有创建在飞」才暂存，响应回来按 session id（含公告出的子会话）取回；1024 条 / 16 MiB 上限 | 用本地 generation 代替 Zed 的 request id（`start_session()` 不暴露请求 id） |
 | 路由 | ①会话表命中（含子会话公告，child → parent 转发）②创建在飞则暂存 ③未注册 = 记日志 + 关会话 | — |
@@ -159,15 +159,15 @@ per-session cancel 不串、未注册会话被关闭、v1 一连接两会话。
 ### 3.1 `acp_runtime::connection`
 
 ```rust
-/// 已建立的连接：一个 agent 进程 + 一张会话表。
-pub struct ConnectedAgent {
+/// agent 句柄：一个 agent 进程 + 一张会话表。
+pub struct AgentHandle {
     /// agent id：连接身份就是它（对齐 Zed）。
     agent: String,
     /// 建立连接时用的启动配置（指纹见 3.2）。
     spec: AcpAgentSpec,
     /// 能力：复用协议原生类型（AGENTS.md 约定），v1/v2 都可表达。
     initialize_response: AcpInitializeResponse,
-    /// 连接句柄：`set_title` 等需要 `ConnectionTo<Agent>` 的方法用它。
+    /// 协议句柄：v1 / v2 两种具体实现，协议独有 API 从这里取原始连接。
     connection: ConnectionHandle,
     /// 会话表：agent session id → 会话槽（线程、能力、通道、子会话根）。
     sessions: Mutex<HashMap<String, SessionSlot>>,
@@ -177,12 +177,16 @@ pub struct ConnectedAgent {
     shutdown: watch::Sender<()>,
 }
 
+/// 协商结果对应的协议句柄；公共操作收在句柄上，协议独有 API 经 v1()/v2() 取回。
 pub enum ConnectionHandle {
-    V1(v1::ConnectionTo<Agent>),
-    V2(v2::ConnectionTo<Agent>),
+    V1(AcpV1Handle),
+    V2(AcpV2Handle),
 }
 
-impl ConnectedAgent {
+pub struct AcpV1Handle(v1::ConnectionTo<Agent>);
+pub struct AcpV2Handle(v2::ConnectionTo<Agent>);
+
+impl AgentHandle {
     pub fn status(&self) -> AgentConnectionStatus;   // 恒为 Connected（条目层才是三态）
     pub fn is_closed(&self) -> bool;                  // is_incoming_closed() || termination().is_some()
     pub fn capabilities(&self) -> &AcpInitializeResponse;  // 会话只读转发到这里
@@ -193,7 +197,7 @@ impl ConnectedAgent {
 ```
 
 `initialize_response` 是能力的**唯一来源**（Zed：v2 存完整 `InitializeResponse`，v1 存扁平
-`AgentCapabilities`，都在连接上）；`SessionHandle` 只持 `Arc<ConnectedAgent>`，不复制一份。
+`AgentCapabilities`，都在连接上）；`SessionHandle` 只持 `Arc<AgentHandle>`，不复制一份。
 `ConnectionHandle` 留在连接层（`set_title` 等由会话转调连接）。
 
 **不需要「OpenSession 命令循环」**：SDK 5.5.1 里有两层同名类型——runner 的 `ActiveSession`
@@ -202,14 +206,14 @@ v2 的会话用 `build_session` / `fork_session` / `resume_session_from`（`.sta
 v1 没有这些命令，走原始 `send_request(NewSessionRequest / LoadSessionRequest)`。
 `session/new|resume|fork` 都是普通请求，任意任务都能发起
 （`block_task` 只禁止在 incoming handler 内 await）。连接闭包只做三件事：
-initialize → 交出 `ConnectedAgent` → 挂住连接（`select!(shutdown, terminated)`），闭包返回即关连接。
+initialize → 交出 `AgentHandle` → 挂住连接（`select!(shutdown, terminated)`），闭包返回即关连接。
 
 ### 3.2 连接表：身份、配置变更、错误（对齐 Zed）
 
 ```rust
 pub enum AgentConnectionEntry {
     Connecting,
-    Connected(Arc<ConnectedAgent>),
+    Connected(Arc<AgentHandle>),
     Error { reason: String },
 }
 
@@ -225,7 +229,7 @@ impl AgentConnectionEntry {
   server 长驻，若继续复用旧进程就会用旧凭据。借用 Zed `restart_connection` 的**语义**
   （换新连接、旧连接不杀），但**触发条件是本地的**：Zed 由 UI 动作触发
   （`acp_tools.rs:256`、`conversation_view.rs:1271`），我们按「新请求解析出的 spec 与
-  `ConnectedAgent.spec` 不一致」自动触发。旧连接继续服务已开会话，最后一个会话关闭后由
+  `AgentHandle.spec` 不一致」自动触发。旧连接继续服务已开会话，最后一个会话关闭后由
   引用消失回收——**这条回收策略是本地新增的**，Zed 不做（§一.5：零会话也不回收）。
   不做「身份含 env」——那会把「同一 agent」拆成多把键，状态语义变复杂。
 - **错误**：先置 `Error`（把原因交给发起线程 → `ThreadEnded{reason}`），随后移除条目
@@ -246,11 +250,11 @@ pub struct SessionHandle {
     pub config_tx: UnboundedSender<ConfigOptionChoice>,
     /// 连接引用（不是能力副本）：能力/协议版本一律从连接读，对齐 Zed
     /// 「快照属于活着的进程，不属于会话」。同一个引用也供 `set_title` 用。
-    agent: Arc<ConnectedAgent>,
+    agent: Arc<AgentHandle>,
 }
 
 impl SessionHandle {
-    /// 能力只从连接读，会话不复制：直接转发到 `ConnectedAgent.initialize_response`，
+    /// 能力只从连接读，会话不复制：直接转发到 `AgentHandle.initialize_response`，
     /// 判断仍走 `AcpInitializeResponse::capabilities().session().set_title()` 这类 View。
     pub fn capabilities(&self) -> &AcpInitializeResponse;
     /// 改标题：`set_title.rs` 需要 `ConnectionTo<Agent>`；v1 不支持。
@@ -260,7 +264,7 @@ impl SessionHandle {
 }
 ```
 
-- `SessionHandle` **不存** `capabilities`：`ConnectedAgent.initialize_response` 是唯一来源
+- `SessionHandle` **不存** `capabilities`：`AgentHandle.initialize_response` 是唯一来源
   （对应 Zed 的 v2 `initialize_response` / v1 `agent_capabilities`）。
 - 唯一可以留在会话级的能力是 prompt capabilities（Zed 由连接推 watch 增量）；我们目前没有，
   需要时再加，仍然由连接写入、会话只读。
@@ -338,7 +342,7 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 | 阶段 | 内容 | 验证 |
 |---|---|---|
 | **P1 已完成** | 协议三态 + 展示 + 缓存 schema 2（`5431b98`） | 全绿 |
-| **P2 已完成** | `connection.rs`：条目 / 连接表 / `ConnectedAgent` / `SessionHandle` / 会话槽 / 响应前暂存；`run_session_auto` 改为薄封装；CLI 迁移；elicitation 按 `scope()` 路由（`Session` 查会话表） | 单测：身份与 spec 变化（新连接、旧连接不杀）、Error → 可重连、**连接断开 → Disconnected → 可重连**、连接断开时会话循环退出、v1 多会话、**响应前暂存**、**路由四分支**、per-session cancel 不串、未注册会话报错；CLI 跑通 |
+| **P2 已完成** | `connection.rs`：条目 / 连接表 / `AgentHandle` / `SessionHandle` / 会话槽 / 响应前暂存；`run_session_auto` 改为薄封装；CLI 迁移；elicitation 按 `scope()` 路由（`Session` 查会话表） | 单测：身份与 spec 变化（新连接、旧连接不杀）、Error → 可重连、**连接断开 → Disconnected → 可重连**、连接断开时会话循环退出、v1 多会话、**响应前暂存**、**路由四分支**、per-session cancel 不串、未注册会话报错；CLI 跑通 |
 | P3 server | store 接进 `thread_store`；删 `ThreadSlot`/`live`/`agent_session_ids`；状态回调发 `ThreadUpdated`；旧连接最后一个会话结束后随 `Arc` 释放（本地回收策略的唯一实现点） | 单测：同 agent 两线程只 spawn 一次（cwd 不同也复用）；改 env 后新线程用新连接、旧会话不受影响；进程退出 → Disconnected → 可重连；fork 取 meta 的 `agent_session_id`；`replay_config_options` 仍工作；导入去重不破 |
 | **P4 已完成** | 客户端三态展示（P1 已就位：桌面 `●/◐/○`、Web / CLI 文案）；`ThreadSetTitle` 接 UI（桌面标题栏双击改名 → 乐观显示 → 三态回执提示；0009）；`docs/compare/acp-connection-state.md` 与 `docs/plan/refactor-layering.md` 同步到「连接池 + 每线程 session」 | 全绿 + `cargo check -p aacode-web --target wasm32-unknown-unknown`；Web 端暂无改名入口（只有展示），不在本轮范围 |
 
@@ -352,7 +356,7 @@ stop_reason 来自 prompt 响应（v1）、cancel 是 notification（v1）、`se
 | 上一版「v1 独占」 | v1 一连接一会话 | **错，已修正**：v1 也支持多会话，Zed v1 就是这么用的 |
 | 上一版「elicitation 投最近活跃」 | 最近活跃会话 | 按 `scope()` 双分支：`Session` 查会话表；`Request` 只做单会话兜底（本地策略） |
 | 上一版「OpenSession 命令循环」 | 连接闭包内命令循环 | 不需要：`session/new|resume|fork` 是普通请求；v2 用 `ActiveSession<Link>` 命令句柄，v1 走原始 `send_request`；闭包只 initialize + 挂住 |
-| 上一版「`SessionHandle.initialize_response`」 | 每个句柄复制一份能力 | **改成连接层唯一来源**：`ConnectedAgent.initialize_response`，句柄只持 `Arc<ConnectedAgent>` 转发（Zed 同款；顺带解决 `set_title` 句柄） |
+| 上一版「`SessionHandle.initialize_response`」 | 每个句柄复制一份能力 | **改成连接层唯一来源**：`AgentHandle.initialize_response`，句柄只持 `Arc<AgentHandle>` 转发（Zed 同款；顺带解决 `set_title` 句柄） |
 | review「P3 悬空引用」 | 已补 | 保留项表见 3.6（无变化，继续有效） |
 | review「set_title」 | 已补 | 3.3（无变化） |
 

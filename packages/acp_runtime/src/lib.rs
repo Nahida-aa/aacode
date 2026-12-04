@@ -18,9 +18,9 @@ pub mod set_title;
 pub mod spawn;
 
 pub use connection::{
-    AgentConnectionEntry, AgentConnectionStore, ConnectedAgent, ConnectionHandle,
-    ConnectionRequest, Input as SessionInput, PromptMode, Protocol, Session, SessionHandle,
-    SessionRequest, SessionUpdate,
+    AcpV1Handle, AcpV2Handle, AgentConnectionEntry, AgentConnectionStore, AgentHandle,
+    ConnectionHandle, ConnectionRequest, Input as SessionInput, PromptMode, Protocol, Session,
+    SessionHandle, SessionRequest, SessionUpdate,
 };
 pub use discovery::list_agent_sessions;
 pub use elicitation::{ElicitationChannels, ElicitationClient, elicitation_channels};

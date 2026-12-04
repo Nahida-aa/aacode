@@ -240,7 +240,7 @@ fn in_memory_store(opened: Arc<AtomicUsize>) -> AgentConnectionStore {
         let opened = Arc::clone(&opened);
         Box::pin(async move {
             opened.fetch_add(1, Ordering::SeqCst);
-            ConnectedAgent::connect(request, || Ok(fake_v2().0)).await
+            AgentHandle::connect(request, || Ok(fake_v2().0)).await
         })
     }))
 }
@@ -259,7 +259,7 @@ fn in_memory_store_from(
         let channel = factory(Arc::clone(&recording));
         Box::pin(async move {
             let mut channel = Some(channel);
-            ConnectedAgent::connect(request, || {
+            AgentHandle::connect(request, || {
                 channel.take().ok_or_else(|| "只连一次".to_owned())
             })
             .await
@@ -324,7 +324,7 @@ async fn store_error_is_removed_so_next_request_reconnects() {
                 if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
                     return Err("第一次连不上".to_owned());
                 }
-                ConnectedAgent::connect(request, || Ok(fake_v2().0)).await
+                AgentHandle::connect(request, || Ok(fake_v2().0)).await
             })
         }
     }));
@@ -465,7 +465,7 @@ async fn unregistered_session_update_is_rejected_and_closed() {
             let channel = fake_v2_recording(Arc::clone(&recording));
             Box::pin(async move {
                 let mut channel = Some(channel);
-                ConnectedAgent::connect(request, || {
+                AgentHandle::connect(request, || {
                     channel.take().ok_or_else(|| "只连一次".to_owned())
                 })
                 .await
@@ -504,7 +504,7 @@ async fn unregistered_session_update_is_rejected_and_closed() {
 #[tokio::test]
 async fn v1_connection_serves_multiple_sessions() {
     let (client, recording) = fake_v1();
-    let connected = ConnectedAgent::connect_v1(request(), client).await.expect("v1 连接");
+    let connected = AgentHandle::connect_v1(request(), client).await.expect("v1 连接");
     let first = connected.open_session(session_request()).await.expect("开会话");
     let second = connected.open_session(session_request()).await.expect("开会话");
     let first_id = first.handle.session_id.clone();

@@ -1137,7 +1137,7 @@ mod tests {
                 let (client, agent) = Channel::duplex();
                 tokio::spawn(serve_fake_agent(agent));
                 let mut transport = Some(client);
-                acp_runtime::ConnectedAgent::connect(request, || {
+                acp_runtime::AgentHandle::connect(request, || {
                     transport.take().ok_or_else(|| "只连一次".to_owned())
                 })
                 .await

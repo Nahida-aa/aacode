@@ -128,13 +128,13 @@ impl SessionUpdate {
 /// 连接表的条目（对齐 Zed 的 `AgentConnectionEntry`）。
 pub enum AgentConnectionEntry {
     Connecting,
-    Connected(Arc<ConnectedAgent>),
+    Connected(Arc<AgentHandle>),
     Error { reason: String },
 }
 
 /// 建立连接的方式：生产是 spawn 子进程；测试注入进程内 `Channel`。
 pub type Connector =
-    Arc<dyn Fn(ConnectionRequest) -> BoxFuture<'static, Result<Arc<ConnectedAgent>, String>> + Send + Sync>;
+    Arc<dyn Fn(ConnectionRequest) -> BoxFuture<'static, Result<Arc<AgentHandle>, String>> + Send + Sync>;
 
 /// 连接表：键 = agent id（对齐 Zed，不含 cwd、不含 env）。
 pub struct AgentConnectionStore {
@@ -161,7 +161,7 @@ impl Default for AgentConnectionStore {
 
 impl AgentConnectionStore {
     pub fn new() -> Self {
-        Self::with_connector(Arc::new(|request| Box::pin(ConnectedAgent::spawn(request))))
+        Self::with_connector(Arc::new(|request| Box::pin(AgentHandle::spawn(request))))
     }
 
     /// 换一个「怎么建连接」的实现（测试用进程内 transport，不 spawn 子进程）。
@@ -176,7 +176,7 @@ impl AgentConnectionStore {
     pub async fn connection_for(
         &self,
         request: &ConnectionRequest,
-    ) -> Result<Arc<ConnectedAgent>, String> {
+    ) -> Result<Arc<AgentHandle>, String> {
         let slot = {
             let mut entries = self.entries.lock().expect("连接表锁被污染");
             Arc::clone(
@@ -237,15 +237,111 @@ impl AgentConnectionStore {
     }
 }
 
-/// 连接句柄：`set_title` 等需要 `ConnectionTo<Agent>` 的方法用它。
+/// ACP v1 协议句柄：包住 v1 的 `ConnectionTo<Agent>`。
+///
+/// 只放协议无关的操作（断开判定、等断开、关会话）；v1 独有的会话 API
+/// 通过 [`ConnectionHandle::v1`] 取回原始连接后使用。
 #[derive(Clone)]
-pub enum ConnectionHandle {
-    V1(V1Connection<Agent>),
-    V2(V2Connection<Agent>),
+pub struct AcpV1Handle(V1Connection<Agent>);
+
+impl AcpV1Handle {
+    fn is_closed(&self) -> bool {
+        self.0.is_incoming_closed() || self.0.termination().is_some()
+    }
+
+    async fn wait_closed(&self) {
+        self.0.terminated().await;
+    }
+
+    async fn close_session(&self, session_id: &str) {
+        let _ = self
+            .0
+            .send_request(v1::CloseSessionRequest::new(v1::SessionId::new(session_id)))
+            .block_task()
+            .await;
+    }
 }
 
-/// 已建立的连接：一个 agent 进程 + 一张会话表。
-pub struct ConnectedAgent {
+/// ACP v2 协议句柄：包住 v2 的 `ConnectionTo<Agent>`。
+#[derive(Clone)]
+pub struct AcpV2Handle(V2Connection<Agent>);
+
+impl AcpV2Handle {
+    fn is_closed(&self) -> bool {
+        self.0.is_incoming_closed() || self.0.termination().is_some()
+    }
+
+    async fn wait_closed(&self) {
+        self.0.terminated().await;
+    }
+
+    async fn close_session(&self, session_id: &str) {
+        let _ = self
+            .0
+            .send_request(v2::CloseSessionRequest::new(v2::SessionId::new(session_id)))
+            .block_task()
+            .await;
+    }
+}
+
+/// 协商结果对应的协议句柄。
+///
+/// v1 / v2 的会话 API 不同（v2 有 `ActiveSession`，v1 只有连接 + session id），
+/// 所以这里用枚举分派而不是 trait 抹平：公共操作收在句柄上，协议独有 API
+/// 通过 [`Self::v1`] / [`Self::v2`] 取回原始连接。
+#[derive(Clone)]
+pub enum ConnectionHandle {
+    V1(AcpV1Handle),
+    V2(AcpV2Handle),
+}
+
+impl ConnectionHandle {
+    /// 连接是否已经不可用（进程退出 / transport 断开）。
+    pub fn is_closed(&self) -> bool {
+        match self {
+            Self::V1(handle) => handle.is_closed(),
+            Self::V2(handle) => handle.is_closed(),
+        }
+    }
+
+    /// 连接断开（进程退出 / transport 断开 / 主动 shutdown）时完成。
+    pub async fn wait_closed(&self) {
+        match self {
+            Self::V1(handle) => handle.wait_closed().await,
+            Self::V2(handle) => handle.wait_closed().await,
+        }
+    }
+
+    /// 关会话（调用方先判过 agent 是否声明 `session/close`）。
+    pub async fn close_session(&self, session_id: &str) {
+        match self {
+            Self::V1(handle) => handle.close_session(session_id).await,
+            Self::V2(handle) => handle.close_session(session_id).await,
+        }
+    }
+
+    /// v1 原始连接；连接是 v2 时为 `None`，由调用方给出协议不符的错误。
+    pub fn v1(&self) -> Option<&V1Connection<Agent>> {
+        match self {
+            Self::V1(handle) => Some(&handle.0),
+            Self::V2(_) => None,
+        }
+    }
+
+    /// v2 原始连接；连接是 v1 时为 `None`。
+    pub fn v2(&self) -> Option<&V2Connection<Agent>> {
+        match self {
+            Self::V2(handle) => Some(&handle.0),
+            Self::V1(_) => None,
+        }
+    }
+}
+
+/// agent 句柄：一个已建立的 agent 进程 + 一张会话表。
+///
+/// 句柄是引用计数的：`Arc` 的最后一份引用消失时连接随之关闭，所以会话
+/// 持有它（[`SessionHandle::agent`]）就等于保证 agent 进程不被回收。
+pub struct AgentHandle {
     request: ConnectionRequest,
     protocol: Protocol,
     /// 能力的唯一来源（会话句柄只转发到这里）。
@@ -255,11 +351,11 @@ pub struct ConnectedAgent {
     sessions: Mutex<HashMap<String, SessionSlot>>,
     /// 响应前暂存：handler 与本结构共用（不反向引用，无环）。
     pending: Arc<Mutex<PendingSessionUpdates>>,
-    /// 主动关闭信号；最后一个 `Arc<ConnectedAgent>` 引用消失同样会关闭连接。
+    /// 主动关闭信号；最后一个 `Arc<AgentHandle>` 引用消失同样会关闭连接。
     shutdown: watch::Sender<()>,
 }
 
-impl ConnectedAgent {
+impl AgentHandle {
     pub fn agent(&self) -> &str {
         &self.request.agent
     }
@@ -279,12 +375,7 @@ impl ConnectedAgent {
 
     /// 连接是否已经不可用（进程退出 / transport 断开）。
     pub fn is_closed(&self) -> bool {
-        match &self.connection {
-            ConnectionHandle::V1(connection) =>
-                connection.is_incoming_closed() || connection.termination().is_some(),
-            ConnectionHandle::V2(connection) =>
-                connection.is_incoming_closed() || connection.termination().is_some(),
-        }
+        self.connection.is_closed()
     }
 
     pub fn shutdown(&self) {
@@ -295,14 +386,7 @@ impl ConnectedAgent {
     ///
     /// 会话循环靠它退出：连接对象可能还被连接表强持有，不能只等通道关闭。
     pub async fn wait_closed(&self) {
-        match &self.connection {
-            ConnectionHandle::V1(connection) => {
-                connection.terminated().await;
-            }
-            ConnectionHandle::V2(connection) => {
-                connection.terminated().await;
-            }
-        }
+        self.connection.wait_closed().await;
     }
 
     /// 当前登记的会话 id（含子会话）。
@@ -332,20 +416,7 @@ impl ConnectedAgent {
         if !self.capabilities().capabilities().session().close() {
             return;
         }
-        match &self.connection {
-            ConnectionHandle::V1(connection) => {
-                let _ = connection
-                    .send_request(v1::CloseSessionRequest::new(v1::SessionId::new(session_id)))
-                    .block_task()
-                    .await;
-            }
-            ConnectionHandle::V2(connection) => {
-                let _ = connection
-                    .send_request(v2::CloseSessionRequest::new(v2::SessionId::new(session_id)))
-                    .block_task()
-                    .await;
-            }
-        }
+        self.connection.close_session(session_id).await;
     }
 
     /// 登记会话槽：先登记再发请求（resume 的 id 已知），或响应回来再登记。
@@ -439,10 +510,11 @@ impl ConnectedAgent {
     }
 
     async fn open_session_v2(self: &Arc<Self>, request: SessionRequest) -> Result<Session, String> {
-        let connection = match &self.connection {
-            ConnectionHandle::V2(connection) => connection.clone(),
-            ConnectionHandle::V1(_) => return Err("连接是 ACP v1，没有 v2 会话 API".to_owned()),
-        };
+        let connection = self
+            .connection
+            .v2()
+            .ok_or_else(|| "连接是 ACP v1，没有 v2 会话 API".to_owned())?
+            .clone();
         let channels = SessionChannels::new();
         let permission = request.permission.clone();
         let elicitation = request.elicitation.clone();
@@ -534,10 +606,11 @@ impl ConnectedAgent {
     }
 
     async fn open_session_v1(self: &Arc<Self>, request: SessionRequest) -> Result<Session, String> {
-        let connection = match &self.connection {
-            ConnectionHandle::V1(connection) => connection.clone(),
-            ConnectionHandle::V2(_) => return Err("连接是 ACP v2，没有 v1 会话 API".to_owned()),
-        };
+        let connection = self
+            .connection
+            .v1()
+            .ok_or_else(|| "连接是 ACP v2，没有 v1 会话 API".to_owned())?
+            .clone();
         let channels = SessionChannels::new();
         let permission = request.permission.clone();
         let elicitation = request.elicitation.clone();
@@ -746,11 +819,11 @@ impl ConnectedAgent {
                             return Err(error);
                         }
                     };
-                    let agent = Arc::new(ConnectedAgent {
+                    let agent = Arc::new(AgentHandle {
                         request,
                         protocol: Protocol::V2,
                         initialize_response: AcpInitializeResponse::V2(init),
-                        connection: ConnectionHandle::V2(connection.clone()),
+                        connection: ConnectionHandle::V2(AcpV2Handle(connection.clone())),
                         sessions: Mutex::new(HashMap::new()),
                         pending: pending_connection,
                         shutdown: shutdown_tx,
@@ -882,11 +955,11 @@ impl ConnectedAgent {
                             return Err(error);
                         }
                     };
-                    let agent = Arc::new(ConnectedAgent {
+                    let agent = Arc::new(AgentHandle {
                         request,
                         protocol: Protocol::V1,
                         initialize_response: AcpInitializeResponse::V1(init),
-                        connection: ConnectionHandle::V1(connection.clone()),
+                        connection: ConnectionHandle::V1(AcpV1Handle(connection.clone())),
                         sessions: Mutex::new(HashMap::new()),
                         pending: pending_connection,
                         shutdown: shutdown_tx,
@@ -916,9 +989,9 @@ impl ConnectedAgent {
 }
 
 /// handler 侧回看连接对象（不持有强引用，否则进程永远不会回收）。
-type ConnectionCell = Arc<Mutex<Option<Weak<ConnectedAgent>>>>;
+type ConnectionCell = Arc<Mutex<Option<Weak<AgentHandle>>>>;
 
-fn agent_from(cell: &ConnectionCell) -> Option<Arc<ConnectedAgent>> {
+fn agent_from(cell: &ConnectionCell) -> Option<Arc<AgentHandle>> {
     cell.lock().ok()?.as_ref()?.upgrade()
 }
 
@@ -997,7 +1070,7 @@ pub struct SessionHandle {
     pub cancel_tx: UnboundedSender<()>,
     pub config_tx: UnboundedSender<ConfigOptionChoice>,
     driver: SessionDriver,
-    agent: Arc<ConnectedAgent>,
+    agent: Arc<AgentHandle>,
 }
 
 /// 发 prompt / 改配置的执行器：v1 靠连接 + session id，v2 靠 `ActiveSession`。
@@ -1008,7 +1081,7 @@ pub enum SessionDriver {
 }
 
 impl SessionHandle {
-    pub fn agent(&self) -> &Arc<ConnectedAgent> {
+    pub fn agent(&self) -> &Arc<AgentHandle> {
         &self.agent
     }
 
@@ -1031,10 +1104,11 @@ impl SessionHandle {
 
     /// 改标题：`set_title.rs` 需要 `ConnectionTo<Agent>`；v1 没有这个能力。
     pub async fn set_title(&self, title: impl Into<String>) -> Result<String, String> {
-        let connection = match &self.agent.connection {
-            ConnectionHandle::V2(connection) => connection,
-            ConnectionHandle::V1(_) => return Err("v1 连接不支持 session/set_title".to_owned()),
-        };
+        let connection = self
+            .agent
+            .connection
+            .v2()
+            .ok_or_else(|| "v1 连接不支持 session/set_title".to_owned())?;
         set_session_title(connection, self.session_id.clone(), title.into())
             .await
             .map_err(|error| error.to_string())
