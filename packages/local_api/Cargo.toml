@@ -1,0 +1,33 @@
+[package]
+name = "aacode_local_api"
+version = "0.1.0"
+edition = "2024"
+
+# 本机能力注入层（对齐 t3code LocalApi）：统一异步契约，条件编译选实现。
+#
+# 目标架构：web / desktop 两个独立二进制共享同一份 UI 逻辑，本机能力
+# （文件夹选择、确认弹窗、外链、右键菜单、client settings 持久化）由本 crate
+# 按平台提供实现。aacode 不用运行时 trait 分叉——两个二进制编译期就确定目标，
+# 用 cfg 选实现即可（与 t3code 一份 web 代码跑两种环境不同）。
+
+[dependencies]
+thiserror = { workspace = true }
+
+# native：文件存储 + rfd 文件夹选择
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["fs"] }
+rfd = { workspace = true }
+dirs = { workspace = true }
+aacode_util = { workspace = true }
+
+# wasm：localStorage（client settings，假 future）+ window.open
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Storage",
+    "Window",
+] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "fs"] }

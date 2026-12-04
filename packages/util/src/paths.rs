@@ -28,6 +28,14 @@ pub fn settings_path() -> PathBuf {
     home().join("settings.jsonc")
 }
 
+/// 客户端本地设置文件：`{home}/client-settings.json`。
+///
+/// 与 server 的 `settings.jsonc` 分开：这里只放本端偏好（主题、布局、编辑器），
+/// 按 t3code 的 `stateDir/client-settings.json` 约定，不放任何 server 权威字段。
+pub fn client_settings_path() -> PathBuf {
+    home().join("client-settings.json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::settings_path;

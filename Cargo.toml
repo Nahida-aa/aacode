@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["packages/acp_ui", "packages/acp_types", "packages/acp_runtime", "packages/agents", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/apps/mobile", "packages/apps/web", "packages/util", "packages/contracts", "packages/rpc", "packages/client_runtime/transport", "packages/client_runtime/state", "packages/storage", "packages/client_runtime/connection", "packages/apps/server", "packages/settings", "packages/workspace", "packages/worktree", "packages/acp_ui"]
+members = ["packages/acp_ui", "packages/acp_types", "packages/acp_runtime", "packages/agents", "packages/apps/cli", "packages/apps/desktop", "packages/apps/fake-agent", "packages/apps/mobile", "packages/apps/web", "packages/util", "packages/contracts", "packages/rpc", "packages/client_runtime/transport", "packages/client_runtime/state", "packages/storage", "packages/local_api", "packages/client_runtime/connection", "packages/apps/server", "packages/settings", "packages/workspace", "packages/worktree", "packages/acp_ui"]
 # `cargo run` 在 workspace 根默认跑桌面端；要跑别的用 `cargo run -p aacode-cli`。
 default-members = ["packages/apps/desktop"]
 
@@ -38,6 +38,7 @@ aacode_contracts = { path = "packages/contracts" }
 aacode_rpc = { path = "packages/rpc" }
 aacode_transport = { path = "packages/client_runtime/transport" }
 aacode_storage = { path = "packages/storage" }
+aacode_local_api = { path = "packages/local_api" }
 aacode_connection = { path = "packages/client_runtime/connection" }
 aacode_client_state = { path = "packages/client_runtime/state" }
 tokio-tungstenite = "0.29"
