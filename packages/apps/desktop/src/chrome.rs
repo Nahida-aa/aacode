@@ -328,7 +328,11 @@ impl App {
 
     /// 主窗口标题栏。侧边栏打开时，它那一侧的切换按钮由 sidebar header 画，
     /// 标题栏隐藏对应按钮组，两边像素位置不变。
-    pub(crate) fn view_title_bar(&self, window_id: window::Id) -> Element<'_, AppMessage> {
+    pub(crate) fn view_title_bar(
+        &self,
+        window_id: window::Id,
+        sync_phase: Option<acp_ui::SyncPhase>,
+    ) -> Element<'_, AppMessage> {
         let left_toggle = (!self.workspace.is_open(SidebarSide::Left)).then(|| {
             aa_ui_iced::IconButton::new(
                 aa_icons::IconName::ThreadsSidebarLeftClosed,
@@ -385,6 +389,16 @@ impl App {
             .on_window_control(move |control| {
                 AppMessage::Chrome(Message::WindowControl(window_id, control))
             });
+        // 线程同步状态（Loading/Syncing/Deleted）放标题栏右侧，
+        // 不占用消息区顶部空间（对齐 t3code 标题栏的状态显示）。
+        if let Some(phase) = sync_phase {
+            title_bar = title_bar.right(
+                iced::widget::text(phase.label())
+                    .size(12)
+                    .color(self.theme_palette.colors().text_muted)
+                    .boxed(),
+            );
+        }
         for element in right_slot {
             title_bar = title_bar.right(element);
         }
@@ -710,7 +724,7 @@ mod tests {
     fn double_click_title_enters_edit_without_maximizing() {
         let (app, _) = App::boot();
         let id = window::Id::unique();
-        let mut ui = iced_test::simulator(app.view_title_bar(id));
+        let mut ui = iced_test::simulator(app.view_title_bar(id, None));
         // 两次连续 click 构成双击；iced 的 mouse_area 双击判定只看事件序列。
         let _ = ui.click(iced_test::selector::id(title_label_id()));
         let _ = ui.click(iced_test::selector::id(title_label_id()));
@@ -750,13 +764,13 @@ mod tests {
         }
 
         // 鼠标不在标题上：普通渲染，写入基线。
-        let normal = iced_test::simulator(app.view_title_bar(id))
+        let normal = iced_test::simulator(app.view_title_bar(id, None))
             .snapshot(&theme)
             .unwrap();
         assert!(normal.matches_hash(&path).unwrap());
 
         // 鼠标移到标题上：button 应进入 Hovered，渲染应与基线不同。
-        let mut ui = iced_test::simulator(app.view_title_bar(id));
+        let mut ui = iced_test::simulator(app.view_title_bar(id, None));
         let bounds = ui.find(iced_test::selector::id(title_label_id())).unwrap();
         ui.point_at(bounds.bounds().center());
         let hovered = ui.snapshot(&theme).unwrap();
@@ -773,14 +787,14 @@ mod tests {
 
         // 非编辑态：标题是文字，没有输入框。
         {
-            let mut ui = iced_test::simulator(app.view_title_bar(id));
+            let mut ui = iced_test::simulator(app.view_title_bar(id, None));
             assert!(ui.find(iced_test::selector::id(title_input_id())).is_err());
         }
 
         // 编辑态：标题位置渲染出输入框。
         let _ = app.update(AppMessage::Chrome(Message::TitleBeginEdit("标题".to_owned())));
         {
-            let mut ui = iced_test::simulator(app.view_title_bar(id));
+            let mut ui = iced_test::simulator(app.view_title_bar(id, None));
             assert!(ui.find(iced_test::selector::id(title_input_id())).is_ok());
         }
     }

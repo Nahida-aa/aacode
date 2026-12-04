@@ -852,7 +852,8 @@ impl App {
             )
             .map(Message::ThreadPanel);
 
-        let title_bar = self.view_title_bar(window_id);
+        let title_bar = self
+            .view_title_bar(window_id, self.sync_indicator.displayed());
         // Zed Workspace 的 `#workspace` 容器带 `border_t_1()`（colors.border）——
         // 标题栏正下方那条 1px 线，空内容时也显示。iced Border 不支持单边，
         // 用 1px 高度的 container 代替。

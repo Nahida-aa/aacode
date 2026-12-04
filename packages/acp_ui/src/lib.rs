@@ -1019,21 +1019,6 @@ impl ThreadPanel {
     ) -> Element<'a, Message> {
         let colors = theme.colors();
 
-        // 同步状态行：在消息区顶部叠加，不 push 进 entries（避免污染会话数据）。
-        // 对齐 t3code ThreadSyncStatus：Loading/Syncing 进度文案，Deleted 删除提示。
-        let sync_row = sync_phase.map(|phase| {
-            iced::widget::container(
-                iced::widget::text(phase.label()).size(12).color(colors.text_muted),
-            )
-            .width(Length::Fill)
-            .padding(iced::Padding {
-                top: 8.0,
-                right: 16.0,
-                bottom: 4.0,
-                left: 16.0,
-            })
-        });
-
         // 用户：右对齐气泡、最长 4/5、Zed 的 12px buffer 字体 + editor_background。
         // 助手：t3code 式纯文本（无背景/边框、左对齐通栏、14px UI 字体、宽松行距）。
         // 工具/系统：独立成行，不塞进助手正文。
@@ -1123,10 +1108,7 @@ impl ThreadPanel {
             .boxed(),
         )
         .height(Length::Fill);
-        let chat: iced::Element<'a, Message> = match sync_row {
-            Some(row) => iced::widget::column![row, chat].height(Length::Fill).boxed(),
-            None => chat.boxed(),
-        };
+        let chat: iced::Element<'a, Message> = chat.boxed();
 
         // 底部消息编辑器（Zed render_message_editor:5655）：
         // 整条 strip 背景 editor_background、顶部 1px 边框、内容居中且限宽；
