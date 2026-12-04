@@ -100,7 +100,7 @@ pub struct App {
     server: Option<ServerDescriptor>,
     /// 协议投影：壳（项目 / 线程表）、server 配置（agent 列表）、每条线程的游标。
     projection: ClientState,
-    /// 环境 id（握手拿到的 `server_id`）：环境缓存按它分环境。
+    /// 环境 id（握手拿到的 `environment_id`）：环境缓存按它分环境。
     environment_id: Option<String>,
     /// 环境缓存（壳 / 配置）：Ready 后先水合上屏，之后按流写回。
     cache: StorageCacheStore<Store>,
@@ -330,7 +330,7 @@ impl App {
                 if let ConnectionState::Ready { descriptor, .. } = &state {
                     self.server = Some(descriptor.clone());
                     // 握手结果是环境身份的唯一来源（缓存按它分环境）。
-                    self.environment_id = Some(descriptor.environment.server_id.clone());
+                    self.environment_id = Some(descriptor.environment.environment_id.clone());
                 }
                 self.connection = state;
                 if ready {
@@ -846,12 +846,12 @@ fn resolve_target(
     if let Some((host, credential)) = catalog.entries().into_iter().rev().find_map(|entry| {
         // 目录按「环境 → 路由」存：这里只用有直连地址的那条路由。
         let host = entry.direct_hosts().next()?;
-        // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
+        // 凭据按接入配置 id 落库；主环境没有 id，退回 environment_id。
         let key = entry
             .route_for_host(host)
             .and_then(|route| route.target.connection_id())
             .map(str::to_owned)
-            .unwrap_or_else(|| entry.server_id.clone());
+            .unwrap_or_else(|| entry.environment_id.clone());
         credentials
             .token(&key)
             .map(|credential| (host.to_owned(), credential))

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 /// aacode 的数据根目录：`$AACODE_HOME`，否则 `{config_dir}/aacode`。
 ///
-/// server 与桌面端都从这里派生 settings / server_id / 引导文件 / 连接目录。
+/// server 与桌面端都从这里派生 settings / environment_id / 引导文件 / 连接目录。
 /// dev 通过 `AACODE_HOME` 指向独立目录（例如 worktree 下的 `.aacode-dev`），
 /// 和正式数据彻底分开；同一个 home 只允许一个 server（见 server 的归属锁）。
 pub fn home() -> PathBuf {

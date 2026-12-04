@@ -1,7 +1,7 @@
 //! 连接配置：一次「怎么连某台 server」的持久化描述（t3code `ConnectionProfile` 对位）。
 //!
 //! 三份数据分开落盘：
-//! - [`crate::ConnectionCatalog`]：展示字段，按 `server_id` 分键，另记接入配置 id；
+//! - [`crate::ConnectionCatalog`]：展示字段，按 `environment_id` 分键，另记接入配置 id；
 //! - [`crate::Credentials`]：凭据，按 [`ConnectionId`] 分键（主环境不落凭据）；
 //! - 这里：接入方式本身——直连地址 / SSH 主机 / relay 对端。
 //!
@@ -26,8 +26,8 @@ pub const PROFILES_KEY: &str = "connection_profiles";
 
 /// 接入配置的 id。
 ///
-/// **不是** `server_id`：同一台 server 可以有多份配置（直连 / SSH / relay），
-/// 各自带自己的凭据与参数；`server_id` 是探测后校验的对端身份。
+/// **不是** `environment_id`：同一台 server 可以有多份配置（直连 / SSH / relay），
+/// 各自带自己的凭据与参数；`environment_id` 是探测后校验的对端身份。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ConnectionId(String);
 
@@ -65,7 +65,7 @@ pub enum ProfileKind {
     /// 直连：地址 + 该 server 的身份（校验 descriptor 时用）。
     Bearer {
         host: String,
-        server_id: Option<String>,
+        environment_id: Option<String>,
     },
     /// SSH 隧道：主机在这里，凭据库另存隧道用的密钥 / profile 引用。
     Ssh {
@@ -231,7 +231,7 @@ mod tests {
             label: "desk".to_owned(),
             kind: ProfileKind::Bearer {
                 host: host.to_owned(),
-                server_id: None,
+                environment_id: None,
             },
         }
     }
@@ -251,7 +251,7 @@ mod tests {
         );
     }
 
-    /// 同一台 server 的两种到达方式是两条配置：key 是 ConnectionId，不是 server_id。
+    /// 同一台 server 的两种到达方式是两条配置：key 是 ConnectionId，不是 environment_id。
     #[tokio::test]
     async fn same_server_can_have_two_routes() {
         let store = MemoryStorage::default();

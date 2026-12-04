@@ -1,18 +1,18 @@
 //! server 身份与描述端点。
 //!
 //! 对齐 t3code 的 `/.well-known/t3/environment`：未认证、轻量、配对前可读。
-//! server_id 落到配置文件，跨重启稳定；客户端用它做连接目录的 key。
+//! environment_id 落到配置文件，跨重启稳定；客户端用它做连接目录的 key。
 
 pub use aacode_contracts::{
-    AuthPolicy, EnvironmentDescriptor, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
+    AuthPolicy, ExecutionEnvironmentDescriptor, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
 };
 
-/// 身份文件路径：`$AACODE_SERVER_ID` 或 `{home}/server_id`。
+/// 身份文件路径：`$AACODE_SERVER_ID` 或 `{home}/environment_id`。
 fn id_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("AACODE_SERVER_ID") {
         return Ok(std::path::PathBuf::from(path));
     }
-    Ok(aacode_util::home().join("server_id"))
+    Ok(aacode_util::home().join("environment_id"))
 }
 
 /// 读已有 id；不存在则生成并用「写临时文件 + rename」原子落盘。
@@ -238,8 +238,8 @@ fn version(channel: ServerChannel) -> String {
 pub fn descriptor(auth: AuthPolicy) -> Result<ServerDescriptor, String> {
     let channel = channel();
     Ok(ServerDescriptor {
-        environment: EnvironmentDescriptor {
-            server_id: load_or_create_server_id()?,
+        environment: ExecutionEnvironmentDescriptor {
+            environment_id: load_or_create_server_id()?,
             label: environment_label(),
             platform: std::env::consts::OS.to_owned(),
             machine: detect_machine(),
@@ -318,7 +318,7 @@ mod tests {
     }
 }
 
-/// 本机凭据路径：与 server_id 同目录，跨重启稳定。
+/// 本机凭据路径：与 environment_id 同目录，跨重启稳定。
 ///
 /// 它只用于**同机**客户端免配对（写进引导文件，文件 0600），不再作为全局令牌
 /// 下发给认证成功的客户端：远端客户端拿的是各自的 `client_token`（ADR 0006）。
@@ -364,7 +364,7 @@ fn local_bootstrap_path() -> Result<std::path::PathBuf, String> {
 /// `pairing_code` 只在桌面端拉起的本机 server 上传入：浏览器也要凭据，
 /// GUI 拿它拼免输入的 Web 链接。
 pub fn write_local_bootstrap(
-    server_id: &str,
+    environment_id: &str,
     host: &str,
     token: &str,
     pairing_code: Option<&str>,
@@ -373,7 +373,7 @@ pub fn write_local_bootstrap(
 
     let path = local_bootstrap_path()?;
     let bootstrap = LocalBootstrap {
-        server_id: server_id.to_owned(),
+        environment_id: environment_id.to_owned(),
         host: host.to_owned(),
         token: token.to_owned(),
         // 客户端（尤其 dev）据此停掉旧实例、显示连的是哪个进程。

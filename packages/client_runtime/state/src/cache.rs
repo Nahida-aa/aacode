@@ -6,7 +6,7 @@
 //! 语义：
 //!
 //! - **只作初值**：缓存先上屏，随后由订阅流纠正；它不冒充事件，也不表示「已同步」。
-//! - **按环境隔离**：key 与记录里都带 `environment_id`（即 `ServerDescriptor::server_id`），
+//! - **按环境隔离**：key 与记录里都带 `environment_id`（即 `ServerDescriptor::environment_id`），
 //!   换一台 server 不会读到上一台的列表。
 //! - **版本不符就当没读到**：记录带 `schema_version`；开发期不做迁移（见 AGENTS.md），
 //!   下一次 save 覆盖它。

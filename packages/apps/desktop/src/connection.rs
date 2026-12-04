@@ -82,7 +82,7 @@ pub struct Connection {
     pub profiles: ConnectionProfiles<FileStorage>,
     /// 凭据库（和目录分开落盘）。
     pub credentials: Credentials<FileStorage>,
-    /// 环境 id（`ServerDescriptor.server_id`）：环境缓存按它分环境。
+    /// 环境 id（`ServerDescriptor.environment_id`）：环境缓存按它分环境。
     /// 连上前用自动连接的期望值，连上后以握手结果为准。
     pub environment_id: Option<String>,
     /// 环境缓存（壳 / server 配置）：启动先水合上屏，连上后按流写回。
@@ -129,7 +129,7 @@ impl App {
             }
             Message::Connect { host, code } => {
                 self.overlays.connect_menu = None;
-                // 手动连接走配对码，不声明期望身份（首次配对还不知道 server_id）。
+                // 手动连接走配对码，不声明期望身份（首次配对还不知道 environment_id）。
                 self.connection.active = Some(desktop_pairing(host.clone(), code));
                 self.connection.connected_host = host.clone();
                 self.connection.status = format!("连接 {host}…");
@@ -153,7 +153,7 @@ impl App {
                     );
                     self.connection.active = Some(
                         desktop_target(ConnectionTarget::primary(bootstrap.host), bootstrap.token)
-                            .expecting(bootstrap.server_id),
+                            .expecting(bootstrap.environment_id),
                     );
                     self.connection.status = "本机 server 已启动，正在连接…".to_owned();
                     Task::none()
@@ -179,7 +179,7 @@ impl App {
                         // active 变了（新端口/令牌）→ 订阅按新地址重建。
                         self.connection.active = Some(
                             desktop_target(ConnectionTarget::primary(bootstrap.host), bootstrap.token)
-                                .expecting(bootstrap.server_id),
+                                .expecting(bootstrap.environment_id),
                         );
                         self.connection.status = "本机 server 已就绪，正在连接…".to_owned();
                         Task::none()
@@ -289,16 +289,16 @@ impl App {
                     };
                     self.connection.status = format!(
                         "已连接 {} ({}){}{}",
-                        descriptor.environment.label, descriptor.environment.server_id, version_note, local_note
+                        descriptor.environment.label, descriptor.environment.environment_id, version_note, local_note
                     );
                     eprintln!(
                         "[desktop] 已连接 server {} ({})",
-                        descriptor.environment.label, descriptor.environment.server_id
+                        descriptor.environment.label, descriptor.environment.environment_id
                     );
                     // 目录与凭据由 manager 在连接就绪时落盘（失败走 Warning），这里不再重复写。
                     self.connection.server = Some(ServerSession { outgoing });
                     // 握手结果是环境身份的唯一来源：缓存按它分环境（自动连接时与期望值相同）。
-                    self.connection.environment_id = Some(descriptor.environment.server_id.clone());
+                    self.connection.environment_id = Some(descriptor.environment.environment_id.clone());
                     // 连接前登记在本地的项目补报到 server：壳快照才有它们。
                     for project in self
                         .projects

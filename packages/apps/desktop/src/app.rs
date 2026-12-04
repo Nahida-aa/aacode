@@ -219,7 +219,7 @@ impl App {
                     aacode_connection::ConnectionTarget::primary(bootstrap.host.clone()),
                     bootstrap.token,
                 )
-                .expecting(bootstrap.server_id),
+                .expecting(bootstrap.environment_id),
                 bootstrap.host,
             )),
             // 目录里的远端：地址可达且有长效凭据才自动连（否则等用户重新配对）。
@@ -249,14 +249,14 @@ impl App {
                                 aacode_connection::ConnectionTarget::bearer(connection_id),
                                 credential,
                             )
-                            .expecting(environment.server_id);
+                            .expecting(environment.environment_id);
                             return Some((request, host));
                         }
                     }
                     // 目录里没有可用接入配置：按地址临时配对（凭据按落库的键取）。
-                    let credential = credentials.token(&environment.server_id)?;
+                    let credential = credentials.token(&environment.environment_id)?;
                     let request = crate::connection::desktop_pairing(host.clone(), credential)
-                        .expecting(environment.server_id);
+                        .expecting(environment.environment_id);
                     Some((request, host))
                 }),
         };
@@ -266,13 +266,13 @@ impl App {
             .unwrap_or_default();
         let auto = auto.map(|(request, _)| request);
         // 环境缓存：和服务端身份绑定的壳 / server 配置（t3code 的 cache-first）。
-        // 先用自动连接的期望 server_id 水合上屏，连上后以握手结果为准写回。
+        // 先用自动连接的期望 environment_id 水合上屏，连上后以握手结果为准写回。
         let cache = aacode_client_state::StorageCacheStore::new(aacode_storage::FileStorage::new(
             client_state_root(),
         ));
         let environment_id = auto
             .as_ref()
-            .and_then(|request| request.expected_server_id.clone());
+            .and_then(|request| request.expected_environment_id.clone());
         let mut projection = aacode_client_state::ClientState::new();
         if let Some(environment_id) = &environment_id {
             // boot 是同步路径，文件存储内部也是同步小文件读写（和上面的目录 / 凭据一致）。
@@ -1025,8 +1025,8 @@ mod tests {
         let (mut app, _) = App::boot();
         let (outgoing, rx) = tokio::sync::mpsc::unbounded_channel();
         let descriptor = ServerDescriptor {
-            environment: aacode_contracts::EnvironmentDescriptor {
-                server_id: "test-server".into(),
+            environment: aacode_contracts::ExecutionEnvironmentDescriptor {
+                environment_id: "test-server".into(),
                 label: "test".into(),
                 platform: "linux".into(),
                 machine: None,
@@ -2245,8 +2245,8 @@ mod tests {
         let (mut app, _) = App::boot();
         let (outgoing, _rx) = tokio::sync::mpsc::unbounded_channel();
         let descriptor = ServerDescriptor {
-            environment: aacode_contracts::EnvironmentDescriptor {
-                server_id: "test".into(),
+            environment: aacode_contracts::ExecutionEnvironmentDescriptor {
+                environment_id: "test".into(),
                 label: "My Machine".into(),
                 platform: "linux".into(),
                 machine: None,

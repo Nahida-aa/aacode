@@ -131,30 +131,30 @@ fn resolve_target(
                 .ok_or_else(|| {
                     format!("{host} 没有保存的凭据：请加 --code <配对码> 再试一次")
                 })?;
-            // 凭据按接入配置 id 落库；主环境没有 id，退回 server_id。
+            // 凭据按接入配置 id 落库；主环境没有 id，退回 environment_id。
             let key = environment
                 .route_for_host(&host)
                 .and_then(|route| route.target.connection_id())
                 .map(str::to_owned)
-                .unwrap_or_else(|| environment.server_id.clone());
+                .unwrap_or_else(|| environment.environment_id.clone());
             let credential = credentials.token(&key).ok_or_else(|| {
                 format!("{host} 没有保存的凭据：请加 --code <配对码> 再试一次")
             })?;
-            (host, credential, Some(environment.server_id))
+            (host, credential, Some(environment.environment_id))
         }
         (None, Some(code)) => {
             let bootstrap = bootstrap.ok_or("没有本机引导文件：请用 --host 指定地址")?;
-            (bootstrap.host, code, Some(bootstrap.server_id))
+            (bootstrap.host, code, Some(bootstrap.environment_id))
         }
         (None, None) => {
             let bootstrap = bootstrap.ok_or("没有本机引导文件：请用 --host 指定地址")?;
-            (bootstrap.host, bootstrap.token, Some(bootstrap.server_id))
+            (bootstrap.host, bootstrap.token, Some(bootstrap.environment_id))
         }
     };
     let mut target = ConnectRequest::pairing(host, credential)
         .identifying(local_client(ClientKind::Cli, env!("CARGO_PKG_VERSION")));
-    if let Some(server_id) = expected {
-        target = target.expecting(server_id);
+    if let Some(environment_id) = expected {
+        target = target.expecting(environment_id);
     }
     Ok(target)
 }

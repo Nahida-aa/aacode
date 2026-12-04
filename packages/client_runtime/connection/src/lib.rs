@@ -6,7 +6,7 @@
 //! 分工：
 //! - [`ConnectionTarget`]：怎么到达 server（主环境 / 存档直连 / relay / SSH），
 //!   不含凭据；由 [`resolve`] 解析成 `aacode_transport::Endpoint`；
-//! - [`ConnectionCatalog`]：本地保存的已知 server（展示字段），按 `server_id` 分键；
+//! - [`ConnectionCatalog`]：本地保存的已知 server（展示字段），按 `environment_id` 分键；
 //! - [`Credentials`]：认证凭据，和展示字段分开落盘（需求 R8）；
 //! - [`ConnectionProfiles`]：接入配置（直连 / SSH / relay），按 `ConnectionId` 分键；
 //! - [`ConnectionManager`]：全仓唯一的连接 supervisor（退避、重连、命令队列）；

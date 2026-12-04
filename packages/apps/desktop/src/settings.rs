@@ -286,14 +286,14 @@ impl App {
                 ));
                 Task::none()
             }
-            Message::ServerConnect(server_id) => {
+            Message::ServerConnect(environment_id) => {
                 // 目录里的 server 用保存的长效凭据连接（与启动时自动连接同一条路径）。
                 let Some(entry) = self
                     .connection
                     .catalog
                     .entries()
                     .into_iter()
-                    .find(|entry| entry.server_id == server_id)
+                    .find(|entry| entry.environment_id == environment_id)
                 else {
                     return Task::none();
                 };
@@ -327,7 +327,7 @@ impl App {
                         )
                     }
                     _ => {
-                        let Some(credential) = self.connection.credentials.token(&entry.server_id)
+                        let Some(credential) = self.connection.credentials.token(&entry.environment_id)
                         else {
                             let message = format!(
                                 "{} 没有保存的凭据：请用配对码重新连接一次",
@@ -340,15 +340,15 @@ impl App {
                     }
                 };
                 self.overlays.connect_menu = None;
-                self.connection.active = Some(request.expecting(entry.server_id.clone()));
+                self.connection.active = Some(request.expecting(entry.environment_id.clone()));
                 self.connection.connected_host = host.clone();
                 self.connection.status = format!("连接 {host}…");
                 self.active_panel_mut().clear_chat();
                 Task::none()
             }
-            Message::ServerRemove(server_id) => {
+            Message::ServerRemove(environment_id) => {
                 // 目录与凭据都要删：只删目录会留下一份没人用的凭据。
-                // 凭据按接入配置 id（Bearer / Ssh）或 server_id（主环境）落库。
+                // 凭据按接入配置 id（Bearer / Ssh）或 environment_id（主环境）落库。
                 let catalog = self.connection.catalog.clone();
                 let credentials = self.connection.credentials.clone();
                 let credential_key = self
@@ -356,18 +356,18 @@ impl App {
                     .catalog
                     .entries()
                     .into_iter()
-                    .find(|entry| entry.server_id == server_id)
+                    .find(|entry| entry.environment_id == environment_id)
                     .and_then(|entry| {
                         entry
                             .routes
                             .into_iter()
                             .find_map(|route| route.target.connection_id().map(str::to_owned))
                     })
-                    .unwrap_or_else(|| server_id.clone());
+                    .unwrap_or_else(|| environment_id.clone());
                 Task::perform(
                     async move {
                         credentials.remove(&credential_key).await?;
-                        catalog.remove(&server_id).await
+                        catalog.remove(&environment_id).await
                     },
                     Message::ServerRemoved,
                 )
@@ -427,7 +427,7 @@ impl App {
                     entry.version.clone()
                 };
                 settings_ui::ServerEntry {
-                    server_id: entry.server_id.clone(),
+                    environment_id: entry.environment_id.clone(),
                     label: entry.label.clone(),
                     host: entry.primary_host().to_owned(),
                     machine,

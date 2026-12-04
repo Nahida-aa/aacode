@@ -325,13 +325,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                     RemoteEvent::StateChanged(ConnectionState::Ready { descriptor, .. }) => {
                         eprintln!(
                             "连接成功：{} ({})",
-                            descriptor.environment.label, descriptor.environment.server_id
+                            descriptor.environment.label, descriptor.environment.environment_id
                         );
                         eprintln!("(/agents 列 agent，/sessions 列会话，/new 新建，/import 导入，/exit 退出)");
                         // 先水合本地缓存：订阅带上缓存游标，server 只补增量（追不上会回快照）。
                         // 重连时壳已经是 live，不必再读一遍。
                         if !state.shell().is_loaded() {
-                            match cache.load_shell(&descriptor.environment.server_id).await {
+                            match cache.load_shell(&descriptor.environment.environment_id).await {
                                 Ok(Some(snapshot)) => {
                                     state.restore_shell(snapshot);
                                     eprintln!(
@@ -343,13 +343,13 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                                 Ok(None) => {}
                                 Err(error) => eprintln!("warning: 读取缓存壳失败: {error}"),
                             }
-                            match cache.load_server_config(&descriptor.environment.server_id).await {
+                            match cache.load_server_config(&descriptor.environment.environment_id).await {
                                 Ok(Some(config)) => state.restore_server_config(config),
                                 Ok(None) => {}
                                 Err(error) => eprintln!("warning: 读取缓存配置失败: {error}"),
                             }
                         }
-                        environment_id = Some(descriptor.environment.server_id.clone());
+                        environment_id = Some(descriptor.environment.environment_id.clone());
                         // 连上先订阅壳：带本地游标，断线期间漏的增量由 server 重放。
                         send(state.shell_subscription().to_method())?;
                         // agent provider 列表是 server 配置，另一条流：首项是整份 Snapshot。

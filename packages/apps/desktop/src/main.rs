@@ -100,7 +100,7 @@ fn main() -> Result<(), iced_winit::Error> {
     // 编辑器字体目前没有随包资源，先注册 iced 默认字体作为 buffer_font；
     // SettingsSectionHeader 的 Label 会走这个抽象（Zed buffer_font）。
     aa_ui_iced::set_buffer_font(iced::Font::DEFAULT);
-    // 解析 --user-data-dir（Zed 同名参数）：所有状态（settings、server_id、
+    // 解析 --user-data-dir（Zed 同名参数）：所有状态（settings、environment_id、
     // 引导文件、连接目录）都放进这个隔离目录，由 server 子进程共用。
     let home = parse_user_data_dir(std::env::args().skip(1).collect());
     HOME_DIR.set(home).ok();

@@ -29,7 +29,7 @@ pub(crate) const USAGE: &str = "\
 用法: aacode-server up [选项]
 
 起一个本机 server（ACP agent 在本机跑，客户端通过 WebSocket 接入）。
-启动后打印 server_id、监听地址、认证策略与一次性配对码。
+启动后打印 environment_id、监听地址、认证策略与一次性配对码。
 
 选项:
   --port=<N>       监听端口，默认 19999（0 = 随机空闲端口）
@@ -138,7 +138,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         descriptor.environment.protocol_version,
         std::process::id()
     );
-    eprintln!("server_id: {}", descriptor.environment.server_id);
+    eprintln!("environment_id: {}", descriptor.environment.environment_id);
     eprintln!("监听: {local_addr}（认证策略: {}）", policy.label());
     eprintln!(
         "配对码: {}（一次性，10 分钟内有效；用掉或过期后自动更换）",
@@ -206,7 +206,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         local_addr.to_string()
     };
     write_local_bootstrap(
-        &descriptor.environment.server_id,
+        &descriptor.environment.environment_id,
         &bootstrap_host,
         &local_token,
         web_pairing_code.as_deref(),
@@ -362,7 +362,7 @@ fn write_server_runtime(
         "port": port,
         "version": descriptor.environment.version,
         "channel": descriptor.environment.channel,
-        "server_id": descriptor.environment.server_id,
+        "environment_id": descriptor.environment.environment_id,
     });
     let text = serde_json::to_string_pretty(&runtime)
         .map_err(|error| format!("序列化运行态失败: {error}"))?;

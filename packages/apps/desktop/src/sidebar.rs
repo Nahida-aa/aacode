@@ -23,7 +23,7 @@ use crate::thread_status::{self, ThreadStatus};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadShellView {
     /// 环境归属（对齐 t3code `EnvironmentThreadShell.environmentId`）。
-    /// aacode 单环境，值来自当前连接的 server_id；未连接时为空串。
+    /// aacode 单环境，值来自当前连接的 environment_id；未连接时为空串。
     pub environment_id: String,
     /// 完整线程元数据；新线程的 `session_id` 为 `None`（`is_draft_thread()`）。
     pub metadata: acp_types::ThreadShell,

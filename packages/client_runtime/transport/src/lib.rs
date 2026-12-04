@@ -360,23 +360,23 @@ fn page_is_secure() -> bool {
 /// 协议版本与（可选的）期望身份不匹配时明确报错，不猜。
 fn check_descriptor(
     descriptor: ServerDescriptor,
-    expected_server_id: Option<&str>,
+    expected_environment_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
     if !protocol_compatible(descriptor.environment.protocol_version) {
         return Err(ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server {} 的协议版本 {} 不在客户端支持区间 {}..={}",
-            descriptor.environment.server_id,
+            descriptor.environment.environment_id,
             descriptor.environment.protocol_version,
             SUPPORTED_PROTOCOL_MIN,
             PROTOCOL_VERSION
         ))));
     }
-    if let Some(expected) = expected_server_id
-        && expected != descriptor.environment.server_id
+    if let Some(expected) = expected_environment_id
+        && expected != descriptor.environment.environment_id
     {
         return Err(ConnectError::Incompatible(ConnectFailure::new(FailureReason::Unsupported, format!(
             "server 身份不匹配：期望 {expected}，地址上是 {}",
-            descriptor.environment.server_id
+            descriptor.environment.environment_id
         ))));
     }
     Ok(descriptor)
@@ -386,7 +386,7 @@ fn check_descriptor(
 #[cfg(feature = "native")]
 pub async fn fetch_descriptor(
     endpoint: &Endpoint,
-    expected_server_id: Option<&str>,
+    expected_environment_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
     let url = descriptor_url(&endpoint.host);
     let client = reqwest::Client::builder()
@@ -409,14 +409,14 @@ pub async fn fetch_descriptor(
             "server 不兼容: {url} 返回的不是 aacode-server 描述（{error}）"
         )))
     })?;
-    check_descriptor(descriptor, expected_server_id)
+    check_descriptor(descriptor, expected_environment_id)
 }
 
 /// 配对前读 server 描述（browser：gloo-net fetch，浏览器自己管超时）。
 #[cfg(feature = "browser")]
 pub async fn fetch_descriptor(
     endpoint: &Endpoint,
-    expected_server_id: Option<&str>,
+    expected_environment_id: Option<&str>,
 ) -> Result<ServerDescriptor, ConnectError> {
     let url = descriptor_url(&endpoint.host);
     let response = gloo_net::http::Request::get(&url)
@@ -434,7 +434,7 @@ pub async fn fetch_descriptor(
             "server 不兼容: {url} 返回的不是 aacode-server 描述（{error}）"
         )))
     })?;
-    check_descriptor(descriptor, expected_server_id)
+    check_descriptor(descriptor, expected_environment_id)
 }
 
 /// 握手：在已探测并校验过的 descriptor 上连 WS → 发 Auth → 等 AuthResult。
@@ -803,8 +803,8 @@ mod tests {
         let (_incoming_tx, incoming) = mpsc::channel(1);
         let connection = RemoteConnection {
             descriptor: ServerDescriptor {
-                environment: aacode_contracts::EnvironmentDescriptor {
-                    server_id: "test".to_owned(),
+                environment: aacode_contracts::ExecutionEnvironmentDescriptor {
+                    environment_id: "test".to_owned(),
                     label: "test".to_owned(),
                     platform: "linux".to_owned(),
                     machine: None,

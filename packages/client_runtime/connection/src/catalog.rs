@@ -74,7 +74,7 @@ impl<S: Storage> ConnectionCatalog<S> {
             let connected_at = Some(crate::clock::now_timestamp());
             let matched = entries
                 .iter_mut()
-                .find(|entry| entry.server_id == descriptor.environment.server_id);
+                .find(|entry| entry.environment_id == descriptor.environment.environment_id);
             match matched {
                 Some(entry) => {
                     entry.label = descriptor.environment.label.clone();
@@ -85,7 +85,7 @@ impl<S: Storage> ConnectionCatalog<S> {
                 }
                 None => {
                     let mut entry = Environment {
-                        server_id: descriptor.environment.server_id.clone(),
+                        environment_id: descriptor.environment.environment_id.clone(),
                         label: descriptor.environment.label.clone(),
                         machine: descriptor.environment.machine.clone(),
                         version: Some(descriptor.environment.version.clone()),
@@ -102,10 +102,10 @@ impl<S: Storage> ConnectionCatalog<S> {
     }
 
     /// 从目录里删掉某台环境（设置页 Environments 的移除按钮）。
-    pub async fn remove(&self, server_id: &str) -> Result<(), String> {
+    pub async fn remove(&self, environment_id: &str) -> Result<(), String> {
         let snapshot = {
             let mut entries = self.write_guard();
-            entries.retain(|entry| entry.server_id != server_id);
+            entries.retain(|entry| entry.environment_id != environment_id);
             entries.clone()
         };
         self.persist(&snapshot).await
@@ -163,10 +163,10 @@ mod tests {
     use crate::RouteKind;
     use crate::test_support::MemoryStorage;
 
-    fn descriptor(server_id: &str, label: &str) -> ServerDescriptor {
+    fn descriptor(environment_id: &str, label: &str) -> ServerDescriptor {
         ServerDescriptor {
-            environment: aacode_contracts::EnvironmentDescriptor {
-                server_id: server_id.into(),
+            environment: aacode_contracts::ExecutionEnvironmentDescriptor {
+                environment_id: environment_id.into(),
                 label: label.into(),
                 platform: "linux".into(),
                 machine: Some("desktop".into()),
@@ -194,7 +194,7 @@ mod tests {
 
         let entries = catalog.entries();
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].server_id, "a");
+        assert_eq!(entries[0].environment_id, "a");
         assert_eq!(entries[0].primary_host(), "10.0.0.1:19999");
         assert!(entries[0].last_connected_at.is_some());
 
@@ -288,6 +288,6 @@ mod tests {
 
         let entries = catalog.entries();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].server_id, "b");
+        assert_eq!(entries[0].environment_id, "b");
     }
 }

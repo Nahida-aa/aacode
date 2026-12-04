@@ -568,7 +568,7 @@ impl ServerSettings {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ServerConfig {
     /// 环境描述：server 跑在哪里。
-    pub environment: EnvironmentDescriptor,
+    pub environment: ExecutionEnvironmentDescriptor,
     /// 认证策略。
     pub auth: AuthPolicy,
     /// server 进程的工作目录。
@@ -1093,7 +1093,8 @@ impl ServerFrame {
 /// 请求/应答形状变了，抬到 v13。
 /// v14：server 配置对齐 t3code 的 `ServerConfig`——新增 `environment` / `auth` / `cwd` /
 /// `hostname`，`agents` 改名 `providers`；探测事件改名 `provider_statuses`。
-/// `ServerDescriptor` 拆出 `EnvironmentDescriptor`（wire 仍是平铺字段）。抬到 v14。
+/// `ServerDescriptor` 拆出 `ExecutionEnvironmentDescriptor`（wire 仍是平铺字段），
+/// 其身份字段 `server_id` 改名 `environment_id`。抬到 v14。
 pub const PROTOCOL_VERSION: u32 = 14;
 
 /// 客户端支持的最低协议版本（含）。
@@ -1219,8 +1220,8 @@ impl AuthPolicy {
 ///
 /// 不带认证策略：未认证的客户端也能拿到它，`auth` 单独一层。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct EnvironmentDescriptor {
-    pub server_id: String,
+pub struct ExecutionEnvironmentDescriptor {
+    pub environment_id: String,
     pub label: String,
     /// OS 类型（ linux / macos / windows ...）。
     pub platform: String,
@@ -1245,7 +1246,7 @@ pub struct EnvironmentDescriptor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerDescriptor {
     #[serde(flatten)]
-    pub environment: EnvironmentDescriptor,
+    pub environment: ExecutionEnvironmentDescriptor,
     /// 认证策略：客户端据此决定「要不要先配对」。
     pub auth: AuthPolicy,
 }
@@ -1253,7 +1254,7 @@ pub struct ServerDescriptor {
 /// 同机 server 的免配对码引导信息（server 写文件，GUI 读取）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LocalBootstrap {
-    pub server_id: String,
+    pub environment_id: String,
     /// 实际监听的本机地址（含端口），避免连错端口上的其它服务。
     pub host: String,
     pub token: String,
@@ -1369,7 +1370,7 @@ mod tests {
 
     fn descriptor_json() -> serde_json::Value {
         serde_json::json!({
-            "server_id": "s",
+            "environment_id": "s",
             "label": "l",
             "platform": "linux",
             "version": "2027.11.5",
@@ -1608,7 +1609,7 @@ mod tests {
     fn snapshot_without_settings_is_empty() {
         let config: super::ServerConfig = serde_json::from_value(serde_json::json!({
             "environment": {
-                "server_id": "s1",
+                "environment_id": "s1",
                 "label": "dev",
                 "platform": "linux",
                 "version": "2027.11.5",

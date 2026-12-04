@@ -13,7 +13,7 @@ use crate::target::{ConnectionTarget, RouteKind};
 /// 目录里的一台环境。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Environment {
-    pub server_id: String,
+    pub environment_id: String,
     pub label: String,
     /// 设备类型（t3code EnvironmentMachineKind），设置页用来画环境图标。
     #[serde(default)]

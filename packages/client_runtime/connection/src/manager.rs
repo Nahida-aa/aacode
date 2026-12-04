@@ -62,8 +62,8 @@ pub fn local_client(kind: ClientKind, version: impl Into<String>) -> ClientInfo 
 pub struct ConnectRequest {
     pub target: ConnectionTarget,
     pub credential: String,
-    /// 期望的 `server_id`：本机引导 / 目录重连时给出，首次配对时为 `None`。
-    pub expected_server_id: Option<String>,
+    /// 期望的 `environment_id`：本机引导 / 目录重连时给出，首次配对时为 `None`。
+    pub expected_environment_id: Option<String>,
     /// 自报身份（展示用）；server 不据此决定信任。
     pub client: ClientInfo,
     /// 首次配对要落库的接入配置；已有配置（存档直连）时为 `None`。
@@ -75,7 +75,7 @@ impl ConnectRequest {
         Self {
             target,
             credential: credential.into(),
-            expected_server_id: None,
+            expected_environment_id: None,
             client: ClientInfo::default(),
             profile_hint: None,
         }
@@ -92,21 +92,21 @@ impl ConnectRequest {
             label: host.clone(),
             kind: ProfileKind::Bearer {
                 host,
-                server_id: None,
+                environment_id: None,
             },
         };
         Self {
             target: ConnectionTarget::bearer(id.as_str()),
             credential: credential.into(),
-            expected_server_id: None,
+            expected_environment_id: None,
             client: ClientInfo::default(),
             profile_hint: Some(profile),
         }
     }
 
     /// 声明「地址上的服务必须是这个 server」：探测阶段就校验，不匹配不发明文凭据。
-    pub fn expecting(mut self, server_id: impl Into<String>) -> Self {
-        self.expected_server_id = Some(server_id.into());
+    pub fn expecting(mut self, environment_id: impl Into<String>) -> Self {
+        self.expected_environment_id = Some(environment_id.into());
         self
     }
 
@@ -132,7 +132,7 @@ pub trait Connector {
     fn probe(
         &self,
         endpoint: &Endpoint,
-        expected_server_id: Option<&str>,
+        expected_environment_id: Option<&str>,
     ) -> impl Future<Output = Result<ServerDescriptor, ConnectError>>;
 
     fn authenticate(
@@ -152,9 +152,9 @@ impl Connector for ClientConnector {
     async fn probe(
         &self,
         endpoint: &Endpoint,
-        expected_server_id: Option<&str>,
+        expected_environment_id: Option<&str>,
     ) -> Result<ServerDescriptor, ConnectError> {
-        aacode_transport::fetch_descriptor(endpoint, expected_server_id).await
+        aacode_transport::fetch_descriptor(endpoint, expected_environment_id).await
     }
 
     async fn authenticate(
@@ -376,7 +376,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
         let endpoint = crate::resolve(&self.request.target, &self.profiles)?;
         let descriptor = self
             .connector
-            .probe(&endpoint, self.request.expected_server_id.as_deref())
+            .probe(&endpoint, self.request.expected_environment_id.as_deref())
             .await?;
         self.transition(SupervisorConnectionPhase::Connecting, ConnectionState::Authenticating);
         let connection = self
@@ -393,7 +393,7 @@ impl<C: Connector, S: Storage> ConnectionManager<C, S> {
 
     /// 连接就绪后：记目录、记凭据，并检查凭据库是否需要更新。
     async fn persist_session(&mut self, connection: &RemoteConnection, endpoint: &Endpoint) {
-        // 目录按接入配置 id 分条（主环境没有 id，退回按 server_id 匹配）。
+        // 目录按接入配置 id 分条（主环境没有 id，退回按 environment_id 匹配）。
         let connection_id = match &self.request.target {
             ConnectionTarget::Primary { .. } => None,
             ConnectionTarget::Bearer { connection_id }
@@ -656,8 +656,8 @@ mod tests {
 
     fn descriptor() -> ServerDescriptor {
         ServerDescriptor {
-            environment: aacode_contracts::EnvironmentDescriptor {
-                server_id: "s1".into(),
+            environment: aacode_contracts::ExecutionEnvironmentDescriptor {
+                environment_id: "s1".into(),
                 label: "测试 server".into(),
                 platform: "linux".into(),
                 machine: None,
@@ -737,7 +737,7 @@ mod tests {
         assert_eq!(next_state(&mut events).await, Some(ConnectionState::Authenticating));
         match next_state(&mut events).await {
             Some(ConnectionState::Ready { descriptor, client_id }) => {
-                assert_eq!(descriptor.environment.server_id, "s1");
+                assert_eq!(descriptor.environment.environment_id, "s1");
                 assert_eq!(client_id, "client-1");
             }
             other => panic!("期望 Ready，实际 {other:?}"),
@@ -934,7 +934,7 @@ mod tests {
             profile.kind,
             ProfileKind::Bearer {
                 host: "127.0.0.1:19999".to_owned(),
-                server_id: None,
+                environment_id: None,
             }
         );
     }

@@ -18,7 +18,7 @@ pub enum ConnectionTarget {
     /// 今天唯一的来源是同机 `local_server.json`，但变体本身不假设本机。
     /// TODO(web)：同源托管且 server 能注入凭据时，网页端也可走这条，而不是带配对码直连。
     Primary { host: String },
-    /// 存档直连：地址（以及校验用的 `server_id`）按 `connection_id` 从
+    /// 存档直连：地址（以及校验用的 `environment_id`）按 `connection_id` 从
     /// [`crate::ConnectionProfiles`] 取，凭据按同一个 id 从 [`crate::Credentials`] 取。
     Bearer { connection_id: String },
     /// 云端中转（T3 Connect 式）：只有对端标识，端点与授权由 relay 换取。

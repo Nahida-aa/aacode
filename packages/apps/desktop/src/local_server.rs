@@ -2,7 +2,7 @@
 //!
 //! 只支持 ACP：不内置任何 agent 实现，也不猜用哪个 agent。
 //! 数据根目录由 home 决定（`--user-data-dir` / `$AACODE_HOME`，见 `crate::home`），
-//! 拉起子进程时通过 `AACODE_HOME` 传下去，两端共用同一份 settings / server_id / 引导文件。
+//! 拉起子进程时通过 `AACODE_HOME` 传下去，两端共用同一份 settings / environment_id / 引导文件。
 //! 同一个 home 只允许一个 server：由 server 侧的 flock 保证，这里只负责给出处置提示。
 
 use iced::widget::Widget;
@@ -192,7 +192,7 @@ async fn spawn(dev: bool) -> Result<StartedServer, String> {
     command.arg("up");
     // dev 用 0 端口：和同机稳定版 server 的 19999 不冲突。
     command.arg(if dev { "--port=0" } else { "--port=19999" });
-    // 子进程与桌面端共用 home：settings / server_id / 引导文件都在这里推导。
+    // 子进程与桌面端共用 home：settings / environment_id / 引导文件都在这里推导。
     command.env("AACODE_HOME", crate::home());
     // 标记「由桌面端拉起」：配合 --bind=127.0.0.1 时认证策略升级为本机专用
     // （DesktopManagedLocal，变量名见 server 的 auth/policy.rs）。
