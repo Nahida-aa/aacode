@@ -26,6 +26,10 @@ pub enum ThreadStatus {
     /// t3code 的用量限额；暂无数据源。
     #[allow(dead_code)]
     Limited,
+    /// 连接中（t3code topStatus 的 connection 态，优先于 run 状态）。
+    Connecting,
+    /// 已断开（t3code 的 disconnected/offline）。
+    Offline,
     #[default]
     Ready,
 }
@@ -33,6 +37,13 @@ pub enum ThreadStatus {
 /// 侧边栏显示状态：pending 请求优先于 run 状态（对齐 t3code
 /// `resolveSidebarThreadStatus`）。同 run 可同时 running + 等待用户（异步问题）。
 pub fn sidebar_status(meta: &acp_types::ThreadMeta) -> ThreadStatus {
+    // t3code 优先级：连接中 > pending 请求 > run 状态。
+    // aacode 的 Disconnected 包含「还没打开过」这一正常态（见 agent_info.rs:178），
+    // 不等于 t3code 的 offline，因此不折叠进 status；Connected/Disconnected
+    // 都不显示连接标记（与 t3code「已连无标记」一致）。
+    if meta.agent_connection == acp_types::AgentConnectionStatus::Connecting {
+        return ThreadStatus::Connecting;
+    }
     match meta.pending_request.as_ref().map(|request| request.kind.as_str()) {
         Some("approval") => ThreadStatus::Approval,
         Some("input") => ThreadStatus::Input,
@@ -51,6 +62,8 @@ impl From<ThreadStatus> for acp_types::ThreadStatus {
             ThreadStatus::Waiting => Self::Waiting,
             ThreadStatus::Failed => Self::Failed,
             ThreadStatus::Limited => Self::Limited,
+            // 连接态不是 run 状态，回落 Ready（仅用于展示侧转换，run 语义不丢失）。
+            ThreadStatus::Connecting | ThreadStatus::Offline => Self::Ready,
             ThreadStatus::Ready => Self::Ready,
         }
     }
@@ -84,6 +97,8 @@ impl ThreadStatus {
             Self::Waiting => "Waiting",
             Self::Failed => "Failed",
             Self::Limited => "Limited",
+            Self::Connecting => "Connecting",
+            Self::Offline => "Offline",
             Self::Ready => "",
         }
     }
@@ -99,6 +114,8 @@ impl ThreadStatus {
             Self::Waiting => "◌",
             Self::Failed => "!",
             Self::Limited => "!",
+            Self::Connecting => "◐",
+            Self::Offline => "○",
             Self::Ready => "",
         }
     }
@@ -114,6 +131,7 @@ impl ThreadStatus {
             Self::Preparing | Self::Working => status.info,
             Self::Waiting => colors.text_muted,
             Self::Failed => status.error,
+            Self::Connecting | Self::Offline => colors.text_muted,
             Self::Ready => colors.icon_muted,
         }
     }
@@ -122,7 +140,7 @@ impl ThreadStatus {
     pub fn shows_duration(self) -> bool {
         matches!(
             self,
-            Self::Preparing | Self::Working | Self::Waiting | Self::Ready
+            Self::Preparing | Self::Working | Self::Waiting
         )
     }
 }
@@ -214,6 +232,27 @@ pub fn format_duration_since(since: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_status_folds_into_top_status() {
+        // t3code：连接中/断开折叠进 top status 节点，已连不显示标记。
+        assert_eq!(ThreadStatus::Connecting.label(), "Connecting");
+        assert_eq!(ThreadStatus::Offline.label(), "Offline");
+        assert_eq!(ThreadStatus::Ready.label(), "");
+        assert_eq!(ThreadStatus::Connecting.glyph(), "◐");
+        assert_eq!(ThreadStatus::Offline.glyph(), "○");
+    }
+
+    #[test]
+    fn ready_does_not_show_working_duration() {
+        // t3code：只有 preparing/working/waiting 显示 WorkingDuration，
+        // ready 只显示相对时间。
+        assert!(!ThreadStatus::Ready.shows_duration());
+        assert!(ThreadStatus::Working.shows_duration());
+        assert!(ThreadStatus::Waiting.shows_duration());
+        assert!(ThreadStatus::Preparing.shows_duration());
+        assert!(!ThreadStatus::Connecting.shows_duration());
+    }
 
     #[test]
     fn status_labels_follow_t3code() {

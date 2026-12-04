@@ -350,34 +350,29 @@ pub fn view_with_groups<'a, Message: Clone + 'a>(
                 if !thread.metadata.is_draft_thread() {
                     let row_status = crate::thread_status::sidebar_status(&thread.metadata);
                     let status_color = row_status.color(theme);
+                    // t3code top 行右侧是「一个合并的 status 节点」：图标 + 文字
+                    // + 时长作为一个整体（glyph+label+duration），连接态也折叠进
+                    // 同一个节点（Connected 不显示任何标记，见 thread_status）。
+                    let mut status_node = row![].spacing(4).align_y(Alignment::Center);
                     if !row_status.glyph().is_empty() {
-                        top_row = top_row.push(
+                        status_node = status_node.push(
                             text(row_status.glyph()).size(11).color(status_color).boxed(),
                         );
                     }
                     if !row_status.label().is_empty() {
-                        top_row = top_row.push(
+                        status_node = status_node.push(
                             text(row_status.label()).size(11).color(status_color).boxed(),
                         );
                     }
                     if row_status.shows_duration() {
-                        top_row = top_row.push(
+                        status_node = status_node.push(
                             text(thread_status::format_duration_since(thread.since))
                                 .size(11)
                                 .color(colors.text_muted)
                                 .boxed(),
                         );
                     }
-                    // agent 连接状态：○ 未连 / ◐ 连接中 / ● 已连。
-                    let (connection_glyph, connection_color) = match thread.metadata.agent_connection
-                    {
-                        acp_types::AgentConnectionStatus::Connected => ("●", colors.text_accent),
-                        acp_types::AgentConnectionStatus::Connecting => ("◐", colors.text_muted),
-                        acp_types::AgentConnectionStatus::Disconnected => {
-                            ("○", colors.icon_placeholder)
-                        }
-                    };
-                    top_row = top_row.push(text(connection_glyph).size(8).color(connection_color).boxed());
+                    top_row = top_row.push(status_node.boxed());
                 }
                 let top: Element<'_, Message> = top_row.boxed();
 
