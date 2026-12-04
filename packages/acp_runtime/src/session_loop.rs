@@ -17,7 +17,7 @@ use acp_types::{
     ThreadEntry, config_options_from_v2,
 };
 
-use crate::connection::{
+use crate::agent_handle::{
     Input, PromptMode, Protocol, Session, SessionDriver, SessionEvents, SessionHandle,
     SessionUpdate,
 };

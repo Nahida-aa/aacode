@@ -7,8 +7,8 @@
 > [`../compare/new-thread-creation-t3-vs-zed.md`](../compare/new-thread-creation-t3-vs-zed.md)
 >
 > 核实订正（2026-12-02）：正文保留决策当时的背景描述。此后
-> `agent-connection-refactor` P3 已删除 `ThreadSlot` / `PendingThread` / `Live` 状态机
-> （[`agent-connection-refactor.md:55,324`](../plan/agent-connection-refactor.md)）；
+> `agent-handle-refactor` P3 已删除 `ThreadSlot` / `PendingThread` / `Live` 状态机
+> （[`agent-handle-refactor.md:55,324`](../plan/agent-handle-refactor.md)）；
 > 当前 `ThreadStore::create()` 只写 `ThreadMetadata`，会话在首次交互
 > （`handle()` → `open()`）时才打开。下文凡写 `ThreadSlot::Pending` 之处均为**当时事实**，
 > 受影响的实现约束与影响清单已按当前代码更新。
@@ -74,7 +74,7 @@ deferred session 方向只走了一半：副作用推迟到了首条消息，但
   同名不同物，移植的只能是 UI 生命周期规则，不是 session 生命周期规则；
 - 一个实现约束（**已被后续重构推翻**）：当时 `ThreadSlot::Pending` 同时服务于「导入后的
   惰性会话」（`thread_store.rs:153-193`，带 `resume_id`/`imported_key`），所以要保留该变体。
-  `agent-connection-refactor` P3 之后 `ThreadSlot` 整体删除，导入改为 `imported` 映射 +
+  `agent-handle-refactor` P3 之后 `ThreadSlot` 整体删除，导入改为 `imported` 映射 +
   元数据（`thread_store.rs:509` 起），本约束不再存在。
 
 ## 决策

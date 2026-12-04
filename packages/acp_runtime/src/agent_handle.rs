@@ -1,11 +1,17 @@
-//! agent 连接层：一个 agent 进程 + 一张会话表（对齐 Zed 的 `AgentConnectionStore`）。
+//! agent 句柄层：一个 agent 进程 + 一张会话表。
+//!
+//! 术语：一个「agent 句柄」（[`AgentHandle`]）代表一个活着的 agent 进程，
+//! 由 [`AgentHandleStore`] 按 agent id 持有；会话通过 [`SessionHandle`] 挂在句柄上。
+//! 这层在 Zed 叫 `AgentConnectionStore`（`crates/agent_ui/src/agent_connection_store.rs`），
+//! 我们叫句柄而不是连接：它是引用计数句柄（最后一个 `Arc` 释放即关闭），
+//! 而「连接」在 ACP 里已经是 `ConnectionTo` 那个传输对象。
 //!
 //! 拓扑提醒：Zed 是 client → agent（连接在 UI 进程里），我们是 client → server → agent
-//! （连接在 server 进程，多个客户端共享）。所以这里只做「连接 / 会话」的分离与路由，
+//! （连接在 server 进程，多个客户端共享）。所以这里只做「句柄 / 会话」的分离与路由，
 //! 不照搬 Zed 依赖 `Rc` 引用计数的线程生命周期；终止点只有三个：
 //! server 主动 `shutdown`、连接（进程）自己退出、条目被移除且最后一个会话结束。
 //!
-//! 能力快照只在连接上（`initialize_response`），会话句柄只持连接引用——
+//! 能力快照只在句柄上（`initialize_response`），会话句柄只持句柄引用——
 //! 「快照属于活着的进程，不属于会话」（Zed 同款）。
 
 use std::collections::{HashMap, VecDeque};
@@ -76,7 +82,7 @@ impl Input {
 
 /// 连接身份 + 启动配置。身份是 agent id（对齐 Zed），cwd 是会话参数，不进身份。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectionRequest {
+pub struct AgentHandleRequest {
     pub agent: String,
     pub spec: AcpAgentSpec,
 }
@@ -125,8 +131,8 @@ impl SessionUpdate {
     }
 }
 
-/// 连接表的条目（对齐 Zed 的 `AgentConnectionEntry`）。
-pub enum AgentConnectionEntry {
+/// 句柄表的条目（Zed 叫 `AgentConnectionEntry`）。
+pub enum AgentHandleEntry {
     Connecting,
     Connected(Arc<AgentHandle>),
     Error { reason: String },
@@ -134,32 +140,32 @@ pub enum AgentConnectionEntry {
 
 /// 建立连接的方式：生产是 spawn 子进程；测试注入进程内 `Channel`。
 pub type Connector =
-    Arc<dyn Fn(ConnectionRequest) -> BoxFuture<'static, Result<Arc<AgentHandle>, String>> + Send + Sync>;
+    Arc<dyn Fn(AgentHandleRequest) -> BoxFuture<'static, Result<Arc<AgentHandle>, String>> + Send + Sync>;
 
-/// 连接表：键 = agent id（对齐 Zed，不含 cwd、不含 env）。
-pub struct AgentConnectionStore {
-    entries: Mutex<HashMap<String, Arc<ConnectionSlot>>>,
+/// 句柄表：键 = agent id（对齐 Zed，不含 cwd、不含 env）。
+pub struct AgentHandleStore {
+    entries: Mutex<HashMap<String, Arc<HandleSlot>>>,
     connector: Connector,
 }
 
-struct ConnectionSlot {
+struct HandleSlot {
     /// 槽内加锁：发起者在持锁期间完成 spawn + initialize，排队者拿到的就是结果。
-    entry: AsyncMutex<AgentConnectionEntry>,
+    entry: AsyncMutex<AgentHandleEntry>,
 }
 
-impl Default for ConnectionSlot {
+impl Default for HandleSlot {
     fn default() -> Self {
-        Self { entry: AsyncMutex::new(AgentConnectionEntry::Connecting) }
+        Self { entry: AsyncMutex::new(AgentHandleEntry::Connecting) }
     }
 }
 
-impl Default for AgentConnectionStore {
+impl Default for AgentHandleStore {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl AgentConnectionStore {
+impl AgentHandleStore {
     pub fn new() -> Self {
         Self::with_connector(Arc::new(|request| Box::pin(AgentHandle::spawn(request))))
     }
@@ -169,40 +175,40 @@ impl AgentConnectionStore {
         Self { entries: Mutex::new(HashMap::new()), connector }
     }
 
-    /// 取一条能用的连接：已连且 spec 一致就复用，否则新建。
+    /// 取一个能用的 agent 句柄：已连且 spec 一致就复用，否则新建。
     ///
     /// spec 变了（env/args 在线被改）就换新连接，**旧连接不杀**——它还服务着已开的会话，
     /// 最后一个会话关闭后由引用消失回收（Zed 的 `restart_connection` 语义）。
-    pub async fn connection_for(
+    pub async fn handle_for(
         &self,
-        request: &ConnectionRequest,
+        request: &AgentHandleRequest,
     ) -> Result<Arc<AgentHandle>, String> {
         let slot = {
-            let mut entries = self.entries.lock().expect("连接表锁被污染");
+            let mut entries = self.entries.lock().expect("句柄表锁被污染");
             Arc::clone(
                 entries
                     .entry(request.agent.clone())
-                    .or_insert_with(|| Arc::new(ConnectionSlot::default())),
+                    .or_insert_with(|| Arc::new(HandleSlot::default())),
             )
         };
         let mut entry = slot.entry.lock().await;
-        if let AgentConnectionEntry::Connected(connected) = &*entry {
+        if let AgentHandleEntry::Connected(connected) = &*entry {
             if connected.spec() == &request.spec && !connected.is_closed() {
                 return Ok(Arc::clone(connected));
             }
         }
-        *entry = AgentConnectionEntry::Connecting;
+        *entry = AgentHandleEntry::Connecting;
         match (self.connector)(request.clone()).await {
             Ok(connected) => {
-                *entry = AgentConnectionEntry::Connected(Arc::clone(&connected));
+                *entry = AgentHandleEntry::Connected(Arc::clone(&connected));
                 Ok(connected)
             }
             Err(reason) => {
                 // 错误不占键（Zed 同款）：先置 Error 让观察者看到 Disconnected，
                 // 随后移除条目，下次请求重新走进 Connecting。
-                *entry = AgentConnectionEntry::Error { reason: reason.clone() };
+                *entry = AgentHandleEntry::Error { reason: reason.clone() };
                 drop(entry);
-                let mut entries = self.entries.lock().expect("连接表锁被污染");
+                let mut entries = self.entries.lock().expect("句柄表锁被污染");
                 if entries.get(&request.agent).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
                     entries.remove(&request.agent);
                 }
@@ -213,12 +219,12 @@ impl AgentConnectionStore {
 
     /// agent 是否已连上（省略中间态投影——连接状态由 ThreadStatus / 诊断表达）。
     pub fn is_connected(&self, agent: &str) -> bool {
-        let slot = { self.entries.lock().expect("连接表锁被污染").get(agent).cloned() };
+        let slot = { self.entries.lock().expect("句柄表锁被污染").get(agent).cloned() };
         let Some(slot) = slot else {
             return false;
         };
         match slot.entry.try_lock() {
-            Ok(entry) => matches!(&*entry, AgentConnectionEntry::Connected(connected) if !connected.is_closed()),
+            Ok(entry) => matches!(&*entry, AgentHandleEntry::Connected(connected) if !connected.is_closed()),
             _ => false,
         }
     }
@@ -226,11 +232,11 @@ impl AgentConnectionStore {
     /// 关掉表里所有连接（server 退出时调；不发 `session/close`，对齐 Zed）。
     pub async fn shutdown_all(&self) {
         let slots: Vec<_> = {
-            self.entries.lock().expect("连接表锁被污染").values().cloned().collect()
+            self.entries.lock().expect("句柄表锁被污染").values().cloned().collect()
         };
         for slot in slots {
             let entry = slot.entry.lock().await;
-            if let AgentConnectionEntry::Connected(connected) = &*entry {
+            if let AgentHandleEntry::Connected(connected) = &*entry {
                 connected.shutdown();
             }
         }
@@ -240,7 +246,7 @@ impl AgentConnectionStore {
 /// ACP v1 协议句柄：包住 v1 的 `ConnectionTo<Agent>`。
 ///
 /// 只放协议无关的操作（断开判定、等断开、关会话）；v1 独有的会话 API
-/// 通过 [`ConnectionHandle::v1`] 取回原始连接后使用。
+/// 通过 [`AcpHandle::v1`] 取回原始连接后使用。
 #[derive(Clone)]
 pub struct AcpV1Handle(V1Connection<Agent>);
 
@@ -290,12 +296,12 @@ impl AcpV2Handle {
 /// 所以这里用枚举分派而不是 trait 抹平：公共操作收在句柄上，协议独有 API
 /// 通过 [`Self::v1`] / [`Self::v2`] 取回原始连接。
 #[derive(Clone)]
-pub enum ConnectionHandle {
+pub enum AcpHandle {
     V1(AcpV1Handle),
     V2(AcpV2Handle),
 }
 
-impl ConnectionHandle {
+impl AcpHandle {
     /// 连接是否已经不可用（进程退出 / transport 断开）。
     pub fn is_closed(&self) -> bool {
         match self {
@@ -342,11 +348,11 @@ impl ConnectionHandle {
 /// 句柄是引用计数的：`Arc` 的最后一份引用消失时连接随之关闭，所以会话
 /// 持有它（[`SessionHandle::agent`]）就等于保证 agent 进程不被回收。
 pub struct AgentHandle {
-    request: ConnectionRequest,
+    request: AgentHandleRequest,
     protocol: Protocol,
     /// 能力的唯一来源（会话句柄只转发到这里）。
     initialize_response: AcpInitializeResponse,
-    connection: ConnectionHandle,
+    connection: AcpHandle,
     /// agent session id → 会话槽。
     sessions: Mutex<HashMap<String, SessionSlot>>,
     /// 响应前暂存：handler 与本结构共用（不反向引用，无环）。
@@ -682,7 +688,7 @@ impl AgentHandle {
     }
 
     /// 连一个外部 agent 进程：先 v2，agent 只支持 v1 时重开进程走 v1。
-    pub async fn spawn(request: ConnectionRequest) -> Result<Arc<Self>, String> {
+    pub async fn spawn(request: AgentHandleRequest) -> Result<Arc<Self>, String> {
         let spec = request.spec.clone();
         Self::connect(request, move || {
             SpawnedAgent::spawn(&spec).map_err(|error| error.to_string())
@@ -692,7 +698,7 @@ impl AgentHandle {
 
     /// 用给定的 transport 工厂建连接（测试注入进程内 `Channel` 走这里）。
     pub async fn connect<T, F>(
-        request: ConnectionRequest,
+        request: AgentHandleRequest,
         mut transport: F,
     ) -> Result<Arc<Self>, String>
     where
@@ -710,20 +716,20 @@ impl AgentHandle {
         Self::connect_v1(request, transport()?).await
     }
 
-    async fn connect_v2<T>(request: ConnectionRequest, transport: T) -> Result<Arc<Self>, String>
+    async fn connect_v2<T>(request: AgentHandleRequest, transport: T) -> Result<Arc<Self>, String>
     where
         T: ConnectTo<Client> + 'static,
     {
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Self>, String>>();
         let (shutdown_tx, mut shutdown_rx) = watch::channel(());
-        let cell: ConnectionCell = Arc::new(Mutex::new(None));
+        let cell: HandleCell = Arc::new(Mutex::new(None));
         let pending = Arc::new(Mutex::new(PendingSessionUpdates::default()));
 
         let cell_notification = Arc::clone(&cell);
         let pending_notification = Arc::clone(&pending);
         let cell_permission = Arc::clone(&cell);
         let cell_elicitation = Arc::clone(&cell);
-        let cell_connection = Arc::clone(&cell);
+        let cell_handle = Arc::clone(&cell);
         let pending_connection = Arc::clone(&pending);
         let task = tokio::spawn(async move {
             Client
@@ -823,12 +829,12 @@ impl AgentHandle {
                         request,
                         protocol: Protocol::V2,
                         initialize_response: AcpInitializeResponse::V2(init),
-                        connection: ConnectionHandle::V2(AcpV2Handle(connection.clone())),
+                        connection: AcpHandle::V2(AcpV2Handle(connection.clone())),
                         sessions: Mutex::new(HashMap::new()),
                         pending: pending_connection,
                         shutdown: shutdown_tx,
                     });
-                    *cell_connection.lock().expect("连接槽锁被污染") =
+                    *cell_handle.lock().expect("句柄槽锁被污染") =
                         Some(Arc::downgrade(&agent));
                     // 交出唯一的外部强引用：连接闭包自己不留，最后引用消失即回收进程。
                     let _ = ready_tx.send(Ok(agent));
@@ -853,20 +859,20 @@ impl AgentHandle {
         }
     }
 
-    pub(crate) async fn connect_v1<T>(request: ConnectionRequest, transport: T) -> Result<Arc<Self>, String>
+    pub(crate) async fn connect_v1<T>(request: AgentHandleRequest, transport: T) -> Result<Arc<Self>, String>
     where
         T: ConnectTo<Client> + 'static,
     {
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Self>, String>>();
         let (shutdown_tx, mut shutdown_rx) = watch::channel(());
-        let cell: ConnectionCell = Arc::new(Mutex::new(None));
+        let cell: HandleCell = Arc::new(Mutex::new(None));
         let pending = Arc::new(Mutex::new(PendingSessionUpdates::default()));
 
         let cell_notification = Arc::clone(&cell);
         let pending_notification = Arc::clone(&pending);
         let cell_permission = Arc::clone(&cell);
         let cell_elicitation = Arc::clone(&cell);
-        let cell_connection = Arc::clone(&cell);
+        let cell_handle = Arc::clone(&cell);
         let pending_connection = Arc::clone(&pending);
         let task = tokio::spawn(async move {
             Client
@@ -959,12 +965,12 @@ impl AgentHandle {
                         request,
                         protocol: Protocol::V1,
                         initialize_response: AcpInitializeResponse::V1(init),
-                        connection: ConnectionHandle::V1(AcpV1Handle(connection.clone())),
+                        connection: AcpHandle::V1(AcpV1Handle(connection.clone())),
                         sessions: Mutex::new(HashMap::new()),
                         pending: pending_connection,
                         shutdown: shutdown_tx,
                     });
-                    *cell_connection.lock().expect("连接槽锁被污染") =
+                    *cell_handle.lock().expect("句柄槽锁被污染") =
                         Some(Arc::downgrade(&agent));
                     let _ = ready_tx.send(Ok(agent));
                     tokio::select! {
@@ -989,9 +995,9 @@ impl AgentHandle {
 }
 
 /// handler 侧回看连接对象（不持有强引用，否则进程永远不会回收）。
-type ConnectionCell = Arc<Mutex<Option<Weak<AgentHandle>>>>;
+type HandleCell = Arc<Mutex<Option<Weak<AgentHandle>>>>;
 
-fn agent_from(cell: &ConnectionCell) -> Option<Arc<AgentHandle>> {
+fn agent_from(cell: &HandleCell) -> Option<Arc<AgentHandle>> {
     cell.lock().ok()?.as_ref()?.upgrade()
 }
 

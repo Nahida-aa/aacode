@@ -11,7 +11,7 @@
 
 | | aacode | t3code | Zed |
 |---|---|---|---|
-| 连接状态存在哪 | server 内存：`AgentConnectionStore`（按 agent）+ `ThreadStore`（每线程会话句柄） | server 内存：`ProviderSessionManager` session 池 | 客户端进程内：`AgentConnectionStore`（按 Agent 缓存 `AgentConnection`） |
+| 连接状态存在哪 | server 内存：`AgentHandleStore`（按 agent）+ `ThreadStore`（每线程会话句柄） | server 内存：`ProviderSessionManager` session 池 | 客户端进程内：`AgentConnectionStore`（按 Agent 缓存 `AgentConnection`） |
 | 连接粒度 | **每个 agent 一个进程**，进程内每线程一条 session | **一个 session 池**，session 可挂多条线程 | **每个 Agent 一个子进程**，进程内多条 session（每线程一条） |
 | 是否有显式连接状态 | 有：`AgentConnectionStatus` 三态（**agent 级，客户端可见**） | 没有单一字段；`activeProviderThreadId` 是历史指针 | 有：`AgentConnectionStatus::{Disconnected, Connecting, Connected}`（**per agent，UI 可见**） |
 | 客户端能否看到「线程是否已连 agent」 | 能：`ThreadMetadata.agent_connection`（agent 级三态）+ `agent_session_id` | 不能（只有历史指针 `activeProviderThreadId`） | 线程级不能；**agent 级能**（连接中 / 已连 / 断开） |
@@ -122,12 +122,12 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
   由 `ForegroundActivity` 映射（`:4509-4517`），是「模型活动」不是「连接状态」；
   侧边栏的 `AgentThreadStatus` 同样只有活动维度（`crates/sidebar/src/sidebar.rs:5983` 等）。
 
-## 三、我们的模型（P3 起：连接池 + 每线程一条会话）
+## 三、我们的模型（P3 起：agent 句柄池 + 每线程一条会话）
 
 ### 服务端状态机
 
-- 连接池 `AgentConnectionStore`（`packages/acp_runtime/src/connection.rs`）：键 = **agent id**，
-  条目 `AgentConnectionEntry::{ Connecting, Connected(Arc<AgentHandle>), Error{reason} }`；
+- agent 句柄池 `AgentHandleStore`（`packages/acp_runtime/src/agent_handle.rs`）：键 = **agent id**，
+  条目 `AgentHandleEntry::{ Connecting, Connected(Arc<AgentHandle>), Error{reason} }`；
   `Error` 与「进程已退出」都映射成 `Disconnected`（与 Zed 同款三态）。
 - `AgentHandle`：一个 agent 进程 + 一张会话表；能力快照只在它身上
   （`initialize_response`），会话句柄只持连接引用。
@@ -140,7 +140,7 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
 
 - `ThreadNew` / 导入只登记元数据（`create` / `import`），不 spawn agent。
 - `subscribe_thread` 末尾 `handle(thread_id)`；prompt / config / cancel / permission 同样先 `handle()`。
-- `handle()`：已有会话直接返回；否则在该线程的打开锁内 `connection_for(agent)`
+- `handle()`：已有会话直接返回；否则在该线程的打开锁内 `handle_for(agent)`
   （同一 agent 复用连接；spec 变了换新连接、旧连接不杀）→ `open_session(new | resume | fork)`：
   - `agent_session_id` 有值 → v2 `session/resume`（`replayFrom: start`）/ v1 `session/load`；
   - 无值 → `session/new`；
@@ -153,7 +153,7 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
 - agent 进程退出 / 崩溃：连接断开 → 会话循环退出（`AgentHandle::wait_closed`）→ 发
   `ThreadEnded` → 丢实体 → 状态回 `Disconnected`；线程与 `agent_session_id` 保留，下次打开重连。
 - 用户关线程（`ThreadClose`）：`close_session`（agent 声明 `session/close` 时）+ 删 `meta` +
-  `ThreadRemoved`；进程留在连接池里，别的线程继续用。
+  `ThreadRemoved`；进程留在句柄池里，别的线程继续用。
 - **没有 idle 回收**：连接活到 server 退出 / 进程退出 / 条目被新连接替换且旧会话全部结束。
   最后一条是**本地回收策略**（Zed 零会话也不回收，见 §五.4）。
 
@@ -206,7 +206,7 @@ enum AgentConnectionStatus { Disconnected, Connecting, Connected }
 
 aacode（相对仓库根）：
 
-- `packages/acp_runtime/src/connection.rs`：`AgentConnectionStore::connection_for`（连接复用 /
+- `packages/acp_runtime/src/agent_handle.rs`：`AgentHandleStore::handle_for`（连接复用 /
   spec 变化换连接）、`AgentHandle::open_session`、`close_session`、`wait_closed`、
   `elicitation_client_v1/v2`（按 scope 路由）
 - `packages/acp_runtime/src/session_loop.rs`：每会话 task，`run_session` 的退出条件

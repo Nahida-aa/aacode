@@ -119,7 +119,7 @@ ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cw
 - `acp_types`（`packages/acp_types`）：`entries` / `config_options` / `compat`、permission 与
   elicitation 的提示结构、`agent_info` 的 DTO、`DiscoveredSession`。只依赖
   `agent-client-protocol-schema`（wire 类型，不经过 SDK）、`serde`、`indexmap`。
-- `acp_runtime`（`packages/acp_runtime`）：`connection`（`AgentConnectionStore`：连接 / 会话分离、
+- `acp_runtime`（`packages/acp_runtime`）：`agent_handle`（`AgentHandleStore`：agent 句柄 / 会话分离、
   响应前暂存与会话路由）、`spawn`、`session`、`session_v1`、`session_loop`、
   `probe_capabilities`、`list_agent_sessions`、权限 / elicitation 交互通道；
   `AcpAgentSpec::from_descriptor` 取代 `AgentDescriptor::spec()`。

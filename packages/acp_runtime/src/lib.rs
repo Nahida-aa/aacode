@@ -3,9 +3,9 @@
 //! 领域类型（DTO、thread 投影、提示结构）在 `acp_types`；这一层只放需要
 //! 子进程与 tokio runtime 的部分，协议层不依赖它。
 
-pub mod connection;
+pub mod agent_handle;
 #[cfg(test)]
-mod connection_wire_tests;
+mod agent_handle_wire_tests;
 pub mod discovery;
 pub mod elicitation;
 pub mod model;
@@ -17,10 +17,10 @@ pub mod session_v1;
 pub mod set_title;
 pub mod spawn;
 
-pub use connection::{
-    AcpV1Handle, AcpV2Handle, AgentConnectionEntry, AgentConnectionStore, AgentHandle,
-    ConnectionHandle, ConnectionRequest, Input as SessionInput, PromptMode, Protocol, Session,
-    SessionHandle, SessionRequest, SessionUpdate,
+pub use agent_handle::{
+    AcpHandle, AcpV1Handle, AcpV2Handle, AgentHandle, AgentHandleEntry, AgentHandleRequest,
+    AgentHandleStore, Input as SessionInput, PromptMode, Protocol, Session, SessionHandle,
+    SessionRequest, SessionUpdate,
 };
 pub use discovery::list_agent_sessions;
 pub use elicitation::{ElicitationChannels, ElicitationClient, elicitation_channels};

@@ -10,7 +10,7 @@
 - aacode：本仓库（已完成 deferred session，见 `../decisions/0005-t3-style-provider-refactor.md:162,196`）
 
 > 订正（2026-12-02）：aacode 的 `ThreadSlot` / `PendingThread` / `Live` 状态机已在
-> agent-connection-refactor P3 删除（`agent-connection-refactor.md:55,324`）。现在
+> agent-handle-refactor P3 删除（`agent-handle-refactor.md:55,324`）。现在
 > `ThreadStore::create()` 只写 `ThreadMetadata`，是否 spawn 由首次交互（`handle()` →
 > `open()`）决定。文中 §三、§四、§五里以 `ThreadSlot` 描述 aacode 现状的句子已按当前代码更新；
 > 其余小节只描述 T3 / Zed 事实，不受影响。
@@ -104,7 +104,7 @@ auth 查询不允许阻塞 `session/new`，进一步证明 `session/new` 是建 
 - `ThreadStore::create()` 只写 `ThreadMetadata`（`packages/apps/server/src/thread_store.rs:388-411`），
   **不 spawn agent、不建 ACP session**；`ThreadNew` 收到的 model 也先记进 `models` 表。
 - 真正连 agent 发生在首次交互：`SubscribeThread` → `handle()`（`thread_store.rs:544-566`，
-  每线程一把打开锁）→ `open()`（`:568` 起）从连接池取该 agent 的连接、建 session；
+  每线程一把打开锁）→ `open()`（`:568` 起）从 agent 句柄池取该 agent 的句柄、建 session；
   句柄是 `ThreadSession` / `ThreadHandle`。没打开过的线程只有元数据。
 - 也就是说：aacode 的 deferred 是「元数据先登记、会话懒打开」，没有 Pending → Live 状态机。
 

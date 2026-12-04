@@ -6,9 +6,9 @@
 //! 进程重启后线程列表仍在，首次交互再连 agent——所以这里只记「线程是什么」：
 //! id、agent、agent 侧 session id、cwd、标题、时间与归档标记。
 //!
-//! 连接与会话是分开的（见 `docs/plan/agent-connection-refactor.md`）：同一 agent 的
-//! 所有线程共用一个进程（`AgentConnectionStore`，键 = agent id），每条线程只持自己的
-//! `SessionHandle`。所以 `agent_connection` 说的是「这个 agent 的进程活着」。
+//! 句柄与会话是分开的（见 `docs/plan/agent-handle-refactor.md`）：同一 agent 的
+//! 所有线程共用一个 agent 句柄（`AgentHandleStore`，键 = agent id），每条线程只持
+//! 自己的 `SessionHandle`。所以「已连上」说的是「这个 agent 的进程活着」。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -31,7 +31,7 @@ pub(crate) fn title_seed_from_prompt(prompt: &str) -> Option<String> {
 }
 
 use acp_runtime::{
-    AgentConnectionStore, ConnectionRequest, Session, SessionCallbacks, SessionHandle,
+    AgentHandleStore, AgentHandleRequest, Session, SessionCallbacks, SessionHandle,
     SessionInput, SessionRequest, elicitation_channels, permission_channels,
 };
 use acp_types::{
@@ -126,8 +126,8 @@ pub struct ThreadStore {
     agents: Arc<AgentRegistry>,
     /// 元数据落盘路径；`None` = 不落盘。
     path: Option<PathBuf>,
-    /// 连接池：键 = agent id（对齐 Zed），同一 agent 的线程共用一个进程。
-    connections: Arc<AgentConnectionStore>,
+    /// agent 句柄池：键 = agent id（对齐 Zed），同一 agent 的线程共用一个进程。
+    handles: Arc<AgentHandleStore>,
     /// 已打开的会话（thread id → 会话）。没打开的线程只有元数据。
     sessions: AsyncMutex<HashMap<String, ThreadSession>>,
     /// 每个线程一把「打开会话」锁：并发首次交互只会开一个会话。
@@ -224,7 +224,7 @@ impl ThreadStore {
             log,
             agents,
             path: Some(path),
-            connections: Arc::new(AgentConnectionStore::new()),
+            handles: Arc::new(AgentHandleStore::new()),
             sessions: AsyncMutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
             threads: Mutex::new(HashMap::new()),
@@ -764,8 +764,8 @@ impl ThreadStore {
         self.set_activity_run_status(id, Some(ActivityRunStatus::Preparing));
 
         let connected = match self
-            .connections
-            .connection_for(&ConnectionRequest { agent: agent.clone(), spec })
+            .handles
+            .handle_for(&AgentHandleRequest { agent: agent.clone(), spec })
             .await
         {
             Ok(connected) => connected,
@@ -1129,8 +1129,8 @@ mod tests {
     }
 
     /// 每次建连接都开一个进程内 fake agent，并记下建了几次。
-    fn fake_connections(opened: Arc<AtomicUsize>) -> AgentConnectionStore {
-        AgentConnectionStore::with_connector(Arc::new(move |request| {
+    fn fake_connections(opened: Arc<AtomicUsize>) -> AgentHandleStore {
+        AgentHandleStore::with_connector(Arc::new(move |request| {
             let opened = Arc::clone(&opened);
             Box::pin(async move {
                 opened.fetch_add(1, Ordering::SeqCst);
@@ -1145,13 +1145,13 @@ mod tests {
         }))
     }
 
-    fn test_store(connections: AgentConnectionStore) -> Arc<ThreadStore> {
+    fn test_store(handles: AgentHandleStore) -> Arc<ThreadStore> {
         Arc::new(ThreadStore {
             hub: Arc::new(Hub::new()),
             log: Arc::new(EventLog::new()),
             agents: Arc::new(AgentRegistry::for_tests("fake", "/bin/sh")),
             path: None,
-            connections: Arc::new(connections),
+            handles: Arc::new(handles),
             sessions: AsyncMutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
             threads: Mutex::new(HashMap::new()),
@@ -1211,7 +1211,7 @@ mod tests {
     /// 导入按 `agent/session_id` 去重，第二次返回同一条线程。
     #[tokio::test]
     async fn importing_the_same_agent_session_twice_is_a_no_op() {
-        let store = test_store(AgentConnectionStore::new());
+        let store = test_store(AgentHandleStore::new());
         let first = store
             .import("fake", "abc".to_owned(), PathBuf::from("/tmp/w"), None, None, "p1")
             .await;
@@ -1229,7 +1229,7 @@ mod tests {
     /// 新客户端订阅线程时重放缓存的 config options（否则要等 agent 再推一版）。
     #[tokio::test]
     async fn replay_config_options_sends_the_cached_options() {
-        let store = test_store(AgentConnectionStore::new());
+        let store = test_store(AgentHandleStore::new());
         let id = store
             .create("fake", "p1", PathBuf::from("/tmp/cwd"), None, None)
             .await
@@ -1280,7 +1280,7 @@ mod tests {
     /// 建线程时的初值与后续切换都写同一处。
     #[tokio::test]
     async fn model_selection_lives_on_the_thread_shell() {
-        let store = test_store(AgentConnectionStore::new());
+        let store = test_store(AgentHandleStore::new());
         let id = store
             .create(
                 "fake",

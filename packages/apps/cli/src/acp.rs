@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use acp_runtime::{
-    AcpAgentSpec, AgentConnectionStore, ConnectionRequest, SessionCallbacks, SessionInput,
+    AcpAgentSpec, AgentHandleStore, AgentHandleRequest, SessionCallbacks, SessionInput,
     SessionRequest, elicitation_channels, permission_channels,
 };
 use acp_types::{ConfigOptionKind,
@@ -32,17 +32,17 @@ pub async fn run_session(spec: &AcpAgentSpec, session_name: Option<&str>) -> Res
     eprintln!("连接 ACP agent: {} {:?}", spec.command, spec.args);
     eprintln!("输入消息开始对话；/exit 退出；Ctrl-C 取消当前回合。");
 
-    // 连接身份 = agent（CLI 里就是启动命令）；cwd 是会话参数。
-    let store = AgentConnectionStore::new();
-    let request = ConnectionRequest { agent: spec.command.clone(), spec: spec.clone() };
-    let connected = store.connection_for(&request).await?;
-    eprintln!("已连接（ACP {}）", connected.protocol().label());
+    // 句柄身份 = agent（CLI 里就是启动命令）；cwd 是会话参数。
+    let store = AgentHandleStore::new();
+    let request = AgentHandleRequest { agent: spec.command.clone(), spec: spec.clone() };
+    let handle = store.handle_for(&request).await?;
+    eprintln!("已连接（ACP {}）", handle.protocol().label());
 
     let (permissions, permission_client) = permission_channels();
     let mut permission_channels = permissions;
     let (elicitation, elicitation_client) = elicitation_channels();
     let mut elicitation = elicitation;
-    let session = connected
+    let session = handle
         .open_session(SessionRequest {
             cwd: effective_cwd.to_path_buf(),
             resume: resume_id,
