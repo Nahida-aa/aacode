@@ -103,6 +103,8 @@ pub struct App {
     /// 环境缓存（壳 / 配置）：Ready 后先水合上屏，之后按流写回。
     cache: StorageCacheStore<Store>,
     selected: Option<String>,
+    /// 当前线程的同步阶段文案（窄屏版状态行；不做 400/400 防闪烁）。
+    selected_sync: Option<&'static str>,
     /// 每个会话的行：本地投影（协议条目是快照，见 [`crate::thread`]）。
     lines: HashMap<String, Vec<Line>>,
     draft: String,
@@ -164,6 +166,7 @@ impl App {
             environment_id: None,
             cache: StorageCacheStore::new(Store::default()),
             selected: None,
+            selected_sync: None,
             lines: HashMap::new(),
             draft: String::new(),
             error: None,
@@ -220,6 +223,7 @@ impl App {
             }
             Message::SelectThread(thread_id) => {
                 self.selected = Some(thread_id.clone());
+                self.selected_sync = Some("Loading messages…");
                 // 条目只从线程流来：切换会话 = 换订阅，游标带这个线程上次追平的位置。
                 self.resubscribe_thread(&thread_id)
             }
@@ -480,11 +484,15 @@ impl App {
             Outcome::ShellThreadRemoved(thread_id) => {
                 self.lines.remove(&thread_id);
                 if self.selected.as_deref() == Some(thread_id.as_str()) {
-                    self.selected = None;
+                    // 保留 selected 让状态行能显示删除提示；用户按返回再离开。
+                    self.selected_sync = Some("This thread was deleted");
                 }
                 Task::none()
             }
             Outcome::ThreadSnapshot { thread_id, snapshot } => {
+                if self.selected.as_deref() == Some(thread_id.as_str()) {
+                    self.selected_sync = None;
+                }
                 // 快照是权威内容：先清空再按序重放，避免重连后重复堆叠。
                 let lines = self.lines.entry(thread_id).or_default();
                 lines.clear();
@@ -658,7 +666,7 @@ impl App {
                 button(text(format!(
                     "{} · {} · {}",
                     title,
-                    session.agent,
+                    session.agent_id,
                     connection_label(session.agent_connection)
                 )))
                 .on_press(Message::SelectThread(session.thread_id.clone()))
@@ -686,6 +694,7 @@ impl App {
             row![
                 button("← 会话列表").on_press(Message::Back),
                 text(title).size(16),
+                text(self.selected_sync.unwrap_or("")).size(11),
             ]
             .spacing(8),
             scrollable(messages).height(Length::Fill),
