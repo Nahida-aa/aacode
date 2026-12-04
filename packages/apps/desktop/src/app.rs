@@ -989,7 +989,7 @@ mod tests {
 
     /// 测试用 server 配置流项：订阅起点（整份配置）。
     fn server_config_snapshot(
-        agents: Vec<acp_types::AgentDescriptor>,
+        agents: Vec<acp_types::AgentProvider>,
     ) -> crate::server_client::Event {
         crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
             request_id: 4,
@@ -1006,7 +1006,7 @@ mod tests {
 
     /// 测试用 server 配置流项：探测结果（只换 agent provider 列表）。
     fn provider_statuses(
-        agents: Vec<acp_types::AgentDescriptor>,
+        agents: Vec<acp_types::AgentProvider>,
     ) -> crate::server_client::Event {
         crate::server_client::Event::Frame(aacode_contracts::ServerFrame::Stream {
             request_id: 4,
@@ -1020,7 +1020,7 @@ mod tests {
     fn connected_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<aacode_contracts::ClientMethod>)
     {
         use aacode_contracts::ServerDescriptor;
-        use acp_types::AgentDescriptor;
+        use acp_types::AgentProvider;
 
         let (mut app, _) = App::boot();
         let (outgoing, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1042,7 +1042,7 @@ mod tests {
                 outgoing,
             },
         )));
-        let agent = AgentDescriptor::custom("fake", "aacode-fake-agent", vec![]);
+        let agent = AgentProvider::custom("fake", "aacode-fake-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
             shell_snapshot(Vec::new(), Vec::new()),
         )));
@@ -1532,14 +1532,14 @@ mod tests {
     /// agent 列表来自 server 配置流：Snapshot 建立基准，探测结果整份覆盖。
     #[test]
     fn server_config_stream_replaces_agents_wholesale() {
-        use acp_types::AgentDescriptor;
+        use acp_types::AgentProvider;
 
         let (mut app, _) = connected_app();
         assert_eq!(app.sessions.agents.len(), 1);
         assert_eq!(app.sessions.selected_agent.as_deref(), Some("fake"));
 
         // 探测结果整份替换：成员变了，选择跟着回退。
-        let other = AgentDescriptor::custom("other", "aacode-other-agent", vec![]);
+        let other = AgentProvider::custom("other", "aacode-other-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
             provider_statuses(vec![other]),
         )));
@@ -1548,7 +1548,7 @@ mod tests {
         assert_eq!(app.sessions.selected_agent.as_deref(), Some("other"));
 
         // 内容一样：投影判为无变化，界面不被无谓刷新。
-        let same = AgentDescriptor::custom("other", "aacode-other-agent", vec![]);
+        let same = AgentProvider::custom("other", "aacode-other-agent", vec![]);
         let _ = app.update(Message::Connection(connection::Message::Event(
             provider_statuses(vec![same]),
         )));

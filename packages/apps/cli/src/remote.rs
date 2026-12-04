@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::BufRead;
 
 use acp_types::{
-    AgentDescriptor, ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValueChoice,
+    AgentProvider, ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValueChoice,
     DiscoveredAgentSession, ElicitationDecision, ImportSelection, PermissionDecision, ThreadEntry,
 };
 use aacode_client_state::{ClientState, EnvironmentCacheStore, Outcome, StorageCacheStore, Subscription};
@@ -797,7 +797,7 @@ fn render_entry(entry: ThreadEntry) -> String {
 }
 
 /// 没指定 agent 时用第一个；agent 列表还没到就明确报错，不猜。
-fn pick_agent(agents: &[AgentDescriptor], requested: Option<&str>) -> Result<String, String> {
+fn pick_agent(agents: &[AgentProvider], requested: Option<&str>) -> Result<String, String> {
     if let Some(name) = requested {
         return agents
             .iter()
@@ -820,7 +820,7 @@ fn pick_agent(agents: &[AgentDescriptor], requested: Option<&str>) -> Result<Str
 fn parse_import_selection(
     input: &str,
     listed: &[DiscoveredAgentSession],
-    agents: &[AgentDescriptor],
+    agents: &[AgentProvider],
 ) -> Result<Vec<ImportSelection>, String> {
     use std::collections::BTreeMap;
 
@@ -917,7 +917,7 @@ fn print_projects(projects: &[Project]) {
     }
 }
 
-fn print_agents(agents: &[AgentDescriptor]) {
+fn print_agents(agents: &[AgentProvider]) {
     eprintln!("可用 agent：");
     for agent in agents {
         eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);

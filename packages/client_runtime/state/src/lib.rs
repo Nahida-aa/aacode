@@ -494,11 +494,11 @@ mod tests {
 
     #[test]
     fn server_config_snapshot_then_provider_statuses() {
-        use acp_types::AgentDescriptor;
+        use acp_types::AgentProvider;
 
         let mut state = ClientState::new();
-        let agent = |name: &str| AgentDescriptor::custom(name, name, Vec::new());
-        let snapshot = |providers: Vec<AgentDescriptor>| {
+        let agent = |name: &str| AgentProvider::custom(name, name, Vec::new());
+        let snapshot = |providers: Vec<AgentProvider>| {
             StreamItem::ServerConfig(ServerConfigItem::Snapshot {
                 config: aacode_contracts::ServerConfig {
                     providers,
@@ -506,7 +506,7 @@ mod tests {
                 },
             })
         };
-        let statuses = |providers: Vec<AgentDescriptor>| {
+        let statuses = |providers: Vec<AgentProvider>| {
             StreamItem::ServerConfig(ServerConfigItem::ProviderStatuses { providers })
         };
 
@@ -660,10 +660,10 @@ mod tests {
     /// 缓存里的配置也算「有内容」；连上后内容相同也要通知一次（缓存 → live）。
     #[test]
     fn cached_server_config_leaves_cache_once() {
-        use acp_types::AgentDescriptor;
+        use acp_types::AgentProvider;
 
         let config = aacode_contracts::ServerConfig {
-            providers: vec![AgentDescriptor::custom("a", "a", Vec::new())],
+            providers: vec![AgentProvider::custom("a", "a", Vec::new())],
             ..Default::default()
         };
         let mut state = ClientState::new();

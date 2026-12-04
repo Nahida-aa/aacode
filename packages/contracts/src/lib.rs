@@ -2,7 +2,7 @@
 //! 载荷直接复用 acp_types 领域类型；server / CLI / GUI 共用这一份，两端都依赖它。
 
 use acp_types::{
-    AcpProbeResult, AgentDescriptor, AgentProviderInstanceSettings, ConfigOption,
+    AcpProbeResult, AgentProvider, AgentProviderInstanceSettings, ConfigOption,
     ConfigOptionChoice, DiscoveredAgentSession, ElicitationDecision, ElicitationPrompt,
     ImportedThread, ImportSelection, PermissionDecision, PermissionPrompt, ThreadEntry,
 };
@@ -583,7 +583,7 @@ pub struct ServerConfig {
 }
 
 /// 运行态 agent provider 列表（对齐 t3code `ServerProviders`）。
-pub type AgentProviders = Vec<AgentDescriptor>;
+pub type AgentProviders = Vec<AgentProvider>;
 
 /// 线程归属：活跃列表还是归档列表（serde: `active` / `archive`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1027,7 +1027,7 @@ pub enum ResponseValue {
     Clients(Vec<ClientSummary>),
     /// `/agents` 的应答：只是当前一份拷贝，**不要**拿它覆盖配置流的状态
     /// （配置流才是唯一权威来源，两者走不同队列可能乱序）。
-    Agents(Vec<AgentDescriptor>),
+    Agents(Vec<AgentProvider>),
     Capabilities(AgentCapabilities),
     AgentSessions(Vec<DiscoveredAgentSession>),
     Threads(Vec<ThreadShell>),

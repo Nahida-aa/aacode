@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use acp_runtime::{AcpAgentSpec, list_agent_sessions, probe_capabilities};
 use acp_types::{
-    AcpProbeResult, AgentDescriptor, AgentProviderInstanceSettings, AgentStatus,
+    AcpProbeResult, AgentProvider, AgentProviderInstanceSettings, AgentStatus,
     DiscoveredAgentSession, ImportSelection,
 };
 use aacode_agents::{
@@ -30,7 +30,7 @@ const PROBE_TTL: Duration = Duration::from_secs(10);
 const INDEX_TTL: Duration = Duration::from_secs(600);
 
 struct Current {
-    agents: Vec<AgentDescriptor>,
+    agents: Vec<AgentProvider>,
 }
 
 pub struct AgentRegistry {
@@ -77,7 +77,7 @@ impl AgentRegistry {
     pub fn set(
         &self,
         instances: Vec<AgentProviderInstanceSettings>,
-    ) -> Result<Option<Vec<AgentDescriptor>>, String> {
+    ) -> Result<Option<Vec<AgentProvider>>, String> {
         validate_instances(&instances)?;
         // 先落盘再换内存：写失败时运行态保持原样，不会「看着生效了，重启就丢」。
         save_instances(&self.settings_path, &instances)?;
@@ -93,7 +93,7 @@ impl AgentRegistry {
         command: String,
         args: Vec<String>,
         id: Option<String>,
-    ) -> Result<Option<Vec<AgentDescriptor>>, String> {
+    ) -> Result<Option<Vec<AgentProvider>>, String> {
         let id = id.unwrap_or_else(|| {
             std::path::Path::new(&command)
                 .file_name()
@@ -112,7 +112,7 @@ impl AgentRegistry {
     /// 请求驱动的刷新：PATH 探测（10s TTL）+ registry 索引（10min TTL）。
     ///
     /// 变化时返回新列表；没有变化返回 `None`（调用方不必广播）。
-    pub async fn refresh(&self) -> Option<Vec<AgentDescriptor>> {
+    pub async fn refresh(&self) -> Option<Vec<AgentProvider>> {
         // single-flight：并发请求共用一次探测，后到者拿锁后 TTL 已刷新就直接返回。
         let _guard = self.refresh_lock.lock().await;
 
@@ -140,7 +140,7 @@ impl AgentRegistry {
         self.rebuild()
     }
 
-    pub fn list(&self) -> Vec<AgentDescriptor> {
+    pub fn list(&self) -> Vec<AgentProvider> {
         self.current.lock().expect("agents 锁被污染").agents.clone()
     }
 
@@ -178,7 +178,7 @@ impl AgentRegistry {
         names: &[String],
     ) -> Result<Vec<DiscoveredAgentSession>, String> {
         let all = self.list();
-        let selected: Vec<&AgentDescriptor> = if names.is_empty() {
+        let selected: Vec<&AgentProvider> = if names.is_empty() {
             all.iter().collect()
         } else {
             names
@@ -269,7 +269,7 @@ impl AgentRegistry {
     ///
     /// 去重放在 server 侧（对齐 t3code 的 `changesWith`）：客户端因此不需要版本号，
     /// 「没变」这件事根本不会出现在 wire 上。
-    fn rebuild(&self) -> Option<Vec<AgentDescriptor>> {
+    fn rebuild(&self) -> Option<Vec<AgentProvider>> {
         let configured = self
             .configured
             .lock()
@@ -321,8 +321,8 @@ fn merge(
     configured: &[AgentProviderInstanceSettings],
     discovered: &[AgentProviderInstanceSettings],
     index: Option<&RegistryIndex>,
-) -> Vec<AgentDescriptor> {
-    let mut agents: Vec<AgentDescriptor> = configured
+) -> Vec<AgentProvider> {
+    let mut agents: Vec<AgentProvider> = configured
         .iter()
         .filter(|instance| instance.enabled)
         .map(|instance| resolve(instance, index))

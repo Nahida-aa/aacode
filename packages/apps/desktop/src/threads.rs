@@ -45,7 +45,7 @@ pub struct Threads {
     pub server_sessions: Vec<acp_types::ThreadShell>,
     /// 每个 session 的 config options（agent 上报，整体替换）。
     pub config_options: HashMap<String, Vec<acp_types::ConfigOption>>,
-    pub agents: Vec<acp_types::AgentDescriptor>,
+    pub agents: Vec<acp_types::AgentProvider>,
     /// 每个 agent 的可选模型（capabilities 探测结果）。
     pub agent_models: HashMap<String, Vec<acp_ui::UiModel>>,
     pub selected_agent: Option<String>,

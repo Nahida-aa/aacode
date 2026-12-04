@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use acp_types::{
-    AgentProviderInstanceSettings, AgentDescriptor, AgentSource, AgentStatus, DistributionPreference,
+    AgentProviderInstanceSettings, AgentProvider, AgentSource, AgentStatus, DistributionPreference,
 };
 
 use crate::config::{find_in_path, is_executable};
@@ -23,8 +23,8 @@ enum Choice<'a> {
 }
 
 /// 解析一条配置；不可用时 `status != Ready`，`status_detail` 给原因。
-pub fn resolve(config: &AgentProviderInstanceSettings, registry: Option<&RegistryIndex>) -> AgentDescriptor {
-    let mut descriptor = AgentDescriptor {
+pub fn resolve(config: &AgentProviderInstanceSettings, registry: Option<&RegistryIndex>) -> AgentProvider {
+    let mut descriptor = AgentProvider {
         name: config.id.clone(),
         command: String::new(),
         args: Vec::new(),
@@ -48,7 +48,7 @@ pub fn resolve(config: &AgentProviderInstanceSettings, registry: Option<&Registr
 }
 
 fn resolve_custom(
-    descriptor: &mut AgentDescriptor,
+    descriptor: &mut AgentProvider,
     config: &AgentProviderInstanceSettings,
 ) -> Option<(AgentStatus, String)> {
     match executable(&config.command) {
@@ -65,7 +65,7 @@ fn resolve_custom(
 }
 
 fn resolve_registry(
-    descriptor: &mut AgentDescriptor,
+    descriptor: &mut AgentProvider,
     config: &AgentProviderInstanceSettings,
     registry: Option<&RegistryIndex>,
 ) -> Option<(AgentStatus, String)> {
@@ -191,7 +191,7 @@ fn choose_distribution<'a>(
 /// npx / uvx：命令是启动器，包名在前；`command` 配了就当可执行文件覆盖，
 /// args / env 仍取 registry（对齐 t3code 的 commandPath 语义）。
 fn launch_package(
-    descriptor: &mut AgentDescriptor,
+    descriptor: &mut AgentProvider,
     config: &AgentProviderInstanceSettings,
     runner: &str,
     package: &RegistryPackage,

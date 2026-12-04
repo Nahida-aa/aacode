@@ -26,7 +26,7 @@ use aacode_contracts::{
     ThreadModelSelectionSetRequest, ThreadNewRequest, ThreadSetTitleRequest, ThreadShell,
     ThreadTitleChanged, WorktreeCreateRequest, WorktreeCreated,
 };
-use acp_types::{AgentDescriptor, DiscoveredAgentSession, ImportedThread};
+use acp_types::{AgentProvider, DiscoveredAgentSession, ImportedThread};
 
 use crate::Reply;
 use crate::errors::{MethodError, Never, ProjectError, RejectedError, ThreadError};
@@ -242,7 +242,7 @@ unit_value_method! {
     /// `ClientMethod::ClientList` → 已登记的客户端（不含凭据）。
     ClientList => ResponseValue::Clients, Vec<ClientSummary> => Never;
     /// `ClientMethod::AgentList` → 当前 agent 列表的一份拷贝。
-    AgentList => ResponseValue::Agents, Vec<AgentDescriptor> => Never;
+    AgentList => ResponseValue::Agents, Vec<AgentProvider> => Never;
     /// `ClientMethod::ThreadList` → 全部线程壳。
     ThreadList => ResponseValue::Threads, Vec<ThreadShell> => Never;
     /// `ClientMethod::ProjectList` → 项目列表（含仓库摘要）。

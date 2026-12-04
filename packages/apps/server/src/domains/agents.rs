@@ -1,6 +1,6 @@
 //! agent 配置与能力：列表、运行时新增、provider 实例写回、会话发现、能力探测。
 
-use acp_types::{AgentDescriptor, DiscoveredAgentSession};
+use acp_types::{AgentProvider, DiscoveredAgentSession};
 use aacode_contracts::{
     AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
     CapabilitiesRequest,
@@ -14,7 +14,7 @@ use super::{Ctx, Handler};
 use crate::state::{publish_agents, spawn_agent_refresh};
 
 impl Handler for AgentList {
-    async fn handle(ctx: &Ctx<'_>, _request: ()) -> Result<Vec<AgentDescriptor>, Never> {
+    async fn handle(ctx: &Ctx<'_>, _request: ()) -> Result<Vec<AgentProvider>, Never> {
         // 先回当前列表（可能是启动时探测的旧结果），再后台刷新；
         // 探测有变化时会沿 server 配置流推一份 `provider_statuses`。
         // 应答只是拷贝：客户端不要用它覆盖投影（配置流才是权威来源）。

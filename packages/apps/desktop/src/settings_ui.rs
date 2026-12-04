@@ -182,7 +182,7 @@ pub fn window_view<'a>(
     // 按值传入：行内容（label/host/environment_id）会克隆进 widget，返回值不借用它。
     servers: Vec<ServerEntry>,
     // agent provider 列表由 server 配置流投影持有，这里只读。
-    agents: &'a [acp_types::AgentDescriptor],
+    agents: &'a [acp_types::AgentProvider],
     button_layout: WindowButtonLayout,
     focused: bool,
 ) -> Element<'a, Message> {
@@ -415,7 +415,7 @@ fn settings_page<'a>(
     state: &'a SettingsUi,
     theme_settings: &'a aacode_local_api::ThemeSettings,
     servers: &[ServerEntry],
-    agents: &'a [acp_types::AgentDescriptor],
+    agents: &'a [acp_types::AgentProvider],
     palette: &'a AppTheme,
 ) -> Element<'a, Message> {
     let colors = palette.colors();

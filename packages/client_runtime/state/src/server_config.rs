@@ -8,7 +8,7 @@
 //! 用户设置 → `settings_updated`），结构按「每种独立变化的东西一类事件」摆好：
 //! 以后加配置项时，只需要多一个 `apply_*` 分支，不必再动客户端。
 
-use acp_types::AgentDescriptor;
+use acp_types::AgentProvider;
 use aacode_contracts::{ServerConfig, ServerConfigItem, ServerSettings};
 
 use crate::Source;
@@ -35,7 +35,7 @@ pub struct ServerConfigState {
 }
 
 impl ServerConfigState {
-    pub fn providers(&self) -> &[AgentDescriptor] {
+    pub fn providers(&self) -> &[AgentProvider] {
         &self.config.providers
     }
 
@@ -104,7 +104,7 @@ impl ServerConfigState {
     }
 
     /// 覆盖 agent provider 列表（一次查询的应答也走这里）。
-    pub(crate) fn replace_providers(&mut self, providers: Vec<AgentDescriptor>) -> bool {
+    pub(crate) fn replace_providers(&mut self, providers: Vec<AgentProvider>) -> bool {
         if self.config.providers == providers {
             return false;
         }

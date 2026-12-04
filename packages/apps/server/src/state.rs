@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use acp_types::AgentDescriptor;
+use acp_types::AgentProvider;
 use aacode_contracts::{
     Project, ServerConfig, ServerConfigItem, ServerSettings, ShellEvent, ShellStreamItem,
     ThreadLocation, ThreadShell,
@@ -93,7 +93,7 @@ pub(crate) fn publish_thread_shell(state: &ServerState, thread: ThreadShell) {
 }
 
 /// 推一版 agent provider 列表（server 配置流）；内容没变（`None`）就不发。
-pub(crate) fn publish_agents(state: &ServerState, changed: Option<Vec<AgentDescriptor>>) {
+pub(crate) fn publish_agents(state: &ServerState, changed: Option<Vec<AgentProvider>>) {
     if let Some(agents) = changed {
         state
             .hub

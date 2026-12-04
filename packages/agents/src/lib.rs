@@ -5,7 +5,7 @@
 //! - `registry`：ACP Registry 登记的 agent，按 npx / uvx 分发启动
 //!   （`command` 可覆盖可执行文件，args / env 仍取 registry 的）。
 //!
-//! 解析结果统一成 [`acp_types::AgentDescriptor`]，server 不按 agent 名写分支。
+//! 解析结果统一成 [`acp_types::AgentProvider`]，server 不按 agent 名写分支。
 
 mod config;
 mod registry;

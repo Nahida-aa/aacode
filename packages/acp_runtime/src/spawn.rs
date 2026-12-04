@@ -10,7 +10,7 @@ use std::process::{Child, Stdio};
 
 use agent_client_protocol::{ByteStreams, Error};
 
-use acp_types::AgentDescriptor;
+use acp_types::AgentProvider;
 
 /// 启动一个外部 agent 所需的全部参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,8 +84,8 @@ impl AcpAgentSpec {
         self
     }
 
-    /// 从 server 解析出的 [`AgentDescriptor`] 构造启动参数。
-    pub fn from_descriptor(descriptor: &AgentDescriptor) -> Self {
+    /// 从 server 解析出的 [`AgentProvider`] 构造启动参数。
+    pub fn from_descriptor(descriptor: &AgentProvider) -> Self {
         let mut spec = Self::from_command(&descriptor.command);
         spec.args.clone_from(&descriptor.args);
         spec.env.clone_from(&descriptor.env);

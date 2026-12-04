@@ -46,7 +46,7 @@ pub enum DistributionPreference {
 /// server 侧的唯一来源。
 ///
 /// 名字带 `Settings`：它是用户配置的持久化表示，与运行态解析出来的
-/// [`AgentDescriptor`] 区分开。
+/// [`AgentProvider`] 区分开。
 ///
 /// 只放用户显式配置的实例；PATH 探测 / 默认值只是运行态兜底，不落盘。
 /// 兼容旧写法（只有 `id` / `command` / `args`）：字段缺省时按 `custom` 处理。
@@ -115,7 +115,7 @@ impl AgentProviderInstanceSettings {
 
 /// server 解析出的一个可启动 agent。`name` 来自实例的 `id`，是给用户选的稳定标识。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentDescriptor {
+pub struct AgentProvider {
     pub name: String,
     /// 实际启动命令（registry agent 解析后是 npx / uvx 或覆盖的可执行文件）。
     pub command: String,
@@ -141,7 +141,7 @@ pub struct AgentDescriptor {
     pub discovered: bool,
 }
 
-impl AgentDescriptor {
+impl AgentProvider {
     /// 用户自定义 ACP（状态默认 ready）。
     pub fn custom(
         name: impl Into<String>,

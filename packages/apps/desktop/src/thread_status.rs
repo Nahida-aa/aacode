@@ -182,7 +182,7 @@ pub fn agent_icon(id: &str) -> Option<aa_icons::IconName> {
 /// 设置列表里的 agent provider 图标，按来源只分两种：
 /// - Registry（含 PATH 自动发现）：按 registry agent id 取品牌图标，未知品牌用通用 ACP glyph；
 /// - 用户自定义 ACP（Local）：一律通用 ACP glyph（不按名字或命令猜品牌）。
-pub fn agent_descriptor_icon(agent: &acp_types::AgentDescriptor) -> aa_icons::IconName {
+pub fn agent_descriptor_icon(agent: &acp_types::AgentProvider) -> aa_icons::IconName {
     if agent.source == acp_types::AgentSource::Registry {
         agent_icon(&agent.agent_id).unwrap_or(aa_icons::IconName::AcpRegistry)
     } else {
@@ -321,13 +321,13 @@ mod tests {
     #[test]
     fn descriptor_icon_only_brands_registry_agents() {
         // 用户自定义 ACP：命令恰好叫 claude 也不认品牌。
-        let custom = acp_types::AgentDescriptor::custom("my-claude", "claude", vec![]);
+        let custom = acp_types::AgentProvider::custom("my-claude", "claude", vec![]);
         assert_eq!(
             agent_descriptor_icon(&custom),
             aa_icons::IconName::AcpRegistry
         );
 
-        let mut registry = acp_types::AgentDescriptor::custom("claude", "npx", vec![]);
+        let mut registry = acp_types::AgentProvider::custom("claude", "npx", vec![]);
         registry.source = acp_types::AgentSource::Registry;
         registry.agent_id = "claude-acp".into();
         assert_eq!(
