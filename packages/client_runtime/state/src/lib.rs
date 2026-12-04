@@ -497,7 +497,7 @@ mod tests {
         use acp_types::AgentProvider;
 
         let mut state = ClientState::new();
-        let agent = |name: &str| AgentProvider::custom(name, name, Vec::new());
+        let agent = |name: &str| AgentProvider::custom(name);
         let snapshot = |providers: Vec<AgentProvider>| {
             StreamItem::ServerConfig(ServerConfigItem::Snapshot {
                 config: aacode_contracts::ServerConfig {
@@ -542,7 +542,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(state.server_config().providers()[0].name, "c");
+        assert_eq!(state.server_config().providers()[0].agent_id, "c");
     }
 
     /// 设置整份覆盖：旧条目不会残留，内容相同不惊动 UI，agents 不受影响。
@@ -663,7 +663,7 @@ mod tests {
         use acp_types::AgentProvider;
 
         let config = aacode_contracts::ServerConfig {
-            providers: vec![AgentProvider::custom("a", "a", Vec::new())],
+            providers: vec![AgentProvider::custom("a")],
             ..Default::default()
         };
         let mut state = ClientState::new();

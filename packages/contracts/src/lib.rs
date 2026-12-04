@@ -227,12 +227,18 @@ pub struct ClientRevokeRequest {
     pub client_id: String,
 }
 
-/// `AgentAdd` 的请求载荷：运行时添加一个未注册的 ACP agent。
+/// `AgentAdd` 的请求载荷：新增一个 agent 实例
+/// （对齐 t3code `ProviderInstanceMutation.create`：标识 + 可选的本机可执行文件覆盖）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentAddRequest {
+    /// 实例标识：registry agent 用 registry id，自定义 ACP 由用户指定
+    /// （角色对应 t3code 的 `instanceId`）。
+    pub agent_id: String,
+    /// 空 = 按 registry 里的该 agent 解析分发；非空 = 用本机可执行文件启动。
+    #[serde(default)]
     pub command: String,
+    #[serde(default)]
     pub args: Vec<String>,
-    pub name: Option<String>,
 }
 
 /// `AgentProviderInstancesSet` 的请求载荷：全量替换 agent provider 实例
@@ -1113,7 +1119,7 @@ impl ServerFrame {
 /// `{policy, bootstrap_methods, session_methods, session_cookie_name}`，
 /// 策略取值改 kebab-case（`loopback` → `loopback-browser`）并新增 `unsafe-no-auth`；
 /// 新增浏览器 Cookie 会话端点。`ServerDescriptor` / `ServerConfig` 形状变了，抬到 v15。
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// 客户端支持的最低协议版本（含）。
 ///
@@ -1124,7 +1130,7 @@ pub const PROTOCOL_VERSION: u32 = 15;
 /// 抬到 v11；v12 给流终态加作用域与「缓冲满」失败，抬到 v12；v13 换了模型相关请求的
 /// 形状并新增线程级模型命令，抬到 v13；v14 换了 `ServerConfig` 的形状与事件名，抬到 v14；
 /// v15 换了 `auth` 的形状与策略取值，抬到 v15。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 15;
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 16;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {

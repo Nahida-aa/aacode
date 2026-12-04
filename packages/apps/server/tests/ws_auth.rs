@@ -333,9 +333,9 @@ async fn server_config_stream_pushes_agent_list() {
         // 订阅起点必须是整份配置（不是某种增量）：客户端拿它建立基准。
         ServerConfigItem::Snapshot { config } => {
             // 临时 home 里没有配置，列表通常是空的；要验的是「整份状态」这个形状：
-            // 每个条目都必须带名字（不是增量、不是 id 列表）。
+            // 每个条目都必须带标识（不是增量、不是 id 列表）。
             assert!(
-                config.providers.iter().all(|agent| !agent.name.is_empty()),
+                config.providers.iter().all(|agent| !agent.agent_id.is_empty()),
                 "配置流给的是完整 agent 描述"
             );
         }
@@ -662,9 +662,9 @@ async fn closing_a_thread_completes_its_stream() {
     assert!(matches!(
         client
             .request(ClientMethod::AgentAdd(AgentAddRequest {
+                agent_id: "noop".to_owned(),
                 command: "/bin/true".to_owned(),
                 args: Vec::new(),
-                name: Some("noop".to_owned()),
             }))
             .await,
         ResponseResult::Ack
@@ -672,7 +672,7 @@ async fn closing_a_thread_completes_its_stream() {
     let agent = match client.request(ClientMethod::AgentList).await {
         ResponseResult::Ok {
             value: ResponseValue::Agents(agents),
-        } => agents[0].name.clone(),
+        } => agents[0].agent_id.clone(),
         other => panic!("应能列出 agent: {other:?}"),
     };
     let thread_id = match client

@@ -500,11 +500,17 @@ pub async fn run(host: &str, code: &str) -> Result<(), String> {
                         if let Some(rest) = line.strip_prefix("/agent add ") {
                             let parts: Vec<String> = rest.split_whitespace()
                                 .map(str::to_owned).collect();
-                            if let Some((command, args)) = parts.split_first() {
+                            // /agent add <agent_id> [command args...]：
+                            // 不给 command = 按 registry 里的该 agent 解析分发。
+                            if let Some((agent_id, command_parts)) = parts.split_first() {
+                                let (command, args) = command_parts
+                                    .split_first()
+                                    .map(|(command, args)| (command.clone(), args.to_vec()))
+                                    .unwrap_or_default();
                                 send(ClientMethod::AgentAdd(AgentAddRequest {
-                                    command: command.clone(),
-                                    args: args.to_vec(),
-                                    name: None,
+                                    agent_id: agent_id.clone(),
+                                    command,
+                                    args,
                                 }))?;
                             }
                             continue;
@@ -798,16 +804,16 @@ fn render_entry(entry: ThreadEntry) -> String {
 
 /// 没指定 agent 时用第一个；agent 列表还没到就明确报错，不猜。
 fn pick_agent(agents: &[AgentProvider], requested: Option<&str>) -> Result<String, String> {
-    if let Some(name) = requested {
+    if let Some(agent_id) = requested {
         return agents
             .iter()
-            .find(|agent| agent.name == name)
-            .map(|agent| agent.name.clone())
-            .ok_or_else(|| format!("未知 agent: {name}"));
+            .find(|agent| agent.agent_id == agent_id)
+            .map(|agent| agent.agent_id.clone())
+            .ok_or_else(|| format!("未知 agent: {agent_id}"));
     }
     agents
         .first()
-        .map(|agent| agent.name.clone())
+        .map(|agent| agent.agent_id.clone())
         .ok_or_else(|| "agent 列表还没到，稍后再试".into())
 }
 
@@ -849,7 +855,7 @@ fn parse_import_selection(
             return Ok(Vec::new());
         }
         if let Some((agent, rest)) = token.split_once(':') {
-            if !agents.iter().any(|item| item.name == agent) {
+            if !agents.iter().any(|item| item.agent_id == agent) {
                 return Err(format!("未知 agent: {agent}"));
             }
             if rest == "*" {
@@ -920,6 +926,11 @@ fn print_projects(projects: &[Project]) {
 fn print_agents(agents: &[AgentProvider]) {
     eprintln!("可用 agent：");
     for agent in agents {
-        eprintln!("  {} — {} {:?}", agent.name, agent.command, agent.args);
+        let name = agent.label.as_deref().unwrap_or(&agent.agent_id);
+        let mut line = format!("  {} ({})", agent.agent_id, name);
+        if agent.status != acp_types::AgentStatus::Ready {
+            line.push_str(&format!(" — 不可用: {}", agent.status_detail.as_deref().unwrap_or("未知原因")));
+        }
+        eprintln!("{line}");
     }
 }

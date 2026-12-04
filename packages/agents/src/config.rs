@@ -76,29 +76,20 @@ pub fn save_instances(path: &Path, instances: &[AgentProviderInstanceSettings]) 
     aacode_util::set_json_value(path, SECTION, &value).map_err(|error| error.to_string())
 }
 
-/// 配置合法性：id 唯一非空；custom 必须有 command，registry 必须有 agent_id。
+/// 配置合法性：`agent_id` 唯一非空；custom 必须有 command。
 ///
 /// 已停用（`enabled = false`）的条目也要合法：它的配置会被保留下来。
 pub fn validate_instances(instances: &[AgentProviderInstanceSettings]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     for instance in instances {
-        if instance.id.trim().is_empty() {
-            return Err("agent id 不能为空".into());
+        if instance.agent_id.trim().is_empty() {
+            return Err("agent_id 不能为空".into());
         }
-        if !seen.insert(instance.id.as_str()) {
-            return Err(format!("重复的 agent id: {}", instance.id));
+        if !seen.insert(instance.agent_id.as_str()) {
+            return Err(format!("重复的 agent_id: {}", instance.agent_id));
         }
-        match instance.source {
-            AgentSource::Custom => {
-                if instance.command.trim().is_empty() {
-                    return Err(format!("agent {} 缺少 command", instance.id));
-                }
-            }
-            AgentSource::Registry => {
-                if instance.agent_id.trim().is_empty() {
-                    return Err(format!("agent {} 缺少 agent_id", instance.id));
-                }
-            }
+        if instance.source == AgentSource::Custom && instance.command.trim().is_empty() {
+            return Err(format!("agent {} 缺少 command", instance.agent_id));
         }
     }
     Ok(())
@@ -114,11 +105,10 @@ pub fn discover_local() -> Vec<AgentProviderInstanceSettings> {
     for (command, args, registry_id) in CANDIDATES {
         if let Some(path) = find_in_path(command) {
             found.push(AgentProviderInstanceSettings {
-                id: (*command).to_owned(),
+                agent_id: (*registry_id).to_owned(),
                 command: path.to_string_lossy().into_owned(),
                 args: args.iter().map(|arg| (*arg).to_owned()).collect(),
                 source: AgentSource::Registry,
-                agent_id: (*registry_id).to_owned(),
                 ..AgentProviderInstanceSettings::default()
             });
         }
@@ -218,7 +208,7 @@ mod tests {
         let (_dir, path) = temp_path();
         std::fs::write(
             &path,
-            r#"{ "agent_provider_instances": [{"id":"opencode","command":"opencode","args":["acp"]}] }"#,
+            r#"{ "agent_provider_instances": [{"agent_id":"opencode","command":"opencode","args":["acp"]}] }"#,
         )
         .unwrap();
         let instances = load_instances(&path).unwrap();
@@ -232,7 +222,7 @@ mod tests {
     #[test]
     fn registry_entry_needs_only_agent_id() {
         let instances: Vec<AgentProviderInstanceSettings> = serde_json::from_str(
-            r#"[{"id":"devin","source":"registry","agent_id":"devin"}]"#,
+            r#"[{"source":"registry","agent_id":"devin"}]"#,
         )
         .unwrap();
         validate_instances(&instances).unwrap();
@@ -243,12 +233,11 @@ mod tests {
     #[test]
     fn invalid_entries_are_rejected() {
         let empty_command = AgentProviderInstanceSettings {
-            id: "x".into(),
+            agent_id: "x".into(),
             ..AgentProviderInstanceSettings::default()
         };
         assert!(validate_instances(&[empty_command]).is_err());
         let missing_id = AgentProviderInstanceSettings {
-            id: "x".into(),
             source: AgentSource::Registry,
             ..AgentProviderInstanceSettings::default()
         };

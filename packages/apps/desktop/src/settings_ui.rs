@@ -577,14 +577,16 @@ fn settings_page<'a>(
             } else {
                 let last_index = agents.len() - 1;
                 for (index, agent) in agents.iter().enumerate() {
-                    // 命令行 + 参数：让人能看出这个 provider 到底是什么在跑。
-                    let mut description = format!("{} {}", agent.command, agent.args.join(" "));
-                    description = description.trim_end().to_owned();
+                    // 标识 + 来源：启动命令只留在 server 内部，不下发客户端。
+                    let mut description = agent.agent_id.clone();
+                    if agent.discovered {
+                        description = format!("{description}  ·  auto-discovered");
+                    }
                     if let Some(detail) = &agent.status_detail {
                         description = format!("{description}  ·  {detail}");
                     }
                     let mut item = SettingItem::new(
-                        agent.label.clone().unwrap_or_else(|| agent.name.clone()),
+                        agent.label.clone().unwrap_or_else(|| agent.agent_id.clone()),
                         description,
                         Label::new(agent_status_label(agent.status))
                             .size(LabelSize::Small)

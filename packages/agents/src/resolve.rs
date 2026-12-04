@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use acp_types::{
     AgentProviderInstanceSettings, AgentProvider, AgentSource, AgentStatus, DistributionPreference,
+    ResolvedAgent,
 };
 
 use crate::config::{find_in_path, is_executable};
@@ -22,37 +23,41 @@ enum Choice<'a> {
     },
 }
 
-/// 解析一条配置；不可用时 `status != Ready`，`status_detail` 给原因。
-pub fn resolve(config: &AgentProviderInstanceSettings, registry: Option<&RegistryIndex>) -> AgentProvider {
-    let mut descriptor = AgentProvider {
-        name: config.id.clone(),
+/// 解析一条配置；不可用时 `provider.status != Ready`，`status_detail` 给原因。
+pub fn resolve(
+    config: &AgentProviderInstanceSettings,
+    registry: Option<&RegistryIndex>,
+) -> ResolvedAgent {
+    let mut resolved = ResolvedAgent {
+        provider: AgentProvider {
+            agent_id: config.agent_id.clone(),
+            label: config.label.clone(),
+            source: config.source,
+            status: AgentStatus::Ready,
+            status_detail: None,
+            discovered: false,
+        },
         command: String::new(),
         args: Vec::new(),
-        label: config.label.clone(),
-        source: config.source,
-        agent_id: config.agent_id.clone(),
         env: config.env.clone(),
-        status: AgentStatus::Ready,
-        status_detail: None,
-        discovered: false,
     };
     let failure = match config.source {
-        AgentSource::Custom => resolve_custom(&mut descriptor, config),
-        AgentSource::Registry => resolve_registry(&mut descriptor, config, registry),
+        AgentSource::Custom => resolve_custom(&mut resolved, config),
+        AgentSource::Registry => resolve_registry(&mut resolved, config, registry),
     };
     if let Some((status, detail)) = failure {
-        descriptor.status = status;
-        descriptor.status_detail = Some(detail);
+        resolved.provider.status = status;
+        resolved.provider.status_detail = Some(detail);
     }
-    descriptor
+    resolved
 }
 
 fn resolve_custom(
-    descriptor: &mut AgentProvider,
+    resolved: &mut ResolvedAgent,
     config: &AgentProviderInstanceSettings,
 ) -> Option<(AgentStatus, String)> {
     match executable(&config.command) {
-        Some(path) => descriptor.command = path.to_string_lossy().into_owned(),
+        Some(path) => resolved.command = path.to_string_lossy().into_owned(),
         None => {
             return Some((
                 AgentStatus::NotFound,
@@ -60,12 +65,12 @@ fn resolve_custom(
             ));
         }
     }
-    descriptor.args = config.args.clone();
+    resolved.args = config.args.clone();
     None
 }
 
 fn resolve_registry(
-    descriptor: &mut AgentProvider,
+    resolved: &mut ResolvedAgent,
     config: &AgentProviderInstanceSettings,
     registry: Option<&RegistryIndex>,
 ) -> Option<(AgentStatus, String)> {
@@ -75,14 +80,14 @@ fn resolve_registry(
     if !config.command.is_empty()
         && let Some(path) = executable(&config.command)
     {
-        descriptor.command = path.to_string_lossy().into_owned();
-        descriptor.args = config.args.clone();
+        resolved.command = path.to_string_lossy().into_owned();
+        resolved.args = config.args.clone();
         // 展示名尽量取 registry 的（索引可用时），否则留给调用方用 id。
-        if descriptor.label.is_none()
+        if resolved.provider.label.is_none()
             && let Some(agent) = registry.and_then(|index| index.find(&config.agent_id))
             && !agent.name.is_empty()
         {
-            descriptor.label = Some(agent.name.clone());
+            resolved.provider.label = Some(agent.name.clone());
         }
         return None;
     }
@@ -100,8 +105,8 @@ fn resolve_registry(
         ));
     };
     // registry 的展示名比用户随手写的 id 更可信，仅在没配 label 时补上。
-    if descriptor.label.is_none() && !agent.name.is_empty() {
-        descriptor.label = Some(agent.name.clone());
+    if resolved.provider.label.is_none() && !agent.name.is_empty() {
+        resolved.provider.label = Some(agent.name.clone());
     }
 
     let choice = match choose_distribution(config.distribution, agent) {
@@ -115,7 +120,7 @@ fn resolve_registry(
             AgentStatus::Unprepared,
             "Windows 不支持 npx 分发，请在配置里用 command 指定可执行文件".into(),
         )),
-        Choice::Runner { name, package } => launch_package(descriptor, config, name, package),
+        Choice::Runner { name, package } => launch_package(resolved, config, name, package),
         Choice::Binary => {
             // 不代下载归档：必须由用户用 command 指定本机可执行文件。
             if config.command.is_empty() {
@@ -126,8 +131,8 @@ fn resolve_registry(
             }
             match executable(&config.command) {
                 Some(path) => {
-                    descriptor.command = path.to_string_lossy().into_owned();
-                    descriptor.args = config.args.clone();
+                    resolved.command = path.to_string_lossy().into_owned();
+                    resolved.args = config.args.clone();
                     None
                 }
                 None => Some((
@@ -191,7 +196,7 @@ fn choose_distribution<'a>(
 /// npx / uvx：命令是启动器，包名在前；`command` 配了就当可执行文件覆盖，
 /// args / env 仍取 registry（对齐 t3code 的 commandPath 语义）。
 fn launch_package(
-    descriptor: &mut AgentProvider,
+    resolved: &mut ResolvedAgent,
     config: &AgentProviderInstanceSettings,
     runner: &str,
     package: &RegistryPackage,
@@ -204,14 +209,14 @@ fn launch_package(
     };
     let mut args = vec![package.package.clone()];
     args.extend(package.args.iter().cloned());
-    descriptor.args = args;
-    descriptor.env = package.env.clone();
-    descriptor.env.extend(config.env.clone());
-    descriptor.command = runner_path.to_string_lossy().into_owned();
+    resolved.args = args;
+    resolved.env = package.env.clone();
+    resolved.env.extend(config.env.clone());
+    resolved.command = runner_path.to_string_lossy().into_owned();
 
     if !config.command.is_empty() {
         match executable(&config.command) {
-            Some(path) => descriptor.command = path.to_string_lossy().into_owned(),
+            Some(path) => resolved.command = path.to_string_lossy().into_owned(),
             None => {
                 return Some((
                     AgentStatus::NotFound,
@@ -274,9 +279,9 @@ mod tests {
     #[test]
     fn custom_agent_outside_path_is_not_found() {
         let config = AgentProviderInstanceSettings::custom("ghost", "definitely-not-an-agent-xyz", vec![]);
-        let descriptor = resolve(&config, None);
-        assert_eq!(descriptor.status, AgentStatus::NotFound);
-        assert!(descriptor.status_detail.is_some());
+        let resolved = resolve(&config, None);
+        assert_eq!(resolved.provider.status, AgentStatus::NotFound);
+        assert!(resolved.provider.status_detail.is_some());
     }
 
     #[test]
@@ -290,34 +295,32 @@ mod tests {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let config = AgentProviderInstanceSettings::custom("mine", script.to_string_lossy().into_owned(), vec!["acp".into()]);
-        let descriptor = resolve(&config, None);
-        assert_eq!(descriptor.status, AgentStatus::Ready);
-        assert_eq!(descriptor.command, script.to_string_lossy());
-        assert_eq!(descriptor.args, ["acp"]);
+        let resolved = resolve(&config, None);
+        assert_eq!(resolved.provider.status, AgentStatus::Ready);
+        assert_eq!(resolved.command, script.to_string_lossy());
+        assert_eq!(resolved.args, ["acp"]);
     }
 
     #[test]
     fn registry_agent_without_index_is_not_found() {
         let config = AgentProviderInstanceSettings {
-            id: "devin".into(),
-            source: AgentSource::Registry,
             agent_id: "devin".into(),
+            source: AgentSource::Registry,
             ..AgentProviderInstanceSettings::default()
         };
-        assert_eq!(resolve(&config, None).status, AgentStatus::NotFound);
+        assert_eq!(resolve(&config, None).provider.status, AgentStatus::NotFound);
     }
 
     #[test]
     fn registry_agent_with_unknown_id_is_not_found() {
         let index = registry_index();
         let config = AgentProviderInstanceSettings {
-            id: "x".into(),
-            source: AgentSource::Registry,
             agent_id: "missing".into(),
+            source: AgentSource::Registry,
             ..AgentProviderInstanceSettings::default()
         };
-        let descriptor = resolve(&config, Some(&index));
-        assert_eq!(descriptor.status, AgentStatus::NotFound);
+        let resolved = resolve(&config, Some(&index));
+        assert_eq!(resolved.provider.status, AgentStatus::NotFound);
     }
 
     /// npx / uvx 分发：命令是启动器，包名在前，env 合并（配置优先）。
@@ -325,23 +328,22 @@ mod tests {
     fn registry_package_distribution_resolves_to_runner() {
         let index = registry_index();
         let config = AgentProviderInstanceSettings {
-            id: "devin".into(),
-            source: AgentSource::Registry,
             agent_id: "devin".into(),
+            source: AgentSource::Registry,
             env: BTreeMap::from([("A".to_owned(), "2".to_owned())]),
             ..AgentProviderInstanceSettings::default()
         };
-        let descriptor = resolve(&config, Some(&index));
+        let resolved = resolve(&config, Some(&index));
         // 测试机没有 npx 时状态是 missing_runner，命令仍然是空的。
-        if descriptor.status == AgentStatus::Ready {
-            assert!(descriptor.command.ends_with("npx"));
-            assert_eq!(descriptor.args[0], "@devin/acp@0.1.0");
-            assert_eq!(descriptor.args[1], "serve");
-            assert_eq!(descriptor.env.get("A").map(String::as_str), Some("2"));
+        if resolved.provider.status == AgentStatus::Ready {
+            assert!(resolved.command.ends_with("npx"));
+            assert_eq!(resolved.args[0], "@devin/acp@0.1.0");
+            assert_eq!(resolved.args[1], "serve");
+            assert_eq!(resolved.env.get("A").map(String::as_str), Some("2"));
         } else {
-            assert_eq!(descriptor.status, AgentStatus::MissingRunner);
+            assert_eq!(resolved.provider.status, AgentStatus::MissingRunner);
         }
-        assert_eq!(descriptor.label.as_deref(), Some("Devin"));
+        assert_eq!(resolved.provider.label.as_deref(), Some("Devin"));
     }
 
     /// binary 分发不代下载，没配 command 就是 unprepared。
@@ -349,13 +351,12 @@ mod tests {
     fn binary_distribution_without_command_is_unprepared() {
         let index = registry_index();
         let config = AgentProviderInstanceSettings {
-            id: "bin".into(),
-            source: AgentSource::Registry,
             agent_id: "binary-only".into(),
+            source: AgentSource::Registry,
             distribution: DistributionPreference::Binary,
             ..AgentProviderInstanceSettings::default()
         };
-        let descriptor = resolve(&config, Some(&index));
-        assert_eq!(descriptor.status, AgentStatus::Unprepared);
+        let resolved = resolve(&config, Some(&index));
+        assert_eq!(resolved.provider.status, AgentStatus::Unprepared);
     }
 }

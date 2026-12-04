@@ -221,9 +221,15 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         );
     }
     for agent in configured {
+        // 启动命令只在 server 内部：投影里没有，需要时从解析结果取一次。
         match agent.status_detail {
-            None => eprintln!("agent: {} -> {} {:?}", agent.name, agent.command, agent.args),
-            Some(detail) => eprintln!("agent: {} 不可用：{detail}", agent.name),
+            None => match agents.spec(&agent.agent_id) {
+                Ok(spec) => {
+                    eprintln!("agent: {} -> {} {:?}", agent.agent_id, spec.command, spec.args)
+                }
+                Err(error) => eprintln!("agent: {} 不可用：{error}", agent.agent_id),
+            },
+            Some(detail) => eprintln!("agent: {} 不可用：{detail}", agent.agent_id),
         }
     }
 

@@ -29,7 +29,7 @@ impl Handler for AgentAdd {
         let changed = ctx
             .state
             .agents
-            .add_custom(request.command, request.args, request.name)
+            .add(request.agent_id, request.command, request.args)
             .map_err(RejectedError::new)?;
         publish_agents(ctx.state, changed);
         spawn_agent_refresh(ctx.state);

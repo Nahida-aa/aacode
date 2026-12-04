@@ -1042,7 +1042,7 @@ mod tests {
                 outgoing,
             },
         )));
-        let agent = AgentProvider::custom("fake", "aacode-fake-agent", vec![]);
+        let agent = AgentProvider::custom("fake");
         let _ = app.update(Message::Connection(connection::Message::Event(
             shell_snapshot(Vec::new(), Vec::new()),
         )));
@@ -1539,21 +1539,21 @@ mod tests {
         assert_eq!(app.sessions.selected_agent.as_deref(), Some("fake"));
 
         // 探测结果整份替换：成员变了，选择跟着回退。
-        let other = AgentProvider::custom("other", "aacode-other-agent", vec![]);
+        let other = AgentProvider::custom("other");
         let _ = app.update(Message::Connection(connection::Message::Event(
             provider_statuses(vec![other]),
         )));
         assert_eq!(app.sessions.agents.len(), 1);
-        assert_eq!(app.sessions.agents[0].name, "other");
+        assert_eq!(app.sessions.agents[0].agent_id, "other");
         assert_eq!(app.sessions.selected_agent.as_deref(), Some("other"));
 
         // 内容一样：投影判为无变化，界面不被无谓刷新。
-        let same = AgentProvider::custom("other", "aacode-other-agent", vec![]);
+        let same = AgentProvider::custom("other");
         let _ = app.update(Message::Connection(connection::Message::Event(
             provider_statuses(vec![same]),
         )));
         assert_eq!(app.sessions.agents.len(), 1);
-        assert_eq!(app.sessions.agents[0].name, "other");
+        assert_eq!(app.sessions.agents[0].agent_id, "other");
     }
 
     #[test]

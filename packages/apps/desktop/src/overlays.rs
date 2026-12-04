@@ -198,7 +198,7 @@ impl App {
                     .iter()
                     .find(|agent| agent.status == acp_types::AgentStatus::Ready)
                     .or_else(|| agents.first())
-                    .map(|agent| agent.name.clone());
+                    .map(|agent| agent.agent_id.clone());
                 let Some(first) = first else {
                     return self.show_error_toast("server 上还没有 provider，无法导入会话");
                 };
@@ -753,12 +753,12 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
     // —— 左栏：竖直 tabs。一行一个 provider，选中项用 ghost 背景，与设置页 Providers 同款。
     let mut tabs = column![].spacing(0);
     for agent in app.projection.server_config().providers() {
-        let selected = agent.name == menu.selected;
+        let selected = agent.agent_id == menu.selected;
         tabs = tabs.push(
             button(
                 container(
                     column![
-                        text(agent.label.clone().unwrap_or_else(|| agent.name.clone())).size(13.),
+                        text(agent.label.clone().unwrap_or_else(|| agent.agent_id.clone())).size(13.),
                         // 状态只在非 Ready 时提示：列表里的噪声要压到最低。
                         text(match agent.status {
                             acp_types::AgentStatus::Ready => "",
@@ -775,7 +775,7 @@ fn import_menu_content<'a>(app: &'a App, menu: &'a ImportMenu) -> Element<'a, Ap
                 .align_x(iced::alignment::Horizontal::Left),
             )
             .on_press(AppMessage::Overlays(Message::ImportSelectAgent(
-                agent.name.clone(),
+                agent.agent_id.clone(),
             )))
             .width(Length::Fill)
             .padding([6, 8])

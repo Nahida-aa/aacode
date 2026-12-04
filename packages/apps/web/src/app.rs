@@ -576,7 +576,7 @@ impl App {
             .server_config()
             .providers()
             .first()
-            .map(|agent| agent.name.clone())
+            .map(|agent| agent.agent_id.clone())
         else {
             self.notice = Some("server 上还没有可用 agent：先在桌面端配置".into());
             return Task::none();

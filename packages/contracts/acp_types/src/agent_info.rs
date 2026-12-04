@@ -49,12 +49,13 @@ pub enum DistributionPreference {
 /// [`AgentProvider`] 区分开。
 ///
 /// 只放用户显式配置的实例；PATH 探测 / 默认值只是运行态兜底，不落盘。
-/// 兼容旧写法（只有 `id` / `command` / `args`）：字段缺省时按 `custom` 处理。
+/// 启动规格（`command` / `args` / `env`）只在这里出现，不下发客户端。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentProviderInstanceSettings {
-    /// 稳定标识（会话与协议里都记它）。
-    pub id: String,
-    /// 展示名（缺省时用 id）。
+    /// 唯一标识（会话与协议里都记它）：registry agent 用 registry id，
+    /// 自定义 ACP 由用户指定——角色对应 t3code 的 `instanceId`。
+    pub agent_id: String,
+    /// 展示名（缺省时用 agent_id）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// `false` = 保留配置但不启动、不上报（方便临时停用）。
@@ -62,10 +63,6 @@ pub struct AgentProviderInstanceSettings {
     pub enabled: bool,
     #[serde(default)]
     pub source: AgentSource,
-    /// 对应的 ACP Registry agent id：registry 来源（含 PATH 自动发现的条目）必填；
-    /// 用户自定义 custom 条目为空。
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub agent_id: String,
     /// 启动命令：custom 必填；registry 条目填了就走本机可执行文件（如 PATH 自动发现）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub command: String,
@@ -84,11 +81,10 @@ fn enabled_by_default() -> bool {
 impl Default for AgentProviderInstanceSettings {
     fn default() -> Self {
         Self {
-            id: String::new(),
+            agent_id: String::new(),
             label: None,
             enabled: true,
             source: AgentSource::Custom,
-            agent_id: String::new(),
             command: String::new(),
             args: Vec::new(),
             env: std::collections::BTreeMap::new(),
@@ -98,14 +94,14 @@ impl Default for AgentProviderInstanceSettings {
 }
 
 impl AgentProviderInstanceSettings {
-    /// 用户自定义 ACP：一条命令 + 参数。
+    /// 用户自定义 ACP：一个标识 + 一条命令。
     pub fn custom(
-        id: impl Into<String>,
+        agent_id: impl Into<String>,
         command: impl Into<String>,
         args: Vec<String>,
     ) -> Self {
         Self {
-            id: id.into(),
+            agent_id: agent_id.into(),
             command: command.into(),
             args,
             ..Self::default()
@@ -113,24 +109,19 @@ impl AgentProviderInstanceSettings {
     }
 }
 
-/// server 解析出的一个可启动 agent。`name` 来自实例的 `id`，是给用户选的稳定标识。
+/// 一个可启动 agent 的展示投影（下发给客户端）。
+///
+/// `agent_id` 是唯一标识：registry agent 是 registry 里的 id，自定义 ACP 是
+/// 用户指定的 id（角色对应 t3code 的 `instanceId`）。
+/// 启动规格（command / args / env）只留在 server 内部，见 [`ResolvedAgent`]。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentProvider {
-    pub name: String,
-    /// 实际启动命令（registry agent 解析后是 npx / uvx 或覆盖的可执行文件）。
-    pub command: String,
-    pub args: Vec<String>,
+    /// 唯一标识：会话、设置和协议里都记它。
+    pub agent_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default)]
     pub source: AgentSource,
-    /// 对应的 ACP Registry agent id（用于品牌图标与元数据）。
-    /// 空 = 不在 registry 里的用户自定义 ACP；非空 = registry agent
-    /// （含 PATH 自动发现、用本地可执行文件启动的条目）。
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub agent_id: String,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub env: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub status: AgentStatus,
     /// `status` 不是 ready 时的原因，直接展示给用户。
@@ -143,24 +134,29 @@ pub struct AgentProvider {
 
 impl AgentProvider {
     /// 用户自定义 ACP（状态默认 ready）。
-    pub fn custom(
-        name: impl Into<String>,
-        command: impl Into<String>,
-        args: Vec<String>,
-    ) -> Self {
+    pub fn custom(agent_id: impl Into<String>) -> Self {
         Self {
-            name: name.into(),
-            command: command.into(),
-            args,
+            agent_id: agent_id.into(),
             label: None,
             source: AgentSource::Custom,
-            agent_id: String::new(),
-            env: std::collections::BTreeMap::new(),
             status: AgentStatus::Ready,
             status_detail: None,
             discovered: false,
         }
     }
+}
+
+/// 解析后的 agent：展示投影 + 启动规格。
+///
+/// 只在 server 进程内使用（解析命令、起进程），不序列化给客户端——
+/// 客户端只拿到 [`AgentProvider`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAgent {
+    pub provider: AgentProvider,
+    /// 实际启动命令（registry agent 解析后是 npx / uvx 或覆盖的可执行文件）。
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: std::collections::BTreeMap<String, String>,
 }
 
 /// 某 agent 的一个已有会话。agent 名字一起带给客户端，选择时才知道连哪个。

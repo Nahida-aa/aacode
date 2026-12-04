@@ -320,16 +320,15 @@ mod tests {
 
     #[test]
     fn descriptor_icon_only_brands_registry_agents() {
-        // 用户自定义 ACP：命令恰好叫 claude 也不认品牌。
-        let custom = acp_types::AgentProvider::custom("my-claude", "claude", vec![]);
+        // 用户自定义 ACP：标识恰好叫 claude 也不认品牌。
+        let custom = acp_types::AgentProvider::custom("my-claude");
         assert_eq!(
             agent_descriptor_icon(&custom),
             aa_icons::IconName::AcpRegistry
         );
 
-        let mut registry = acp_types::AgentProvider::custom("claude", "npx", vec![]);
+        let mut registry = acp_types::AgentProvider::custom("claude-acp");
         registry.source = acp_types::AgentSource::Registry;
-        registry.agent_id = "claude-acp".into();
         assert_eq!(
             agent_descriptor_icon(&registry),
             aa_icons::IconName::AiClaude

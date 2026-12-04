@@ -939,19 +939,19 @@ impl App {
             .sessions
             .selected_agent
             .as_deref()
-            .is_some_and(|name| agents.iter().any(|agent| agent.name == name));
+            .is_some_and(|agent_id| agents.iter().any(|agent| agent.agent_id == agent_id));
         if !keep_selection {
             // 优先选能启动的：配置里可能有 registry 没解析成功的条目。
             self.sessions.selected_agent = agents
                 .iter()
                 .find(|agent| agent.status == acp_types::AgentStatus::Ready)
                 .or_else(|| agents.first())
-                .map(|agent| agent.name.clone());
+                .map(|agent| agent.agent_id.clone());
         }
         let ready_agents: Vec<String> = agents
             .iter()
             .filter(|agent| agent.status == acp_types::AgentStatus::Ready)
-            .map(|agent| agent.name.clone())
+            .map(|agent| agent.agent_id.clone())
             .collect();
         self.sessions.agents = agents;
         // 拉一次能力/模型列表：server 侧有缓存，重复请求代价低。
@@ -982,12 +982,12 @@ impl App {
             if crate::acp_registry_icon::cached_icon(&agent.agent_id).is_some() {
                 continue;
             }
-            let name = agent.name.clone();
+            let agent_id = agent.agent_id.clone();
             tasks.push(Task::perform(
-                crate::acp_registry_icon::download_icon(agent.agent_id.clone()),
+                crate::acp_registry_icon::download_icon(agent_id.clone()),
                 move |path| {
                     AppMessage::Connection(Message::AgentIconDownloaded {
-                        agent: name.clone(),
+                        agent: agent_id.clone(),
                         path,
                     })
                 },
@@ -998,24 +998,14 @@ impl App {
 
     /// 聚合所有 agent 的模型分组快照（含品牌图标字节），供模型选择器按 agent 分组展示。
     fn model_groups_snapshot(&self) -> Vec<acp_ui::UiModelGroup> {
-        let agent_ids: std::collections::HashMap<String, String> = self
-            .projection
-            .server_config()
-            .providers()
-            .iter()
-            .map(|descriptor| (descriptor.name.clone(), descriptor.agent_id.clone()))
-            .collect();
         self.sessions
             .agent_models
             .iter()
-            .map(|(name, models)| acp_ui::UiModelGroup {
-                agent: name.clone(),
-                icon: Some(crate::thread_status::agent_button_icon(name)),
+            .map(|(agent_id, models)| acp_ui::UiModelGroup {
+                agent: agent_id.clone(),
+                icon: Some(crate::thread_status::agent_button_icon(agent_id)),
                 // 品牌 SVG：registry agent 已下载缓存时用真实图标，否则退回通用 glyph。
-                icon_svg: agent_ids
-                    .get(name)
-                    .filter(|id| !id.is_empty())
-                    .and_then(|id| crate::acp_registry_icon::cached_icon_bytes(id)),
+                icon_svg: crate::acp_registry_icon::cached_icon_bytes(agent_id),
                 models: models.clone(),
             })
             .collect()
@@ -1087,18 +1077,19 @@ impl App {
         self.sessions.agent_models.insert(agent.clone(), models.clone());
         // ACP Registry 品牌图标：按 agent_id（registry agent）拼官方 CDN URL，
         // 已有缓存直接用，否则后台下载；失败时保留上面的通用 glyph fallback。
-        let registry_id = self
+        let is_registry_agent = self
             .projection
             .server_config()
             .providers()
             .iter()
-            .find(|descriptor| descriptor.name == agent)
-            .map(|descriptor| descriptor.agent_id.clone())
-            .filter(|id| !id.is_empty());
-        let Some(agent_id) = registry_id else {
+            .any(|descriptor| {
+                descriptor.agent_id == agent
+                    && descriptor.source == acp_types::AgentSource::Registry
+            });
+        if !is_registry_agent {
             return Task::none();
-        };
-        if let Some(path) = crate::acp_registry_icon::cached_icon(&agent_id) {
+        }
+        if let Some(path) = crate::acp_registry_icon::cached_icon(&agent) {
             for panel in self.sessions.panels.values_mut() {
                 if panel.agent_name().is_some_and(|name| name == agent) {
                     panel.set_agent_icon_svg(Some(path.clone()));
@@ -1110,7 +1101,7 @@ impl App {
             return Task::none();
         }
         Task::perform(
-            crate::acp_registry_icon::download_icon(agent_id.clone()),
+            crate::acp_registry_icon::download_icon(agent.clone()),
             move |path| {
                 AppMessage::Connection(Message::AgentIconDownloaded {
                     agent: agent.clone(),

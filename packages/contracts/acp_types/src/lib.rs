@@ -37,7 +37,7 @@ pub use agent_client_protocol_schema::v2::UpdateSessionNotification as V2Session
 
 pub use agent_info::{
     AgentProvider, AgentProviderInstanceSettings, AgentSource, AgentStatus, DiscoveredAgentSession,
-    DistributionPreference,
+    DistributionPreference, ResolvedAgent,
 };
 pub use config_options::{
     ConfigOption, ConfigOptionChoice, ConfigOptionKind, ConfigOptionValue,

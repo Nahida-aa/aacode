@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use acp_runtime::{AcpAgentSpec, list_agent_sessions, probe_capabilities};
 use acp_types::{
-    AcpProbeResult, AgentProvider, AgentProviderInstanceSettings, AgentStatus,
-    DiscoveredAgentSession, ImportSelection,
+    AcpProbeResult, AgentProvider, AgentProviderInstanceSettings, AgentSource, AgentStatus,
+    DiscoveredAgentSession, ImportSelection, ResolvedAgent,
 };
 use aacode_agents::{
     RegistryIndex, discover_local, load_cached_index, load_index, load_instances, resolve,
@@ -30,7 +30,7 @@ const PROBE_TTL: Duration = Duration::from_secs(10);
 const INDEX_TTL: Duration = Duration::from_secs(600);
 
 struct Current {
-    agents: Vec<AgentProvider>,
+    agents: Vec<ResolvedAgent>,
 }
 
 pub struct AgentRegistry {
@@ -85,27 +85,27 @@ impl AgentRegistry {
         Ok(self.rebuild())
     }
 
-    /// 运行时添加一个未注册的 ACP agent（CLI `/agent add`、GUI 的 Add agent）。
+    /// 新增一个 agent 实例（CLI `/agent add`、GUI 的 Add agent）。
     ///
+    /// 标识就是 `agent_id`（对齐 t3code 的 `instanceId`）：`command` 为空表示
+    /// 按 registry 里的该 agent 解析分发，非空表示用本机可执行文件启动。
     /// 只追加到用户配置：PATH 探测出来的条目永远不会因为一次 Add 被写进设置。
-    pub fn add_custom(
+    pub fn add(
         &self,
+        agent_id: String,
         command: String,
         args: Vec<String>,
-        id: Option<String>,
     ) -> Result<Option<Vec<AgentProvider>>, String> {
-        let id = id.unwrap_or_else(|| {
-            std::path::Path::new(&command)
-                .file_name()
-                .map(|value| value.to_string_lossy().into_owned())
-                .unwrap_or_else(|| command.clone())
-        });
+        let mut instance = AgentProviderInstanceSettings::custom(agent_id, command, args);
+        if instance.command.trim().is_empty() {
+            instance.source = AgentSource::Registry;
+        }
         let mut configured = self
             .configured
             .lock()
             .expect("agents 配置锁被污染")
             .clone();
-        configured.push(AgentProviderInstanceSettings::custom(id, command, args));
+        configured.push(instance);
         self.set(configured)
     }
 
@@ -141,29 +141,39 @@ impl AgentRegistry {
     }
 
     pub fn list(&self) -> Vec<AgentProvider> {
-        self.current.lock().expect("agents 锁被污染").agents.clone()
+        self.current
+            .lock()
+            .expect("agents 锁被污染")
+            .agents
+            .iter()
+            .map(|resolved| resolved.provider.clone())
+            .collect()
     }
 
-
-    pub fn names(&self) -> Vec<String> {
-        self.list().into_iter().map(|agent| agent.name).collect()
+    pub fn agent_ids(&self) -> Vec<String> {
+        self.list().into_iter().map(|agent| agent.agent_id).collect()
     }
 
     /// 取启动配置；解析失败（找不到可执行文件等）时明确报错，不静默降级。
-    pub fn spec(&self, name: &str) -> Result<AcpAgentSpec, String> {
-        let agent = self
-            .list()
-            .into_iter()
-            .find(|agent| agent.name == name)
-            .ok_or_else(|| format!("未知 agent: {name}"))?;
-        if agent.status != AgentStatus::Ready {
-            let reason = agent
+    pub fn spec(&self, agent_id: &str) -> Result<AcpAgentSpec, String> {
+        let resolved = self
+            .current
+            .lock()
+            .expect("agents 锁被污染")
+            .agents
+            .iter()
+            .find(|resolved| resolved.provider.agent_id == agent_id)
+            .cloned()
+            .ok_or_else(|| format!("未知 agent: {agent_id}"))?;
+        let provider = &resolved.provider;
+        if provider.status != AgentStatus::Ready {
+            let reason = provider
                 .status_detail
                 .clone()
-                .unwrap_or_else(|| status_label(agent.status).to_owned());
-            return Err(format!("agent {name} 不可用: {reason}"));
+                .unwrap_or_else(|| status_label(provider.status).to_owned());
+            return Err(format!("agent {agent_id} 不可用: {reason}"));
         }
-        Ok(AcpAgentSpec::from_descriptor(&agent))
+        Ok(AcpAgentSpec::from_resolved(&resolved))
     }
 
     /// 查询能力：连上 agent 只做 initialize，不启动回合。
@@ -172,43 +182,48 @@ impl AgentRegistry {
         probe_capabilities(&spec).await.map_err(|error| error.to_string())
     }
 
-    /// 查一个或多个 agent 的会话列表。names 为空表示全部。
+    /// 查一个或多个 agent 的会话列表。`agent_ids` 为空表示全部。
     pub async fn list_sessions(
         &self,
-        names: &[String],
+        agent_ids: &[String],
     ) -> Result<Vec<DiscoveredAgentSession>, String> {
-        let all = self.list();
-        let selected: Vec<&AgentProvider> = if names.is_empty() {
-            all.iter().collect()
-        } else {
-            names
-                .iter()
-                .map(|name| {
-                    all.iter()
-                        .find(|agent| &agent.name == name)
-                        .ok_or_else(|| format!("未知 agent: {name}"))
-                })
-                .collect::<Result<Vec<_>, _>>()?
+        let all: Vec<ResolvedAgent> = {
+            let current = self.current.lock().expect("agents 锁被污染");
+            if agent_ids.is_empty() {
+                current.agents.clone()
+            } else {
+                agent_ids
+                    .iter()
+                    .map(|agent_id| {
+                        current
+                            .agents
+                            .iter()
+                            .find(|resolved| &resolved.provider.agent_id == agent_id)
+                            .cloned()
+                            .ok_or_else(|| format!("未知 agent: {agent_id}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
         };
 
-        let mut all = Vec::new();
+        let mut all_sessions = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for agent in selected {
-            let sessions = list_agent_sessions(&AcpAgentSpec::from_descriptor(agent))
+        for resolved in all {
+            let sessions = list_agent_sessions(&AcpAgentSpec::from_resolved(&resolved))
                 .await
-                .map_err(|error| format!("{}: {error}", agent.name))?;
+                .map_err(|error| format!("{}: {error}", resolved.provider.agent_id))?;
             for session in sessions {
                 // 对齐 Zed：session_id 全局去重，第一个 agent 的版本胜出。
                 if !seen.insert(session.id.clone()) {
                     continue;
                 }
-                all.push(DiscoveredAgentSession {
-                    agent: agent.name.clone(),
+                all_sessions.push(DiscoveredAgentSession {
+                    agent: resolved.provider.agent_id.clone(),
                     session,
                 });
             }
         }
-        Ok(all)
+        Ok(all_sessions)
     }
 
     /// 把选择翻译成要导入的会话。只查被选中的 agent；
@@ -217,12 +232,12 @@ impl AgentRegistry {
         &self,
         selections: &[ImportSelection],
     ) -> Result<Vec<DiscoveredAgentSession>, String> {
-        let names: Vec<String> = if selections.is_empty() {
-            self.names()
+        let agent_ids: Vec<String> = if selections.is_empty() {
+            self.agent_ids()
         } else {
             selections.iter().map(|selection| selection.agent.clone()).collect()
         };
-        let available = self.list_sessions(&names).await?;
+        let available = self.list_sessions(&agent_ids).await?;
 
         if selections.is_empty() {
             return Ok(available);
@@ -284,15 +299,21 @@ impl AgentRegistry {
             return None;
         }
         current.agents = agents;
-        Some(current.agents.clone())
+        Some(
+            current
+                .agents
+                .iter()
+                .map(|resolved| resolved.provider.clone())
+                .collect(),
+        )
     }
 }
 
 #[cfg(test)]
 impl AgentRegistry {
     /// 测试用：只装一个本地 agent，不读设置、不扫 PATH。
-    pub(crate) fn for_tests(name: &str, command: &str) -> Self {
-        let instances = vec![AgentProviderInstanceSettings::custom(name, command, Vec::new())];
+    pub(crate) fn for_tests(agent_id: &str, command: &str) -> Self {
+        let instances = vec![AgentProviderInstanceSettings::custom(agent_id, command, Vec::new())];
         let agents = merge(&instances, &[], None);
         Self {
             configured: Mutex::new(instances),
@@ -321,41 +342,36 @@ fn merge(
     configured: &[AgentProviderInstanceSettings],
     discovered: &[AgentProviderInstanceSettings],
     index: Option<&RegistryIndex>,
-) -> Vec<AgentProvider> {
-    let mut agents: Vec<AgentProvider> = configured
+) -> Vec<ResolvedAgent> {
+    let mut agents: Vec<ResolvedAgent> = configured
         .iter()
         .filter(|instance| instance.enabled)
         .map(|instance| resolve(instance, index))
         .collect();
-    let mut names: HashSet<String> = agents.iter().map(|agent| agent.name.clone()).collect();
     let mut agent_ids: HashSet<String> = agents
         .iter()
-        .filter(|agent| !agent.agent_id.is_empty())
-        .map(|agent| agent.agent_id.clone())
+        .map(|resolved| resolved.provider.agent_id.clone())
         .collect();
     let mut executables: HashSet<String> = agents
         .iter()
-        .filter(|agent| !agent.command.is_empty())
-        .map(|agent| agent.command.clone())
+        .filter(|resolved| !resolved.command.is_empty())
+        .map(|resolved| resolved.command.clone())
         .collect();
 
     for instance in discovered {
-        let mut descriptor = resolve(instance, index);
-        if names.contains(&descriptor.name)
-            || (!descriptor.agent_id.is_empty() && agent_ids.contains(&descriptor.agent_id))
-            || (!descriptor.command.is_empty() && executables.contains(&descriptor.command))
+        let mut resolved = resolve(instance, index);
+        let agent_id = resolved.provider.agent_id.clone();
+        if agent_ids.contains(&agent_id)
+            || (!resolved.command.is_empty() && executables.contains(&resolved.command))
         {
             continue;
         }
-        descriptor.discovered = true;
-        names.insert(descriptor.name.clone());
-        if !descriptor.agent_id.is_empty() {
-            agent_ids.insert(descriptor.agent_id.clone());
+        resolved.provider.discovered = true;
+        agent_ids.insert(agent_id);
+        if !resolved.command.is_empty() {
+            executables.insert(resolved.command.clone());
         }
-        if !descriptor.command.is_empty() {
-            executables.insert(descriptor.command.clone());
-        }
-        agents.push(descriptor);
+        agents.push(resolved);
     }
     agents
 }
@@ -381,8 +397,8 @@ mod tests {
         let discovered = vec![AgentProviderInstanceSettings::custom("sh", "/bin/sh", vec![])];
         let agents = merge(&configured, &discovered, None);
         assert_eq!(agents.len(), 1);
-        assert_eq!(agents[0].name, "my-shell");
-        assert!(!agents[0].discovered);
+        assert_eq!(agents[0].provider.agent_id, "my-shell");
+        assert!(!agents[0].provider.discovered);
     }
 
     /// 同 id 也不同重复；探测到的条目带 discovered 标记。
@@ -391,7 +407,7 @@ mod tests {
         let discovered = vec![AgentProviderInstanceSettings::custom("sh", "/bin/sh", vec![])];
         let agents = merge(&[], &discovered, None);
         assert_eq!(agents.len(), 1);
-        assert!(agents[0].discovered);
+        assert!(agents[0].provider.discovered);
     }
 
     /// 自动发现的条目是 Registry 来源、带 registry agent_id，且按本地可执行文件启动
@@ -412,14 +428,13 @@ mod tests {
             vec!["acp".into()],
         );
         instance.source = acp_types::AgentSource::Registry;
-        instance.agent_id = "opencode".into();
         // 不传索引：自动发现的 registry agent 也必须能解析并启动。
         let agents = merge(&[], &[instance], None);
         assert_eq!(agents.len(), 1);
-        assert!(agents[0].discovered);
-        assert_eq!(agents[0].source, acp_types::AgentSource::Registry);
-        assert_eq!(agents[0].agent_id, "opencode");
-        assert_eq!(agents[0].status, acp_types::AgentStatus::Ready);
+        assert!(agents[0].provider.discovered);
+        assert_eq!(agents[0].provider.source, acp_types::AgentSource::Registry);
+        assert_eq!(agents[0].provider.agent_id, "opencode");
+        assert_eq!(agents[0].provider.status, acp_types::AgentStatus::Ready);
         assert_eq!(agents[0].command, script.to_string_lossy());
         assert_eq!(agents[0].args, ["acp"]);
     }
