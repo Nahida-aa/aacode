@@ -718,6 +718,7 @@ fn connection_label(status: AgentConnectionStatus) -> &'static str {
         AgentConnectionStatus::Connected => "已连",
         AgentConnectionStatus::Connecting => "连接中",
         AgentConnectionStatus::Disconnected => "未连",
+        AgentConnectionStatus::Failed => "连接失败",
     }
 }
 

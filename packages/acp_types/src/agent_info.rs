@@ -175,13 +175,15 @@ pub struct DiscoveredAgentSession {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentConnectionStatus {
-    /// 没有连接：还没打开过、已断开，或上次连接失败。
+    /// 没有连接：还没打开过（正常初始态，不显示离线标记）。
     #[default]
     Disconnected,
     /// 正在 spawn / initialize（握手还没完成）。
     Connecting,
     /// 已连接，agent 会话可用。
     Connected,
+    /// 连接失败或进程已退出（对齐 t3code `offline`：显示标记）。
+    Failed,
 }
 
 /// 线程与父线程的关系。

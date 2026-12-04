@@ -132,14 +132,15 @@ pub enum AgentConnectionEntry {
 }
 
 impl AgentConnectionEntry {
-    /// `Error` 与「进程已退出」都映射成 Disconnected：状态栏只有三态（Zed 同款）。
+    /// `Error` 与「进程已退出」映射为 Failed（对齐 t3code `offline`），
+    /// 与「从未打开过」的 `Disconnected` 区分——后者不显示离线标记。
     pub fn status(&self) -> AgentConnectionStatus {
         match self {
             Self::Connecting => AgentConnectionStatus::Connecting,
             Self::Connected(connected) if !connected.is_closed() => {
                 AgentConnectionStatus::Connected
             }
-            Self::Connected(_) | Self::Error { .. } => AgentConnectionStatus::Disconnected,
+            Self::Connected(_) | Self::Error { .. } => AgentConnectionStatus::Failed,
         }
     }
 }

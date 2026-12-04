@@ -41,8 +41,10 @@ pub fn sidebar_status(meta: &acp_types::ThreadMeta) -> ThreadStatus {
     // aacode 的 Disconnected 包含「还没打开过」这一正常态（见 agent_info.rs:178），
     // 不等于 t3code 的 offline，因此不折叠进 status；Connected/Disconnected
     // 都不显示连接标记（与 t3code「已连无标记」一致）。
-    if meta.agent_connection == acp_types::AgentConnectionStatus::Connecting {
-        return ThreadStatus::Connecting;
+    match meta.agent_connection {
+        acp_types::AgentConnectionStatus::Connecting => return ThreadStatus::Connecting,
+        acp_types::AgentConnectionStatus::Failed => return ThreadStatus::Offline,
+        _ => {}
     }
     match meta.pending_request.as_ref().map(|request| request.kind.as_str()) {
         Some("approval") => ThreadStatus::Approval,
@@ -232,6 +234,36 @@ pub fn format_duration_since(since: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_status_distinguishes_failed_from_never_connected() {
+        let mut meta = acp_types::ThreadMeta {
+            thread_id: "s1".into(),
+            project_id: "p".into(),
+            session_id: None,
+            agent_id: "fake".into(),
+            cwd: "/tmp".into(),
+            title: None,
+            updated_at: None,
+            status: acp_types::ThreadStatus::Working,
+            status_started_at: None,
+            pending_request: None,
+            archived: false,
+            agent_connection: acp_types::AgentConnectionStatus::Disconnected,
+            parent: None,
+        };
+        // 从未打开过：不影响 run 状态，不显示离线标记。
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Working);
+        // 连接失败：折叠为 Offline（t3code offline 语义），优先于 run 状态。
+        meta.agent_connection = acp_types::AgentConnectionStatus::Failed;
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Offline);
+        // 连接中：折叠为 Connecting。
+        meta.agent_connection = acp_types::AgentConnectionStatus::Connecting;
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Connecting);
+        // 已连：不显示连接标记，回到 run 状态。
+        meta.agent_connection = acp_types::AgentConnectionStatus::Connected;
+        assert_eq!(sidebar_status(&meta), ThreadStatus::Working);
+    }
 
     #[test]
     fn connection_status_folds_into_top_status() {

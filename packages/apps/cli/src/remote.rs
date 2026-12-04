@@ -885,6 +885,7 @@ fn connection_label(status: acp_types::AgentConnectionStatus) -> &'static str {
         acp_types::AgentConnectionStatus::Connected => "已连",
         acp_types::AgentConnectionStatus::Connecting => "连接中",
         acp_types::AgentConnectionStatus::Disconnected => "未连",
+        acp_types::AgentConnectionStatus::Failed => "连接失败",
     }
 }
 
