@@ -68,13 +68,16 @@
    （Hub/EventLog/ClientRpc 运行时），与 Zed `proto` + `rpc` 同构。
    已补的两块（对齐 `Rpc.make` 的「方法 → payload / 成功 / 错误类型」声明）：
    `aacode_rpc::method` 的 `Method` trait 把**方法 → 请求 / 应答类型**绑在编译期
-   （`type Request` + `encode`、`type Response` + `decode`；
+   （`type Request` + `encode`、`type Response` + `decode` / `encode_response`；
    `RemoteConnection::call::<M>(request)` 直接拿载荷，形状不符归 `RequestError::Malformed`），
    已覆盖全部方法（无载荷方法 `Request = ()`，Ack 型 `Response = ()`）；请求载荷是独立结构，
    wire 改成相邻标记（`method` + `payload`，协议 v5）。错误侧由 `ResponseError`
    （`unauthenticated` / `not_found` / `unsupported` / `rejected` / `title_rolled_back` /
-   `internal`）取代原来的裸 `message: String`。`ws.rs` 的分发仍是手写 match
-   （已定案：不做宏生成 dispatch），只是匹配形状变成 `ClientMethod::X(XRequest { .. })`。
+   `internal`）取代原来的裸 `message: String`。server 的分发
+   （`packages/apps/server/src/domains/mod.rs`）仍是手写 match（已定案：不做宏生成
+   dispatch），但每个分支只有一行 `call::<M>(&ctx, request)`，方法体按领域拆在
+   `domains/*`；对 `ClientMethod` 的穷尽 match + `M: Handler: Method` 让「新增方法忘了
+   接线」变成编译错误。
 2. **客户端能力开关不同**：t3code 的 subscribeServerConfig payload 有一组 opt-in
    开关（兼容老客户端）。aacode 是开发版、无存量用户（AGENTS.md 明确不做向后兼容），
    **不加这组开关**；新增字段直接进 Snapshot。

@@ -213,8 +213,8 @@ aacode（相对仓库根）：
   （输入关闭 / 连接断开）
 - `packages/apps/server/src/thread_store.rs`：`handle` / `open`（懒连接 + 打开锁）、
   `session_ended`、`remove`、`set_title`（0009 三态）
-- `packages/apps/server/src/ws.rs`：`ThreadNew` / `ThreadClose` / `ThreadSetTitle`、
-  `subscribe_thread` 末尾 `handle()`
+- `packages/apps/server/src/domains/threads.rs`：`ThreadNew` / `ThreadClose` / `ThreadSetTitle`；
+  `domains/subscriptions.rs` 的 `subscribe_thread` 末尾 `handle()`
 - `packages/acp_types/src/agent_info.rs`：`AgentConnectionStatus`、`ThreadMetadata.agent_connection`
 
 t3code（相对仓库根）：

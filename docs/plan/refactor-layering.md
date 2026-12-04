@@ -190,8 +190,12 @@ ResponseValue::Auth(AuthResult { ok, reason, client_id, client_token, default_cw
     `publish_thread_shell` / `broadcast_agents` / `spawn_agent_refresh`。
   - `http.rs`：HTTP 路由（`/healthz`、`/environment`、`/font`、`/ws` 升级入口）、
     `ServeDir` 静态托管、`default_web_dir`、`find_system_font`。
-  - `ws.rs`：`ws_upgrade` + `handle_client`（认证后的全部 `ClientMethod` 分发）+ 订阅
-    （`SubscribeShell` / `SubscribeThread` 的快照、重放、`synchronized`、`snapshot-required`）。
+  - `ws.rs`：`ws_upgrade` + `handle_client`（认证、应答帧写回、撤销断连）与订阅入口。
+  - `domains/`：认证后方法的实现按领域分（`threads` / `projects` / `agents` /
+    `settings` / `clients` / `subscriptions`）。每个方法是一个零大小类型，同时实现
+    `aacode_rpc::Method`（请求 / 应答类型绑定）与本模块 `Handler`（行为）；`dispatch`
+    对 `ClientMethod` 的穷尽 match 用一行 `call::<M>` 完成接线，新增方法漏写任一处都
+    编译不过。
   - `auth/`：策略、配对码、客户端登记表与撤销（不含命令分发）。
 - 删除 `server/src/protocol.rs`，全部引用直接用 `aacode_contracts`。
 - 验收：`main.rs` < 150 行（实际 39 行）；单文件不再同时持有认证与命令分发。

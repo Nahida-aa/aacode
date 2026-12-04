@@ -4,12 +4,13 @@
 //! 最小版：LAN/Tailscale 直连、不做公网/后台服务。
 //!
 //! 这里只做 wiring：启动引导在 `bootstrap`，共享状态在 `state`，
-//! HTTP 在 `http`，连接与命令分发在 `ws`，认证在 `auth/`。
+//! HTTP 在 `http`，连接在 `ws`，已认证方法在 `domains/`，认证在 `auth/`。
 
 mod agents;
 mod auth;
 mod bootstrap;
 mod capability_cache;
+mod domains;
 mod environment;
 mod handoff;
 mod http;

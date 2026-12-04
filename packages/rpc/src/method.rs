@@ -6,16 +6,22 @@
 //!
 //! 实现者是一个零大小标记类型，与 [`ClientMethod`] 的变体一一对应；名字与 wire 上的
 //! `method` tag 一致（`ThreadSetTitle` ↔ `thread_set_title`），只用于出错时的文案。
+//!
+//! 两端各用一半：客户端 [`Method::encode`] 发请求、[`Method::decode`] 解应答；
+//! server 用请求载荷直接写 handler，[`Method::encode_response`] 把返回值封回 wire。
+//! 请求类型取自 [`ClientMethod`] 变体的字段、应答类型由 `encode_response` 反推，
+//! 两边任一处写偏都编译不过。
 
 use aacode_contracts::{
     AgentAddRequest, AgentCapabilities, AgentListSessionsRequest, AgentProviderInstancesSetRequest,
     AuthRequest, AuthResult, CancelRequest, CapabilitiesRequest, ClientMethod, ClientRevokeRequest,
     ClientSummary, ConfigOptionSetRequest, ElicitationDecideRequest, FavoriteModelsSetRequest,
-    PermissionDecideRequest, Project, ProjectAddRequest, ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest,
-    ProjectUpdateRequest, PromptRequest, ResponseValue, SubscribeShellRequest,
-    SubscribeThreadRequest, ThreadCloseRequest, ThreadContinueRequest, ThreadCreated,
-    ThreadForkRequest, ThreadImportRequest, ThreadNewRequest, ThreadSetTitleRequest, ThreadShell,
-    ThreadTitleChanged, UnsubscribeRequest, WorktreeCreateRequest, WorktreeCreated,
+    NewThreadAndPromptRequest, PermissionDecideRequest, Project, ProjectAddRequest,
+    ProjectBrowseRequest, ProjectEntries, ProjectRemoveRequest, ProjectUpdateRequest,
+    PromptRequest, ResponseResult, ResponseValue, SettingsGetRequest, SettingsSetRequest,
+    SubscribeShellRequest, SubscribeThreadRequest, ThreadCloseRequest, ThreadContinueRequest,
+    ThreadCreated, ThreadForkRequest, ThreadImportRequest, ThreadNewRequest, ThreadSetTitleRequest,
+    ThreadShell, ThreadTitleChanged, UnsubscribeRequest, WorktreeCreateRequest, WorktreeCreated,
 };
 use acp_types::{AgentDescriptor, DiscoveredAgentSession, ImportedThread};
 
@@ -31,6 +37,12 @@ pub trait Method {
 
     /// 把请求载荷封成 wire 上的 [`ClientMethod`]。
     fn encode(request: Self::Request) -> ClientMethod;
+
+    /// 把应答载荷封成 wire 上的 [`ResponseResult`]（server 侧一元方法的返回值）。
+    ///
+    /// 与 [`Method::decode`] 是同一份契约的两端：一个方法若该带载荷，返回值就只能是
+    /// [`ResponseValue`] 的对应变体，`Ack` 方法则只能回 [`ResponseResult::Ack`]。
+    fn encode_response(response: Self::Response) -> ResponseResult;
 
     /// 解应答。形状不符（错变体 / 该带载荷却只有 `Ack` / 该 `Ack` 却带了载荷）
     /// 就是两端契约漂移，不是 server 的业务拒绝，所以文案里带上实际收到的内容便于定位。
@@ -64,6 +76,12 @@ macro_rules! value_method {
                     ClientMethod::$name(request)
                 }
 
+                fn encode_response(response: $response) -> ResponseResult {
+                    ResponseResult::Ok {
+                        value: $variant(response),
+                    }
+                }
+
                 fn decode(reply: Reply) -> Result<$response, String> {
                     match reply {
                         Reply::Value($variant(value)) => Ok(value),
@@ -88,6 +106,12 @@ macro_rules! unit_value_method {
 
                 fn encode(_request: ()) -> ClientMethod {
                     ClientMethod::$name
+                }
+
+                fn encode_response(response: $response) -> ResponseResult {
+                    ResponseResult::Ok {
+                        value: $variant(response),
+                    }
                 }
 
                 fn decode(reply: Reply) -> Result<$response, String> {
@@ -116,6 +140,10 @@ macro_rules! payload_ack_method {
                     ClientMethod::$name(request)
                 }
 
+                fn encode_response(_response: ()) -> ResponseResult {
+                    ResponseResult::Ack
+                }
+
                 fn decode(reply: Reply) -> Result<(), String> {
                     match reply {
                         Reply::Ack => Ok(()),
@@ -142,6 +170,10 @@ macro_rules! ack_method {
                     ClientMethod::$name
                 }
 
+                fn encode_response(_response: ()) -> ResponseResult {
+                    ResponseResult::Ack
+                }
+
                 fn decode(reply: Reply) -> Result<(), String> {
                     match reply {
                         Reply::Ack => Ok(()),
@@ -164,6 +196,8 @@ value_method! {
     AgentListSessions: AgentListSessionsRequest => ResponseValue::AgentSessions, Vec<DiscoveredAgentSession>;
     /// `ClientMethod::ThreadNew` → 新建出来的线程（只回发起方）。
     ThreadNew: ThreadNewRequest => ResponseValue::ThreadCreated, ThreadCreated;
+    /// `ClientMethod::NewThreadAndPrompt` → 建线程 + 提交首条 prompt 后的线程。
+    NewThreadAndPrompt: NewThreadAndPromptRequest => ResponseValue::ThreadCreated, ThreadCreated;
     /// `ClientMethod::ThreadContinue` → 跨 agent 交接出来的新线程（只回发起方）。
     ThreadContinue: ThreadContinueRequest => ResponseValue::ThreadCreated, ThreadCreated;
     /// `ClientMethod::ThreadFork` → 分叉出来的线程（只回发起方）。
@@ -176,6 +210,8 @@ value_method! {
     WorktreeCreate: WorktreeCreateRequest => ResponseValue::WorktreeCreated, WorktreeCreated;
     /// `ClientMethod::ThreadSetTitle` → agent 规范化后的最终标题。
     ThreadSetTitle: ThreadSetTitleRequest => ResponseValue::ThreadTitleChanged, ThreadTitleChanged;
+    /// `ClientMethod::SettingsGet` → 按顶层键稀疏返回的 server 设置。
+    SettingsGet: SettingsGetRequest => ResponseValue::Settings, serde_json::Value;
 }
 
 unit_value_method! {
@@ -202,6 +238,8 @@ payload_ack_method! {
     AgentProviderInstancesSet: AgentProviderInstancesSetRequest;
     /// `ClientMethod::FavoriteModelsSet`：收藏整体写回，结果走 `settings_updated`。
     FavoriteModelsSet: FavoriteModelsSetRequest;
+    /// `ClientMethod::SettingsSet`：通用 server 设置 patch，结果走 `settings_updated`。
+    SettingsSet: SettingsSetRequest;
     /// `ClientMethod::ProjectAdd`：项目变化走壳流。
     ProjectAdd: ProjectAddRequest;
     /// `ClientMethod::ProjectUpdate`。
@@ -273,6 +311,24 @@ mod tests {
 
         let ack = ThreadSetTitle::decode(Reply::Ack).expect_err("Ack 应报错");
         assert!(ack.contains("Ack"), "{ack}");
+    }
+
+    /// 有载荷的方法：`encode_response` 封回同一个变体，与 `decode` 互逆。
+    #[test]
+    fn encodes_response_into_variant() {
+        let encoded = ThreadSetTitle::encode_response(renamed());
+        let ResponseResult::Ok { value } = encoded else {
+            panic!("应封成 Ok：{encoded:?}");
+        };
+        let decoded = ThreadSetTitle::decode(Reply::Value(value)).expect("应与 decode 互逆");
+        assert_eq!(decoded.thread_id, "t1");
+        assert_eq!(decoded.title, "新标题");
+    }
+
+    /// 只回 `Ack` 的方法：`encode_response` 只能是 `Ack`。
+    #[test]
+    fn ack_method_encodes_ack() {
+        assert!(matches!(Unsubscribe::encode_response(()), ResponseResult::Ack));
     }
 
     /// 只回 `Ack` 的方法：`Ack` 成功，带载荷算漂移。
