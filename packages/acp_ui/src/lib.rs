@@ -1117,7 +1117,9 @@ impl ThreadPanel {
             .spacing(12)
             .padding([16, 20]),
         )
-        .height(Length::Fill);
+        .height(Length::Fill)
+        // 复用 aa_ui_iced 默认无轨道样式（模型选择器/侧边栏同款）。
+        .style(aa_ui_iced::no_rail_style);
         let chat: iced::Element<'a, Message> = match sync_row {
             Some(row) => iced::widget::column![row, chat].height(Length::Fill).boxed(),
             None => chat.boxed(),
