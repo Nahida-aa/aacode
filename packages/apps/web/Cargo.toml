@@ -17,13 +17,14 @@ edition = "2024"
 acp_types.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+aa_ui_iced.workspace = true
 aacode_transport = { workspace = true, default-features = false, features = ["browser"] }
 aacode_contracts.workspace = true
 aacode_client_state.workspace = true
 aacode_connection = { workspace = true, default-features = false, features = ["browser"] }
 aacode_storage = { workspace = true, default-features = false, features = ["web"] }
 # iced 的 web 出口：wgpu 打开渲染后端，webgl 走浏览器 WebGL，字体随包（浏览器没有系统字体）。
-iced = { version = "0.14.0", default-features = false, features = [
+iced = { workspace = true, default-features = false, features = [
     "fira-sans",
     "web-colors",
     "webgl",

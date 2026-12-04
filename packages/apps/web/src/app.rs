@@ -23,7 +23,8 @@ use aacode_connection::{
 };
 use aacode_storage::IndexedDbStorage;
 use iced::futures::{SinkExt, Stream};
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
+use iced::widget::Widget;
 use iced::{Alignment, Element, Length, Subscription as IcedSubscription, Task};
 use tokio::sync::mpsc;
 
@@ -123,7 +124,7 @@ pub fn run(font: Option<Vec<u8>>) -> iced::Result {
         .theme(theme)
         .subscription(App::subscription);
     match font {
-        Some(font) => app.font(font).run(),
+        Some(font) => app.fonts([font]).run(),
         None => app.run(),
     }
 }
@@ -624,7 +625,7 @@ impl App {
             .padding(16)
             .width(Length::Fill)
             .height(Length::Fill)
-            .into()
+            .boxed()
     }
 
     fn connected(&self) -> bool {
@@ -652,14 +653,14 @@ impl App {
             self.view_notice(),
         ]
         .spacing(4)
-        .into()
+        .boxed()
     }
 
     fn view_notice(&self) -> Element<'_, Message> {
         match (&self.error, &self.notice) {
-            (Some(error), _) => text(error.clone()).size(12).into(),
-            (None, Some(notice)) => text(notice.clone()).size(12).into(),
-            (None, None) => text("").size(12).into(),
+            (Some(error), _) => text(error.clone()).size(12).boxed(),
+            (None, Some(notice)) => text(notice.clone()).size(12).boxed(),
+            (None, None) => text("").size(12).boxed(),
         }
     }
 
@@ -674,7 +675,7 @@ impl App {
         .spacing(8)
         .width(Length::Fixed(360.0));
 
-        container(form).center(Length::Fill).into()
+        container(form).center(Length::Fill).boxed()
     }
 
     fn view_sessions(&self) -> Element<'_, Message> {
@@ -684,7 +685,7 @@ impl App {
         .spacing(8);
 
         if self.projection.shell().threads().count() == 0 {
-            list = list.push(text("还没有会话：点「新建」在 server 上开一个").size(12));
+            list = list.push(text("还没有会话：点「新建」在 server 上开一个").size(12).boxed());
         }
         for session in self.projection.shell().threads() {
             let title = session.title.clone().unwrap_or_else(|| session.cwd.clone());
@@ -695,11 +696,12 @@ impl App {
                     session.agent_id,
                 )))
                 .on_press(Message::SelectThread(session.thread_id.clone()))
-                .width(Length::Fill),
+                .width(Length::Fill)
+                .boxed(),
             );
         }
 
-        scrollable(list).height(Length::Fill).into()
+        aa_ui_iced::AutohideScrollable::new(list.boxed()).height(Length::Fill).boxed()
     }
 
     fn view_thread(&self, thread_id: &str) -> Element<'_, Message> {
@@ -722,7 +724,7 @@ impl App {
                 text(self.selected_sync.unwrap_or("")).size(11),
             ]
             .spacing(8),
-            scrollable(messages).height(Length::Fill),
+            aa_ui_iced::AutohideScrollable::new(messages.boxed()).height(Length::Fill),
             row![
                 text_input("输入消息，回车发送", &self.draft)
                     .on_input(Message::DraftChanged)
@@ -733,7 +735,7 @@ impl App {
         ]
         .spacing(8)
         .height(Length::Fill)
-        .into()
+        .boxed()
     }
 }
 
@@ -743,14 +745,14 @@ fn line_view(line: &Line) -> Element<'_, Message> {
         Line::User(body) => container(iced::widget::text(body.clone()).size(14))
             .width(Length::Fill)
             .align_x(Alignment::End)
-            .into(),
-        Line::Assistant { text: body, .. } => iced::widget::text(body.clone()).size(14).into(),
+            .boxed(),
+        Line::Assistant { text: body, .. } => iced::widget::text(body.clone()).size(14).boxed(),
         Line::Tool {
             title, status, ..
         } => iced::widget::text(format!("{title}（{status}）"))
             .size(12)
-            .into(),
-        Line::Notice(message) => iced::widget::text(format!("— {message} —")).size(12).into(),
+            .boxed(),
+        Line::Notice(message) => iced::widget::text(format!("— {message} —")).size(12).boxed(),
     }
 }
 
