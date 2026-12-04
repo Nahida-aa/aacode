@@ -177,7 +177,7 @@ pub fn search_input_id() -> iced::widget::Id {
 /// 独立设置窗口的内容（窗口本身有系统标题栏；对齐 Zed 的 nav + page 两栏）。
 pub fn window_view<'a>(
     state: &'a SettingsUi,
-    theme_settings: &'a crate::theme::ThemeSettings,
+    theme_settings: &'a aacode_local_api::ThemeSettings,
     palette: &'a AppTheme,
     // 按值传入：行内容（label/host/server_id）会克隆进 widget，返回值不借用它。
     servers: Vec<ServerEntry>,
@@ -413,7 +413,7 @@ fn agent_status_label(status: acp_types::AgentStatus) -> &'static str {
 /// 右侧设置项。
 fn settings_page<'a>(
     state: &'a SettingsUi,
-    theme_settings: &'a crate::theme::ThemeSettings,
+    theme_settings: &'a aacode_local_api::ThemeSettings,
     servers: &[ServerEntry],
     agents: &'a [acp_types::AgentDescriptor],
     palette: &'a AppTheme,

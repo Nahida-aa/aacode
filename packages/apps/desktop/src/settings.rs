@@ -147,12 +147,12 @@ impl App {
                     aa_ui_iced::ContextMenu::new(position)
                         .entry(
                             aa_ui_iced::ContextMenuEntry::new("Static")
-                                .selected(self.theme.selection == "static")
+                                .selected(self.client_settings.theme.selection == "static")
                                 .on_press(Message::ThemeSelection("static".into())),
                         )
                         .entry(
                             aa_ui_iced::ContextMenuEntry::new("Dynamic")
-                                .selected(self.theme.selection == "dynamic")
+                                .selected(self.client_settings.theme.selection == "dynamic")
                                 .on_press(Message::ThemeSelection("dynamic".into())),
                         ),
                 );
@@ -167,17 +167,17 @@ impl App {
                     aa_ui_iced::ContextMenu::new(position)
                         .entry(
                             aa_ui_iced::ContextMenuEntry::new("Light")
-                                .selected(self.theme.mode == "light")
+                                .selected(self.client_settings.theme.mode == "light")
                                 .on_press(Message::ThemeMode("light".into())),
                         )
                         .entry(
                             aa_ui_iced::ContextMenuEntry::new("Dark")
-                                .selected(self.theme.mode == "dark")
+                                .selected(self.client_settings.theme.mode == "dark")
                                 .on_press(Message::ThemeMode("dark".into())),
                         )
                         .entry(
                             aa_ui_iced::ContextMenuEntry::new("System")
-                                .selected(self.theme.mode == "system")
+                                .selected(self.client_settings.theme.mode == "system")
                                 .on_press(Message::ThemeMode("system".into())),
                         ),
                 );
@@ -197,7 +197,7 @@ impl App {
                     .cursor
                     .unwrap_or(iced::Point::new(300.0, 220.0));
                 let menu =
-                    self.theme_names_menu(position, &self.theme.name, Message::ThemeName);
+                    self.theme_names_menu(position, &self.client_settings.theme.name, Message::ThemeName);
                 self.settings.ui.theme_name_menu = Some(menu);
                 Task::none()
             }
@@ -207,7 +207,7 @@ impl App {
                     .cursor
                     .unwrap_or(iced::Point::new(300.0, 300.0));
                 let menu =
-                    self.theme_names_menu(position, &self.theme.light, Message::ThemeLight);
+                    self.theme_names_menu(position, &self.client_settings.theme.light, Message::ThemeLight);
                 self.settings.ui.light_theme_menu = Some(menu);
                 Task::none()
             }
@@ -217,41 +217,36 @@ impl App {
                     .cursor
                     .unwrap_or(iced::Point::new(300.0, 360.0));
                 let menu =
-                    self.theme_names_menu(position, &self.theme.dark, Message::ThemeDark);
+                    self.theme_names_menu(position, &self.client_settings.theme.dark, Message::ThemeDark);
                 self.settings.ui.dark_theme_menu = Some(menu);
                 Task::none()
             }
             Message::ThemeLight(value) => {
                 self.settings.ui.light_theme_menu = None;
-                self.theme.set_light(value.clone());
                 self.apply_theme();
                 self.client_settings.theme.light = value;
                 self.persist_client_settings()
             }
             Message::ThemeDark(value) => {
                 self.settings.ui.dark_theme_menu = None;
-                self.theme.set_dark(value.clone());
                 self.apply_theme();
                 self.client_settings.theme.dark = value;
                 self.persist_client_settings()
             }
             Message::ThemeMode(value) => {
                 self.settings.ui.theme_menu = None;
-                self.theme.set_mode(value.clone());
                 self.apply_theme();
                 self.client_settings.theme.mode = value;
                 self.persist_client_settings()
             }
             Message::ThemeSelection(value) => {
                 self.settings.ui.theme_menu = None;
-                self.theme.set_selection(value.clone());
                 self.apply_theme();
                 self.client_settings.theme.selection = value;
                 self.persist_client_settings()
             }
             Message::ThemeName(value) => {
                 self.settings.ui.theme_name_menu = None;
-                self.theme.set_name(value.clone());
                 self.apply_theme();
                 self.client_settings.theme.name = value;
                 self.persist_client_settings()
@@ -389,7 +384,7 @@ impl App {
 
     /// 主题的唯一出口：设置变了就重算调色板。
     pub(crate) fn apply_theme(&mut self) {
-        self.theme_palette = self.theme.palette();
+        self.theme_palette = crate::theme::palette(&self.client_settings.theme, self.system_mode);
     }
 
     /// 拉一次已配对客户端；未连接时保持现状（列表归 server 管，不在本地编造）。
@@ -443,7 +438,7 @@ impl App {
             .collect();
         let content = settings_ui::window_view(
             &self.settings.ui,
-            &self.theme,
+            &self.client_settings.theme,
             &self.theme_palette,
             servers,
             // agent provider 列表来自 server 配置流（App::sessions.agents 是它的镜像）。
@@ -493,7 +488,7 @@ mod tests {
         let (mut app, _) = App::boot();
         // 初始值来自开发者本机的 settings.jsonc，不能假设成某个固定值；
         // 这里只验证「切换后两处读到的是同一份」。
-        let target = if app.theme.selection == "static" {
+        let target = if app.client_settings.theme.selection == "static" {
             "dynamic"
         } else {
             "static"
@@ -501,8 +496,8 @@ mod tests {
         let _ = app.update(AppMessage::Settings(Message::ThemeSelection(
             target.into(),
         )));
-        assert_eq!(app.theme.selection, target);
-        assert_eq!(app.theme.palette(), app.theme_palette);
+        assert_eq!(app.client_settings.theme.selection, target);
+        assert_eq!(crate::theme::palette(&app.client_settings.theme, app.system_mode), app.theme_palette);
     }
 
     /// 改 button_layout 后，标题栏与两侧 sidebar 读到的是同一份。

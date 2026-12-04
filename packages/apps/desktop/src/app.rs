@@ -19,7 +19,7 @@ use crate::threads::{self, Threads};
 use crate::settings::SettingsState;
 use crate::sidebar::ThreadSidebar;
 use crate::notifications::{self, NotificationState};
-use crate::theme::ThemeSettings;
+
 use aacode_local_api::{ClientSettings, LocalApi, NativeLocalApi};
 use crate::toast::{self, ToastState};
 use crate::{chrome, settings_ui};
@@ -30,8 +30,9 @@ pub struct App {
     pub client_settings: ClientSettings,
     /// 本机能力（写 client settings / 文件系统等），测试可换 FakeLocalApi。
     pub local_api: NativeLocalApi,
-    pub theme: ThemeSettings,
-    /// 渲染用的调色板，由 [`ThemeSettings::palette`] 一处算出。
+    /// 系统当前明暗（运行时状态，不持久化；mode = system 时用于派生调色板）。
+    pub system_mode: iced::theme::Mode,
+    /// 渲染用的调色板，由 [`theme::palette`] 从 client_settings.theme 派生。
     pub theme_palette: AppTheme,
     /// agent.message_editor_min_lines（Zed 默认 4，max = min*2）。
     pub message_editor_min_lines: usize,
@@ -127,6 +128,7 @@ impl App {
         )
     }
 
+
     pub fn boot() -> (Self, Task<Message>) {
         #[cfg(test)]
         isolate_test_catalog();
@@ -159,14 +161,8 @@ impl App {
         // 顶层 proxy（空串 = 跟随环境变量），设置页 Network → Proxy 可改。
         let proxy_value = client_settings.proxy.clone().unwrap_or_default();
         let button_layout = chrome::button_layout_from_setting(&layout_value);
-        let theme = ThemeSettings::from_settings(aacode_settings::ThemeSettings {
-            selection: client_settings.theme.selection.clone(),
-            name: client_settings.theme.name.clone(),
-            light: client_settings.theme.light.clone(),
-            dark: client_settings.theme.dark.clone(),
-            mode: client_settings.theme.mode.clone(),
-        });
-        let theme_palette = theme.palette();
+        let system_mode = iced::theme::Mode::Dark;
+        let theme_palette = crate::theme::palette(&client_settings.theme, system_mode);
         let message_editor_min_lines = client_settings.agent.message_editor_min_lines;
         let max_content_width = client_settings.agent.max_content_width;
 
@@ -304,7 +300,7 @@ impl App {
         let mut app = Self {
             client_settings,
             local_api,
-            theme,
+            system_mode,
             theme_palette,
             message_editor_min_lines,
             max_content_width,
@@ -392,8 +388,10 @@ impl App {
             Message::FontsLoaded => Task::none(),
             Message::Tick => Task::none(),
             Message::SystemThemeChanged(mode) => {
-                self.theme.set_system_mode(mode);
-                if self.theme.mode == "system" && self.theme.selection != "static" {
+                self.system_mode = mode;
+                if self.client_settings.theme.mode == "system"
+                    && self.client_settings.theme.selection != "static"
+                {
                     self.apply_theme();
                 }
                 Task::none()
