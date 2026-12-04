@@ -12,7 +12,7 @@ pub mod pairing;
 pub mod policy;
 pub mod registry;
 
-pub use policy::AuthPolicy;
+pub use policy::ServerAuthPolicy;
 
 use std::net::SocketAddr;
 
@@ -42,7 +42,7 @@ pub struct AuthAttempt {
 
 /// server 端认证状态：策略、本机凭据、配对码、客户端登记表。
 pub struct Auth {
-    policy: AuthPolicy,
+    policy: ServerAuthPolicy,
     /// 引导文件里的本机凭据：同机桌面端零输入（R1）。不再作为全局令牌下发给客户端。
     local_token: String,
     pairing: PairingGate,
@@ -52,7 +52,7 @@ pub struct Auth {
 }
 
 impl Auth {
-    pub fn new(policy: AuthPolicy, local_token: String, registry: ClientRegistry) -> Self {
+    pub fn new(policy: ServerAuthPolicy, local_token: String, registry: ClientRegistry) -> Self {
         let (revocations, _) = broadcast::channel(64);
         Self {
             policy,
@@ -85,6 +85,22 @@ impl Auth {
             };
         }
         let peer_text = peer.to_string();
+        // 显式关闭认证：协议版本仍要匹配（否则客户端拿到的是它解析不了的帧），
+        // 但凭据一律不看，直接按「无认证客户端」登记。
+        //
+        // 用空凭据登记：所有无认证客户端复用同一条记录（登记表不会随连接数增长），
+        // 且空凭据在启用认证的 server 上永远不会被当成有效凭据。
+        if !self.policy.requires_auth() {
+            return AuthAttempt {
+                outcome: Ok(self.register(
+                    client,
+                    AuthSource::NoAuth,
+                    &peer_text,
+                    Some(String::new()),
+                )),
+                renewed_code: None,
+            };
+        }
         let credential = credential.trim();
         if !credential.is_empty() {
             if constant_time_eq(credential.as_bytes(), self.local_token.as_bytes()) {
@@ -207,7 +223,7 @@ pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Auth, AuthAttempt, AuthPolicy, Session};
+    use super::{Auth, AuthAttempt, ServerAuthPolicy, Session};
     use aacode_contracts::{
         AuthFailure, AuthSource, ClientInfo, ClientKind, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_MIN,
     };
@@ -215,7 +231,7 @@ mod tests {
 
     const LOCAL_TOKEN: &str = "local-bootstrap-token";
 
-    fn auth(policy: AuthPolicy) -> Auth {
+    fn auth(policy: ServerAuthPolicy) -> Auth {
         let dir = std::env::temp_dir().join(format!("aacode-auth-{:x}", rand::random::<u64>()));
         let (registry, warning) = super::registry::ClientRegistry::load(dir.join("clients.json"));
         assert!(warning.is_none());
@@ -257,7 +273,7 @@ mod tests {
     /// 重复连接复用同一条记录（每次桌面端启动不该多一条「谁连过」）。
     #[test]
     fn bootstrap_token_authenticates_without_pairing() {
-        let auth = auth(AuthPolicy::DesktopManagedLocal);
+        let auth = auth(ServerAuthPolicy::DesktopManagedLocal);
         let session = paired(auth.authenticate(LOCAL_TOKEN, &client(), loopback()));
         assert!(!session.client_token.is_empty());
         let again = paired(auth.authenticate(LOCAL_TOKEN, &client(), loopback()));
@@ -269,7 +285,7 @@ mod tests {
     /// R2：对外可达时，没有凭据的连接只得到可区分的拒绝。
     #[test]
     fn remote_needs_credential() {
-        let auth = auth(AuthPolicy::RemoteReachable);
+        let auth = auth(ServerAuthPolicy::RemoteReachable);
         assert_eq!(
             failure(auth.authenticate("", &client(), loopback())),
             AuthFailure::CredentialRequired
@@ -284,28 +300,39 @@ mod tests {
     /// loopback 地址即信任只在本机监听时成立。
     #[test]
     fn loopback_trust_follows_policy() {
-        let loopback_policy = auth(AuthPolicy::Loopback);
+        let loopback_policy = auth(ServerAuthPolicy::LoopbackBrowser);
         let session = paired(loopback_policy.authenticate("", &client(), loopback()));
         assert!(!session.client_id.is_empty());
         assert_eq!(loopback_policy.clients()[0].source, AuthSource::Loopback);
 
-        let desktop_managed = auth(AuthPolicy::DesktopManagedLocal);
+        let desktop_managed = auth(ServerAuthPolicy::DesktopManagedLocal);
         assert_eq!(
             failure(desktop_managed.authenticate("", &client(), loopback())),
             AuthFailure::CredentialRequired
         );
 
-        let reachable = auth(AuthPolicy::RemoteReachable);
+        let reachable = auth(ServerAuthPolicy::RemoteReachable);
         assert_eq!(
             failure(reachable.authenticate("", &client(), loopback())),
             AuthFailure::CredentialRequired
         );
     }
 
+    /// 显式无认证：不看凭据、不消耗配对码，直接登记成无认证客户端。
+    #[test]
+    fn unsafe_no_auth_accepts_everything() {
+        let auth = auth(ServerAuthPolicy::UnsafeNoAuth);
+        let session = paired(auth.authenticate("", &client(), remote()));
+        assert!(!session.client_id.is_empty());
+        let again = paired(auth.authenticate("whatever", &client(), loopback()));
+        assert_eq!(again.client_id, session.client_id, "同一客户端复用一条记录");
+        assert_eq!(auth.clients()[0].source, AuthSource::NoAuth);
+    }
+
     /// R3：配对码只能用一次；第二次用同一个码被拒。
     #[test]
     fn pairing_code_is_single_use() {
-        let auth = auth(AuthPolicy::RemoteReachable);
+        let auth = auth(ServerAuthPolicy::RemoteReachable);
         let code = auth.pairing_code();
         let attempt = auth.authenticate(&code, &client(), remote());
         let renewed = attempt.renewed_code.clone().expect("用掉后应换新码");
@@ -325,7 +352,7 @@ mod tests {
     /// R4 + R5：每客户端凭据可撤销；撤销 A 不影响 B，撤销后 A 不能重连。
     #[test]
     fn credential_is_per_client_and_revocable() {
-        let auth = auth(AuthPolicy::RemoteReachable);
+        let auth = auth(ServerAuthPolicy::RemoteReachable);
         let code = auth.pairing_code();
         let a = paired(auth.authenticate(&code, &client(), remote()));
         let b = paired(auth.authenticate(&auth.pairing_code(), &client(), remote()));
@@ -364,7 +391,7 @@ mod tests {
     /// R6：协议版本不兼容单独一类，且不消耗配对尝试。
     #[test]
     fn protocol_mismatch_is_its_own_failure() {
-        let auth = auth(AuthPolicy::RemoteReachable);
+        let auth = auth(ServerAuthPolicy::RemoteReachable);
         let mut old = client();
         // v6 是加法（只加字段与一种事件），下限仍是 v5；这里用真正的下限-1。
         old.protocol_version = SUPPORTED_PROTOCOL_MIN - 1;
@@ -382,7 +409,7 @@ mod tests {
     /// 不是码形状的未知凭据按「已撤销」处理，不消耗配对尝试次数。
     #[test]
     fn unknown_token_does_not_burn_pairing_attempts() {
-        let auth = auth(AuthPolicy::RemoteReachable);
+        let auth = auth(ServerAuthPolicy::RemoteReachable);
         let unknown = "a".repeat(64);
         for _ in 0..50 {
             assert_eq!(
@@ -397,7 +424,7 @@ mod tests {
     /// 列表里不含任何可用于认证的信息（R3）。
     #[test]
     fn listed_clients_carry_no_secrets() {
-        let auth = auth(AuthPolicy::RemoteReachable);
+        let auth = auth(ServerAuthPolicy::RemoteReachable);
         let code = auth.pairing_code();
         let session = paired(auth.authenticate(&code, &client(), remote()));
         let text = serde_json::to_string(&auth.clients()).unwrap();

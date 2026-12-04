@@ -345,6 +345,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "reqwest",
+ "serde_json",
  "tokio",
  "tokio-tungstenite",
  "wasm-bindgen-futures",

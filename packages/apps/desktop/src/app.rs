@@ -1034,7 +1034,7 @@ mod tests {
                 channel: aacode_contracts::ServerChannel::Stable,
                 protocol_version: aacode_contracts::PROTOCOL_VERSION,
             },
-            auth: aacode_contracts::AuthPolicy::RemoteReachable,
+            auth: aacode_contracts::ServerAuthDescriptor::default(),
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {
@@ -2254,7 +2254,7 @@ mod tests {
                 channel: aacode_contracts::ServerChannel::Stable,
                 protocol_version: aacode_contracts::PROTOCOL_VERSION,
             },
-            auth: aacode_contracts::AuthPolicy::RemoteReachable,
+            auth: aacode_contracts::ServerAuthDescriptor::default(),
         };
         let _ = app.update(Message::Connection(connection::Message::Event(
             crate::server_client::Event::Connected {

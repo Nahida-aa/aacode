@@ -20,6 +20,7 @@ gloo-net = { version = "0.6", default-features = false, features = ["http", "jso
 gloo-timers = { version = "0.3", features = ["futures"], optional = true }
 js-sys = { version = "0.3", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"], optional = true }
+serde_json.workspace = true
 # 只有 sync 通道跨平台（wasm 上没有 runtime / 定时器驱动）；native 再单独打开 rt/time。
 tokio = { version = "1", default-features = false, features = ["sync"] }
 tokio-tungstenite = { workspace = true, optional = true }

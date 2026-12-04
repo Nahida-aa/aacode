@@ -147,6 +147,8 @@ pub enum AuthSource {
     PairingCode,
     /// loopback 地址即信任（只在本机监听时的策略下发生）。
     Loopback,
+    /// 无认证模式下直接放行（`ServerAuthPolicy::UnsafeNoAuth`）。
+    NoAuth,
 }
 
 impl AuthSource {
@@ -155,6 +157,7 @@ impl AuthSource {
             Self::Bootstrap => "bootstrap",
             Self::PairingCode => "pairing",
             Self::Loopback => "loopback",
+            Self::NoAuth => "none",
         }
     }
 }
@@ -205,6 +208,17 @@ pub struct AuthRequest {
     pub client: ClientInfo,
     /// 同设备时用作默认 cwd；server 校验（绝对路径且存在）后才采纳。
     pub cwd: Option<String>,
+}
+
+/// `POST /auth/browser-session` 的请求载荷：用凭据换一个 HttpOnly 会话 Cookie（R11）。
+///
+/// 走 HTTP 而不是 WS：Cookie 只能由 HTTP 响应设置。换到之后浏览器后续的
+/// 同源连接（含 WebSocket）会自动带上它，页面脚本读不到凭据本身。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserSessionRequest {
+    /// 一次性配对码 / 本机引导令牌 / 之前下发的客户端凭据。
+    pub credential: String,
+    pub client: ClientInfo,
 }
 
 /// `ClientRevoke` 的请求载荷：撤销后该客户端现有连接被断开，后续重连失败（R4）。
@@ -569,8 +583,8 @@ impl ServerSettings {
 pub struct ServerConfig {
     /// 环境描述：server 跑在哪里。
     pub environment: ExecutionEnvironmentDescriptor,
-    /// 认证策略。
-    pub auth: AuthPolicy,
+    /// 认证描述（策略 + 可用的引导 / 会话方式）。
+    pub auth: ServerAuthDescriptor,
     /// server 进程的工作目录。
     pub cwd: String,
     /// 机器名（原始 hostname，区别于可展示的 `environment.label`）。
@@ -1095,7 +1109,11 @@ impl ServerFrame {
 /// `hostname`，`agents` 改名 `providers`；探测事件改名 `provider_statuses`。
 /// `ServerDescriptor` 拆出 `ExecutionEnvironmentDescriptor`（wire 仍是平铺字段），
 /// 其身份字段 `server_id` 改名 `environment_id`。抬到 v14。
-pub const PROTOCOL_VERSION: u32 = 14;
+/// v15：认证描述对齐 t3code 的 `ServerAuthDescriptor`——`auth` 从裸策略变成
+/// `{policy, bootstrap_methods, session_methods, session_cookie_name}`，
+/// 策略取值改 kebab-case（`loopback` → `loopback-browser`）并新增 `unsafe-no-auth`；
+/// 新增浏览器 Cookie 会话端点。`ServerDescriptor` / `ServerConfig` 形状变了，抬到 v15。
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// 客户端支持的最低协议版本（含）。
 ///
@@ -1104,8 +1122,9 @@ pub const PROTOCOL_VERSION: u32 = 14;
 /// v4 换了帧格式与订阅模型，下限跟着抬到 v4；v5 换了方法请求的 wire 形态，抬到 v5；
 /// v10 换了客户端帧的 wire 形态，抬到 v10；v11 删了 `Unsubscribe`、新增流终态帧，
 /// 抬到 v11；v12 给流终态加作用域与「缓冲满」失败，抬到 v12；v13 换了模型相关请求的
-/// 形状并新增线程级模型命令，抬到 v13；v14 换了 `ServerConfig` 的形状与事件名，抬到 v14。
-pub const SUPPORTED_PROTOCOL_MIN: u32 = 14;
+/// 形状并新增线程级模型命令，抬到 v13；v14 换了 `ServerConfig` 的形状与事件名，抬到 v14；
+/// v15 换了 `auth` 的形状与策略取值，抬到 v15。
+pub const SUPPORTED_PROTOCOL_MIN: u32 = 15;
 
 /// server 声明的协议版本是否在客户端支持区间内。
 pub fn protocol_compatible(server_protocol: u32) -> bool {
@@ -1179,24 +1198,26 @@ pub enum ServerChannel {
     Dev,
 }
 
-/// 认证强度由 server 的监听方式决定，不由客户端类型决定（ADR 0006）。
+/// 认证强度由 server 的监听方式（以及显式开关）决定，不由客户端类型决定（ADR 0006）。
 ///
-/// 客户端拿到它决定交互：`RemoteReachable` 且本地没有凭据时先要配对码；
-/// 本机两档不需要人工输入。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AuthPolicy {
+/// 对齐 t3code `ServerAuthPolicy`（连 wire 取值都一致，kebab-case）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerAuthPolicy {
     /// 桌面端拉起、只监听 loopback 的 server：客户端出示引导文件里的本机凭据，
     /// 用户零输入（R1）。不接受无凭据连接（防同机浏览器里的页面直连 loopback）。
     DesktopManagedLocal,
     /// 用户自己起、只监听 loopback 的 server：loopback 对端免凭据（地址即信任）。
-    Loopback,
+    LoopbackBrowser,
     /// 监听非 loopback 地址：首次必须用一次性配对码，之后出示每客户端凭据（R2/R3）。
     #[default]
     RemoteReachable,
+    /// 显式关闭认证（`--unsafe-no-auth`）：任何能连上来的客户端都直接拿到全部权限。
+    /// 只用于开发 / 完全封闭的环境，启动时会打印警告。
+    UnsafeNoAuth,
 }
 
-impl AuthPolicy {
+impl ServerAuthPolicy {
     /// 是否要求凭据（本机两档免人工输入，但仍按各自规则认证）。
     pub fn pairing_required(&self) -> bool {
         matches!(self, Self::RemoteReachable)
@@ -1204,15 +1225,71 @@ impl AuthPolicy {
 
     /// loopback 对端在没有凭据时是否直接放行（只在本机监听时为真）。
     pub fn trusts_loopback(&self) -> bool {
-        matches!(self, Self::Loopback)
+        matches!(self, Self::LoopbackBrowser)
+    }
+
+    /// 本次连接是否需要认证。`UnsafeNoAuth` 时所有凭据判定都被跳过。
+    pub fn requires_auth(&self) -> bool {
+        !matches!(self, Self::UnsafeNoAuth)
     }
 
     pub fn label(&self) -> &'static str {
         match self {
             Self::DesktopManagedLocal => "desktop-managed-local",
-            Self::Loopback => "loopback",
+            Self::LoopbackBrowser => "loopback-browser",
             Self::RemoteReachable => "remote-reachable",
+            Self::UnsafeNoAuth => "unsafe-no-auth",
         }
+    }
+}
+
+/// 客户端可以用哪种方式获得第一份凭据（对齐 t3code `ServerAuthBootstrapMethod`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerAuthBootstrapMethod {
+    /// 同机桌面端读引导文件里的本机凭据，用户零输入（R1）。
+    DesktopBootstrap,
+    /// 一次性配对码（R3）。
+    OneTimeToken,
+}
+
+/// 认证成功之后的会话方式（对齐 t3code `ServerAuthSessionMethod`）。
+///
+/// 只声明**确实实现了**的方式：我们不支持 DPoP，就不出现在列表里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerAuthSessionMethod {
+    /// 浏览器：用凭据换一个 HttpOnly 会话 Cookie，之后连接自动带上它（R11）。
+    BrowserSessionCookie,
+    /// 每客户端凭据放在 `Auth.credential` 里（桌面、CLI、浏览器兜底）。
+    BearerAccessToken,
+}
+
+/// server 的认证描述：策略 + 可用的凭据获取 / 会话方式（对齐 t3code `ServerAuthDescriptor`）。
+///
+/// 客户端据此决定交互：要不要配对的、能不能走 Cookie 会话。不声明权限范围
+/// （scopes / DPoP）：aacode 的凭据就是「这个客户端」，没有更细的授权模型。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ServerAuthDescriptor {
+    pub policy: ServerAuthPolicy,
+    /// 可以拿到第一份凭据的方式；`UnsafeNoAuth` 时为空。
+    #[serde(default)]
+    pub bootstrap_methods: Vec<ServerAuthBootstrapMethod>,
+    /// 认证后的会话方式；`UnsafeNoAuth` 时为空。
+    #[serde(default)]
+    pub session_methods: Vec<ServerAuthSessionMethod>,
+    /// 浏览器会话 Cookie 名（带端口，避免同机多个 server 互相覆盖）。
+    ///
+    /// 与 t3code 的差异：它恒有名字；我们不启用 Cookie 会话时留 `None`，
+    /// 免得声明一个用不上的名字。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_cookie_name: Option<String>,
+}
+
+impl ServerAuthDescriptor {
+    /// 是否声明了某种会话方式。
+    pub fn supports(&self, method: ServerAuthSessionMethod) -> bool {
+        self.session_methods.contains(&method)
     }
 }
 
@@ -1247,8 +1324,8 @@ pub struct ExecutionEnvironmentDescriptor {
 pub struct ServerDescriptor {
     #[serde(flatten)]
     pub environment: ExecutionEnvironmentDescriptor,
-    /// 认证策略：客户端据此决定「要不要先配对」。
-    pub auth: AuthPolicy,
+    /// 认证描述：客户端据此决定「要不要先配对」「能不能走 Cookie 会话」。
+    pub auth: ServerAuthDescriptor,
 }
 
 /// 同机 server 的免配对码引导信息（server 写文件，GUI 读取）。
@@ -1362,9 +1439,10 @@ impl ConnectFailure {
 #[cfg(test)]
 mod tests {
     use super::{
-        ModelSelection, AuthFailure, AuthPolicy, ClientFrame, ClientMethod, FavoriteModel,
-        FavoriteModelsSetRequest, ServerChannel, ServerConfigItem, ServerDescriptor,
-        ServerSettings, ServerFrame, ThreadSetTitleRequest, compare_versions,
+        ModelSelection, AuthFailure, ClientFrame, ClientMethod, FavoriteModel,
+        FavoriteModelsSetRequest, ServerAuthBootstrapMethod, ServerAuthDescriptor,
+        ServerAuthPolicy, ServerAuthSessionMethod, ServerChannel, ServerConfigItem,
+        ServerDescriptor, ServerSettings, ServerFrame, ThreadSetTitleRequest, compare_versions,
         protocol_compatible,
     };
 
@@ -1375,7 +1453,12 @@ mod tests {
             "platform": "linux",
             "version": "2027.11.5",
             "protocol_version": 2,
-            "auth": "remote_reachable",
+            "auth": {
+                "policy": "remote-reachable",
+                "bootstrap_methods": ["one-time-token"],
+                "session_methods": ["browser-session-cookie", "bearer-access-token"],
+                "session_cookie_name": "aacode_session_19999",
+            },
         })
     }
 
@@ -1384,7 +1467,31 @@ mod tests {
     fn missing_channel_defaults_to_stable() {
         let descriptor: ServerDescriptor = serde_json::from_value(descriptor_json()).unwrap();
         assert_eq!(descriptor.environment.channel, ServerChannel::Stable);
-        assert_eq!(descriptor.auth, AuthPolicy::RemoteReachable);
+        assert_eq!(descriptor.auth.policy, ServerAuthPolicy::RemoteReachable);
+        assert_eq!(
+            descriptor.auth.bootstrap_methods,
+            [ServerAuthBootstrapMethod::OneTimeToken]
+        );
+        assert!(descriptor.auth.supports(ServerAuthSessionMethod::BrowserSessionCookie));
+        assert_eq!(
+            descriptor.auth.session_cookie_name.as_deref(),
+            Some("aacode_session_19999")
+        );
+    }
+
+    /// 无认证模式不声明任何引导 / 会话方式，也不该带一个用不上的 Cookie 名。
+    #[test]
+    fn unsafe_no_auth_declares_no_method() {
+        let auth = ServerAuthDescriptor {
+            policy: ServerAuthPolicy::UnsafeNoAuth,
+            ..Default::default()
+        };
+        assert!(!auth.policy.requires_auth());
+        assert!(!auth.policy.pairing_required());
+        assert!(auth.session_methods.is_empty());
+        assert!(auth.session_cookie_name.is_none());
+        let json = serde_json::to_value(&auth).unwrap();
+        assert!(json.get("session_cookie_name").is_none(), "{json}");
     }
 
     #[test]
@@ -1615,7 +1722,12 @@ mod tests {
                 "version": "2027.11.5",
                 "protocol_version": 2
             },
-            "auth": "loopback",
+            "auth": {
+                "policy": "loopback-browser",
+                "bootstrap_methods": ["one-time-token"],
+                "session_methods": ["browser-session-cookie", "bearer-access-token"],
+                "session_cookie_name": "aacode_session_19999"
+            },
             "cwd": "/tmp",
             "hostname": "dev",
             "providers": []

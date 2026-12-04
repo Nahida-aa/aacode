@@ -611,6 +611,57 @@ async fn handshake(
     })
 }
 
+/// 用凭据换浏览器会话 Cookie（R11）。`true` = Cookie 已建立，之后可以空凭据认证。
+///
+/// 失败不致命：照常带着凭据认证，让 WS 给出真正的失败原因，不让两种错误互相掩盖。
+#[cfg(feature = "browser")]
+async fn establish_session_cookie(
+    host: &str,
+    descriptor: &ServerDescriptor,
+    credential: &str,
+    client: &ClientInfo,
+) -> bool {
+    use gloo_net::http::Request;
+
+    if credential.trim().is_empty()
+        || !descriptor
+            .auth
+            .supports(aacode_contracts::ServerAuthSessionMethod::BrowserSessionCookie)
+    {
+        return false;
+    }
+    let url = format!(
+        "{}://{}/auth/browser-session",
+        http_scheme(),
+        host.trim_end_matches('/')
+    );
+    let Ok(body) = serde_json::to_string(&aacode_contracts::BrowserSessionRequest {
+        credential: credential.to_owned(),
+        client: ClientInfo {
+            protocol_version: PROTOCOL_VERSION,
+            ..client.clone()
+        },
+    }) else {
+        return false;
+    };
+    let Ok(request) = Request::post(&url)
+        .header("Content-Type", "application/json")
+        .body(body)
+    else {
+        return false;
+    };
+    let Ok(response) = request.send().await else {
+        return false;
+    };
+    if !response.ok() {
+        return false;
+    }
+    matches!(
+        response.json::<aacode_contracts::AuthResult>().await,
+        Ok(result) if result.ok
+    )
+}
+
 /// browser 握手（gloo-net WebSocket + spawn_local）。
 #[cfg(feature = "browser")]
 async fn handshake(
@@ -624,13 +675,17 @@ async fn handshake(
     use gloo_net::websocket::futures::WebSocket;
     use gloo_timers::future::TimeoutFuture;
 
+    // Cookie 会话优先：换到之后 Auth 帧不再携带凭据（页面脚本也读不到 Cookie）。
+    let cookie_session = establish_session_cookie(host, &descriptor, credential, client).await;
+    let credential_for_auth = if cookie_session { "" } else { credential };
+
     let url = format!("{}://{}/ws", ws_scheme(), host.trim_end_matches('/'));
     let mut socket = WebSocket::open(&url)
         .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, format!("连接 {url} 失败: {error}"))))?;
 
     socket
         .send(Message::Text(
-            ClientFrame::request(0, auth_method(credential, client)).to_json(),
+            ClientFrame::request(0, auth_method(credential_for_auth, client)).to_json(),
         ))
         .await
         .map_err(|error| ConnectError::Unreachable(ConnectFailure::new(FailureReason::Network, error.to_string())))?;
@@ -789,7 +844,7 @@ fn auth_result(frame: &ServerFrame) -> Result<Option<(String, String)>, ConnectE
 mod tests {
     use super::*;
     use aacode_contracts::{
-        AuthPolicy, ConnectFailure, FailureReason, ResponseError, ServerChannel,
+        ConnectFailure, FailureReason, ResponseError, ServerAuthDescriptor, ServerChannel,
         ThreadSetTitleRequest, ThreadTitleChanged,
     };
     use aacode_rpc::errors::ThreadError;
@@ -812,7 +867,7 @@ mod tests {
                     channel: ServerChannel::Stable,
                     protocol_version: PROTOCOL_VERSION,
                 },
-                auth: AuthPolicy::RemoteReachable,
+                auth: ServerAuthDescriptor::default(),
             },
             credential: String::new(),
             client_id: "c1".to_owned(),

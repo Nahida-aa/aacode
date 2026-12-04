@@ -40,7 +40,7 @@ server 监听 `0.0.0.0:19999`，能 spawn 外部 agent、以当前 OS 用户身�
 
 ## 决策
 
-1. **认证强度由可达性决定**：`DesktopManagedLocal` / `Loopback` 免配对（引导文件或 session），
+1. **认证强度由可达性决定**：`DesktopManagedLocal` / `LoopbackBrowser` 免配对（引导文件或 session），
    `RemoteReachable` 必须凭据；同一 server 对所有端一致，不按客户端类型开分支。
 2. **凭据按客户端发放**：`AuthResult` 只返回该客户端的 `client_token` 与 `client_id`；
    server 保存凭据摘要，支持列出与撤销；撤销即断开现有连接。
@@ -56,3 +56,14 @@ server 监听 `0.0.0.0:19999`，能 spawn 外部 agent、以当前 OS 用户身�
   需要凭据库（0600）与撤销入口（先 CLI，后续设置页）。
 - 触发重新评估：需要公网暴露、多用户或第三方 agent 接入时，再评估 DPoP、scopes、
   WebSocket 短票据；本 ADR 只覆盖 LAN/Tailscale 直连阶段。
+
+## 补充（2026-12-05）
+
+- 策略在 wire 上由 `ServerAuthDescriptor` 表达（对齐 t3code）：`policy` +
+  `bootstrap_methods` + `session_methods` + `session_cookie_name`（协议 v15）。
+  第三档策略改名 `LoopbackBrowser`，并新增 `UnsafeNoAuth`（`--unsafe-no-auth`，
+  显式关认证，仅开发/封闭环境）。
+- 会话方式多一条 `BrowserSessionCookie`：`POST /auth/browser-session` 用凭据换
+  HttpOnly Cookie，浏览器之后的同源 WS 连接只凭 Cookie 认证（需求 R11）。
+  上面的「不按客户端类型开分支」仍成立——Cookie 只是同一套凭据的另一种携带方式，
+  任何客户端都能用。

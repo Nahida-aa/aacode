@@ -65,6 +65,21 @@ impl Server {
 
     /// 同上，额外带环境变量（例如 dev 共享 server 的自退出开关）。
     async fn spawn_with(bind: &str, managed: bool, envs: &[(&str, &str)]) -> Self {
+        Self::spawn_full(bind, managed, &[], envs).await
+    }
+
+    /// 关掉认证的 server（`--unsafe-no-auth`）：启动打印里没有配对码。
+    async fn spawn_unsafe_no_auth() -> Self {
+        Self::spawn_full("0.0.0.0", false, &["--unsafe-no-auth"], &[]).await
+    }
+
+    async fn spawn_full(
+        bind: &str,
+        managed: bool,
+        extra_args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Self {
+        let expect_code = !extra_args.contains(&"--unsafe-no-auth");
         let home = repo_tmp_dir().join(format!(
             "aacode-ws-test-{}-{}",
             std::process::id(),
@@ -78,6 +93,7 @@ impl Server {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_aacode-server"));
         command
             .args(["up", &format!("--bind={bind}"), "--port=0"])
+            .args(extra_args)
             .env("AACODE_HOME", &home)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -104,7 +120,7 @@ impl Server {
 
         // 启动打印里认端口与配对码；其余行直接跳过。
         let (mut port, mut code) = (None, None);
-        while port.is_none() || code.is_none() {
+        while port.is_none() || (expect_code && code.is_none()) {
             let line = timeout(Duration::from_secs(30), rx.recv())
                 .await
                 .expect("server 启动超时")
@@ -122,7 +138,7 @@ impl Server {
             child,
             home,
             port: port.expect("启动打印里没有监听端口"),
-            code: code.expect("启动打印里没有配对码"),
+            code: code.unwrap_or_default(),
             _lines: rx,
         }
     }
@@ -149,6 +165,25 @@ impl Client {
         let (socket, response) = connect_async(format!("ws://127.0.0.1:{port}/ws"))
             .await
             .expect("连上 /ws");
+        assert_eq!(response.status().as_u16(), 101, "应升级成 WebSocket");
+        Self {
+            socket,
+            buffered: VecDeque::new(),
+            next_request: 1,
+        }
+    }
+
+    /// 带浏览器会话 Cookie 连接（`POST /auth/browser-session` 换来的那一份）。
+    async fn connect_with_cookie(port: u16, cookie: &str) -> Self {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{port}/ws")
+            .into_client_request()
+            .expect("构造 WS 请求");
+        request.headers_mut().insert(
+            "cookie",
+            cookie.parse().expect("Cookie 头可解析"),
+        );
+        let (socket, response) = connect_async(request).await.expect("连上 /ws");
         assert_eq!(response.status().as_u16(), 101, "应升级成 WebSocket");
         Self {
             socket,
@@ -834,4 +869,95 @@ async fn unknown_control_frames_are_ignored() {
         } => {}
         other => panic!("控制帧之后连接应照常工作: {other:?}"),
     }
+}
+
+/// 用凭据换浏览器会话 Cookie：真发一条 HTTP POST（WS 客户端没有 cookie jar）。
+async fn post_browser_session(port: u16, credential: &str) -> (u16, Option<String>, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let body = serde_json::json!({
+        "credential": credential,
+        "client": {
+            "label": "browser",
+            "kind": "web",
+            "version": "2027.1.1",
+            "protocol_version": PROTOCOL_VERSION,
+        },
+    })
+    .to_string();
+    let request = format!(
+        "POST /auth/browser-session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("连上 HTTP");
+    stream.write_all(request.as_bytes()).await.expect("写请求");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("读响应");
+    let (head, body) = response.split_once("\r\n\r\n").expect("响应含头与体");
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+        .expect("状态行含状态码");
+    let cookie = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("set-cookie")
+            .then(|| value.split(';').next().unwrap_or(value).trim().to_owned())
+    });
+    (status, cookie, body.to_owned())
+}
+
+/// R11：浏览器用凭据换 HttpOnly Cookie，之后只凭 Cookie 就能认证 WS。
+#[tokio::test]
+async fn browser_session_cookie_authenticates_websocket() {
+    let _guard = lock_ws_test().await;
+    let server = Server::start().await;
+    let mut paired_client = Client::connect(server.port).await;
+    let paired = authenticate(&mut paired_client, &server.code, "browser").await;
+    assert!(paired.ok);
+    let token = paired.client_token.clone().expect("认证成功应下发凭据");
+
+    let (status, cookie, body) = post_browser_session(server.port, &token).await;
+    assert_eq!(status, 200, "{body}");
+    let cookie = cookie.expect("应设置会话 Cookie");
+    assert!(
+        cookie.starts_with(&format!("aacode_session_{}=", server.port)),
+        "{cookie}"
+    );
+
+    // 只凭 Cookie：Auth 帧里没有凭据，仍然认证成功，且还是同一个客户端。
+    let mut via_cookie = Client::connect_with_cookie(server.port, &cookie).await;
+    let result = authenticate(&mut via_cookie, "", "browser").await;
+    assert!(result.ok, "{:?}", result.reason);
+    assert_eq!(result.client_id, paired.client_id);
+
+    // 没有 Cookie 时同样的空凭据被拒：说明上面不是 loopback 放行。
+    let mut plain = Client::connect(server.port).await;
+    assert!(!authenticate(&mut plain, "", "browser").await.ok);
+}
+
+/// 错误的凭据换不到 Cookie。
+#[tokio::test]
+async fn browser_session_rejects_bad_credential() {
+    let _guard = lock_ws_test().await;
+    let server = Server::start().await;
+    let (status, cookie, body) = post_browser_session(server.port, "not-a-credential").await;
+    assert_eq!(status, 401, "{body}");
+    assert!(cookie.is_none());
+}
+
+/// 显式关闭认证：空凭据也能直接用。
+#[tokio::test]
+async fn unsafe_no_auth_accepts_empty_credential() {
+    let _guard = lock_ws_test().await;
+    let server = Server::spawn_unsafe_no_auth().await;
+    let mut client = Client::connect(server.port).await;
+    let result = authenticate(&mut client, "", "laptop").await;
+    assert!(result.ok, "{:?}", result.reason);
 }

@@ -1,18 +1,23 @@
-//! HTTP 端点与静态资源：健康检查、环境描述、Web 字体、Web 客户端页面。
+//! HTTP 端点与静态资源：健康检查、环境描述、浏览器会话 Cookie、Web 字体、Web 客户端页面。
 //!
-//! 认证不在这里：`/ws` 只是升级入口，凭据校验由 [`crate::auth`] 在连接内完成。
+//! `/ws` 只是升级入口，凭据校验由 [`crate::auth`] 在连接内完成；唯一的 HTTP 认证
+//! 入口是 `/auth/browser-session`：用凭据换一个 HttpOnly 会话 Cookie（R11）——
+//! Cookie 只能由 HTTP 响应设置，之后浏览器在同源连接（含 WebSocket）里自动带上它。
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use aacode_contracts::{
+    AuthResult, BrowserSessionRequest, ServerAuthSessionMethod,
+};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
@@ -33,6 +38,7 @@ pub(crate) async fn serve(
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/environment", get(environment_handler))
+        .route("/auth/browser-session", post(browser_session_handler))
         .route("/font", get(font_handler))
         .route("/ws", get(ws_upgrade));
 
@@ -88,6 +94,72 @@ pub(crate) fn find_system_font() -> Option<(String, Bytes)> {
 /// 未认证的 server 描述：客户端配对前就能识别身份与协议版本。
 async fn environment_handler(State(state): State<Arc<ServerState>>) -> Json<ServerDescriptor> {
     Json(state.descriptor.clone())
+}
+
+/// 会话 Cookie 有效期：30 天。过期后浏览器重新配对或用存储的凭据再换一次。
+const SESSION_COOKIE_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// 用凭据换一个 HttpOnly 会话 Cookie（R11）。
+///
+/// 只接受 `application/json`（跨站表单发不出这种请求），且必须带非空凭据：
+/// 这个端点负责**建立**会话，不负责用已有 Cookie 复述状态。
+async fn browser_session_handler(
+    State(state): State<Arc<ServerState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(request): Json<BrowserSessionRequest>,
+) -> Response {
+    let Some(cookie_name) = state
+        .descriptor
+        .auth
+        .session_cookie_name
+        .clone()
+        .filter(|_| {
+            state
+                .descriptor
+                .auth
+                .supports(ServerAuthSessionMethod::BrowserSessionCookie)
+        })
+    else {
+        return (StatusCode::NOT_FOUND, "该 server 未启用浏览器会话 Cookie").into_response();
+    };
+    let default_cwd = state.cwd.to_string_lossy().into_owned();
+    let attempt = state
+        .auth
+        .authenticate(&request.credential, &request.client, peer);
+    // 配对码在这里被用掉后，新码同样只出现在终端里。
+    if let Some(code) = &attempt.renewed_code {
+        eprintln!("新配对码: {code}（一次性，10 分钟内有效）");
+    }
+    match attempt.outcome {
+        Ok(session) => {
+            let cookie = format!(
+                "{cookie_name}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_COOKIE_MAX_AGE_SECS}",
+                session.client_token
+            );
+            (
+                [(header::SET_COOKIE, cookie)],
+                Json(AuthResult {
+                    ok: true,
+                    reason: None,
+                    client_id: Some(session.client_id),
+                    client_token: Some(session.client_token),
+                    default_cwd,
+                }),
+            )
+                .into_response()
+        }
+        Err(reason) => (
+            StatusCode::UNAUTHORIZED,
+            Json(AuthResult {
+                ok: false,
+                reason: Some(reason),
+                client_id: None,
+                client_token: None,
+                default_cwd,
+            }),
+        )
+            .into_response(),
+    }
 }
 
 /// 给 Web 客户端的中文字体：原样返回启动时选中的那份。

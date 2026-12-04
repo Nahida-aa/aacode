@@ -108,7 +108,7 @@ pub(crate) fn server_config_snapshot(state: &ServerState) -> ServerConfigItem {
     ServerConfigItem::Snapshot {
         config: ServerConfig {
             environment: state.descriptor.environment.clone(),
-            auth: state.descriptor.auth,
+            auth: state.descriptor.auth.clone(),
             cwd: state.cwd.to_string_lossy().into_owned(),
             hostname: crate::environment::hostname(),
             providers: state.agents.list(),

@@ -64,5 +64,5 @@
 
 | 文档 | 需求 |
 |---|---|
-| [remote-auth-and-storage.md](remote-auth-and-storage.md) | 远程认证（本机零输入、远端强制认证、一次性配对凭据、按客户端撤销）与客户端存储（多 host 目录、异步存储、损坏兜底） |
+| [remote-auth-and-storage.md](remote-auth-and-storage.md) | 远程认证（本机零输入、远端强制认证、一次性配对凭据、按客户端撤销、浏览器 HttpOnly Cookie 会话、显式无认证开关）与客户端存储（多 host 目录、异步存储、损坏兜底） |
 | [thread-import.md](thread-import.md) | 会话导入：从 agent 查询会话、server 生成元信息、经 `session/load` / `session/resume` 继续聊 |

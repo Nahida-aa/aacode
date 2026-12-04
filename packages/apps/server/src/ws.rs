@@ -34,6 +34,7 @@ use axum::{
         ConnectInfo, State, WebSocketUpgrade,
         ws::{Message as WsMessage, WebSocket},
     },
+    http::{HeaderMap, header},
     response::Response,
 };
 use futures::{SinkExt, StreamExt};
@@ -46,16 +47,42 @@ use crate::state::ServerState;
 
 pub(crate) async fn ws_upgrade(
     ws: WebSocketUpgrade,
+    headers: HeaderMap,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<Arc<ServerState>>,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle_client(socket, state, peer))
+    // 浏览器会话：建过 Cookie 的浏览器在握手时自动带上它，客户端不必再持有凭据。
+    let cookie = state
+        .descriptor
+        .auth
+        .session_cookie_name
+        .as_deref()
+        .and_then(|name| session_cookie(&headers, name));
+    ws.on_upgrade(move |socket| handle_client(socket, state, peer, cookie))
+}
+
+/// 从 `Cookie` 头里取指定名字的值（同名只取第一个非空值）。
+fn session_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(key, _)| key.trim() == name)
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 /// 未认证连接的自有发送端：登记进 hub 之前靠它回认证结果 / 未认证错误。
 type LocalSender = mpsc::Sender<ServerFrame>;
 
-async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: SocketAddr) {
+async fn handle_client(
+    websocket: WebSocket,
+    state: Arc<ServerState>,
+    peer: SocketAddr,
+    cookie: Option<String>,
+) {
     let (mut writer, mut reader) = websocket.split();
     // 认证后的客户端身份（撤销断连认它）；None = 还没认证。
     let mut client_id: Option<String> = None;
@@ -152,6 +179,13 @@ async fn handle_client(websocket: WebSocket, state: Arc<ServerState>, peer: Sock
                         client,
                         cwd,
                     }) => {
+                        // 显式凭据优先：Cookie 只在客户端没带凭据时兜底（浏览器读不到
+                        // HttpOnly Cookie，它的 Auth 帧本来就是空的）。
+                        let credential = if credential.trim().is_empty() {
+                            cookie.clone().unwrap_or_default()
+                        } else {
+                            credential
+                        };
                         // 三条入口：本机引导凭据 → 已登记凭据 → 一次性配对码。
                         let AuthAttempt { outcome, renewed_code } =
                             state.auth.authenticate(&credential, &client, peer);
@@ -292,5 +326,38 @@ fn send_frame(
                 let _ = local.try_send(frame);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_cookie;
+    use axum::http::{HeaderMap, HeaderValue, header};
+
+    #[test]
+    fn session_cookie_is_read_by_name() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("a=1; aacode_session_19999=token; b=2"),
+        );
+        assert_eq!(
+            session_cookie(&headers, "aacode_session_19999").as_deref(),
+            Some("token")
+        );
+        assert_eq!(session_cookie(&headers, "a").as_deref(), Some("1"));
+        assert_eq!(session_cookie(&headers, "missing"), None);
+    }
+
+    /// 同名但值为空、或根本没有 Cookie 头：都当作没带会话。
+    #[test]
+    fn empty_cookie_is_absent() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("aacode_session_19999="),
+        );
+        assert_eq!(session_cookie(&headers, "aacode_session_19999"), None);
+        assert_eq!(session_cookie(&HeaderMap::new(), "aacode_session_19999"), None);
     }
 }

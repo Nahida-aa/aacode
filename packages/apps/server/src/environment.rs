@@ -4,7 +4,8 @@
 //! environment_id 落到配置文件，跨重启稳定；客户端用它做连接目录的 key。
 
 pub use aacode_contracts::{
-    AuthPolicy, ExecutionEnvironmentDescriptor, PROTOCOL_VERSION, ServerChannel, ServerDescriptor,
+    ExecutionEnvironmentDescriptor, PROTOCOL_VERSION, ServerAuthDescriptor, ServerChannel,
+    ServerDescriptor,
 };
 
 /// 身份文件路径：`$AACODE_SERVER_ID` 或 `{home}/environment_id`。
@@ -235,7 +236,7 @@ fn version(channel: ServerChannel) -> String {
     }
 }
 
-pub fn descriptor(auth: AuthPolicy) -> Result<ServerDescriptor, String> {
+pub fn descriptor(auth: ServerAuthDescriptor) -> Result<ServerDescriptor, String> {
     let channel = channel();
     Ok(ServerDescriptor {
         environment: ExecutionEnvironmentDescriptor {

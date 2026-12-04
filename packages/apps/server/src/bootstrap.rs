@@ -35,6 +35,7 @@ pub(crate) const USAGE: &str = "\
   --port=<N>       监听端口，默认 19999（0 = 随机空闲端口）
   --local          只监听 loopback：同机客户端免配对，其它设备连不进来
   --bind=<ADDR>    绑定具体地址，默认 0.0.0.0（LAN / tailnet 可达）
+  --unsafe-no-auth 关闭认证：任何能连上来的客户端都直接可用（仅开发/封闭环境）
   --web-dir=<DIR>  托管 Web 客户端的构建产物（默认找 packages/apps/web/dist，
                    可用环境变量 AACODE_WEB_DIST 覆盖）
 ";
@@ -44,9 +45,11 @@ pub(crate) struct UpOptions {
     port: u16,
     bind: String,
     web_dir: Option<PathBuf>,
+    /// 显式关闭认证（`--unsafe-no-auth`）。
+    unsafe_no_auth: bool,
 }
 
-/// 解析 `up [--port=…] [--local | --bind=…] [--web-dir=…]`。
+/// 解析 `up [--port=…] [--local | --bind=…] [--unsafe-no-auth] [--web-dir=…]`。
 pub(crate) fn parse_args(args: &[String]) -> Result<UpOptions, String> {
     if args.first().map(String::as_str) != Some("up") {
         return Err(match args.first() {
@@ -58,6 +61,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<UpOptions, String> {
     let mut bind: Option<String> = None;
     let mut web_dir: Option<PathBuf> = None;
     let mut local = false;
+    let mut unsafe_no_auth = false;
     for arg in &args[1..] {
         if let Some(value) = arg.strip_prefix("--port=") {
             port = value.parse().map_err(|_| format!("非法端口 {value}"))?;
@@ -65,6 +69,10 @@ pub(crate) fn parse_args(args: &[String]) -> Result<UpOptions, String> {
         }
         if arg == "--local" {
             local = true;
+            continue;
+        }
+        if arg == "--unsafe-no-auth" {
+            unsafe_no_auth = true;
             continue;
         }
         if let Some(value) = arg.strip_prefix("--bind=") {
@@ -90,6 +98,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<UpOptions, String> {
         port,
         bind,
         web_dir,
+        unsafe_no_auth,
     })
 }
 
@@ -98,6 +107,7 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         port,
         bind,
         web_dir,
+        unsafe_no_auth,
     } = options;
     // 同一 home 只允许一个 server：先拿锁，再读配置/绑定端口。
     // 锁跟着进程走（flock），崩溃也不会留下陈旧锁。
@@ -115,9 +125,15 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
         .local_addr()
         .map_err(|error| format!("读取监听地址失败: {error}"))?;
 
-    // 认证强度只由「实际监听地址 + 谁拉起的」决定（ADR 0006）。
-    let policy = auth::policy::for_listener(local_addr, auth::policy::managed_by_desktop());
-    let descriptor = descriptor(policy)?;
+    // 认证强度只由「实际监听地址 + 谁拉起的」决定（ADR 0006）；显式开关压过地址分档。
+    let managed_by_desktop = auth::policy::managed_by_desktop();
+    let unsafe_no_auth = unsafe_no_auth || auth::policy::unsafe_no_auth_from_env();
+    let policy = auth::policy::resolve(local_addr, managed_by_desktop, unsafe_no_auth);
+    let descriptor = descriptor(auth::policy::descriptor(
+        policy,
+        local_addr.port(),
+        managed_by_desktop,
+    ))?;
     let local_token = load_or_create_local_token()?;
     let (clients, warning) = auth::registry::ClientRegistry::load(home.join("clients.json"));
     if let Some(warning) = warning {
@@ -140,10 +156,17 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     );
     eprintln!("environment_id: {}", descriptor.environment.environment_id);
     eprintln!("监听: {local_addr}（认证策略: {}）", policy.label());
-    eprintln!(
-        "配对码: {}（一次性，10 分钟内有效；用掉或过期后自动更换）",
-        auth.pairing_code()
-    );
+    if !policy.requires_auth() {
+        eprintln!(
+            "警告: 已关闭认证（--unsafe-no-auth）：任何能连到 {local_addr} 的客户端都能直接操作本机 agent"
+        );
+    }
+    if policy.requires_auth() {
+        eprintln!(
+            "配对码: {}（一次性，10 分钟内有效；用掉或过期后自动更换）",
+            auth.pairing_code()
+        );
+    }
     // 接入方式：本机走引导文件；对外给一条能直接抄的命令。
     eprintln!("接入:");
     eprintln!(
@@ -167,7 +190,9 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
     // （DesktopManagedLocal 不信任 loopback）。把当前配对码写进引导文件，桌面端
     // 才能打印「打开即配对」的链接；用户自己起、信任 loopback 的 server 不需要。
     let web_pairing_code = Some(auth.pairing_code()).filter(|_| {
-        policy.pairing_required() || policy == auth::AuthPolicy::DesktopManagedLocal
+        policy.requires_auth()
+            && (policy.pairing_required()
+                || policy == auth::policy::ServerAuthPolicy::DesktopManagedLocal)
     });
     // Web 客户端：同一台 server 托管页面，浏览器拿到的是带配对码的 fragment 链接。
     let web_dir = web_dir.or_else(http::default_web_dir);
@@ -177,7 +202,11 @@ pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
             host_port(ip, local_addr.port()),
             auth.pairing_code()
         ),
-        (Some(_), _) => eprintln!(
+        (Some(_), Some(ip)) => eprintln!(
+            "  浏览器（免配对）: http://{}",
+            host_port(ip, local_addr.port())
+        ),
+        (Some(_), None) => eprintln!(
             "  浏览器（本机，免配对）: http://127.0.0.1:{}",
             local_addr.port()
         ),
@@ -390,6 +419,18 @@ mod tests {
         let options = parse_args(&args("up --port=0 --local")).unwrap();
         assert_eq!(options.port, 0);
         assert_eq!(options.bind, "127.0.0.1");
+        assert!(!options.unsafe_no_auth);
+    }
+
+    /// 关认证是显式开关：默认不开，写了就认。
+    #[test]
+    fn unsafe_no_auth_is_opt_in() {
+        assert!(!parse_args(&args("up")).unwrap().unsafe_no_auth);
+        assert!(
+            parse_args(&args("up --unsafe-no-auth"))
+                .unwrap()
+                .unsafe_no_auth
+        );
     }
 
     #[test]
