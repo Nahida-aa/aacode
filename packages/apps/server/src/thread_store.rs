@@ -548,6 +548,10 @@ impl ThreadStore {
             let mut meta = self.meta.lock().expect("meta 锁被污染");
             let Some(thread) = meta.get_mut(id) else { return };
             thread.activity_run_status = status;
+            // 活动阶段变化时重置计时起点：否则侧边栏 WorkingDuration
+            // 一直用旧的 status_started_at（或 fallback 到 now → 永远 0s）。
+            thread.status_started_at = Some(unix_seconds_now());
+            thread.updated_at = Some(rfc3339_now());
         }
         self.publish_shell_update(id);
     }
