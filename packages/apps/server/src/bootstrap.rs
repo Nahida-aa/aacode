@@ -25,7 +25,7 @@ use crate::state::ServerState;
 // 避开 t3code 的 3773，aacode 用自己的默认端口。
 const DEFAULT_PORT: u16 = 19999;
 
-pub(crate) const USAGE: &str = "\
+pub const USAGE: &str = "\
 用法: aacode-server up [选项]
 
 起一个本机 server（ACP agent 在本机跑，客户端通过 WebSocket 接入）。
@@ -41,7 +41,7 @@ pub(crate) const USAGE: &str = "\
 ";
 
 /// 启动参数。
-pub(crate) struct UpOptions {
+pub struct UpOptions {
     port: u16,
     bind: String,
     web_dir: Option<PathBuf>,
@@ -50,7 +50,7 @@ pub(crate) struct UpOptions {
 }
 
 /// 解析 `up [--port=…] [--local | --bind=…] [--unsafe-no-auth] [--web-dir=…]`。
-pub(crate) fn parse_args(args: &[String]) -> Result<UpOptions, String> {
+pub fn parse_args(args: &[String]) -> Result<UpOptions, String> {
     if args.first().map(String::as_str) != Some("up") {
         return Err(match args.first() {
             Some(other) => format!("未知子命令 `{other}`\n\n{USAGE}"),
@@ -102,7 +102,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<UpOptions, String> {
     })
 }
 
-pub(crate) async fn run(options: UpOptions) -> Result<(), String> {
+pub async fn run(options: UpOptions) -> Result<(), String> {
     let UpOptions {
         port,
         bind,

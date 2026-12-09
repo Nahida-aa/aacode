@@ -40,6 +40,8 @@ ADE 事实也记在这里。不要因为「Zed 是个 app」就把它的 wire/IR
 | [`plan/acp-cli-usage.md`](../plan/acp-cli-usage.md) | aacode-cli 使用说明：启动、参数、会话恢复、当前限制 |
 | [`acp-interop-notes.md`](acp-interop-notes.md) | ACP 互操作踩坑：v1/v2 差异、版本降级、重入死锁、stdin 竞争 |
 | [`herdr-app.md`](herdr-app.md) | herdr-app 调研：终端看板而非 ACP host，可借鉴窗口/运行时分离与 agent 状态模型 |
+| [`paseo.md`](paseo.md) | paseo 调研：诞生时间线（2025-10 `voice-dev` → 2025-11 改名 Paseo）+ 混合 provider 架构（旗舰手写直连 claude/codex/opencode/pi/omp，长尾走 ACP + plugin SDK），对照 t3code / aacode |
+| [`acp-client-server-separation.md`](acp-client-server-separation.md) | ACP 客户端的「客户端 / 服务端分离」架构：先澄清 registry 只登记 agent（服务端）不登记 client；按分离程度分 A（host/daemon + 瘦客户端：Orca/AgentDeck/Chips/Sikemux…）/ B（relay/SSH 接入）/ C（stdio→网络连接器）三档，附待核实清单（初稿，未逐个读源码） |
 | [`t3code-server-capabilities.md`](t3code-server-capabilities.md) | t3code server 能力清单与 ACP 适配原则：server 拥有能力，GUI 只是视图 |
 | [`t3-thread-history-and-runs.md`](t3-thread-history-and-runs.md) | t3code 的 Thread 历史分页（HTTP + cursor）与 Run/Attempt 运行模型；Zed 的「只存元数据、打开时重放」路线及 aacode 采用该路线的理由 |
 | [`acp-connection-state.md`](acp-connection-state.md) | 线程与 ACP 进程的连接状态三方对比：aacode 的 `ThreadSession` / `ThreadHandle`（每 agent 一个连接池 + 每线程一 session，会话首次交互才打开）、t3code 的 provider session 池（idle 回收）、Zed 的 `AgentConnectionStore`（每 agent 一进程 + 每线程一 session，连接状态 UI 可见） |
