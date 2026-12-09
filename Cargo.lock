@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "Inflector"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe438c63458706e03479442743baae6c88256498e6431708f6dfc520a26515d3"
-
-[[package]]
 name = "aa_ai_ollama"
 version = "0.1.0"
 dependencies = [
@@ -1815,7 +1809,7 @@ checksum = "8bf7cc16383c4b8d58b9905a8509f02926ce3058053c056376248d958c9df1e8"
 [[package]]
 name = "fnrpc"
 version = "0.4.6"
-source = "git+https://github.com/dxax-lab/fnrpc.git?rev=840f4e25814fd5a90bce7e41b99f53e5a3617643#840f4e25814fd5a90bce7e41b99f53e5a3617643"
+source = "git+https://github.com/dxax-lab/fnrpc.git?rev=b0f9c42#b0f9c42aa7657bcd4f2997d60405eae2abbcc4e0"
 dependencies = [
  "fnrpc-macros",
  "futures",
@@ -1829,7 +1823,7 @@ dependencies = [
 [[package]]
 name = "fnrpc-client"
 version = "0.4.6"
-source = "git+https://github.com/dxax-lab/fnrpc.git?rev=840f4e25814fd5a90bce7e41b99f53e5a3617643#840f4e25814fd5a90bce7e41b99f53e5a3617643"
+source = "git+https://github.com/dxax-lab/fnrpc.git?rev=b0f9c42#b0f9c42aa7657bcd4f2997d60405eae2abbcc4e0"
 dependencies = [
  "fnrpc",
  "serde",
@@ -1840,7 +1834,7 @@ dependencies = [
 [[package]]
 name = "fnrpc-macros"
 version = "0.4.6"
-source = "git+https://github.com/dxax-lab/fnrpc.git?rev=840f4e25814fd5a90bce7e41b99f53e5a3617643#840f4e25814fd5a90bce7e41b99f53e5a3617643"
+source = "git+https://github.com/dxax-lab/fnrpc.git?rev=b0f9c42#b0f9c42aa7657bcd4f2997d60405eae2abbcc4e0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1850,7 +1844,7 @@ dependencies = [
 [[package]]
 name = "fnrpc-ws"
 version = "0.4.6"
-source = "git+https://github.com/dxax-lab/fnrpc.git?rev=840f4e25814fd5a90bce7e41b99f53e5a3617643#840f4e25814fd5a90bce7e41b99f53e5a3617643"
+source = "git+https://github.com/dxax-lab/fnrpc.git?rev=b0f9c42#b0f9c42aa7657bcd4f2997d60405eae2abbcc4e0"
 dependencies = [
  "base64 0.22.1",
  "fnrpc",
@@ -5283,9 +5277,9 @@ dependencies = [
 
 [[package]]
 name = "specta"
-version = "2.0.0-rc.26"
+version = "2.0.0-rc.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed155e448f42fc4be7a5cbc12bd43f6c549981f7c32fcba429ff6bc57cc4f30c"
+checksum = "7a5773a351e1d62c132d5038dc941320d588febbb94c19047d606b2f8c228723"
 dependencies = [
  "rustc_version",
  "serde_json",
@@ -5294,11 +5288,10 @@ dependencies = [
 
 [[package]]
 name = "specta-macros"
-version = "2.0.0-rc.26"
+version = "2.0.0-rc.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b34b2516e16a9ddd3dc4e73cd6454cfe21fe209f8cb5a6f37346fe3774d759b3"
+checksum = "f48f3dd94cd7753bbab47bb34d7e3b66899c1c43ec120f4a6a5479ec60c65fff"
 dependencies = [
- "Inflector",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
