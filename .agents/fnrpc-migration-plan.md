@@ -75,26 +75,23 @@ server 能起、client 能连（现有 e2e 通过）。
 **里程碑**：fNRPC router 能在 server 进程内 dispatch settings 方法（单元/集成测试），
 旧 client 不受影响。
 
-### 阶段 3：client 侧切同名函数（settings 范围）
+### 阶段 3+4：端到端切换（合并，不可拆分）
 
-- 新建 `WsTransport`（实现 `fnrpc_client::RawTransport`），接 `WsClient`，
-  复用 fnrpc-ws 帧协议
-- `aacode_contracts` 或新共享 crate 暴露 procedure 的 client build
-- desktop/cli 的 settings 调用从 `send_method(ClientMethod::Settings*)` 改为
-  `settings_get(req).await`（iced 里包 `Task::perform`）
-- **旧 `ClientMethod::Settings*` 变体和 dispatch 分支删除**
+**为什么合并**：阶段 3（同名函数）依赖 `RawTransport`，而 transport 必须说
+fNRPC-WS 协议；阶段 4（切协议）必须 client/server 同步切换。两者没有灰度空间，
+无法独立验证。原计划把它们拆成两个阶段是错的。
 
-**里程碑**：desktop/cli 用同名函数完成 settings 读写，现有 settings 相关 e2e 通过。
+**改动范围**：
+- `aacode_connection/manager.rs`（977 行，深度绑定 `ClientFrame`/`ServerFrame`）
+  → 协议层换成 `fnrpc_ws::WsClient`；认证/重连/凭据逻辑保留
+- `apps/server/src/ws.rs`（363 行手写帧循环）→ `fnrpc_ws::handle_connection`
+- desktop/cli 调用点 → 同名 async 函数（`Task::perform` 包装）
+- 一次性切整个协议——混合两个协议在一条连接上不现实
 
-### 阶段 4：WS 协议切换（删除 aacode 自定义帧）
+**里程碑**：现有 e2e（认证边界、订阅快照/续传、配对码）全部通过；
+`ClientMethod`/`ClientFrame`/`ServerFrame` 删除。
 
-- server WS 层从手写 `ws.rs` 帧循环改为 `fnrpc_ws::handle_connection(router, state, io)`
-- 认证仍走连接层（`Hello` 之前）：在 `handle_connection` 外包一层认证，
-  或把认证做 fnrpc middleware
-- 删除 `ClientFrame`/`ServerFrame`/`Hub` 里的帧逻辑（保留 Hub 的业务广播？
-  改为 fnrpc-ws 的 stream）
-
-**里程碑**：旧帧代码删除，同名函数调用 + 订阅都走 fnrpc-ws，e2e 全绿。
+**风险**：2219 行 connection 层 + 363 行 ws.rs 的协议重写，必须靠 e2e 兜底。
 
 ### 阶段 5：迁剩余方法 + 清理
 
@@ -108,7 +105,9 @@ server 能起、client 能连（现有 e2e 通过）。
 
 ## 决策点（已确认 2026-12-10）
 
-**结论：1a + 2a + 3a + 4同意**
+**结论：1a + 2a + 3a + 4同意**（已完成）
+
+**计划修正 2026-12-10**：阶段 3+4 合并为端到端切换（见上）。
 
 1. **阶段 1 的 lib 形态**：同 crate 加 `[lib]` target（改动小，但 binary 和 lib
    共享 crate 名），还是新建 `aacode_server_lib` crate（更干净，但搬模块成本高）？
