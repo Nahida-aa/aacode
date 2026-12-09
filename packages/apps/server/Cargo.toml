@@ -10,6 +10,12 @@ edition = "2024"
 name = "aacode_server"
 path = "src/lib.rs"
 
+[features]
+default = ["fnrpc-server"]
+# fnrpc macro uses this cfg to gate server-side registration/wrappers in the
+# destination crate (not the fnrpc crate). Must be enabled for the server.
+fnrpc-server = []
+
 [dependencies]
 base64 = "0.22"
 acp_runtime.workspace = true
@@ -18,6 +24,9 @@ aacode_agents.workspace = true
 aacode_util.workspace = true
 aacode_contracts.workspace = true
 aacode_rpc.workspace = true
+fnrpc.workspace = true
+fnrpc-client.workspace = true
+fnrpc-ws.workspace = true
 aacode_worktree.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time"] }
 axum.workspace = true
