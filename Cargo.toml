@@ -37,9 +37,9 @@ acp_runtime = { path = "packages/acp_runtime" }
 aacode_contracts = { path = "packages/contracts" }
 aacode_rpc = { path = "packages/rpc" }
 # fnrpc: 替代手写 aacode_rpc（迁移中，见 .agents/fnrpc-migration-plan.md）
-fnrpc = { path = "../../env_ls/fnrpc/crates/fnrpc", default-features = false, features = ["fnrpc-server"] }
-fnrpc-client = { path = "../../env_ls/fnrpc/crates/fnrpc-client", default-features = false }
-fnrpc-ws = { path = "../../env_ls/fnrpc/crates/fnrpc-ws" }
+fnrpc = { git = "https://github.com/dxax-lab/fnrpc.git", rev = "840f4e25814fd5a90bce7e41b99f53e5a3617643", default-features = false, features = ["fnrpc-server"] }
+fnrpc-client = { git = "https://github.com/dxax-lab/fnrpc.git", rev = "840f4e25814fd5a90bce7e41b99f53e5a3617643", default-features = false }
+fnrpc-ws = { git = "https://github.com/dxax-lab/fnrpc.git", rev = "840f4e25814fd5a90bce7e41b99f53e5a3617643" }
 aacode_transport = { path = "packages/client_runtime/transport" }
 aacode_storage = { path = "packages/storage" }
 aacode_local_api = { path = "packages/local_api" }
